@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Owned</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>Owned<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · OWNED</div>
+  <h1>Havuzdan alınan nesnenin<br><span class="grad">tek sahibi</span></h1>
+  <p class="lead"><code>rt::Owned&lt;T&gt;</code> bir havuzdan alınmış tek bir nesnenin sahibidir. İşaretçi gibi kullanılır; kapsamdan çıktığında nesneyi geldiği havuza kendisi geri verir. Geri vermeyi unutmak diye bir şey kalmaz. Kopyalanmaz, yalnızca taşınır: aynı anda tek sahip vardır.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="16">0</b><span>byte (64 bit hedefte): iki işaretçi</span></div>
+    <div class="stat"><b data-count="1">0</b><span>sahip, aynı anda</span></div>
+    <div class="stat"><b data-count="0">0</b><span>elle geri verme çağrısı</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/memory/Owned.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/memory/Owned.hpp</code> (yalnızca başlık), testler: <code>Src/RtBase/tests/memory/ResourcePoolTest.cpp</code> ve <code>ObjectPoolTest.cpp</code>. Karar: ADR 0006. Veren havuzlar: <a href="ResourcePool.html"><code>rt::ResourcePool</code></a> ve <a href="ObjectPool.html"><code>rt::ObjectPool</code></a>. Bir <code>Owned&lt;T&gt;</code>'yi kuyrukla başka thread'e devretmek henüz tasarlanmadı.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Havuzdan alınan her nesne geri verilmelidir. Elle yapıldığında her erken <code>return</code>, her hata dalı bir sızıntı adayıdır; iki kez geri vermek ise havuzu bozar.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ elle geri verme</span><span>her çıkış yolunda hatırlanmalı</span></div>
+<pre class="hl">Frame* frame = pool.Take();
+if (!Parse(*frame))
+{
+    return Err::BadFrame;      // sızıntı: Give() unutuldu
+}
+Use(*frame);
+pool.Give(frame);
+pool.Give(frame);              // iki kez: havuz bozulur</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::Owned</span><span>kapsam bitince döner</span></div>
+<pre class="hl">RT_TRY_ASSIGN(rt::Owned&lt;Frame&gt; frame, frames.Acquire());
+if (!Parse(*frame))
+{
+    return Err::BadFrame;      // Frame havuza döner
+}
+Use(*frame);
+return rt::Ok();               // burada da</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Al ve kullan</button><button>Devret</button><button>Erken geri ver</button><button>Sakla</button><button>Hata durumu</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/memory/Owned.hpp&gt;
+#include &lt;rt/memory/ResourcePool.hpp&gt;
+
+rt::ResourcePool&lt;Frame, MaxFrames&gt; frames;
+
+// Kısa yol: hata varsa yukarı döner.
+RT_TRY_ASSIGN(rt::Owned&lt;Frame&gt; frame, frames.Acquire());
+frame-&gt;Id = 7;             // -&gt; ve * ile nesneye erişilir
+Process(*frame);
+
+// Uzun yol: sonucu kendin sına.
+auto acquired = frames.Acquire();                  // rt::Result&lt;rt::Owned&lt;Frame&gt;&gt;
+if (!acquired) { return acquired.GetError(); }
+rt::Owned&lt;Frame&gt; other = std::move(acquired).GetValue();</pre></div>
+    <div class="tab">
+<pre class="hl">// Bir işleve değerle vermek sahipliği devreder.
+void Enqueue(rt::Owned&lt;Frame&gt; frame);
+
+rt::Owned&lt;Frame&gt; frame = /* ... */;
+Enqueue(std::move(frame));     // artık Enqueue'nun; geri vermek onun işi
+// frame burada boştur: frame.IsEmpty() == true
+
+// Yalnızca bakacak işlev sahiplik almaz: başvuru alır.
+void Inspect(const Frame&amp; frame);
+Inspect(*other);</pre>
+<div class="tip"><b>✓</b><span>İmza niyeti söyler: <code>Owned&lt;T&gt;</code> alan işlev nesneyi devralır, <code>T&amp;</code> alan yalnızca kullanır.</span></div></div>
+    <div class="tab">
+<pre class="hl">rt::Owned&lt;Frame&gt; frame = /* ... */;
+Write(*frame);
+
+frame.Reset();                 // şimdi geri ver, kapsamın sonunu bekleme
+LongOperation();               // bu sırada Frame başkasına verilebilir
+
+frame.Reset();                 // boşken tekrar çağırmak zararsızdır</pre></div>
+    <div class="tab">
+<pre class="hl">// Üye olarak: nesne, sahibi yaşadıkça tutulur.
+class Session
+{
+    rt::ResourcePool&lt;Frame, MaxFrames&gt; frames;   // önce havuz
+    rt::Owned&lt;Frame&gt; current;                    // sonra ondan alanlar (ters sırayla yıkılır)
+};
+
+// Kapta: taşınarak eklenir; çıkarılan eleman havuza döner.
+rt::StaticVector&lt;rt::Owned&lt;Frame&gt;, MaxPending&gt; pending;
+RT_TRY(pending.PushBack(std::move(frame)));
+pending.RemoveAt(0);           // o Frame havuza döndü</pre></div>
+    <div class="tab">
+<pre class="hl">rt::Owned&lt;Frame&gt; nothing;      // boş
+nothing.IsEmpty();             // true
+nothing.Get();                 // nullptr (hata DEĞİL)
+
+nothing-&gt;Id = 1;               // RT_ASSERT: object != nullptr  -&gt; hata kancası, abort
+Process(*nothing);             // RT_ASSERT
+
+rt::Owned&lt;Frame&gt; copy = frame; // DERLENMEZ: kopyalanamaz, std::move gerekir</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">İçinde iki işaretçi vardır: nesnenin adresi ve geldiği havuzun adresi. Yıkıcısı (ve <code>Reset()</code>) nesne varsa havuzun "geri al" işlevini çağırır. Havuzun türü <code>Owned&lt;T&gt;</code>'nin tipine girmez; çağrı küçük bir arayüz üzerinden, dolaylı yapılır.</p>
+  <div class="grid g2">
+    <div class="card"><h3>Taşıma</h3>
+      <p class="sub" style="margin:0">Taşıma kurucusu iki işaretçiyi alır ve kaynağı boşaltır. Taşıma ataması önce hedefin tuttuğunu geri verir, sonra kaynağınkini alır. Kaynak her durumda boş kalır.</p></div>
+    <div class="card"><h3>Tek tip, her havuz</h3>
+      <p class="sub" style="margin:0"><code>ResourcePool&lt;Frame, 8&gt;</code> ve <code>DynamicResourcePool&lt;Frame&gt;</code> aynı <code>Owned&lt;Frame&gt;</code>'yi verir. Onu alan işlev ya da saklayan kap, havuzun türünü bilmez.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Havuz daha uzun yaşar</h3><p class="sub" style="margin:0">Bir <code>Owned&lt;T&gt;</code> havuzundan sonra yıkılamaz; havuz bunu yıkılırken <code>RT_ASSERT</code> ile yakalar.</p></div></div>
+    <div class="step"><div><h3>Taşıdıktan sonra kullanma</h3><p class="sub" style="margin:0">Taşınmış <code>Owned&lt;T&gt;</code> boştur; <code>-&gt;</code> ve <code>*</code> <code>RT_ASSERT</code>'e düşer. Yeniden atanabilir.</p></div></div>
+    <div class="step"><div><h3>Ham işaretçiyi saklama</h3><p class="sub" style="margin:0"><code>Get()</code> ile alınan adres, sahip nesneyi tuttuğu sürece geçerlidir. Geri verildikten sonra o nesne başkasınındır.</p></div></div>
+    <div class="step"><div><h3>Havuzun thread'inde yıkılır</h3><p class="sub" style="margin:0">Geri verme, <code>Owned&lt;T&gt;</code>'yi yıkan thread'de olur. RtBase havuzları kilitsizdir; o thread havuzun thread'i olmalıdır.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>-&gt;</code>, <code>*</code>, <code>Get()</code>, <code>IsEmpty()</code></td><td class="yes">✓</td><td>Bir işaretçi okuma (ve bir <code>RT_ASSERT</code> karşılaştırması).</td></tr>
+      <tr><td>Taşıma</td><td class="yes">✓</td><td>İki işaretçi kopyası; heap yok.</td></tr>
+      <tr><td>Yıkım, <code>Reset()</code></td><td class="yes">✓</td><td>Bir dolaylı çağrı ve havuzun O(1) geri alma işi.</td></tr>
+      <tr><td>Başka thread'de yıkım</td><td class="no">✗</td><td>RtBase havuzları kilitsizdir.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ana karar: <code>Doc/AI/decisions/0006-pools-and-owned.md</code>, madde 3.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>std::unique_ptr</code> değil?</h3><div class="why"><p><code>std::unique_ptr</code> özel silicisiyle aynı işi yapabilir, ama silicinin tipi işaretçinin tipine girer: her havuz türü ayrı bir tip üretir. <code>Owned&lt;T&gt;</code> tek tiptir ve <code>delete</code> ile hiçbir ilgisi olmadığını adıyla söyler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden 16 byte, neden 8 byte'lık tutamaç değil?</h3><div class="why"><p>Tutamaç her erişimde süreç genelinde bir havuz tablosuna bakmayı gerektirir. İki işaretçi, erişimi doğrudan ve tipi havuzdan bağımsız kılar. Tutamaç ileride, kuyruk ve süreçler arası taşıma tasarlanırken eklenebilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden kopyalanamıyor?</h3><div class="why"><p>Tek sahip, "bu nesneyi kim geri verecek" sorusunu her an yanıtlar. Birden çok sahip (referans sayımı) ayrı bir tip olur; şimdilik ihtiyaç yok.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>operator bool</code> yok?</h3><div class="why"><p><code>IsEmpty()</code> ne sorulduğunu açıkça söyler; kılavuz da bool dönen sorgular için <code>Is…</code> adını ister. <code>Result&lt;Owned&lt;T&gt;&gt;</code> ile yan yana kullanılırken "hata mı, boş mu" karışıklığını da önler.</p></div></div>
+  </div>
+</section>
+</main>
+
+<footer>RtFramework · Owned · kod: <code>Src/RtBase/include/rt/memory/Owned.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+</body>
+</html>

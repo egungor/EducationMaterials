@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · StaticVector</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+.cells { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin: 14px 0 6px }
+.cell { border: 1px dashed var(--line); border-radius: 8px; padding: 10px 0 6px; text-align: center; background: var(--bg2); font: 600 15px var(--mono); color: var(--dim); min-height: 58px }
+.cell small { display: block; font: 500 10.5px var(--mono); color: var(--dim); margin-top: 3px }
+.cell.in { border: 1px solid var(--ok-line); background: var(--ok-bg); color: var(--strong) }
+.cell.hit { border: 1px solid var(--info-line); background: var(--info-bg); color: var(--strong) }
+.stat { min-width: 0 } main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.meter { font: 12.5px var(--mono); color: var(--muted); margin-bottom: 4px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>StaticVector<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · STATICVECTOR</div>
+  <h1>Heap'siz vektör:<br><span class="grad">taşma sessiz geçmez</span></h1>
+  <p class="lead"><code>rt::StaticVector&lt;T, Capacity&gt;</code> elemanlarını nesnenin kendi içinde tutar: en çok <code>Capacity</code> eleman, hiçbir zaman heap yok. <code>std::vector</code>'ın yerine kullanılır. Dolu vektöre ekleme bir <code>rt::Status</code> hatasıdır; derleyici sonucu yok saymana izin vermez.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma, her evrede</span></div>
+    <div class="stat"><b data-count="6">0</b><span>ekleme işlevi, hepsi <code>Status</code> döner</span></div>
+    <div class="stat"><b data-count="1">0</b><span>karşılaştırma: O(1) <code>PushBack</code></span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/container/StaticVector.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/container/StaticVector.hpp</code> (yalnızca başlık), testler: <code>Src/RtBase/tests/container/StaticVectorTest.cpp</code>. İlgili sayfalar: <a href="Span.html">Span</a>, <a href="ErrorSystem.html">Hata sistemi</a>, <a href="FaultHandler.html">RT_ASSERT</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Gerçek zamanlı kodda <code>std::vector</code> yasaktır: büyürken heap'ten ayırır, süresi belirsizdir, bellek biterse exception atar. Elle yazılan "dizi + sayaç" ise taşma denetimini her kullanım yerine bırakır ve bir yerde mutlaka unutulur.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ dizi + sayaç</span><span>denetim elle, unutulur</span></div>
+<pre class="hl">std::array&lt;Order, MaxOrders&gt; orders;
+std::size_t orderCount{0};
+
+void Add(const Order&amp; order)
+{
+    orders[orderCount++] = order;   // dolunca komşu belleği ezer
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ StaticVector</span><span>dolu ise hata döner</span></div>
+<pre class="hl">rt::StaticVector&lt;Order, MaxOrders&gt; orders;
+
+rt::Status Add(const Order&amp; order)
+{
+    RT_TRY(orders.PushBack(order)); // dolu: NoResources yukarı gider
+    return rt::Ok();
+}</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <p class="sub">Kapasite derleme zamanında seçilir ve adlandırılmış bir sabittir: <code>StaticVector&lt;Order, MaxOrders&gt;</code>.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Ekleme</button><button>Okuma</button><button>Çıkarma</button><button>Toplu işlemler</button><button>İşleve verme</button><button>Hata durumu</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/StaticVector.hpp&gt;
+
+rt::StaticVector&lt;Order, MaxOrders&gt; orders;      // boş; hiçbir Order kurulmaz
+
+RT_TRY(orders.PushBack(order));                 // kopya
+RT_TRY(orders.PushBack(std::move(order)));      // taşıma
+RT_TRY(orders.EmplaceBack(id, price, quantity));// yerinde kurma: Order(id, price, quantity)
+RT_TRY(orders.Insert(0, urgentOrder));          // başa, sırayı koruyarak: O(n)
+
+rt::StaticVector&lt;int, 8&gt; primes{2, 3, 5, 7};    // kaynakta yazılı liste</pre>
+<div class="tip"><b>✓</b><span>Her ekleme işlevi <code>[[nodiscard]] rt::Status</code> döner. <code>orders.PushBack(order);</code> diye yazıp sonucu bırakmak derleme hatasıdır.</span></div></div>
+    <div class="tab">
+<pre class="hl">for (const Order&amp; order : orders)       // range-for
+{
+    total += order.Quantity;
+}
+
+const Order&amp; first = orders.GetFront(); // boşsa RT_ASSERT
+const Order&amp; last  = orders.GetBack();
+Order&amp; third       = orders[2];         // 2 &gt;= size() ise RT_ASSERT
+
+orders.size();          // eleman sayısı
+orders.empty();
+orders.IsFull();        // size() == GetCapacity()
+orders.GetFreeCount();  // kaç eleman daha sığar
+orders.GetCapacity();   // MaxOrders (static constexpr)</pre></div>
+    <div class="tab">
+<pre class="hl">orders.PopBack();              // sondakini çıkar: O(1)
+orders.RemoveAt(2);            // sırayı korur: sonrakiler bir kayar, O(n)
+orders.RemoveAtUnordered(2);   // sondakini boşluğa taşır: O(1), sıra değişir
+orders.Clear();                // hepsini çıkar
+
+// Dolaşırken çıkarma: geriden başla, indeksler kaymaz.
+for (std::size_t i = orders.size(); i &gt; 0; --i)
+{
+    if (orders[i - 1].IsCancelled())
+    {
+        orders.RemoveAtUnordered(i - 1);
+    }
+}</pre>
+<div class="tip"><b>✓</b><span>Sıra önemli değilse <code>RemoveAtUnordered</code> kullan: çevrimde O(1) kalır.</span></div></div>
+    <div class="tab">
+<pre class="hl">const std::array&lt;int, 3&gt; defaults{1, 2, 3};
+
+RT_TRY(values.Assign(defaults));     // içeriği değiştir
+RT_TRY(values.Append(defaults));     // sona ekle: ya hepsi ya hiçbiri
+RT_TRY(values.Resize(6));            // uzat: yeni elemanlar T{} (sayılar 0)
+RT_TRY(values.Resize(8, -1));        // uzat: yeni elemanlar -1
+RT_TRY(values.Resize(2));            // kısalt: sondan çıkarır
+
+if (values == otherValues) { ... }   // aynı uzunluk ve aynı elemanlar</pre>
+<div class="note"><b>ℹ</b><span>Sığmayan bir <code>Append</code> / <code>Assign</code> / <code>Resize</code> hata döner ve vektörü <b>hiç değiştirmez</b>.</span></div></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/container/Span.hpp&gt;
+
+// Elemanlara bakan işlev kapasiteyi bilmek zorunda değil: rt::Span alır.
+std::uint32_t Sum(rt::Span&lt;const std::uint8_t&gt; bytes);
+void Scale(rt::Span&lt;float&gt; samples, float factor);
+
+rt::StaticVector&lt;std::uint8_t, 64&gt; bytes;
+rt::StaticVector&lt;float, 256&gt; samples;
+
+Sum(bytes);              // kendiliğinden rt::Span&lt;const std::uint8_t&gt;
+Scale(samples, 0.5F);    // kendiliğinden rt::Span&lt;float&gt;
+
+// Eleman ekleyip çıkaracak işlev vektörün kendisini alır:
+rt::Status Collect(rt::StaticVector&lt;Order, MaxOrders&gt;&amp; out);</pre></div>
+    <div class="tab">
+<pre class="hl">// 1) Dolu vektör: çalışma anı durumu -&gt; hata döner, çağıran karar verir.
+const rt::Status status = orders.PushBack(order);
+if (status.HasFailedWith(rt::ErrKind::NoResources))
+{
+    ++droppedOrderCount;             // bilerek düşürüyoruz: sayaç tutulur
+}
+
+// 2) Yanlış indeks, boş vektör: programcı hatası -&gt; RT_ASSERT, program durur.
+orders[orders.size()];               // RT_ASSERT: index &lt; count
+emptyOrders.PopBack();               // RT_ASSERT: count &gt; 0
+orders.Insert(orders.size() + 1, order); // RT_ASSERT: index &lt;= count</pre>
+<div class="warn"><b>⚠</b><span>Kaynakta yazılan liste kapasiteden uzunsa (<code>StaticVector&lt;int, 2&gt; v{1, 2, 3};</code>) bu da programcı hatasıdır: kurucu hata dönemez, <code>RT_ASSERT</code> çalışır.</span></div></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Nesnenin içinde bir sayaç ve <code>Capacity</code> elemanlık ham tampon vardır. Yalnızca ilk <code>size()</code> eleman kurulu nesnedir; gerisi dokunulmamış bellektir. Aşağıda <code>StaticVector&lt;int, 6&gt;</code> modeli: işlemler C++ koduyla aynı sonucu verir.</p>
+  <div class="card">
+    <div class="controls">
+      <button class="btn pri" id="bPush">PushBack(n)</button>
+      <button class="btn" id="bInsert">Insert(1, n)</button>
+      <button class="btn" id="bPop">PopBack()</button>
+      <button class="btn" id="bRemove">RemoveAt(1)</button>
+      <button class="btn" id="bSwap">RemoveAtUnordered(1)</button>
+      <button class="btn" id="bClear">Clear()</button>
+    </div>
+    <div class="meter" id="meter"></div>
+    <div class="cells" id="cells"></div>
+    <div class="out" id="vecOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Bellek düzeni</h3>
+      <div class="out prose">
+        <div class="orow"><span>boyut</span><b><code>sizeof(std::size_t) + Capacity * sizeof(T)</code>, hizalama dolgusuyla</b></div>
+        <div class="orow"><span>yer</span><b>Nesne neredeyse orada: üye, statik ya da yerel. İşaretçi yok.</b></div>
+        <div class="orow"><span>kurulum</span><b>Boş vektör hiçbir <code>T</code> kurmaz; tampon sıfırlanmaz.</b></div>
+        <div class="orow"><span>adresler</span><b>Yeniden ayırma olmadığı için eleman adresleri, o eleman çıkarılana ya da kaydırılana kadar geçerlidir.</b></div>
+      </div>
+    </div>
+    <div class="card"><h3>Kopyalama</h3>
+      <p class="sub" style="margin:0"><code>T</code> düz veri ise (trivially copyable) vektör de öyledir: <code>memcpy</code> ile kopyalanabilir, düz veri mesajının üyesi olabilir. Bu durumda kopya <b>tamponun tamamını</b> kopyalar. Diğer tiplerde yalnızca kurulu elemanlar kopyalanır ya da taşınır; taşınan vektör boş kalır.</p>
+    </div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3><code>std::vector</code> yerine bu kullanılır</h3><p class="sub" style="margin:0">Gerçek zamanlı kodda, başlangıç evresi dahil. Kapasite adlandırılmış bir sabittir (<code>MaxOrders</code>), çıplak sayı değil.</p></div></div>
+    <div class="step"><div><h3>Eklemenin sonucu her zaman ele alınır</h3><p class="sub" style="margin:0"><code>RT_TRY</code> ile yukarı geçir ya da sonucu sakla ve <code>HasFailed()</code> durumunu işle. <code>(void)</code> ile susturma.</p></div></div>
+    <div class="step"><div><h3>Büyük vektör yerel değişken olmaz</h3><p class="sub" style="margin:0">Bir işlevin çerçevesi en çok 1024 byte'tır. Büyük bir <code>StaticVector</code> üye ya da statik olur, yığında durmaz.</p></div></div>
+    <div class="step"><div><h3>Dolaşırken yapı değiştirilmez</h3><p class="sub" style="margin:0"><code>Insert</code> ve <code>RemoveAt</code> sonraki elemanları kaydırır; range-<code>for</code> içinde çağırma. Çıkarırken geriden dolaş.</p></div></div>
+    <div class="step"><div><h3>Kilit taşımaz</h3><p class="sub" style="margin:0">Aynı anda tek thread kullanır. Thread'ler arası veri kuyrukla taşınır, paylaşılan vektörle değil.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>PushBack</code>, <code>EmplaceBack</code>, <code>PopBack</code></td><td class="yes">✓</td><td>O(1); heap yok. Maliyet bir <code>T</code> kurmak ya da yıkmak.</td></tr>
+      <tr><td><code>operator[]</code>, <code>GetFront</code>, <code>GetBack</code>, <code>size</code>, <code>IsFull</code></td><td class="yes">✓</td><td>O(1); bir karşılaştırma.</td></tr>
+      <tr><td><code>RemoveAtUnordered</code></td><td class="yes">✓</td><td>O(1): bir taşıma ataması.</td></tr>
+      <tr><td><code>Insert</code>, <code>RemoveAt</code></td><td class="mid">~</td><td>O(n), ama n en çok <code>Capacity</code>: üst sınır derleme zamanında bellidir.</td></tr>
+      <tr><td><code>Append</code>, <code>Assign</code>, <code>Resize</code>, <code>Clear</code>, kopyalama</td><td class="mid">~</td><td>O(n), üst sınır <code>Capacity</code>. Düz veride kopya tüm tamponu kopyalar.</td></tr>
+      <tr><td>Yerel değişken olarak büyük vektör</td><td class="no">✗</td><td>Yığını doldurur; üye ya da statik yap.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kılavuz: <code>Doc/Guides/CppRealtime.md</code>, Memory. İş sırası: ADR 0004.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Ekleme neden <code>Status</code> döner?</h3><div class="why"><p>Dolu vektör bir programcı hatası olmak zorunda değildir: gelen veri kapasiteyi aşabilir. Exception yok, sessiz atma kabul edilemez; geriye çağıranın göreceği bir hata kalır. Hata türü <code>NoResources</code>'tur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Yanlış indeks neden hata dönmüyor?</h3><div class="why"><p>İndeks kodun kendi hesabıdır; yanlışsa kodda hata vardır. <code>operator[]</code> bir <code>Result</code> dönseydi her erişim denetim isterdi. Bu yüzden <code>RT_ASSERT</code>: her derlemede yakalanır, program durur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden ham tampon, <code>std::array&lt;T, N&gt;</code> değil?</h3><div class="why"><p><code>std::array&lt;T, N&gt;</code> N elemanın hepsini baştan kurar: <code>T</code>'nin varsayılan kurucusu olmalı ve boş vektör bile N kurucu çağırır. Ham tamponda yalnızca eklenen eleman kurulur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>constexpr</code> değil?</h3><div class="why"><p>Ham tamponu <code>T*</code> olarak görmek <code>reinterpret_cast</code> ister ve bu derleme zamanında çalışmaz. Derleme zamanı tablosu için <code>std::array</code> zaten var.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>İki ayrı çıkarma işlevi neden var?</h3><div class="why"><p>Sıra gerekiyorsa O(n) kaydırma kaçınılmaz (<code>RemoveAt</code>). Çoğu çevrim kodunda sıra önemsizdir; <code>RemoveAtUnordered</code> O(1) çıkarır. Adı farkı çağrı yerinde görünür kılar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Düz veride neden tüm tampon kopyalanır?</h3><div class="why"><p>Vektörün düz veri (trivially copyable) kalması için kopyalama derleyicinin ürettiği olmalı. Böylece vektör düz veri mesajlarına üye olabilir. Bedeli: az dolu büyük bir vektörün kopyası gereğinden pahalıdır.</p></div></div>
+  </div>
+</section>
+</main>
+
+<footer>RtFramework · StaticVector · kod: <code>Src/RtBase/include/rt/container/StaticVector.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+
+<script>
+"use strict";
+// Model: rt::StaticVector<int, 6>. Her düğme StaticVector.hpp'deki işlevle aynı ön koşulu ve sonucu uygular.
+(function () {
+  const capacity = 6;
+  let values = [], next = 10, hit = -1;
+
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+
+  function render(call, result) {
+    let cells = "";
+    for (let i = 0; i < capacity; ++i) {
+      const used = i < values.length;
+      cells += '<div class="cell' + (used ? (i === hit ? " hit" : " in") : "") + '">' + (used ? values[i] : "·") + "<small>[" + i + "]</small></div>";
+    }
+    document.getElementById("cells").innerHTML = cells;
+    document.getElementById("meter").textContent = "size() = " + values.length + " · GetCapacity() = " + capacity + " · GetFreeCount() = " + (capacity - values.length) + " · IsFull() = " + (values.length === capacity);
+    document.getElementById("vecOut").innerHTML = call ? row("çağrı", call) + row("sonuç", result) : row("durum", "boş vektör; hiçbir eleman kurulmadı");
+  }
+
+  const full = "rt::ErrKind::NoResources — vektör değişmedi";
+  const ok = "rt::Ok()";
+
+  document.getElementById("bPush").onclick = function () {
+    const call = "PushBack(" + next + ")";
+    if (values.length === capacity) { hit = -1; render(call, full); return; }
+    values.push(next); hit = values.length - 1; next += 10; render(call, ok + " — O(1)");
+  };
+  document.getElementById("bInsert").onclick = function () {
+    const call = "Insert(1, " + next + ")";
+    if (values.length < 1) { hit = -1; render(call, "RT_ASSERT(index <= count) — hata kancası, abort (model durmaz)"); return; }
+    if (values.length === capacity) { hit = -1; render(call, full); return; }
+    values.splice(1, 0, next); hit = 1; next += 10; render(call, ok + " — sonrakiler bir yukarı kaydı: O(n)");
+  };
+  document.getElementById("bPop").onclick = function () {
+    if (values.length === 0) { hit = -1; render("PopBack()", "RT_ASSERT(count > 0) — hata kancası, abort (model durmaz)"); return; }
+    values.pop(); hit = -1; render("PopBack()", "sondaki eleman yıkıldı — O(1)");
+  };
+  document.getElementById("bRemove").onclick = function () {
+    if (values.length < 2) { hit = -1; render("RemoveAt(1)", "RT_ASSERT(index < count) — hata kancası, abort (model durmaz)"); return; }
+    values.splice(1, 1); hit = -1; render("RemoveAt(1)", "sonrakiler bir aşağı kaydı, sıra korundu — O(n)");
+  };
+  document.getElementById("bSwap").onclick = function () {
+    if (values.length < 2) { hit = -1; render("RemoveAtUnordered(1)", "RT_ASSERT(index < count) — hata kancası, abort (model durmaz)"); return; }
+    const last = values.pop();
+    if (values.length > 1) { values[1] = last; hit = 1; } else { hit = -1; }
+    render("RemoveAtUnordered(1)", "sondaki eleman boşluğa taşındı, sıra değişti — O(1)");
+  };
+  document.getElementById("bClear").onclick = function () {
+    values = []; hit = -1; render("Clear()", "bütün elemanlar yıkıldı; tampon olduğu gibi kaldı");
+  };
+  render();
+})();
+</script>
+</body>
+</html>
