@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · ObjectPool</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>ObjectPool<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · OBJECTPOOL</div>
+  <h1>Her alışta <span class="grad">yeni kurulmuş</span><br>bir nesne, heap olmadan</h1>
+  <p class="lead"><code>rt::ObjectPool&lt;T, N&gt;</code> <code>N</code> nesnelik ham bellek tutar. <code>Acquire(args...)</code> boş bir slotta <code>T</code>'yi kurar; sahibi (<a href="Owned.html"><code>rt::Owned&lt;T&gt;</code></a>) bittiğinde nesne yıkılır ve slot boşalır. <code>new</code> ve <code>delete</code> gibi davranır, ama heap'e hiç gitmez ve süresi sabittir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma, çalışma evresinde</span></div>
+    <div class="stat"><b data-count="1">0</b><span>kurucu çağrısı / <code>Acquire()</code></span></div>
+    <div class="stat"><b data-count="2">0</b><span>biçim: sabit <code>N</code> ya da <code>StartUp(count)</code></span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/memory/ObjectPool.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/memory/ObjectPool.hpp</code> (yalnızca başlık), testler: <code>Src/RtBase/tests/memory/ObjectPoolTest.cpp</code>. Karar: ADR 0006. Thread'ler arası paylaşılan havuz ve mesaj havuzu <span class="soon">TASARIM</span> aşamasında.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Çalışma evresinde sayısı önceden bilinmeyen, kısa ömürlü nesneler gerekir: bir ölçüm, bir kayıt, bir istek. <code>new</code> yasak; sabit bir dizide elle yer tutmak ise kurucu ve yıkıcıyı devre dışı bırakır, eski veri yeni nesneye sızar.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ heap</span><span>süresi belirsiz, parçalanır</span></div>
+<pre class="hl">auto sample = std::make_unique&lt;Sample&gt;(channel, value);
+Process(*sample);
+// delete: çalışma evresinde heap, kural ihlali</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::ObjectPool</span><span>aynı kullanım, heap yok</span></div>
+<pre class="hl">RT_TRY_ASSIGN(rt::Owned&lt;Sample&gt; sample, samples.Acquire(channel, value));
+Process(*sample);
+// ~Sample() çalışır, slot boşalır: O(1)</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Kur ve kullan</button><button>Kurucu argümanları</button><button>Çalışma anı boyutu</button><button>Hata durumu</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/memory/ObjectPool.hpp&gt;
+
+class Sampler
+{
+public:
+    rt::Status OnReading(int channel, int value)
+    {
+        RT_TRY_ASSIGN(rt::Owned&lt;Sample&gt; sample, samples.Acquire(channel, value));
+        RT_TRY(pending.PushBack(std::move(sample)));   // sahiplik kaba geçti
+        return rt::Ok();
+    }
+
+private:
+    rt::ObjectPool&lt;Sample, MaxSamples&gt; samples;                 // önce havuz
+    rt::StaticVector&lt;rt::Owned&lt;Sample&gt;, MaxSamples&gt; pending;    // sonra ondan alanlar
+};</pre>
+<div class="tip"><b>✓</b><span>Sayaçlar <a href="ResourcePool.html">ResourcePool</a> ile aynıdır: <code>GetUsedCount()</code>, <code>GetFreeCount()</code>, <code>GetPeakUsedCount()</code>, <code>GetExhaustedCount()</code>, <code>ResetCounters()</code>.</span></div></div>
+    <div class="tab">
+<pre class="hl">struct Sample { int Channel{0}; int Value{0}; };
+
+samples.Acquire();              // Sample{}: değer başlatma, alanlar 0
+samples.Acquire(3, 12);         // Sample{3, 12}
+
+// Varsayılan kurucusu olmayan, kopyalanamayan, taşınamayan tip de olur:
+// nesne yerinde kurulur ve yerinden oynamaz.
+class Request
+{
+public:
+    Request(Connection&amp; connection, std::uint32_t id);
+    Request(const Request&amp;) = delete;
+};
+rt::ObjectPool&lt;Request, MaxRequests&gt; requests;
+requests.Acquire(connection, 17);
+
+samples.Acquire("x");           // DERLENMEZ: Sample bu argümanla kurulamaz</pre></div>
+    <div class="tab">
+<pre class="hl">class Sampler
+{
+public:
+    rt::Status StartUp(const Config&amp; config)
+    {
+        RT_TRY(samples.StartUp(config.SampleCount));   // yeri ayırır; hiçbir nesne kurulmaz
+        return rt::Ok();
+    }
+
+private:
+    rt::DynamicObjectPool&lt;Sample&gt; samples;
+};</pre>
+<div class="note"><b>ℹ</b><span><code>StartUp(0)</code> ya da sınırın üstünde bir sayı <code>ErrKind::InvalidArgument</code> döner; bellek yoksa <code>ErrKind::NoResources</code>.</span></div></div>
+    <div class="tab">
+<pre class="hl">rt::ObjectPool&lt;Sample, 1&gt; samples;
+
+auto first = samples.Acquire(1, 2);
+auto second = samples.Acquire(3, 4);  // hata: ErrKind::NoResources; hiçbir nesne kurulmaz
+
+rt::DynamicObjectPool&lt;Sample&gt; later;
+(void)later.Acquire();                // RT_ASSERT: StartUp() çağrılmadı
+
+// Nesnesi dışarıdayken yıkılan havuz: RT_ASSERT (hata kancası, abort)</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Boş slot yönetimi <a href="ResourcePool.html">ResourcePool</a> ile aynı çekirdektir (boş slotların yığını, O(1) al ve bırak). Fark, slotun içinde ne olduğudur:</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th><code>rt::ObjectPool</code></th><th><code>rt::ResourcePool</code></th></tr></thead>
+    <tbody>
+      <tr><td>Boş slotta</td><td>ham bellek, nesne yok</td><td>kurulmuş, bekleyen nesne</td></tr>
+      <tr><td>Kurucu ne zaman çalışır</td><td>her <code>Acquire(args...)</code> çağrısında</td><td>bir kez, havuz kurulurken</td></tr>
+      <tr><td>Geri dönünce</td><td>yıkıcı çalışır</td><td>olduğu gibi kalır (ya da temizleme işlevi)</td></tr>
+      <tr><td><code>T</code> için gereken</td><td>verilen argümanlarla kurulabilmek</td><td>varsayılan kurucu</td></tr>
+      <tr><td>Uygun olduğu yer</td><td>küçük, kısa ömürlü veri; her seferinde temiz</td><td>kurması pahalı, kalıcı nesneler</td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:12px">İkisi de aynı <code>rt::Owned&lt;T&gt;</code>'yi verir; nesneyi kullanan kod hangi tür havuzdan geldiğini bilmez.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Havuz taşınmaz ve verdiklerinden uzun yaşar</h3><p class="sub" style="margin:0">Üye ya da statik nesne olur. Sınıfta havuzu, ondan alan üyelerden <b>önce</b> tanımla: üyeler ters sırayla yıkılır.</p></div></div>
+    <div class="step"><div><h3>Tek thread</h3><p class="sub" style="margin:0">Havuz ve ondan alınan <code>Owned&lt;T&gt;</code>'ler aynı thread'de kullanılır. Kilit yoktur.</p></div></div>
+    <div class="step"><div><h3>Kurucu ve yıkıcı çalışma evresinde çalışır</h3><p class="sub" style="margin:0">İkisi de kısa ve sınırlı süreli olmalı: ayırma yok, kilit yok, bekleme yok. Pahalıysa doğru tip <code>ResourcePool</code>'dur.</p></div></div>
+    <div class="step"><div><h3>Boyutu ölçerek belirle</h3><p class="sub" style="margin:0"><code>GetPeakUsedCount()</code> gereken kapasiteyi, <code>GetExhaustedCount()</code> yetmediği anları söyler.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>Acquire(args...)</code></td><td class="yes">✓</td><td>O(1) slot bulma ve <code>T</code>'nin kurucusu (senin kodun); heap yok.</td></tr>
+      <tr><td>Geri verme (<code>Owned&lt;T&gt;</code> kapsamdan çıkar)</td><td class="yes">✓</td><td><code>T</code>'nin yıkıcısı, bir dolaylı çağrı, O(1) slot iadesi.</td></tr>
+      <tr><td>Sayaçlar, <code>ResetCounters()</code></td><td class="yes">✓</td><td>Birkaç okuma ve atama.</td></tr>
+      <tr><td><code>ObjectPool&lt;T, N&gt;</code> kurma</td><td class="yes">✓</td><td>Nesne kurulmaz; yalnızca <code>N</code> numara yazılır. Yine de başlangıç evresi işidir.</td></tr>
+      <tr><td><code>DynamicObjectPool::StartUp()</code></td><td class="no">✗</td><td>Heap ayırır: yalnızca başlangıç evresinde.</td></tr>
+      <tr><td>İki thread'den aynı havuz</td><td class="no">✗</td><td>Kilit taşımaz.</td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:12px">Testi: <code>ObjectPool.AcquireAndReleaseDoNotAllocate</code> ve <code>DynamicObjectPool.AllocatesOnlyInStartUpAndFreesInItsDestructor</code>, 200 çevrimi <a href="AllocGuard.html"><code>rt::AllocGuard</code></a> altında koşturur.</p>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ana karar: <code>Doc/AI/decisions/0006-pools-and-owned.md</code>, madde 6.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden iki ayrı havuz tipi?</h3><div class="why"><p>İki davranışın arayüzü farklıdır (<code>Acquire()</code> ile <code>Acquire(args...)</code>) ve <code>T</code>'den istedikleri farklıdır. Tek tipte bir seçenek parametresi, her kullanımda taşınan bir ayrıntı olurdu. Adlar davranışı söyler: kaynak kalıcıdır, nesne her seferinde yenidir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden yerinde kurma?</h3><div class="why"><p>Nesne doğrudan slotta kurulur; kopyalama ya da taşıma yoktur. Böylece taşınamayan tipler de havuzda durabilir ve nesnenin adresi ömrü boyunca sabittir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Dolunca neden argümanlara dokunulmaz?</h3><div class="why"><p>Slot bulunamazsa kurucu hiç çağrılmaz; taşınarak verilen bir argüman çağıranda kalır. Çağıran başka bir yol deneyebilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Mesaj havuzu bu mu?</h3><div class="why"><p>Hayır. Mesaj havuzu boyut sınıflarıyla çalışan, thread'ler arası paylaşılan ayrı bir tasarım olacak. <code>ObjectPool</code> tek tipin, tek thread'in havuzudur.</p></div></div>
+  </div>
+</section>
+</main>
+
+<footer>RtFramework · ObjectPool · kod: <code>Src/RtBase/include/rt/memory/ObjectPool.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+</body>
+</html>

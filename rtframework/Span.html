@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Span</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+.cells { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; margin: 14px 0 6px }
+.cell { border: 1px solid var(--line); border-radius: 8px; padding: 8px 0 6px; text-align: center; background: var(--bg2); font: 600 14px var(--mono); color: var(--dim) }
+.cell small { display: block; font: 500 10.5px var(--mono); color: var(--dim); margin-top: 2px }
+.cell.in { border-color: var(--ok-line); background: var(--ok-bg); color: var(--strong) }
+.cell.bad { border-color: var(--err-line); background: var(--err-bg); color: var(--err) }
+.cell.out { border-style: dashed; opacity: .6 }
+.knob { display: grid; grid-template-columns: 150px 1fr 44px; gap: 10px; align-items: center; font-size: 14px; margin-bottom: 6px }
+.knob span { color: var(--muted) } .knob b { font: 600 14px var(--mono); color: var(--strong); text-align: right }
+.knob input { width: 100%; accent-color: var(--info) }
+@media (max-width: 640px) { .knob { grid-template-columns: 96px 1fr 30px } .cell { font-size: 12px } }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>Span<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · SPAN</div>
+  <h1>Bir dizi parçasına <span class="grad">sınırı denetlenen</span><br>bakış</h1>
+  <p class="lead"><code>rt::Span&lt;T&gt;</code> başkasına ait, art arda duran elemanlara bakar: bir işaretçi ve bir uzunluk. "Birkaç eleman alan" işlevlerin parametresidir; <code>std::array</code>, <code>rt::StaticVector</code>, C dizisi ya da başka bir görünüm doğrudan verilir. <code>std::span</code>'den farkı: sınır dışı her erişim <code>RT_ASSERT</code> ile yakalanır.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="16">0</b><span>byte (64 bit): işaretçi + uzunluk</span></div>
+    <div class="stat"><b data-count="6">0</b><span>denetlenen erişim işlevi</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma, kopya</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/container/Span.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/container/Span.hpp</code> (yalnızca başlık), testler: <code>Src/RtBase/tests/container/</code>. Hata sistemi de artık bunu kullanır (<code>ErrCode::Format()</code>, <code>ErrorDomain::GetEntries()</code>). Karar: ADR 0004, madde 5.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">İşaretçi ve uzunluğu ayrı ayrı taşımak ikisinin birbirinden kopmasına yol açar. <code>std::span</code> ikisini birleştirir ama <code>operator[]</code>, <code>front()</code>, <code>first(n)</code> sınır denetlemez: hata sessizce komşu belleği okur ya da bozar.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ işaretçi + uzunluk</span><span>ikisi kopabilir, denetim yok</span></div>
+<pre class="hl">void Decode(const std::uint8_t* bytes, std::size_t length);
+
+std::array&lt;std::uint8_t, 12&gt; packet{};
+Decode(packet.data(), 16);        // derlenir; 4 byte taşar</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::Span</span><span>uzunluk kaynaktan gelir, erişim denetlenir</span></div>
+<pre class="hl">#include &lt;rt/container/Span.hpp&gt;
+
+void Decode(rt::Span&lt;const std::uint8_t&gt; bytes);
+
+std::array&lt;std::uint8_t, 12&gt; packet{};
+Decode(packet);                   // uzunluk 12, kendiliğinden</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <p class="sub">Görünüm iki kelimedir; her zaman <b>değer olarak</b> geçirilir (<code>const&amp;</code> değil).</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Parametre</button><button>Kaynaklar</button><button>Parçalama</button><button>std::span ile</button><button>Hata durumu</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/Span.hpp&gt;
+
+// Salt okunur: Span&lt;const T&gt;
+std::uint32_t Sum(rt::Span&lt;const std::uint8_t&gt; bytes)
+{
+    std::uint32_t sum{0};
+    for (const std::uint8_t byte : bytes)   // range-for her zaman sınır içinde
+    {
+        sum += byte;
+    }
+    return sum;
+}
+
+// Yazılabilir: Span&lt;T&gt;
+void Clear(rt::Span&lt;std::uint8_t&gt; out)
+{
+    for (std::uint8_t&amp; byte : out)
+    {
+        byte = 0;
+    }
+}</pre>
+<div class="tip"><b>✓</b><span><code>Span&lt;T&gt;</code>, <code>Span&lt;const T&gt;</code>'ye kendiliğinden dönüşür; tersi derlenmez.</span></div></div>
+    <div class="tab">
+<pre class="hl">std::array&lt;std::uint8_t, 12&gt; packet{};
+std::uint8_t raw[4]{};                       // C dizisi (eski kod, sürücü)
+const std::array&lt;std::uint8_t, 3&gt; table{1, 2, 3};
+
+Clear(packet);                               // std::array
+Clear(raw);                                  // C dizisi: uzunluk tipten
+Clear({packet.data(), 4});                   // işaretçi + uzunluk
+Sum(table);                                  // const kaynak -&gt; yalnızca Span&lt;const T&gt;
+Sum({});                                     // boş görünüm
+
+rt::Span view(packet);                       // tip çıkarımı: rt::Span&lt;std::uint8_t&gt;
+
+// data() ve size() olan her kap verilebilir (rt::StaticVector de böyle).</pre>
+<div class="warn"><b>⚠</b><span>Geçici bir kaptan görünüm <b>derlenmez</b>: <code>rt::Span&lt;const int&gt; view = std::array&lt;int, 3&gt;{1, 2, 3};</code> satırın sonunda sarkan bir işaretçi olurdu.</span></div></div>
+    <div class="tab">
+<pre class="hl">rt::Result&lt;Header&gt; ParseFrame(rt::Span&lt;const std::uint8_t&gt; frame)
+{
+    // Dışarıdan gelen uzunluk bir çalışma anı arızasıdır: assert değil, hata döner.
+    if (frame.size() &lt; HeaderSize + CrcSize)
+    {
+        return rt::ErrKind::InvalidArgument;
+    }
+
+    const rt::Span&lt;const std::uint8_t&gt; header  = frame.GetFirst(HeaderSize);
+    const rt::Span&lt;const std::uint8_t&gt; crc     = frame.GetLast(CrcSize);
+    const rt::Span&lt;const std::uint8_t&gt; payload =
+        frame.GetSubspan(HeaderSize, frame.size() - HeaderSize - CrcSize);
+
+    const std::uint8_t type = header[0];     // denetlenir
+    const std::uint8_t last = payload.empty() ? 0 : payload.GetBack();
+    ...
+}</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;algorithm&gt;
+#include &lt;span&gt;
+
+void SortSamples(rt::Span&lt;int&gt; samples)
+{
+    // Standart bir algoritma std::span ister: dönüşüm kendiliğinden.
+    std::ranges::sort(std::span&lt;int&gt;(samples));
+}
+
+std::span&lt;const int&gt; fromLibrary = ThirdPartyGetSamples();
+const rt::Span&lt;const int&gt; samples = fromLibrary;   // std::span -&gt; rt::Span</pre>
+<div class="note"><b>ℹ</b><span>Dönüşümden sonra elde edilen <code>std::span</code> sınır <b>denetlemez</b>; yalnızca standart işlevlere vermek için kullan.</span></div></div>
+    <div class="tab">
+<pre class="hl">std::array&lt;int, 3&gt; values{1, 2, 3};
+const rt::Span&lt;int&gt; view(values);
+
+view[3];              // RT_ASSERT: index &lt; count        -&gt; hata kancası, abort
+view.GetFirst(4);     // RT_ASSERT: length &lt;= count
+view.GetSubspan(2, 2);// RT_ASSERT: length &lt;= count - offset
+rt::Span&lt;int&gt;().GetFront();   // RT_ASSERT: count &gt; 0
+
+static constexpr int Bad = rt::Span&lt;const int&gt;(Table)[3];   // derleme zamanında: DERLEME HATASI</pre>
+<div class="note"><b>ℹ</b><span>Bunlar programcı hatasıdır, <code>Result</code> ile dönmez. Ne olduğu: <a href="FaultHandler.html">RT_ASSERT ve hata kancası</a>.</span></div></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">8 elemanlı bir tampona bakan görünümden <code>GetSubspan(offset, length)</code> ile parça al. Model <code>Span.hpp</code>'deki iki denetimi birebir uygular.</p>
+  <div class="card">
+    <div class="knob"><span>offset</span><input type="range" id="kOffset" min="0" max="10" value="2"><b id="vOffset">2</b></div>
+    <div class="knob"><span>length</span><input type="range" id="kLength" min="0" max="10" value="4"><b id="vLength">4</b></div>
+    <div class="cells" id="cells"></div>
+    <div class="out" id="spanOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Denetlenen</h3>
+      <p class="sub" style="margin:0"><code>operator[]</code>, <code>GetFront()</code>, <code>GetBack()</code>, <code>GetFirst(n)</code>, <code>GetLast(n)</code>, <code>GetSubspan(offset[, n])</code> ve <code>Span(işaretçi, uzunluk)</code> (boş işaretçiyle sıfırdan büyük uzunluk). Her biri tek karşılaştırma.</p></div>
+    <div class="card"><h3>Denetlenmeyen</h3>
+      <p class="sub" style="margin:0"><code>data()</code>, <code>begin()</code>, <code>end()</code> düz işaretçidir; üzerlerinde elle yapılan aritmetik denetlenmez. Range-<code>for</code> güvenlidir. <code>std::span</code>'e dönüştükten sonrası da denetlenmez.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Dizi parametresi <code>rt::Span</code>'dir</h3><p class="sub" style="margin:0">Gerçek zamanlı kodda <code>std::span</code> ya da işaretçi + uzunluk çifti yerine. <code>std::span</code> yalnızca standart bir işlev istediğinde.</p></div></div>
+    <div class="step"><div><h3>Görünüm sahibi değildir</h3><p class="sub" style="margin:0">Elemanlar görünümden uzun yaşamalı. Yerel bir tamponun görünümünü üyede saklama, işlevden döndürme.</p></div></div>
+    <div class="step"><div><h3>Okuyan işlev <code>Span&lt;const T&gt;</code> alır</h3><p class="sub" style="margin:0">Yazmayacaksan <code>const T</code>: hem <code>const</code> kaynaklar verilebilir hem de niyet imzada görünür.</p></div></div>
+    <div class="step"><div><h3>Dış veride önce uzunluğu sına</h3><p class="sub" style="margin:0">Ağdan ya da sürücüden gelen uzunluk yanlış olabilir: <code>size()</code> ile sınayıp hata dön. Assert yalnızca kodun kendi hatasını yakalar.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Sınır dışı erişimde program durur (hata kancası, sonra <code>std::abort()</code>): bozuk bellekle devam etmekten iyidir, ama bir kurtarma yolu değildir.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td>Kurma, kopyalama, dönüştürme</td><td class="yes">✓</td><td>İki kelime kopyalanır; eleman kopyalanmaz, heap yok.</td></tr>
+      <tr><td><code>operator[]</code>, <code>GetFront()</code>, <code>GetBack()</code></td><td class="yes">✓</td><td>O(1): bir karşılaştırma ve bir erişim.</td></tr>
+      <tr><td><code>GetFirst()</code>, <code>GetLast()</code>, <code>GetSubspan()</code></td><td class="yes">✓</td><td>O(1): yeni bir görünüm döner, veri taşınmaz.</td></tr>
+      <tr><td>Range-<code>for</code></td><td class="yes">✓</td><td>Düz işaretçi döngüsü; eleman başına denetim yok.</td></tr>
+      <tr><td>İki thread'den aynı elemanlara erişim</td><td class="no">✗</td><td>Görünüm kilit taşımaz; elemanların sahibi kimse eşzamanlılık kuralı onundur.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ana karar: <code>Doc/AI/decisions/0004-foundation-decisions-before-rtbase.md</code>, madde 5.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>std::span</code> değil?</h3><div class="why"><p><code>std::span</code>'in erişimleri denetimsizdir; denetimi açan derleyici anahtarları araç zincirine göre değişir ve hedeflerin hepsinde yoktur. Kendi tipimizde denetim her derleyicide aynıdır ve projenin hata kancasına düşer.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>İleride <code>std::span</code>'e dönmek zor mu?</h3><div class="why"><p>Hayır: üye adları aynı aileden (<code>data</code>, <code>size</code>, <code>begin</code>, <code>end</code>), iki yönde dönüşüm var. Dönüş, bir <code>using</code> satırı ve <code>GetFirst</code> gibi birkaç adın değişmesidir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden sabit uzunluklu sürümü yok?</h3><div class="why"><p><code>std::span&lt;T, N&gt;</code> gibi derleme zamanı uzunluğu ikinci bir şablon parametresi ve iki kat kural getirir. Uzunluğu tipte isteyen yer <code>std::array&lt;T, N&gt;&amp;</code> alabilir. Gerçek bir ihtiyaç çıkarsa eklenir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden geçici kaptan kurulmuyor?</h3><div class="why"><p>Kap kurucusu yalnızca kalıcı bir nesneye (lvalue) bağlanır. <code>std::span</code> geçici bir <code>std::array</code>'i kabul eder ve satır bitince sarkar; burada derleme hatasıdır. <code>std::span</code> ve <code>rt::Span</code> zaten görünüm olduğundan değer olarak alınır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Derived</code> dizisi <code>Span&lt;Base&gt;</code> olmuyor?</h3><div class="why"><p>Eleman boyu farklıdır: <code>view[1]</code> ikinci nesnenin ortasına düşerdi. Yalnızca <code>const</code> ekleyen dönüşüme izin var.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>==</code> yok?</h3><div class="why"><p>"Aynı elemanlara mı bakıyor, yoksa elemanlar mı eşit" belirsizdir; <code>std::span</code> da bu yüzden tanımlamaz. İçerik karşılaştırması için <code>std::equal</code>.</p></div></div>
+  </div>
+</section>
+</main>
+
+<footer>RtFramework · Span · kod: <code>Src/RtBase/include/rt/container/Span.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+
+<script>
+"use strict";
+// Model: Span::GetSubspan(offset, length) ile aynı iki denetim, aynı sırayla (count = 8).
+(function () {
+  const count = 8;
+  const offsetInput = document.getElementById("kOffset"), lengthInput = document.getElementById("kLength");
+
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+
+  function render() {
+    const offset = Number(offsetInput.value), length = Number(lengthInput.value);
+    document.getElementById("vOffset").textContent = offset;
+    document.getElementById("vLength").textContent = length;
+
+    const offsetHolds = offset <= count;
+    const lengthHolds = offsetHolds && length <= count - offset;
+    const shown = Math.max(count, Math.min(offset + length, 12));
+    let cells = "";
+    for (let i = 0; i < shown; ++i) {
+      const inside = i >= offset && i < offset + length;
+      const cls = i >= count ? (inside ? "cell bad out" : "cell out") : inside ? (lengthHolds ? "cell in" : "cell bad") : "cell";
+      cells += '<div class="' + cls + '">' + (i < count ? i * 11 : "?") + "<small>[" + i + "]</small></div>";
+    }
+    const cellBox = document.getElementById("cells");
+    cellBox.style.gridTemplateColumns = "repeat(" + shown + ", minmax(0, 1fr))";
+    cellBox.innerHTML = cells;
+
+    let out = row("çağrı", "view.GetSubspan(" + offset + ", " + length + ")");
+    out += row("RT_ASSERT(offset <= count)", offset + " <= " + count + (offsetHolds ? " ✓" : " ✗ hata kancası, abort"));
+    if (offsetHolds) {
+      out += row("RT_ASSERT(length <= count - offset)", length + " <= " + (count - offset) + (lengthHolds ? " ✓" : " ✗ hata kancası, abort"));
+    }
+    out += row("sonuç", lengthHolds ? "data() = &view[" + offset + "]'in adresi, size() = " + length + (length === 0 ? " (boş görünüm, geçerli)" : "") : "program durur; komşu belleğe dokunulmaz");
+    document.getElementById("spanOut").innerHTML = out;
+  }
+
+  offsetInput.addEventListener("input", render);
+  lengthInput.addEventListener("input", render);
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · AllocGuard</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>AllocGuard<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · TEST YARDIMCISI · ALLOCGUARD</div>
+  <h1>Çalışma evresinde heap yok.<br><span class="grad">Bunu test kanıtlar</span></h1>
+  <p class="lead"><code>rt::AllocGuard</code> bir test yardımcısıdır: yaşadığı sürece programdaki her <code>new</code> ve <code>delete</code> çağrısını sayar. Test, çalışma evresi kodunu onun altında koşturur ve sayının 0 olduğunu sınar. "Bu döngü ayırma yapmıyor" cümlesi böylece gözden geçirmeye değil, teste dayanır.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>beklenen ayırma sayısı</span></div>
+    <div class="stat"><b data-count="3">0</b><span>sayaç: ayırma, bırakma, byte</span></div>
+    <div class="stat"><b data-count="2">0</b><span>kip: say ya da ilk ayırmada dur</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/test/AllocGuard.h&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/test/AllocGuard.h</code> ve <code>Src/RtBase/src/test/AllocGuard.cpp</code>; testler: <code>Src/RtBase/tests/test/AllocGuardTest.cpp</code>. Ayrı bir kütüphanededir (<code>Rt::TestSupport</code>) ve yalnızca test programlarına bağlanır. Kural: <code>Doc/Guides/CppRealtime.md</code>, Memory.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Kural açık: ayırma yalnızca <code>StartUp()</code> içinde yapılır, çalışma evresinde yapılmaz. Ama ayırma çoğu zaman görünmez: bir <code>std::string</code> birleştirmesi, büyüyen bir <code>std::vector</code>, büyük bir lambda tutan <code>std::function</code>. Kod gözden geçirmesi bunları kaçırır; ilk belirti sahada, nadir görülen bir gecikmedir.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ gözle denetim</span><span>gizli ayırma kaçar</span></div>
+<pre class="hl">void Recorder::RunOnce()
+{
+    // Masum görünüyor; ad uzunsa her çevrimde heap'e gider.
+    const std::string name = prefix + std::to_string(index);
+    Write(name);
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ test yakalar</span><span>sayı 0 değilse test düşer</span></div>
+<pre class="hl">TEST(Recorder, DoesNotAllocateInTheRunPhase)
+{
+    Recorder recorder;
+    ASSERT_TRUE(recorder.StartUp());
+
+    const rt::AllocGuard guard;
+    recorder.RunOnce();
+    EXPECT_EQ(guard.GetAllocationCount(), 0U);
+}</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <p class="sub">Her test programı <code>Rt::TestSupport</code> ile bağlanır (<code>rt_add_test_program()</code> bunu kendisi yapar); testte yalnızca başlığı eklemek yeter.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Çalışma evresi testi</button><button>Yerini bul</button><button>Sayaçlar</button><button>İç içe</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/test/AllocGuard.h&gt;
+
+TEST(Filter, DoesNotAllocateInTheRunPhase)
+{
+    Filter filter;
+    ASSERT_TRUE(filter.StartUp());            // ayırabilir: guard'dan ÖNCE
+
+    const rt::AllocGuard guard;               // sayaçlar buradan itibaren 0
+    for (int cycle = 0; cycle &lt; 1000; ++cycle)
+    {
+        filter.RunOnce();
+    }
+
+    EXPECT_EQ(guard.GetAllocationCount(), 0U);
+    EXPECT_EQ(guard.GetDeallocationCount(), 0U);   // bırakma da çalışma evresi işi değildir
+}</pre>
+<div class="tip"><b>✓</b><span>Tek çevrim yetmez: bir kap ancak dolunca büyür, bir önbellek ancak ilk kullanımda kurulur. Birkaç yüz çevrim koştur.</span></div></div>
+    <div class="tab">
+<pre class="hl">// Sayı 0 çıkmadı ama ayırma nerede? "Stop" kipinde program ilk ayırmada durur.
+TEST(Filter, FindTheAllocation)
+{
+    Filter filter;
+    ASSERT_TRUE(filter.StartUp());
+
+    const rt::AllocGuard guard{rt::AllocGuard::OnAllocation::Stop};
+    filter.RunOnce();      // ilk new: stderr'e bir satır, sonra abort
+}
+
+// [rt] FATAL: heap allocation under an rt::AllocGuard that stops on allocation</pre>
+<div class="note"><b>ℹ</b><span>Testi hata ayıklayıcı altında koştur (ya da core dosyasını aç): çağrı yığını ayırmanın yapıldığı satırı gösterir. Bu kip tanı içindir; kalıcı testte <code>Count</code> kullanılır.</span></div></div>
+    <div class="tab">
+<pre class="hl">const rt::AllocGuard guard;
+
+auto values = std::make_unique&lt;std::array&lt;int, 100&gt;&gt;();
+
+guard.GetAllocationCount();      // 1: new çağrısı sayısı
+guard.GetAllocatedByteCount();   // 400: istenen byte toplamı (heap'in gerçekte aldığı değil)
+guard.GetDeallocationCount();    // 0: boş olmayan işaretçiyle delete çağrısı sayısı</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::AllocGuard whole;            // bütün senaryo
+PrepareScenario();                     // burada ayırma serbest
+
+{
+    const rt::AllocGuard runPhase;     // yalnızca çalışma evresi
+    RunCycles(500);
+    EXPECT_EQ(runPhase.GetAllocationCount(), 0U);
+}
+
+// whole.GetAllocationCount(): hazırlığın ayırmaları; her guard kendi başlangıcından sayar.</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub"><code>Rt::TestSupport</code> kütüphanesi programın genel <code>operator new</code> ve <code>operator delete</code> işlevlerinin yerine kendininkileri koyar (C++ buna izin verir). Onlar üç atomik sayacı artırır ve belleği <code>malloc</code> / <code>free</code> ile sağlar. Guard yalnızca kurulduğu andaki sayaç değerlerini saklar; sorulduğunda farkı döner.</p>
+  <div class="grid g2">
+    <div class="card"><h3>Gördükleri</h3>
+      <p class="sub" style="margin:0">Programdaki her <code>new</code> ve <code>delete</code>: tekil, dizi, hizalı (<code>alignas</code>) ve <code>nothrow</code> biçimleri. Dolayısıyla <code>std::vector</code>, <code>std::string</code>, <code>std::function</code>, <code>std::make_unique</code>, <code>std::thread</code> de. <b>Bütün thread'ler</b> sayılır.</p></div>
+    <div class="card"><h3>Görmedikleri</h3>
+      <p class="sub" style="margin:0">Doğrudan <code>malloc()</code> çağrısı ve işletim sisteminin başka yollarla verdiği bellek (<code>mmap</code>, thread yığını). Derleyicinin tümüyle kaldırdığı bir <code>new</code> de sayılmaz, çünkü o ayırma gerçekten yapılmaz.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Guard, hazırlıktan sonra kurulur</h3><p class="sub" style="margin:0"><code>StartUp()</code>, test verisinin kurulması, thread'lerin başlatılması guard'dan önce biter. Guard yalnızca çalışma evresini sarar.</p></div></div>
+    <div class="step"><div><h3>Sayıyı test sınar</h3><p class="sub" style="margin:0">Guard kendi başına testi düşürmez. <code>EXPECT_EQ(guard.GetAllocationCount(), 0U)</code> yazılmamışsa hiçbir şey denetlenmemiştir.</p></div></div>
+    <div class="step"><div><h3>Kapsamı dar tut</h3><p class="sub" style="margin:0">Sayaçlar süreç genelindedir: guard yaşarken testin kendi yaptığı ayırma da (bir <code>std::string</code>, başarısız bir <code>EXPECT_</code> iletisi) sayılır.</p></div></div>
+    <div class="step"><div><h3>Ürüne bağlanmaz</h3><p class="sub" style="margin:0"><code>Rt::TestSupport</code> genel <code>operator new</code>'u değiştirir. Yalnızca test programlarının bağımlılığıdır.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Sıfır sayı, yalnızca testin koşturduğu yolların ayırmadığını gösterir. Hata yolları ve nadir dallar için ayrı test yaz.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <p class="sub">Bu bileşen ürün kodunda yer almaz; tablo, test içindeki davranışını anlatır.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>Ayırma yapar mı</th><th>Not</th></tr></thead>
+    <tbody>
+      <tr><td>Guard'ı kurmak ve yıkmak</td><td class="yes">Hayır</td><td>Üç sayacı okur; kendisi sayılan bir ayırma üretmez.</td></tr>
+      <tr><td><code>GetAllocationCount</code>, <code>GetDeallocationCount</code>, <code>GetAllocatedByteCount</code></td><td class="yes">Hayır</td><td>Atomik okuma; her thread'den çağrılabilir.</td></tr>
+      <tr><td>Başka thread'lerdeki ayırmalar</td><td class="yes">Sayılır</td><td>Sayaçlar atomiktir; kilit yoktur.</td></tr>
+      <tr><td>Ürün programında kullanım</td><td class="no">✗</td><td>Yasak: yalnızca test programları.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden ayrı bir kütüphane?</h3><div class="why"><p>Genel <code>operator new</code>'u değiştirmek bütün programı etkiler. <code>Rt::Base</code>'in içinde olsaydı her ürüne girerdi. <code>Rt::TestSupport</code> yalnızca testler kurulurken (<code>RT_BUILD_TESTS</code>) vardır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden süreç geneli, thread başına değil?</h3><div class="why"><p>Çalışma evresi çok thread'lidir: test bir ActiveObject'i başlatır, ayırma onun thread'inde olur. Yalnızca test thread'ini saymak asıl bakılması gereken yeri kaçırırdı.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden testi kendisi düşürmüyor?</h3><div class="why"><p>Kütüphane GoogleTest'e bağlı değildir ve yıkıcıda test düşürmek, hatanın yerini gizler. Açık bir <code>EXPECT_EQ</code> hem beklenen sayıyı hem bulunan sayıyı gösterir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden bir de "Stop" kipi?</h3><div class="why"><p>Sayı "kaç tane" der, "nerede" demez. İlk ayırmada durmak, hata ayıklayıcıda çağrı yığınını verir; ayırmayı aramak dakikalar sürer, saatler değil.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>malloc</code> sayılmıyor?</h3><div class="why"><p><code>malloc</code>'un yerine taşınabilir biçimde geçilemez (her platformda başka bir yöntem). C++ kodundaki ayırmaların neredeyse tamamı <code>new</code> üzerinden gider. Üretim derlemesinde çalışma evresi heap bekçisi ayrı bir öneridir (<code>Doc/AI/ActiveObject.md</code>).</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Bellek biterse ne olur?</h3><div class="why"><p>Exception yok; değiştirilen <code>operator new</code> bellek bulamazsa stderr'e bir satır yazar ve programı durdurur. <code>nothrow</code> biçimi <code>nullptr</code> döner.</p></div></div>
+  </div>
+</section>
+</main>
+
+<footer>RtFramework · AllocGuard · kod: <code>Src/RtBase/include/rt/test/AllocGuard.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+</body>
+</html>

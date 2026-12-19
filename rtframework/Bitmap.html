@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Bitmap</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+.bits { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 5px; margin: 14px 0 8px }
+.bit { appearance: none; border: 1px solid var(--line); border-radius: 7px; padding: 7px 0 5px; background: var(--bg2); font: 600 13px var(--mono); color: var(--dim); cursor: pointer }
+.bit small { display: block; font: 500 9.5px var(--mono); color: var(--dim); margin-top: 2px }
+.bit.on { border-color: var(--ok-line); background: var(--ok-bg); color: var(--strong) }
+.bit.edge { margin-left: 6px }
+.bit:hover { border-color: var(--btn-line-hover) }
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+@media (max-width: 640px) { .bits { grid-template-columns: repeat(8, minmax(0, 1fr)) } .bit.edge { margin-left: 0 } }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>Bitmap<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · BITMAP</div>
+  <h1>Hangi slot dolu?<br><span class="grad">Slot başına bir bit</span></h1>
+  <p class="lead"><code>rt::Bitmap&lt;BitCount&gt;</code> sabit sayıda biti tutar ve ilk dolu ya da ilk boş biti hızlı bulur. Çerçevedeki işi <b>doluluk haritası</b>dır: bir havuzun, tablonun ya da listenin her slotu için "kullanımda mı" bilgisi. Boş slot aramak slotların kendisine dokunmaz ve adım başına 32 slota bakar.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>bit / slot</span></div>
+    <div class="stat"><b data-count="32">0</b><span>slot, tek arama adımında</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma; düz veri</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/container/Bitmap.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/container/Bitmap.hpp</code> (yalnızca başlık), testler: <code>Src/RtBase/tests/container/BitmapTest.cpp</code>. Karar: ADR 0004, madde 8 (O(1) çıkarma yöntemleri). Onu kullanacak <code>rt::SlotMap</code> ve <code>rt::StaticList</code> <span class="soon">TASARIM</span> aşamasında.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Sabit bir slot dizisinde eleman çıkarmanın en ucuz yolu onu yerinde bırakıp "boş" diye işaretlemektir: hiçbir şey kaymaz, başka elemanların indeksi değişmez. Geriye iki soru kalır: boş slot nerede, dolu olanlar hangileri? Her slota bir <code>bool</code> koymak cevabı verir ama her arama bütün slotları tek tek gezer.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ slot başına bool</span><span>arama slotları tek tek gezer</span></div>
+<pre class="hl">struct Slot { Channel Value; bool IsUsed{false}; };
+std::array&lt;Slot, MaxChannels&gt; slots;
+
+for (std::size_t i = 0; i &lt; MaxChannels; ++i)  // 256 adım
+{
+    if (!slots[i].IsUsed) { return i; }         // her adım ayrı bir önbellek satırı
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::Bitmap</span><span>adım başına 32 slot</span></div>
+<pre class="hl">std::array&lt;Channel, MaxChannels&gt; channels;
+rt::Bitmap&lt;MaxChannels&gt; inUse;
+
+const std::size_t slot = inUse.FindFirstClear(); // en çok 8 adım
+// 256 slotun doluluk bilgisi 32 byte: tek önbellek satırı</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <p class="sub">"Bulunamadı" bir hata değildir: aramalar <code>None</code> döner (son indeksin bir fazlası).</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Slot al / bırak</button><button>Doluları gez</button><button>Tek bit</button><button>Toplu</button><button>Hata durumu</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/Bitmap.hpp&gt;
+
+class ChannelTable
+{
+public:
+    rt::Result&lt;std::size_t&gt; Acquire()
+    {
+        const std::size_t slot = inUse.FindFirstClear();
+        if (slot == inUse.None)
+        {
+            return rt::ErrKind::NoResources;   // dolu: çalışma anı durumu, hata döner
+        }
+        inUse.Set(slot);
+        return slot;
+    }
+
+    void Release(std::size_t slot)
+    {
+        RT_ASSERT(inUse.IsSet(slot));          // iki kez bırakma: programcı hatası
+        inUse.Reset(slot);                     // O(1): hiçbir şey kaymaz
+    }
+
+private:
+    std::array&lt;Channel, MaxChannels&gt; channels{};
+    rt::Bitmap&lt;MaxChannels&gt; inUse;             // channels[i] kullanımda mı
+};</pre></div>
+    <div class="tab">
+<pre class="hl">// Yalnızca dolu slotlar, artan indeks sırasıyla.
+for (std::size_t i = inUse.FindFirstSet(); i != inUse.None; i = inUse.FindNextSet(i + 1))
+{
+    channels[i].Poll();
+}
+
+// Dolaşırken bırakmak güvenlidir: Reset(i) sonraki aramayı etkilemez.
+for (std::size_t i = inUse.FindFirstSet(); i != inUse.None; i = inUse.FindNextSet(i + 1))
+{
+    if (channels[i].IsClosed())
+    {
+        inUse.Reset(i);
+    }
+}</pre>
+<div class="tip"><b>✓</b><span><code>FindNextSet(i + 1)</code> son bitte de geçerlidir: <code>from == BitCount</code> kabul edilir ve <code>None</code> döner.</span></div></div>
+    <div class="tab">
+<pre class="hl">rt::Bitmap&lt;70&gt; bits;            // hepsi 0
+
+bits.Set(5);                    // 1 yap
+bits.Reset(5);                  // 0 yap
+bits.Assign(5, isReady);        // bool'a göre
+if (bits.IsSet(5)) { ... }
+
+bits.GetBitCount();             // 70 (static constexpr)
+bits.None;                      // 70: "böyle bir bit yok"</pre></div>
+    <div class="tab">
+<pre class="hl">bits.SetAll();                  // hepsi 1
+bits.ResetAll();                // hepsi 0
+
+bits.GetSetCount();             // kaç bit 1 (kaç slot dolu)
+bits.IsAnySet();                // en az biri 1 mi
+bits.IsAllSet();                // hepsi 1 mi ("dolu")
+
+if (bits == otherBits) { ... }  // aynı bitler mi
+
+// constexpr: derleme zamanında da çalışır.
+static constexpr rt::Bitmap&lt;8&gt; Reserved = [] { rt::Bitmap&lt;8&gt; b; b.Set(0); b.Set(7); return b; }();</pre></div>
+    <div class="tab">
+<pre class="hl">rt::Bitmap&lt;70&gt; bits;
+
+bits.Set(70);            // RT_ASSERT: index &lt; BitCount  -&gt; hata kancası, abort
+bits.IsSet(95);          // RT_ASSERT (son kelimenin içinde ama haritanın dışında)
+bits.FindNextSet(71);    // RT_ASSERT: from &lt;= BitCount
+
+bits.FindFirstSet();     // hiç 1 yoksa: None (hata DEĞİL)
+bits.FindNextSet(70);    // None (hata DEĞİL)</pre>
+<div class="note"><b>ℹ</b><span>Yanlış indeks programcı hatasıdır (<a href="FaultHandler.html">RT_ASSERT</a>). "Boş slot yok" ise çalışma anı durumudur: <code>None</code>'ı görüp <code>rt::Status</code> hatasına çevirmek çağıranın işidir.</span></div></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Bitler 32'lik kelimelerde durur. Arama her kelimeye bir kez bakar; kelimenin içindeki ilk biti işlemcinin tek komutu bulur (<code>std::countr_zero</code>). Aşağıda <code>rt::Bitmap&lt;40&gt;</code>: bitlere tıkla, sonuçlar C++ koduyla aynıdır.</p>
+  <div class="card">
+    <div class="controls"><button class="btn" id="bAll">SetAll()</button><button class="btn" id="bNone">ResetAll()</button><button class="btn pri" id="bAcquire">Boş slot al: Set(FindFirstClear())</button></div>
+    <div class="bits" id="bits"></div>
+    <div class="out" id="bitOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Bellek</h3>
+      <p class="sub" style="margin:0"><code>BitCount</code> 32'ye yuvarlanır: 1–32 bit 4 byte, 33–64 bit 8 byte, 256 bit 32 byte. Son kelimenin haritaya ait olmayan bitleri <b>her zaman 0</b> tutulur; sayım ve karşılaştırma bu yüzden özel durum istemez.</p></div>
+    <div class="card"><h3>Arama maliyeti</h3>
+      <p class="sub" style="margin:0">En çok <code>BitCount / 32</code> adım (yukarı yuvarlanmış): 256 slot için 8, 1024 slot için 32. Üst sınır derleme zamanında bellidir. Tek bit işlemleri O(1).</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Harita ile slotlar birlikte değişir</h3><p class="sub" style="margin:0">Bit yalnızca bir işarettir; slotun içeriğini kurmak ve yıkmak sahibinin işidir. İkisini aynı işlevde, aynı sırayla değiştir.</p></div></div>
+    <div class="step"><div><h3><code>None</code> her aramadan sonra sınanır</h3><p class="sub" style="margin:0">Sınamadan <code>Set(None)</code> çağırmak indeks hatasıdır ve <code>RT_ASSERT</code>'e düşer.</p></div></div>
+    <div class="step"><div><h3>Atomik değildir</h3><p class="sub" style="margin:0">"Bul ve işaretle" iki ayrı adımdır. Birden çok thread kullanacaksa sahibinin kilidi (<code>rt::os::Mutex</code>) altında çağrılır.</p></div></div>
+    <div class="step"><div><h3>Boyut adlandırılmış sabittir</h3><p class="sub" style="margin:0"><code>rt::Bitmap&lt;MaxChannels&gt;</code>; slot dizisiyle aynı sabit, çıplak sayı değil.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Genel amaçlı bayrak kümesi değildir: adlandırılmış bayraklar için <code>enum class</code> ve <code>operator|</code> kullanılır (kılavuz, Naming). Bu sınıf indeksle erişilen, sayısı çok olan bitler içindir.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>IsSet</code>, <code>Set</code>, <code>Reset</code>, <code>Assign</code></td><td class="yes">✓</td><td>O(1): bir kelimede bir maske işlemi.</td></tr>
+      <tr><td><code>FindFirstSet</code>, <code>FindFirstClear</code>, <code>FindNextSet</code>, <code>FindNextClear</code></td><td class="yes">✓</td><td>En çok <code>BitCount / 32</code> adım; üst sınır derleme zamanında belli, heap yok.</td></tr>
+      <tr><td><code>GetSetCount</code>, <code>IsAnySet</code>, <code>IsAllSet</code>, <code>SetAll</code>, <code>ResetAll</code>, <code>==</code></td><td class="yes">✓</td><td>Aynı üst sınır: kelime sayısı kadar adım.</td></tr>
+      <tr><td>İki thread'den aynı harita</td><td class="no">✗</td><td>Kilit taşımaz, atomik değildir; sahibinin kilidi gerekir.</td></tr>
+      <tr><td>Kesme işleyicisinden</td><td class="no">✗</td><td>Aynı neden: işleyici bir thread'in "oku-değiştir-yaz" adımının ortasına girebilir.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ana karar: <code>Doc/AI/decisions/0004-foundation-decisions-before-rtbase.md</code>, madde 8.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>std::bitset</code> değil?</h3><div class="why"><p><code>std::bitset</code>'te "ilk 1 bit" ya da "ilk 0 bit" araması yoktur; tek tek <code>test()</code> çağırmak gerekir, o da sınır dışında exception atar. Doluluk haritasının asıl işi bu aramadır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden 32 bitlik kelime?</h3><div class="why"><p>Hedeflerin hepsinde (32 bit mikrodenetleyiciler dahil) tek komutla işlenir ve bellek düzeni her platformda aynıdır. 64 bitlik kelime yalnızca 64 bit hedeflerde, o da büyük haritalarda kazandırırdı.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>None</code>, neden <code>Result</code> değil?</h3><div class="why"><p>"Boş slot yok" ya da "başka dolu slot yok" bir arıza değil, döngünün olağan sonudur. <code>Result</code> her adımda hata nesnesi taşırdı. Hataya çevirmek gerekiyorsa (dolu havuz) bunu anlamı bilen çağıran yapar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden dolaşma için iterator yok?</h3><div class="why"><p><code>FindFirstSet</code> / <code>FindNextSet</code> döngüsü üç satırdır ve dolaşırken bit değiştirmeye izin verir. İterator bu durumu belirsizleştirirdi. Gerçek bir ihtiyaç çıkarsa eklenir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden atomik değil?</h3><div class="why"><p>RtBase işletim sistemi başlığı kullanmaz, ve "bul ve işaretle" tek atomik adım değildir: kilitsiz sürüm ayrı bir tasarımdır (ABA, yeniden deneme). Şimdilik sahibinin kilidi yeterli; kilitsiz slot yönetimi havuzlarla birlikte ele alınacak.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Adlar neden <code>Set</code> / <code>Reset</code>?</h3><div class="why"><p><code>Clear</code> kaplarda "hepsini çıkar" demektir (<code>StaticVector::Clear()</code>). Tek biti sıfırlamaya <code>Reset</code> demek karışıklığı önler; <code>std::bitset</code>'in adlarıyla da aynıdır.</p></div></div>
+  </div>
+</section>
+</main>
+
+<footer>RtFramework · Bitmap · kod: <code>Src/RtBase/include/rt/container/Bitmap.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+
+<script>
+"use strict";
+// Model: rt::Bitmap<40>, 32 bitlik iki kelime; son kelimenin 8 biti kullanılır. Bitmap.hpp ile aynı sonuçlar.
+(function () {
+  const bitCount = 40, bitsPerWord = 32;
+  const bits = new Array(bitCount).fill(false);
+  [0, 1, 2, 5, 33].forEach(function (i) { bits[i] = true; });
+
+  function findNext(from, wanted) {
+    for (let i = from; i < bitCount; ++i) { if (bits[i] === wanted) { return i; } }
+    return bitCount; // None
+  }
+  function show(index) { return index === bitCount ? "None (" + bitCount + ")" : String(index); }
+  function wordHex(word) {
+    let value = 0;
+    for (let i = 0; i < bitsPerWord; ++i) {
+      const index = word * bitsPerWord + i;
+      if (index < bitCount && bits[index]) { value += Math.pow(2, i); }
+    }
+    return "0x" + value.toString(16).padStart(8, "0");
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+
+  function render() {
+    let html = "";
+    for (let i = 0; i < bitCount; ++i) {
+      html += '<button class="bit' + (bits[i] ? " on" : "") + '" data-i="' + i + '">' + (bits[i] ? 1 : 0) + "<small>" + i + "</small></button>";
+    }
+    const box = document.getElementById("bits");
+    box.innerHTML = html;
+    box.querySelectorAll(".bit").forEach(function (button) {
+      button.onclick = function () { const i = Number(button.dataset.i); bits[i] = !bits[i]; render(); };
+    });
+    const setCount = bits.filter(Boolean).length;
+    const firstSet = findNext(0, true);
+    document.getElementById("bitOut").innerHTML =
+      row("kelimeler", "words[0] = " + wordHex(0) + " · words[1] = " + wordHex(1)) +
+      row("GetSetCount()", setCount) +
+      row("FindFirstSet()", show(firstSet)) +
+      row("FindNextSet(ilk + 1)", firstSet === bitCount ? "—" : show(findNext(firstSet + 1, true))) +
+      row("FindFirstClear()", show(findNext(0, false))) +
+      row("IsAnySet() · IsAllSet()", (setCount > 0) + " · " + (setCount === bitCount));
+  }
+
+  document.getElementById("bAll").onclick = function () { bits.fill(true); render(); };
+  document.getElementById("bNone").onclick = function () { bits.fill(false); render(); };
+  document.getElementById("bAcquire").onclick = function () {
+    const slot = findNext(0, false);
+    if (slot !== bitCount) { bits[slot] = true; }
+    render();
+  };
+  render();
+})();
+</script>
+</body>
+</html>

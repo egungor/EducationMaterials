@@ -1,0 +1,1477 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Hata Sistemi (rt::ErrCode, rt::Result)</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+/* Bu sayfaya özel parçalar. Ortak görünüm Assets/RtDoc.css'ten gelir; renkler yalnızca oradaki değişkenlerle. */
+/* three places */
+.places{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media (max-width:900px){.places{grid-template-columns:1fr}}
+.place{position:relative;border-radius:16px;border:1px solid var(--line);background:linear-gradient(180deg,var(--card2),var(--card));padding:18px 18px 14px;min-height:300px}
+.place .tag{font:700 11px var(--mono);letter-spacing:.12em}
+.place h3{margin:6px 0 2px;font-size:20px}
+.place .where{font-size:13px;color:var(--muted);margin-bottom:10px}
+.place .cost{font:600 12px var(--mono);padding:6px 10px;border-radius:8px;margin-bottom:12px;display:inline-block}
+.place.p1 .tag{color:var(--ok)}.place.p1 .cost{background:var(--ok-bg);color:var(--ok);border:1px solid var(--ok-line)}
+.place.p2 .tag{color:var(--dom)}.place.p2 .cost{background:var(--dom-bg);color:var(--dom);border:1px solid var(--dom-line)}
+.place.p3 .tag{color:var(--wire)}.place.p3 .cost{background:var(--wire-bg);color:var(--wire);border:1px solid var(--wire-line)}
+.slotlist{display:flex;flex-direction:column;gap:6px}
+.chip{font:12px var(--mono);padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--inset);display:flex;justify-content:space-between;gap:8px;transition:all .5s cubic-bezier(.2,.8,.2,1)}
+.chip.add{border-color:var(--busy);background:var(--busy-bg);color:var(--busy-ink);opacity:0;transform:translateY(-14px) scale(.96)}
+.chip.add.in{opacity:1;transform:none}
+.chip small{color:var(--dim)}
+.lock{display:flex;align-items:center;gap:10px;margin-top:12px;padding:10px 12px;border-radius:10px;border:1px dashed var(--ok-line);background:var(--ok-bg);font:12.5px var(--mono);color:var(--ok-ink)}
+.lock b{font-size:18px}
+.asm{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
+@media (max-width:800px){.asm{grid-template-columns:1fr}}
+.asm>*,.compare>*,.bitlab>*,.simgrid>*,.places>*{min-width:0}
+
+/* problem */
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:900px){.compare{grid-template-columns:1fr}}
+.board{position:relative;min-height:330px;border-radius:12px;background:var(--inset);border:1px dashed var(--line);overflow:hidden}
+.board svg{position:absolute;inset:0;width:100%;height:100%}
+.mod{position:absolute;padding:7px 10px;border-radius:9px;font:600 12px var(--mono);background:var(--btn-bg);border:1px solid var(--btn-line-hover);transform:translate(-50%,-50%);white-space:nowrap;transition:all .5s cubic-bezier(.2,.8,.2,1)}
+.central{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:12px 14px;border-radius:12px;background:var(--err-bg);border:1px solid var(--err-line);font:12px/1.5 var(--mono);min-width:180px}
+.central.shake{animation:shake .45s}
+@keyframes shake{20%{transform:translate(-52%,-50%)}40%{transform:translate(-48%,-50%)}60%{transform:translate(-51%,-50%)}80%{transform:translate(-49%,-50%)}}
+.central .ttl{color:var(--err);font-weight:700}
+.dombox{position:absolute;padding:8px 10px;border-radius:10px;background:var(--dom-bg);border:1px solid var(--dom-line);font:11.5px/1.45 var(--mono);transform:translate(-50%,-50%) scale(.6);opacity:0;transition:all .5s cubic-bezier(.2,.8,.2,1);min-width:120px}
+.dombox.in{opacity:1;transform:translate(-50%,-50%) scale(1)}
+.dombox .dn{color:var(--dom);font-weight:700}
+.errcbar{position:absolute;left:12px;right:12px;bottom:12px;padding:8px 10px;border-radius:10px;border:1px solid var(--ok-line);background:var(--ok-bg);font:11.5px var(--mono);color:var(--ok);text-align:center}
+.meter{display:flex;gap:18px;flex-wrap:wrap;margin-top:12px;font-size:13.5px;color:var(--muted)}
+.meter b{font-family:var(--mono);color:var(--strong)}
+
+/* layers */
+.layers{display:flex;flex-direction:column;gap:10px}
+.layer{display:grid;grid-template-columns:230px 1fr auto;gap:16px;align-items:center;padding:16px 18px;border-radius:12px;border:1px solid var(--line);background:var(--card);cursor:pointer;transition:.2s}
+.layer:hover,.layer.sel{border-color:var(--btn-line-hover);background:var(--hover-bg);transform:translateX(4px)}
+.layer .nm{font:700 15px var(--mono)}
+.layer .ds{color:var(--muted);font-size:14px}
+.layer .fl{font:12px var(--mono);color:var(--dim)}
+@media (max-width:800px){.layer{grid-template-columns:1fr}}
+.layerdetail{margin-top:14px}
+
+/* domain types + bit lab */
+.dtype{border-top:3px solid var(--line)}
+.dtype.t1{border-top-color:var(--info)}.dtype.t2{border-top-color:var(--busy)}.dtype.t3{border-top-color:var(--dom)}
+.dtype .lbl{font:700 11px var(--mono);letter-spacing:.06em;margin-bottom:6px}
+.dtype.t1 .lbl{color:var(--info)}.dtype.t2 .lbl{color:var(--busy)}.dtype.t3 .lbl{color:var(--dom)}
+.dtype .ex{margin-top:10px;font:12.5px var(--mono);color:var(--icode-ink);background:var(--code-bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;word-break:break-all}
+.bitlab{display:grid;grid-template-columns:1.1fr 1fr;gap:16px;margin-top:16px}
+@media (max-width:1000px){.bitlab{grid-template-columns:1fr}}
+.reg{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:4px;margin:10px 0 6px}
+.bit{appearance:none;border:1px solid var(--line);background:var(--inset);color:var(--dim);font:700 10.5px var(--mono);border-radius:6px;height:38px;cursor:pointer;position:relative;padding:0;transition:.15s}
+.bit:hover{border-color:var(--btn-line-hover)}
+.bit.on{background:var(--wire-bg);border-color:var(--wire);color:var(--wire-ink)}
+.bit.named{border-bottom:3px solid var(--dom-line)}
+.bit.named.on{border-bottom-color:var(--busy)}
+.bit .ix{position:absolute;top:1px;left:3px;font-size:8.5px;color:var(--dim);font-weight:500}
+.regval{display:flex;gap:16px;align-items:baseline;flex-wrap:wrap;font:13px var(--mono);color:var(--muted)}
+.regval b{font-size:22px;color:var(--strong);letter-spacing:.04em}
+.prio{display:flex;flex-direction:column;gap:6px}
+.prow{display:grid;grid-template-columns:22px 92px 1fr auto;gap:10px;align-items:center;padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:var(--inset);font:12.5px var(--mono);transition:.25s}
+.prow .no{color:var(--dim)}
+.prow.set{border-color:var(--wire-line);background:var(--wire-bg)}
+.prow.dom{border-color:var(--busy);background:var(--busy-bg);box-shadow:0 0 18px -6px rgba(245,181,71,.7)}
+.prow .badge{font:700 10px var(--mono);padding:1px 6px;border-radius:6px;background:var(--busy);color:var(--bg)}
+
+/* recovery */
+.rectable{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media (max-width:900px){.rectable{grid-template-columns:1fr 1fr}}
+.rcol{border-radius:12px;border:1px solid var(--line);padding:14px;background:var(--bg2)}
+.rcol h3{font:700 15px var(--mono);margin:0 0 4px}
+.rcol p{margin:0 0 10px;font-size:13px;color:var(--muted)}
+.rcol .k{display:inline-block;font:12px var(--mono);margin:0 4px 6px 0;padding:3px 8px;border-radius:6px;background:var(--code-bg);border:1px solid var(--line)}
+.rcol.r1 h3{color:var(--ok)}.rcol.r2 h3{color:var(--busy)}.rcol.r3 h3{color:var(--err)}.rcol.r4 h3{color:var(--dim)}
+.rcol.r1{border-top:3px solid var(--ok)}.rcol.r2{border-top:3px solid var(--busy)}.rcol.r3{border-top:3px solid var(--err)}.rcol.r4{border-top:3px solid var(--dim)}
+
+/* pipeline */
+.pipe{position:relative;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px;padding:18px 0 8px}
+@media (max-width:1000px){.pipe{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media (max-width:560px){.pipe{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.stage{position:relative;border:1px solid var(--line);border-radius:12px;padding:12px 10px 10px;background:var(--card);min-height:112px;transition:.25s}
+.stage .zone{font:600 10px var(--mono);letter-spacing:.1em;margin-bottom:4px}
+.stage .t{font-weight:700;font-size:13.5px;line-height:1.25;overflow-wrap:anywhere}
+.stage .f{font:11px var(--mono);color:var(--dim);margin-top:4px;word-break:break-word}
+.stage.rt .zone{color:var(--busy)}.stage.nrt .zone{color:var(--info)}.stage.remote .zone{color:var(--dom)}
+.stage.act{border-color:var(--info);box-shadow:0 0 0 1px var(--info),0 0 26px -4px rgba(92,184,255,.55);background:var(--sel-bg)}
+.stage.act.e{border-color:var(--err);box-shadow:0 0 0 1px var(--err),0 0 26px -4px rgba(255,107,122,.55)}
+.stage.act.o{border-color:var(--ok);box-shadow:0 0 0 1px var(--ok),0 0 26px -4px rgba(61,214,181,.55)}
+.stage .badge{position:absolute;top:-9px;right:8px;font:700 10.5px var(--mono);padding:1px 7px;border-radius:999px;background:var(--bg);border:1px solid var(--line);color:var(--muted)}
+.zones{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px;font:600 11px var(--mono);letter-spacing:.1em}
+.zones div{padding:6px 10px;border-radius:8px;text-align:center}
+.zones .z1{grid-column:span 4;background:rgba(245,181,71,.09);color:var(--busy);border:1px solid rgba(245,181,71,.25)}
+.zones .z2{grid-column:span 2;background:rgba(92,184,255,.08);color:var(--info);border:1px solid rgba(92,184,255,.25)}
+.zones .z3{grid-column:span 2;background:rgba(160,140,255,.08);color:var(--dom);border:1px solid rgba(160,140,255,.25)}
+@media (max-width:1000px){.zones{display:none}}
+.token{position:absolute;z-index:5;pointer-events:none;transform:translate(-50%,-50%);transition:left .55s cubic-bezier(.4,.1,.2,1),top .55s cubic-bezier(.4,.1,.2,1),opacity .3s;opacity:0;font:700 11.5px var(--mono);padding:5px 10px;border-radius:999px;background:var(--err-bg);border:1px solid var(--err);color:var(--err-ink);box-shadow:0 6px 20px rgba(0,0,0,.4);white-space:nowrap}
+.token.ok{background:var(--ok-bg);border-color:var(--ok);color:var(--ok-ink)}
+.simgrid{display:grid;grid-template-columns:1.25fr 1fr;gap:16px;margin-top:16px}
+@media (max-width:1000px){.simgrid{grid-template-columns:1fr}}
+.console{height:320px;overflow:auto;background:var(--code-bg);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font:12.5px/1.65 var(--mono)}
+.console .l{opacity:0;animation:fadein .35s forwards}
+.console .l .tag{display:inline-block;min-width:96px;color:var(--dim)}
+.console .l.e{color:var(--err-ink)}.console .l.o{color:var(--ok-ink)}.console .l.w{color:var(--busy-ink)}.console .l.i{color:var(--info-ink)}.console .l.d{color:var(--dom-ink)}.console .l.r{color:var(--file-ink)}
+@keyframes fadein{to{opacity:1}}
+.ring{display:grid;grid-template-columns:repeat(8,1fr);gap:6px;margin:8px 0 6px}
+.slot{height:46px;border-radius:8px;border:1px solid var(--line);background:var(--inset);display:flex;align-items:center;justify-content:center;font:10px var(--mono);color:var(--dim);position:relative;transition:.25s;text-align:center;line-height:1.2;padding:2px;overflow:hidden}
+.slot.full{background:var(--err-bg);border-color:var(--err-line);color:var(--err-ink)}
+.slot .hp{position:absolute;top:-1px;left:3px;font-size:9px;color:var(--busy)}
+.slot .tp{position:absolute;bottom:-1px;right:3px;font-size:9px;color:var(--info)}
+.ringinfo{display:flex;gap:14px;font:12px var(--mono);color:var(--muted);flex-wrap:wrap}
+.ringinfo b{color:var(--strong)}
+.viewer{background:var(--code-bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font:12.5px/1.6 var(--mono);height:170px;overflow:auto}
+.viewer .row{display:flex;gap:10px;opacity:0;animation:fadein .4s forwards;padding:2px 0;border-bottom:1px dashed var(--line)}
+.viewer .ts{color:var(--dim);min-width:80px;flex-shrink:0}
+.viewer .dn{color:var(--dom)}.viewer .cn{color:var(--strong);font-weight:700}.viewer .gn{color:var(--busy)}.viewer .ms{color:var(--muted)}.viewer .loc{color:var(--file)}.viewer .raw{color:var(--wire)}
+
+/* wire */
+.wire{background:var(--code-bg);border:1px solid var(--line);border-radius:12px;padding:12px;max-height:380px;overflow:auto}
+.rec{display:flex;gap:10px;align-items:flex-start;padding:7px 4px;border-bottom:1px dashed var(--line)}
+.rec:last-child{border-bottom:0}
+.rec .rt{flex:0 0 96px;font:700 11px var(--mono);padding:3px 7px;border-radius:6px;text-align:center}
+.rec.hello .rt{background:var(--info-bg);color:var(--info)}.rec.def .rt{background:var(--dom-bg);color:var(--dom)}
+.rec.ev .rt{background:var(--wire-bg);color:var(--wire)}.rec.file .rt{background:var(--file-bg);color:var(--file)}
+.rec.new{animation:flash 1.2s}
+@keyframes flash{0%{background:rgba(92,184,255,.25)}100%{background:transparent}}
+.bytes{display:flex;flex-wrap:wrap;gap:3px 6px;font:11.5px var(--mono)}
+.fld{display:inline-flex;gap:2px;padding:1px 3px;border-radius:4px;cursor:default;border-bottom:2px solid transparent}
+.fld:hover{background:var(--hover-bg)}
+.fld.f0{border-color:var(--line)}.fld.f1{border-color:var(--info)}.fld.f2{border-color:var(--dom)}.fld.f3{border-color:var(--ok)}.fld.f4{border-color:var(--busy)}.fld.f5{border-color:var(--wire)}.fld.f6{border-color:var(--err)}.fld.fx{border-color:var(--file)}
+.rec .sz{flex:0 0 auto;margin-left:auto;font:11px var(--mono);color:var(--dim)}
+.fieldinfo{min-height:24px;font:12.5px var(--mono);color:var(--muted);margin-top:8px}
+.fieldinfo b{color:var(--strong)}
+
+/* memory */
+.memctl{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px;align-items:center}
+.membar{display:flex;height:74px;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:var(--code-bg)}
+.mcell{display:flex;flex-direction:column;justify-content:center;align-items:center;font:11.5px/1.35 var(--mono);text-align:center;border-right:1px solid var(--code-bg);transition:all .45s cubic-bezier(.2,.8,.2,1);padding:4px;overflow:hidden;white-space:nowrap}
+.mcell small{opacity:.7}
+.mcell.ptr{background:var(--dom-bg);color:var(--dom-ink)}.mcell.ptr.null{background:var(--ok-bg);color:var(--ok-ink)}
+.mcell.val{background:var(--info-bg);color:var(--info-ink)}.mcell.code{background:var(--err-bg);color:var(--err-ink)}
+.mcell.pad{background:repeating-linear-gradient(45deg,var(--inset),var(--inset) 6px,var(--hover-bg) 6px,var(--hover-bg) 12px);color:var(--dim)}
+.ruler{display:flex;font:10px var(--mono);color:var(--dim);margin-top:4px}
+.ruler span{flex:1;border-left:1px solid var(--line);padding-left:3px}
+.memnote{margin-top:12px;color:var(--muted);font-size:14px}
+.sizes{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+.szrow{display:grid;grid-template-columns:190px 1fr 56px;gap:10px;align-items:center;font:12.5px var(--mono)}
+.szbar{height:16px;border-radius:5px;transition:width .5s}
+
+/* questions */
+.errpick{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.qrow{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;padding:11px 14px;border-radius:10px;background:var(--inset);border:1px solid var(--line);margin-bottom:8px;font:13px var(--mono)}
+.qrow .ans{font-weight:700;text-align:right}
+.ans.t{color:var(--ok)}.ans.f{color:var(--err)}.ans.v{color:var(--busy)}
+.qhint{color:var(--muted);font:12.5px var(--sans);grid-column:1/-1;margin-top:-4px}
+
+/* domain builder */
+.dtable{width:100%;border-collapse:separate;border-spacing:0 6px}
+.dtable th{font:600 11px var(--mono);color:var(--dim);text-align:left;padding:0 6px;letter-spacing:.04em}
+.dtable td{padding:0 3px}
+.dtable input,.dtable select,.dname{width:100%;background:var(--inset);border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:7px 8px;font:12.5px var(--mono)}
+.dtable input:focus,.dtable select:focus,.dname:focus{outline:none;border-color:var(--info)}
+.dtable input.bad,.dname.bad{border-color:var(--err);background:var(--err-bg)}
+.dtable .x{background:none;border:0;color:var(--dim);cursor:pointer;font-size:16px}
+.verdict{padding:12px 14px;border-radius:10px;font:12.5px/1.55 var(--mono);margin:12px 0}
+.verdict.ok{background:var(--ok-bg);border:1px solid var(--ok-line);color:var(--ok-ink)}
+.verdict.bad{background:var(--err-bg);border:1px solid var(--err-line);color:var(--err-ink)}
+
+.dec.open .why{max-height:340px}
+.dec .alt{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
+.dec .alt b{color:var(--err)}
+
+/* reporter */
+.srclist{background:var(--code-bg);border:1px solid var(--line);border-radius:12px;padding:8px 0;font:12.5px/1.75 var(--mono);overflow:auto}
+.src{display:grid;grid-template-columns:38px 1fr auto;gap:8px;align-items:center;padding:0 10px;white-space:pre;color:var(--code-ink);transition:background .3s}
+.src .ln{color:var(--dim);text-align:right}
+.src.hot{background:rgba(245,181,71,.14)}
+.src .go{appearance:none;border:1px solid var(--busy-line);background:var(--busy-bg);color:var(--busy-ink);font:700 11px var(--mono);border-radius:7px;padding:2px 8px;cursor:pointer}
+.src .go:hover{background:var(--busy-bg)}
+.src .go.ok{border-color:var(--ok-line);background:var(--ok-bg);color:var(--ok-ink)}
+.rsteps{display:flex;flex-direction:column;gap:6px}
+.rstep{display:grid;grid-template-columns:26px 1fr;gap:10px;align-items:start;padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:var(--inset);font:12.5px var(--mono);color:var(--muted);transition:.25s}
+.rstep b{color:var(--strong);font-weight:600}
+.rstep .n{width:22px;height:22px;border-radius:6px;display:flex;align-items:center;justify-content:center;background:var(--sel-bg);color:var(--dim);font-weight:700}
+.rstep.on{border-color:var(--info);background:var(--sel-bg);color:var(--info-ink)}
+.rstep.on .n{background:var(--info);color:var(--bg)}
+.rstep.skip{opacity:.45}
+.mcell.ts{background:var(--info-bg);color:var(--info-ink)}.mcell.fl{background:var(--file-bg);color:var(--file-ink)}.mcell.tk{background:var(--busy-bg);color:var(--busy-ink)}
+</style>
+</head>
+<body data-rt-manual>
+<div class="progress" id="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>error<small>v0.2</small></a>
+  <a href="#places">Üç yer</a><a href="#problem">Problem</a><a href="#layers">Katmanlar</a><a href="#types">Domain türleri</a>
+  <a href="#recovery">Recovery</a><a href="#journey">Hata yolculuğu</a><a href="#reporter">ErrorReporter</a><a href="#wire">Log formatı</a><a href="#memory">Bellek</a>
+  <a href="#questions">Sorular</a><a href="#domain">Domain tanımlama</a><a href="#rt">RT</a>
+</div></nav>
+
+<main>
+<!-- ================================================================ HERO -->
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE + RTOS · HATA SİSTEMİ v0.2 · C++23</div>
+  <h1>Hatalar için <span class="grad">genişleyebilen</span>,<br>gerçek zamana uygun bir tip sistemi</h1>
+  <p class="lead">Her modülün kendi <b>hata domain'i</b>; modüller arası <b>ortak tür</b> (<code>rt::ErrKind</code>) ve <b>kurtarma ipucu</b> (<code>rt::Recovery</code>); değer ya da hata taşıyan <code>Result&lt;T&gt;</code> / <code>Status</code>; donanım register'ları için <b>bitmask domain</b>; ve başka platformda kendi başına çözülebilen, <b>dosya + satır</b> bilgili ikili bir log akışı.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="16">0</b><span>byte — <code>Status</code> ve küçük <code>Result&lt;T&gt;</code>, v0.2'de de aynı</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma, exception ya da RTTI</span></div>
+    <div class="stat"><b data-count="3">0</b><span>domain türü: tablolu, bitmask, açık uçlu</span></div>
+    <div class="stat"><b data-count="35">0</b><span>byte — log akışında dosya + satırlı bir hata olayı</span></div>
+  </div>
+  <div class="changes">
+    <div class="chg"><b>Errc → ErrKind</b><code>GetKind()</code>, <code>Is(ErrKind)</code>, <code>GetKindName()</code></div>
+    <div class="chg"><b>Recovery ipucu</b>Retry / Degrade / Fatal / None — tablo satırında, varsayılanı ErrKind'dan</div>
+    <div class="chg"><b>Bitmask domain</b>Çoklu hata bitli register'lar kayıpsız; sıra = öncelik</div>
+    <div class="chg"><b>Log'da dosya + satır <span class="soon">TASARIM</span></b><code>ErrorReporter</code>, <code>source_location</code>, wire v2 (v1 okunur)</div>
+  </div>
+
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Çekirdek hazır: <code>ErrKind</code>, <code>Recovery</code>, <code>ErrorDomain</code>, <code>ErrCode</code>, <code>Result&lt;T&gt;</code> / <code>Status</code>, <code>RT_TRY</code> (<code>Src/RtBase/include/rt/error/</code>, makrolar <code>rt/Macros.h</code>) ve errno / Win32 domain'leri (<code>Src/RtOs/include/rt/os/</code>). Tek include: <code>&lt;rt/error/Result.hpp&gt;</code>. <b>Log katmanı</b> (<code>ErrorReporter</code>, <code>ErrorEvent</code>, kablo formatı; bölüm 06–08) <span class="soon">TASARIM</span> aşamasında: repoda henüz yok, logging bileşeniyle birlikte eklenecek.</span></div>
+</section>
+
+<!-- ================================================================ THREE PLACES -->
+<section id="places">
+  <div class="eyebrow">01 · ANA FİKİR</div>
+  <h2>Üç yer: paket, katalog, tutanak</h2>
+  <p class="sub">16 byte ve register'da dönüş yalnızca <b>pakete</b> bağlı. v0.2'deki eklemelerin hiçbiri pakete girmiyor: hepsi ya <b>kataloğa</b> (statik veri) ya <b>tutanağa</b> (yalnızca hata raporlanınca oluşan log olayı) ekleniyor. Düğmeye basıp eklemelerin nereye gittiğini görün.</p>
+  <div class="controls"><button class="btn pri" id="showAdds">v0.2 eklemelerini yerleştir</button><button class="btn" id="resetAdds">Sıfırla</button></div>
+  <div class="places">
+    <div class="place p1"><div class="tag">PAKET</div><h3><code>ErrCode</code> · <code>Status</code> · <code>Result&lt;T&gt;</code></h3><div class="where">Her fonksiyon dönüşünde, register'larda taşınır</div><div class="cost">maliyet: HER ÇAĞRIDA</div>
+      <div class="slotlist"><div class="chip"><span>const ErrorDomain* domain</span><small>8 B</small></div><div class="chip"><span>int32_t code / T value</span><small>8 B</small></div></div>
+      <div class="lock" id="lock"><b>🔒</b><span>16 B — değişmedi. Yeni alan eklenmez;<br><code>RtBase/tests/ResultTest.cpp</code> bunu derlemede korur.</span></div>
+    </div>
+    <div class="place p2"><div class="tag">KATALOG</div><h3><code>ErrorDomain</code> + tablolar</h3><div class="where">Programın sabit verisinde (.rodata), bir kez</div><div class="cost">maliyet: YOK (salt okunur)</div>
+      <div class="slotlist" id="catSlots"><div class="chip"><span>ad, id (FNV-1a)</span><small>domain</small></div><div class="chip"><span>ErrorEntry: kod, ad, mesaj, ErrKind</span><small>48 B/satır</small></div></div>
+    </div>
+    <div class="place p3"><div class="tag">TUTANAK</div><h3><code>log::ErrorEvent</code> <span class="soon">TASARIM</span></h3><div class="where">Yalnızca hata raporlandığında RT kuyruğuna kopyalanır</div><div class="cost">maliyet: SADECE RAPORLANINCA</div>
+      <div class="slotlist" id="logSlots"><div class="chip"><span>timestampNs</span><small>8 B</small></div><div class="chip"><span>ErrCode error</span><small>16 B</small></div><div class="chip"><span>taskId</span><small>4 B</small></div></div>
+      <div class="meter" style="margin-top:10px"><span>olay boyutu: <b id="evSize">32 B</b></span></div>
+    </div>
+  </div>
+  <div class="asm">
+    <div><div class="codehead"><span>Status döndüren fonksiyon — v0.1</span><span>GCC -O2, x86-64</span></div>
+<pre>probeStatus:  mov   edx, edi
+              mov   ecx, 0
+              lea   rax, kD[rip]      ; domain*
+              shr   edx, 31
+              test  edi, edi
+              cmovns rax, rcx         ; başarı -> rax = nullptr
+              and   edx, 1            ; kod -> edx
+              ret</pre></div>
+    <div><div class="codehead"><span>aynı fonksiyon — v0.2 (Recovery + bitmask eklendikten sonra)</span><span class="mono" style="color:var(--ok)">birebir aynı</span></div>
+<pre>probeStatus:  mov   edx, edi
+              mov   ecx, 0
+              lea   rax, kD[rip]      ; domain*
+              shr   edx, 31
+              test  edi, edi
+              cmovns rax, rcx         ; başarı -> rax = nullptr
+              and   edx, 1            ; kod -> edx
+              ret</pre></div>
+  </div>
+</section>
+
+<!-- ================================================================ PROBLEM -->
+<section id="problem">
+  <div class="eyebrow">02 · PROBLEM</div>
+  <h2>Tek enum neden tıkanıyor?</h2>
+  <p class="sub">İki panelde de modül ekleyin. Solda her modül aynı ortak dosyaya dokunmak zorunda; sağda her modül kendi domain'ini getiriyor ve kimse kimseyi beklemiyor.</p>
+  <div class="controls"><button class="btn pri" id="addMod">+ Modül ekle</button><button class="btn" id="resetMod">Sıfırla</button></div>
+  <div class="compare">
+    <div class="card"><h3 style="color:var(--err)">Eski: tek <code>enum RetVal</code></h3>
+      <div class="board" id="oldBoard"><svg id="oldSvg"></svg><div class="central" id="central"></div></div>
+      <div class="meter"><span>Ortak dosyadaki değer: <b id="mOldVals">0</b></span><span>Yeniden derlenen modül: <b id="mOldRebuild">0</b></span><span>"Timeout" çeşidi: <b id="mOldTo">0</b></span></div></div>
+    <div class="card"><h3 style="color:var(--ok)">Yeni: modül başına domain</h3>
+      <div class="board" id="newBoard"><div class="errcbar">rt::ErrKind — ortak tür: Timeout · Busy · IoError · …  ·  rt::Recovery — Retry · Degrade · Fatal</div></div>
+      <div class="meter"><span>Değişen ortak dosya: <b>0</b></span><span>Yeniden derlenen modül: <b id="mNewRebuild">0</b></span><span>"Zaman aşımı mı?" sorusu: <b>1 çağrı</b></span></div></div>
+  </div>
+</section>
+
+<!-- ================================================================ LAYERS -->
+<section id="layers">
+  <div class="eyebrow">03 · MİMARİ</div>
+  <h2>Katmanlar ve iki farklı genişleme kuralı</h2>
+  <p class="sub">Bir katmana tıklayın. <b>Domain'ler açık uçludur</b>: her modül ekler. <b><code>ErrKind</code> ve <code>Recovery</code> kapalıdır</b>: çağıranların dallandığı anlamlar sabit kalmalıdır.</p>
+  <div class="layers" id="layerList"></div>
+  <div class="layerdetail" id="layerDetail"></div>
+</section>
+
+<!-- ================================================================ DOMAIN TYPES -->
+<section id="types">
+  <div class="eyebrow">04 · DOMAIN TÜRLERİ <span class="new">YENİ</span></div>
+  <h2>Aynı paket, üç farklı yorum</h2>
+  <p class="sub">Üç türde de <code>ErrCode</code> aynıdır: <code>{domain*, 32-bit kod}</code>. Türler yalnızca <b>kodun nasıl yorumlandığında</b> ayrılır.</p>
+  <div class="grid g3">
+    <div class="card dtype t1"><div class="lbl">TABLOLU · MakeDomain</div><h3>1, 2, 3… sıralı numara</h3><p class="sub" style="margin:0">Her numara bir <code>ErrorEntry</code> satırı. Modüllerin kendi hataları; çoğunluk bu.</p><div class="ex">drv.i2c/Nack</div></div>
+    <div class="card dtype t2"><div class="lbl">BITMASK · MakeBitmaskDomain</div><h3>32-bit ham register değeri</h3><p class="sub" style="margin:0">Set olan her bit bir <code>BitEntry</code>. <b>Tablo sırası öncelik</b>: en üstteki set bit "baskın" hata.</p><div class="ex">drv.bus_hw/CableBreak|BusTimeout</div></div>
+    <div class="card dtype t3"><div class="lbl">AÇIK UÇLU · MakeOpenDomain</div><h3>İşletim sisteminin sayısı</h3><p class="sub" style="margin:0">Tablo yok; çeviriyi kancalar yapar (<code>GetKind</code>, <code>GetRecovery</code>, <code>GetName</code>, <code>GetMessageText</code>, <code>Format</code>).</p><div class="ex">os.errno.linux/EAGAIN</div></div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h3>Bitmask laboratuvarı — <code>drv.bus_hw</code> durum register'ı</h3>
+    <p class="sub" style="margin:0 0 6px">Bitlere tıklayın. Mor alt çizgili bitler tabloda tanımlı; bit 8 (READY) hata değil. Sağdaki tablo <b>öncelik sırasıyla</b> duruyor.</p>
+    <div class="controls" style="margin:8px 0 0">
+      <button class="btn sm" data-preset="0x00000014">0x14 — BusTimeout + CableBreak</button>
+      <button class="btn sm" data-preset="0x00000001">0x01 — TxFifoFull</button>
+      <button class="btn sm" data-preset="0x00000100">0x100 — yalnızca READY</button>
+      <button class="btn sm" data-preset="0x80000104">0x80000104 — bilinmeyen bitler</button>
+      <button class="btn sm" data-preset="0x00000000">temizle</button>
+    </div>
+    <div class="bitlab">
+      <div>
+        <div class="reg" id="regHi"></div>
+        <div class="reg" id="regLo"></div>
+        <div class="regval"><span>REG_STATUS = <b id="regHex">0x00000000</b></span><span id="regCheck"></span></div>
+        <div class="out" id="bitOut"></div>
+      </div>
+      <div>
+        <div class="codehead"><span>StatusDomain::BitEntries — sıra = öncelik</span><span>MakeBitmaskDomain("drv.bus_hw", …)</span></div>
+        <div class="prio" id="prio"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================================ RECOVERY -->
+<section id="recovery">
+  <div class="eyebrow">05 · KURTARMA İPUCU <span class="new">YENİ</span></div>
+  <h2>"Bu hatayı alınca ne yapmalıyım?"</h2>
+  <p class="sub">Her tablo satırında isteğe bağlı bir <code>Recovery</code> sütunu var. Yazılmazsa hatanın <code>ErrKind</code>'ından türetilir. Modül yazarı bildiğini ekler: <code>CableBreak</code> bir <code>IoError</code>'dır ama ölümcüldür; bu bus'ta <code>Nack</code> geçicidir.</p>
+  <div class="rectable">
+    <div class="rcol r1"><h3>Retry</h3><p>Sonraki periyotta tekrar dene</p><span class="k">Timeout</span><span class="k">WouldBlock</span><span class="k">Busy</span></div>
+    <div class="rcol r2"><h3>Degrade</h3><p>Yedek yol / azaltılmış mod</p><span class="k">DeadlineMissed</span><span class="k">InvalidArgument</span><span class="k">OutOfRange</span><span class="k">NotFound</span><span class="k">AlreadyExists</span><span class="k">NoResources</span><span class="k">NotSupported</span><span class="k">IoError</span><span class="k">ProtocolError</span></div>
+    <div class="rcol r3"><h3>Fatal</h3><p>Güvenli duruma geç</p><span class="k">Unknown</span><span class="k">InvalidState</span><span class="k">PermissionDenied</span><span class="k">Internal</span></div>
+    <div class="rcol r4"><h3>None</h3><p>Kurtarma gerekmiyor</p><span class="k">Cancelled</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span>Bu varsayılan eşleme <b>onaylıdır</b> ve tek yerde durur: <code>Recovery.h → GetDefaultRecovery()</code>. <code>InvalidArgument</code> bilerek <code>Degrade</code>: programcı hatası olan yanlış argüman <code>RT_ASSERT</code>'e gider; hata olarak dönenler dış girdidir (komut, mesaj, dosya) ve reddedilir. Eşleme bir <b>ipucudur, emir değildir</b>: aynı <code>Timeout</code> bir alt sistemde önemsiz, başka birinde kritik olabilir; son kararı uygulama politikası verir.</span></div>
+  <div class="grid g2">
+<pre class="hl">static constexpr std::array Entries{
+    // Recovery yazılmazsa ErrKind'dan türetilir
+    rt::ErrorEntry{1, "Nack",    "NACK received", rt::ErrKind::IoError,
+                   rt::Recovery::Retry},                          // ezildi
+    rt::ErrorEntry{2, "BusBusy", "bus busy", rt::ErrKind::Busy},  // -> Retry
+    rt::ErrorEntry{6, "InvalidAddress", "...",
+                   rt::ErrKind::InvalidArgument},                 // -> Degrade
+};</pre>
+<pre class="hl">switch (status.GetError().GetRecovery()) {
+    case rt::Recovery::Retry:   RetryNextCycle();    break;
+    case rt::Recovery::Degrade: EnterDegradedMode(); break;
+    case rt::Recovery::Fatal:   EnterSafeState();    break;
+    case rt::Recovery::None:                         break;
+}
+// kısayollar
+if (result.HasFailedWith(rt::Recovery::Fatal)) { ... }
+if (error.IsTransient()) { ... }   // = Retry</pre>
+  </div>
+</section>
+
+<!-- ================================================================ JOURNEY -->
+<section id="journey">
+  <div class="eyebrow">06 · CANLI SİMÜLASYON <span class="soon">TASARIM</span></div>
+  <h2>Bir hatanın yolculuğu: sürücüden başka platforma</h2>
+  <p class="sub">Bir senaryo seçin. <code>Busy</code>'nin anında tekrar denenmesini, <code>Recovery</code> ile kontrol döngüsünün kararını, RT thread'in 40 byte'lık <code>memcpy</code>'sini ve encoder'ın bir domain'i ya da kaynak dosyayı <b>ilk gördüğünde</b> tanımını gönderdiğini izleyin. Baytlar ve görüntüleyici satırları, C++ v2 encoder'ı ile bayt bayt aynı çıktıyı üreten bir encoder/decoder ile üretiliyor.</p>
+  <div class="note"><b>ℹ</b><span><b>Tasarım önizlemesi.</b> Bu bölümdeki log katmanı (<code>ErrorEvent</code>, <code>SpscRing</code>, encoder / decoder) repoda henüz yok; logging bileşeni yazılırken eklenecek ve adları repo kurallarına göre değişebilir. Buradaki çekirdek tipler (<code>ErrCode</code>, <code>Result</code>, <code>Recovery</code>) ise repodakiyle aynıdır.</span></div>
+  <div class="controls" id="scenarios"></div>
+  <div class="controls">
+    <button class="btn sm" id="burst">⚡ Patlama: 12 hata (kuyruk 8)</button>
+    <button class="btn sm" id="relink">↻ Bağlantıyı yenile (resetLink)</button>
+    <button class="btn sm" id="clearSim">Temizle</button>
+    <div style="display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;margin-left:auto">Hız <input type="range" id="speed" min="0.4" max="3" step="0.1" value="1"> <span id="speedV" class="mono">1.0×</span></div>
+  </div>
+  <div class="card" id="simCard" style="position:relative">
+    <div class="zones"><div class="z1">RT GÖREV · HEAP YOK · BLOKLAMAZ</div><div class="z2">DRAIN THREAD · RT DEĞİL</div><div class="z3">BAŞKA PLATFORM</div></div>
+    <div class="pipe" id="pipe"></div>
+    <div class="token" id="token">—</div>
+    <div class="simgrid">
+      <div><div class="codehead"><span>iz (trace)</span><span id="stepNote"></span></div><div class="console" id="console"></div></div>
+      <div>
+        <div class="codehead"><span>SpscRing&lt;ErrorEvent, 8&gt; — 40 B/slot</span><span>H = head · T = tail</span></div>
+        <div class="ring" id="ring"></div>
+        <div class="ringinfo"><span>dolu: <b id="rFill">0</b>/8</span><span>düşürülen: <b id="rDrop">0</b></span><span>gönderilen bayt: <b id="rBytes">0</b></span></div>
+        <div class="codehead" style="margin-top:14px"><span>log_viewer — yalnızca decoder başlığı</span><span id="vDomains">0 domain · 0 dosya</span></div>
+        <div class="viewer" id="viewer"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================================ REPORTER -->
+<section id="reporter">
+  <div class="eyebrow">07 · ERRORREPORTER <span class="soon">TASARIM</span></div>
+  <h2>ErrorReporter: RT görevinden log'a giden tek kapı</h2>
+  <p class="sub"><code>rt::log::ErrorReporter</code>, bir RT görevinin hataları log'a göndermek için kullandığı küçük bir nesnedir. Tek işi şudur: hatayı, <b>nerede</b> (dosya + satır), <b>ne zaman</b> (saat) ve <b>kimin</b> (görev) raporladığı bilgisiyle 40 byte'lık bir <code>ErrorEvent</code>'e koyup, beklemeden kuyruğa itmek. Metin üretmez, sistem çağrısı yapmaz, heap kullanmaz.</p>
+  <div class="note"><b>ℹ</b><span><b>Tasarım önizlemesi.</b> Bu bölümdeki log katmanı (<code>rt::log::ErrorReporter</code>) repoda henüz yok; logging bileşeni yazılırken eklenecek ve adları repo kurallarına göre değişebilir. Buradaki çekirdek tipler (<code>ErrCode</code>, <code>Result</code>, <code>Recovery</code>) ise repodakiyle aynıdır.</span></div>
+
+  <div class="grid g2">
+    <div class="card">
+      <h3>Anatomi</h3>
+<pre class="hl">template &lt;std::size_t N&gt;
+class ErrorReporter {
+public:
+    ErrorReporter(SpscRing&lt;ErrorEvent, N&gt;&amp; ring,  // nereye
+                  uint32_t taskId,                     // kim
+                  ClockFn  clock = &amp;steadyClockNs);    // ne zaman
+
+    // nerede: çağıran satır, derleme zamanında
+    bool report(ErrCode e,
+        std::source_location loc = std::source_location::current());
+
+    template &lt;class R&gt;   // Result&lt;T&gt; / Status
+    R&amp;&amp; check(R&amp;&amp; r,
+        std::source_location loc = std::source_location::current());
+private:
+    Ring&amp;    ring_;    // referans, sahibi değil
+    ClockFn  clock_;   // uint64_t(*)() noexcept
+    uint32_t taskId_;
+};</pre>
+    </div>
+    <div class="card">
+      <h3>Üç parça, üç soru</h3>
+      <div class="out prose" style="margin-top:4px">
+        <div class="orow"><span>ring</span><b>Nereye? Görev başına bir <code>SpscRing</code>. Tek üretici (bu görev), tek tüketici (drain thread). Reporter yalnızca referans tutar; kuyruk reporter'dan uzun yaşamalı.</b></div>
+        <div class="orow"><span>taskId</span><b>Kim? Uygulamanın verdiği sayı (görev numarası, thread id…). Log'da her satırda görünür; aynı hatanın hangi görevden geldiğini ayırır.</b></div>
+        <div class="orow"><span>clock</span><b>Ne zaman? <code>uint64_t(*)() noexcept</code>: monotonik, nanosaniye, RT-güvenli olmalı. Verilmezse <code>steady_clock</code>. RTOS'ta tick sayacı ya da donanım zamanlayıcısı verilir.</b></div>
+        <div class="orow"><span>loc (otomatik)</span><b>Nerede? Varsayılan argüman <code>source_location::current()</code>, ÇAĞIRAN satırda değerlendirilir: dosya ve satır derleme zamanında sabitlenir, çalışma zamanı maliyeti yoktur.</b></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h3>Çağrı laboratuvarı</h3>
+    <p class="sub" style="margin:0 0 12px">Bir RT görevinin periyodik fonksiyonu. Satırlardaki düğmelere basın: her çağrının ürettiği <code>ErrorEvent</code>, adım adım ne olduğu ve kuyruğun durumu aşağıda görünür. Saat politikasını değiştirip zaman damgasının nasıl değiştiğine bakın.</p>
+    <div class="controls">
+      <span class="mono" style="color:var(--dim);font-size:12.5px">saat politikası:</span>
+      <div class="seg" id="rClock"><button data-c="steady" class="on">steadyClockNs (varsayılan)</button><button data-c="rtos">myRtosClockNs (1 ms tick)</button></div>
+      <span class="mono" style="color:var(--dim);font-size:12.5px">taskId = 7</span>
+    </div>
+    <div class="grid">
+      <div>
+        <div class="codehead"><span>app/control_task.cpp</span><span>ControlTask::cycle()</span></div>
+        <div class="srclist" id="srcList"></div>
+      </div>
+      <div>
+        <div class="codehead"><span>report() içinde olanlar</span><span id="rResult"></span></div>
+        <div class="rsteps" id="rSteps"></div>
+      </div>
+    </div>
+    <div class="codehead" style="margin-top:16px"><span>üretilen ErrorEvent — 40 B, trivially copyable, dolgusuz</span><span id="rEvNote"></span></div>
+    <div class="membar" id="rEvBar" style="height:84px"></div>
+    <div class="ruler" id="rEvRuler"></div>
+    <div class="grid g2" style="margin-top:16px">
+      <div>
+        <div class="codehead"><span>SpscRing&lt;ErrorEvent, 8&gt;</span><span>H = head (reporter) · T = tail (drain)</span></div>
+        <div class="ring" id="rRing"></div>
+        <div class="ringinfo"><span>dolu: <b id="rrFill">0</b>/8</span><span>düşürülen: <b id="rrDrop">0</b></span></div>
+        <div class="controls" style="margin-top:10px">
+          <button class="btn sm" id="rFill">Kuyruğu doldur (9× C)</button>
+          <button class="btn sm" id="rDrain">Drain: 1 olay al ve kodla</button>
+          <button class="btn sm" id="rReset">Sıfırla</button>
+        </div>
+      </div>
+      <div>
+        <div class="codehead"><span>drain thread çıktısı</span><span>ErrorLogEncoder (gerçek bayt sayıları)</span></div>
+        <div class="viewer" id="rOut" style="height:150px"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card">
+      <h3>report() mu, check() mi?</h3>
+      <div class="out prose">
+        <div class="orow"><span>report(ec)</span><b>Elinde bir <code>ErrCode</code> var ve onu raporlamak istiyorsun. Dönüş: <code>true</code> kuyruğa girdi, <code>false</code> kuyruk dolu, olay düşürüldü (RT görevi <b>beklemez</b>).</b></div>
+        <div class="orow"><span>check(result)</span><b>Bir <code>Result</code>/<code>Status</code>'u olduğu gibi geçirir; <b>yalnızca hatalıysa</b> raporlar. Başarıda maliyet bir karşılaştırmadır. Konum: <code>check()</code>'in yazıldığı satır.</b></div>
+        <div class="orow"><span>dönüşü kullanmak</span><b><code>auto t = rep.check(sensor.read());</code> — sonuç aynen döner; hata yönetimi (Recovery kararı) yine çağıranda.</b></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Maliyet (RT yolu)</h3>
+      <table class="tbl" style="font-size:13.5px">
+        <tr><td>Konum (dosya, satır)</td><td class="yes">0</td><td>derleme zamanı sabiti</td></tr>
+        <tr><td>Saat okuma</td><td class="mid">1 çağrı</td><td>politikaya bağlı; RT-güvenli olmalı</td></tr>
+        <tr><td>ErrorEvent oluşturma + kopya</td><td class="yes">40 B</td><td>memcpy, dolgusuz</td></tr>
+        <tr><td>Kuyruk</td><td class="yes">2 atomik</td><td>acquire/release, kilit yok</td></tr>
+        <tr><td>Heap, metin, sistem çağrısı</td><td class="yes">yok</td><td>hepsi drain thread'de</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h3>Kural: hata ilk oluştuğu yerde, bir kez raporlanır</h3>
+    <p class="sub" style="margin:0 0 12px">Aynı hatayı her katmanda raporlamak log'u çoğaltır ve hangi satırın asıl kaynak olduğunu bulanıklaştırır. <code>RT_TRY</code> ile yukarı aktarılan hata <b>yeniden raporlanmaz</b>.</p>
+    <div class="controls"><div class="seg" id="dupSeg"><button data-d="bad" class="on">Yanlış: her katmanda raporla</button><button data-d="good">Doğru: bir kez</button></div></div>
+    <div class="grid g2">
+      <pre class="hl" id="dupCode"></pre>
+      <div><div class="codehead"><span>bir NACK için log çıktısı</span><span id="dupCount"></span></div><div class="viewer" id="dupLog" style="height:auto;min-height:120px"></div></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h3>Diğer kurallar</h3>
+    <div class="out prose">
+      <div class="orow"><span>görev başına bir</span><b><code>SpscRing</code> tek üreticilidir: iki görev aynı ring'e (ya da aynı reporter'a) yazmamalı. Her RT görevine kendi ring'i ve reporter'ı; drain thread hepsini sırayla boşaltır.</b></div>
+      <div class="orow"><span>ömür</span><b>Ring reporter'dan, reporter görevden uzun yaşamalı (genelde ikisi de statik/görev nesnesinin üyesi). <code>file</code> göstericisi statik ömürlüdür (<code>source_location</code> garantisi).</b></div>
+      <div class="orow"><span>kuyruk dolu</span><b>Olay düşürülür, <code>ring.dropped()</code> artar. Drain thread bu sayacı periyodik okuyup "N olay kayboldu" diye ayrıca raporlamalı. Ring boyutunu en kötü patlamaya göre seçin.</b></div>
+      <div class="orow"><span>saat sözleşmesi</span><b>Monotonik (geri gitmez), nanosaniye, kilitsiz/sistem çağrısız. Linux'ta <code>steady_clock</code> vDSO ile uygundur; RTOS'ta tick × periyot ya da donanım sayacı.</b></div>
+      <div class="orow"><span>RT olmayan kod</span><b>Aynı reporter non-RT kodda da kullanılabilir; ama non-RT kod doğrudan formatlayıp yazabilir. Reporter'ın değeri RT yolunda.</b></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================================ WIRE -->
+<section id="wire">
+  <div class="eyebrow">08 · KABLO FORMATI v2 <span class="soon">TASARIM</span></div>
+  <h2>Log akışı kendini tanımlar</h2>
+  <p class="sub">Simülasyonun ürettiği <b>gerçek baytlar</b>; bir alanın üzerine gelin. <span class="pill info">Hello</span> akışı başlatır, <span class="pill dom">DomainDef</span> bir domain'in türünü ve tablosunu (recovery dahil) bir kez taşır, <span class="pill file">FileDef</span> bir kaynak dosyanın yolunu bir kez taşır, <span class="pill wire">ErrorEvent</span> sonrasında yalnızca <code>{domain id, kod, kind, recovery}</code> + <code>{fileId, satır}</code> taşır.</p>
+  <div class="note"><b>ℹ</b><span><b>Tasarım önizlemesi.</b> Bu bölümdeki log katmanı (kablo formatı v2) repoda henüz yok; logging bileşeni yazılırken eklenecek ve adları repo kurallarına göre değişebilir. Buradaki çekirdek tipler (<code>ErrCode</code>, <code>Result</code>, <code>Recovery</code>) ise repodakiyle aynıdır.</span></div>
+  <div class="card"><div class="wire" id="wireView"></div><div class="fieldinfo" id="fieldInfo">Bir bayta gelin…</div></div>
+  <div class="grid g3" style="margin-top:16px">
+    <div class="card"><h3>Dosya yolu bir kez</h3><p class="sub" style="margin:0">Drain thread yolun FNV-1a hash'ini hesaplar; olay yalnızca 8 B (<code>fileId + line</code>) taşır. Konumsuz olay 27 B, konumlu 35 B.</p></div>
+    <div class="card"><h3>v1 hâlâ okunur</h3><p class="sub" style="margin:0">Çözücü sürümü Hello'dan öğrenir; v1 kayıtlarında recovery ve konum boş kalır. Bilinmeyen kayıt tipleri atlanır.</p></div>
+    <div class="card"><h3>Eksik tanım = yine okunur</h3><p class="sub" style="margin:0"><code>kind</code> ve <code>recovery</code> her olayda taşınır; akışa ortadan katılan alıcı bile ne yapacağını bilir.</p></div>
+  </div>
+</section>
+
+<!-- ================================================================ MEMORY -->
+<section id="memory">
+  <div class="eyebrow">09 · BELLEK DÜZENİ</div>
+  <h2>"Null ise başarı": ayrı bir bayrak yok</h2>
+  <p class="sub"><code>Result&lt;T&gt;</code> = domain göstericisi + bir <code>union</code>. Gösterici <code>nullptr</code> ise union'da değer, değilse hata kodu (bitmask'te ham register) yaşar. <code>std::expected</code> ayrıca bir <code>bool</code> taşır.</p>
+  <div class="card">
+    <div class="memctl"><div class="seg" id="segT"></div><div class="seg" id="segS"><button data-s="ok" class="on">başarı</button><button data-s="err">hata</button><button data-s="bits">bitmask hata</button></div></div>
+    <div class="membar" id="membar"></div><div class="ruler" id="ruler"></div>
+    <div class="memnote" id="memnote"></div><div class="sizes" id="sizes"></div>
+  </div>
+</section>
+
+<!-- ================================================================ QUESTIONS -->
+<section id="questions">
+  <div class="eyebrow">10 · KARŞILAŞTIRMA</div>
+  <h2>Bir hataya sorulan sorular</h2>
+  <p class="sub">Bir hata seçin: solda hatanın <b>kimlik kartı</b> (nerede, nasıl tanımlandığı ve tüm özellikleri), sağda ona sorulabilecek sorular ve cevapları. Uygulama mantığını <code>Is(ErrKind)</code> ve <code>GetRecovery()</code> üzerine kurun: alt katman I2C'den SPI'ya geçse bile üst katman kodu değişmez.</p>
+  <div class="grid g2">
+    <div class="card"><div class="errpick" id="errPick"></div><div id="qProps"></div></div>
+    <div class="card" id="qAnswers"></div>
+  </div>
+</section>
+
+<!-- ================================================================ DOMAIN BUILDER -->
+<section id="domain">
+  <div class="eyebrow">11 · YENİ MODÜL</div>
+  <h2>Domain tanımlamak: derleme zamanı doğrulaması</h2>
+  <p class="sub">Türü seçin ve tabloyu düzenleyin. <code>MakeDomain</code> / <code>MakeBitmaskDomain</code>'in <code>consteval</code> içinde yaptığı kontrollerin aynısı canlı çalışıyor: kodları boşluklu yapın, iki maskeyi çakıştırın, bir adı silin.</p>
+  <div class="controls"><div class="seg" id="dMode"><button data-m="table" class="on">Tablolu</button><button data-m="bitmask">Bitmask</button></div></div>
+  <div class="grid">
+    <div class="card">
+      <label class="codehead" for="dName"><span>domain adı</span><span id="dId" class="mono"></span></label>
+      <input class="dname" id="dName" value="net.tcp" spellcheck="false">
+      <table class="dtable" id="dTable"><thead><tr id="dHead"></tr></thead><tbody></tbody></table>
+      <button class="btn sm" id="dAdd">+ satır</button>
+      <div class="verdict" id="dVerdict"></div>
+    </div>
+    <div><div class="codehead"><span>üretilen başlık</span><span>makro yok · framework'e dokunulmaz</span></div><pre class="hl" id="dCode"></pre></div>
+  </div>
+</section>
+
+<!-- ================================================================ RT -->
+<section id="rt">
+  <div class="eyebrow">12 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>ErrCode</code> / <code>Result</code> / <code>Status</code> oluşturma, kopyalama, <code>IsOk()</code>, <code>GetError()</code>, <code>GetValue()</code>, <code>==</code></td><td class="yes">✓</td><td>Heap/exception yok; 16 B, trivially copyable.</td></tr>
+      <tr><td><code>GetKind()</code>, <code>Is()</code>, <code>GetRecovery()</code>, <code>IsTransient()</code>, <code>GetName()</code>, <code>GetMessageText()</code></td><td class="yes">✓</td><td>Tablolu: O(1) dizi erişimi; bitmask: O(N≤32) tarama; açık uçlu: switch kancası.</td></tr>
+      <tr><td><code>HasBit()</code>, <code>GetBits()</code>, <code>CheckBits()</code>, <code>FromBits()</code></td><td class="yes">✓</td><td>Bit işlemleri.</td></tr>
+      <tr><td><code>Format(buffer)</code> — tablolu, bitmask, statik mesajlı errno</td><td class="yes">✓</td><td>Statik kopya + elle hex; <code>snprintf</code> yok.</td></tr>
+      <tr><td><code>Format(buffer)</code> — tabloda olmayan errno, Win32</td><td class="no">✗</td><td><code>strerror_r</code> / <code>FormatMessage</code> → drain thread.</td></tr>
+      <tr><td><code>ErrorReporter::report()</code> / <code>check()</code> <span class="soon">TASARIM</span></td><td class="yes">✓</td><td>Saat okuma + 40 B memcpy + 2 atomik. Konum derleme zamanında yakalanır. Kuyruk doluysa beklemez, düşürür.</td></tr>
+      <tr><td><code>ErrorLogEncoder</code> <span class="soon">TASARIM</span></td><td class="mid">~</td><td>Heap yok, deterministik; ama metin ve hash üretir → drain thread.</td></tr>
+      <tr><td><code>ErrorLogDecoder</code> <span class="soon">TASARIM</span></td><td class="no">✗</td><td>Alıcı taraf: <code>std::string</code>, <code>unordered_map</code>.</td></tr>
+    </tbody></table></div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Hata ilk oluştuğu yerde raporlanır <span class="soon">TASARIM</span></h3><p class="sub" style="margin:0 0 12px"><code>RT_TRY</code> ile yukarı aktarılan hata yeniden raporlanmaz; aksi halde aynı hata birden çok kez, yanlış satırlarla loglanır.</p>
+<pre class="hl">rt::log::ErrorReporter rep(ring, kTaskId, &amp;myRtosClockNs);
+
+if (raw &amp; kOverrun) rep.report(drv::uart::Err::Overrun);   // bu satır
+auto t = rep.check(sensor.read());                         // hata varsa bu satır</pre></div>
+    <div class="card"><h3>Hata aktarma: tek makro çifti</h3><p class="sub" style="margin:0 0 12px">C++'ta <code>?</code> yok, MSVC statement expression desteklemiyor; taşınabilir bildirim biçimi kullanılıyor.</p>
+<pre class="hl">#include &lt;rt/Macros.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+
+rt::Result&lt;int&gt; ControlStep(Sensor&amp; sensor)
+{
+    RT_TRY(sensor.SelfTest());           // Status
+    RT_TRY_ASSIGN(const float celsius,   // Result&lt;float&gt;
+                  sensor.Read());
+    return celsius &gt; HotLimit ? FullSpeed : HalfSpeed;
+}</pre></div>
+  </div>
+</section>
+
+</main>
+
+<footer>RtFramework · Hata sistemi · kod: <code>Src/RtBase/include/rt/error/</code> (<code>ErrKind.h</code>, <code>Recovery.h</code>, <code>ErrorDomain.h</code>, <code>ErrCode.h</code>, <code>Result.hpp</code>), <code>Src/RtBase/include/rt/Macros.h</code> ve <code>Src/RtOs/include/rt/os/</code> (<code>ErrnoError.h</code>, <code>Win32Error.h</code>). Sayfadaki FNV-1a domain id'leri C++ koduyla aynı değerleri üretir; log katmanı (06–08) tasarım önizlemesidir. · <a href="index.html">Tüm bileşenler</a></footer>
+
+<script>
+"use strict";
+/* ===================================================================== yardımcılar */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const hex2 = b => b.toString(16).padStart(2, "0");
+const hex8 = v => (v >>> 0).toString(16).padStart(8, "0");
+const hx = v => "0x" + hex8(v);
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const KW = "namespace|enum|class|struct|public|static|inline|constexpr|consteval|const|return|if|else|auto|noexcept|template|using|for|static_assert|switch|case|default|void|int|bool|float|true|false|nullptr|requires|break";
+const TY = "int32_t|uint8_t|uint16_t|uint32_t|uint64_t|size_t|rt|log|Result|Status|ErrCode|ErrorDomain|ErrorEntry|BitEntry|ErrKind|Recovery|Err|RetVal|std|ErrorReporter|StringView|DomainType|OpenDomainHooks";
+const RE = new RegExp(`(\\/\\/[^\\n]*)|("(?:[^"\\\\]|\\\\.)*")|\\b(${KW})\\b|\\b(${TY})\\b|\\b(RT_TRY_ASSIGN|RT_TRY)\\b|\\b(0x[0-9a-fA-F]+[uU]?|\\d+(?:\\.\\d+)?[fuFU]?)\\b`, "g");
+function highlight(src) {
+  let out = "", last = 0;
+  src.replace(RE, (m, c, s, k, t, mac, n, off) => {
+    out += esc(src.slice(last, off));
+    out += `<span class="${c ? "c" : s ? "s" : k ? "k" : t ? "t" : mac ? "m" : "n"}">${esc(m)}</span>`;
+    last = off + m.length;
+  });
+  return out + esc(src.slice(last));
+}
+function hlAll() { $$("pre.hl").forEach(p => { if (!p.dataset.done) { p.innerHTML = highlight(p.textContent); p.dataset.done = 1; } }); }
+function setCode(el, txt) { el.dataset.done = ""; el.textContent = txt; hlAll(); }
+
+/* ===================================================================== model (C++ ile birebir) */
+function fnv1a(str) {
+  let h = 2166136261;
+  for (const b of new TextEncoder().encode(str)) { h ^= b; h = Math.imul(h, 16777619) >>> 0; }
+  return h >>> 0;
+}
+const KINDS = ["Unknown","Timeout","WouldBlock","Busy","Cancelled","DeadlineMissed","InvalidArgument","OutOfRange","InvalidState","NotFound","AlreadyExists","PermissionDenied","NoResources","NotSupported","IoError","ProtocolError","Internal"];
+const KMSG = ["unknown error","timed out","operation would block","resource busy","operation cancelled","deadline missed","invalid argument","value out of range","invalid state","not found","already exists","permission denied","out of resources","not supported","I/O error","protocol error","internal error"];
+const K = Object.fromEntries(KINDS.map((n, i) => [n, i + 1]));
+const RECN = ["", "Retry", "Degrade", "Fatal", "None"];
+const R = { Retry: 1, Degrade: 2, Fatal: 3, None: 4 };
+function defRec(k) {
+  const n = KINDS[k - 1];
+  if (["Timeout","WouldBlock","Busy"].includes(n)) return R.Retry;
+  if (["DeadlineMissed","InvalidArgument","OutOfRange","NotFound","AlreadyExists","NoResources","NotSupported","IoError","ProtocolError"].includes(n)) return R.Degrade;
+  if (n === "Cancelled") return R.None;
+  return R.Fatal;
+}
+const T_TABLE = 0, T_OPEN = 1, T_BITS = 2;
+function tableDomain(name, rows) {
+  return { name, id: fnv1a(name), type: T_TABLE, entries: rows.map((r, i) => ({ code: i + 1, name: r[0], message: r[1], kind: K[r[2]], recovery: r[3] ? R[r[3]] : defRec(K[r[2]]) })) };
+}
+function bitmaskDomain(name, rows) {
+  const bits = rows.map(r => ({ mask: r[0] >>> 0, name: r[1], message: r[2], kind: K[r[3]], recovery: r[4] ? R[r[4]] : defRec(K[r[3]]) }));
+  return { name, id: fnv1a(name), type: T_BITS, bits, bitUnion: bits.reduce((a, b) => (a | b.mask) >>> 0, 0) };
+}
+const ERRNO = { 2: ["ENOENT","No such file or directory","NotFound"], 4: ["EINTR","Interrupted system call","Cancelled"], 11: ["EAGAIN","Resource temporarily unavailable","WouldBlock"], 16: ["EBUSY","Device or resource busy","Busy"], 110: ["ETIMEDOUT","Connection timed out","Timeout"] };
+const D = {
+  rt: tableDomain("rt", KINDS.map((n, i) => [n, KMSG[i], n])),
+  i2c: tableDomain("drv.i2c", [["Nack","NACK received","IoError","Retry"],["BusBusy","bus busy","Busy"],["ArbitrationLost","arbitration lost","Busy"],["Timeout","transfer timeout","Timeout"],["ClockStretchTooLong","slave held SCL low for too long","Timeout"],["InvalidAddress","address is outside the 7-bit range","InvalidArgument"]]),
+  temp: tableDomain("sensor.temp", [["NotResponding","temperature sensor not responding","IoError"],["ReadingOutOfRange","reading outside physical range","OutOfRange"],["NotInitialized","sensor used before init()","InvalidState"]]),
+  bus: bitmaskDomain("drv.bus_hw", [[1 << 4,"CableBreak","physical bus cable break","IoError","Fatal"],[1 << 3,"DmaBusFault","DMA bus fault","Internal"],[1 << 2,"BusTimeout","remote terminal no response","Timeout"],[1 << 1,"RxParityErr","receive parity error","ProtocolError","Retry"],[1 << 0,"TxFifoFull","transmit FIFO full","Busy"]]),
+  errno: { name: "os.errno.linux", id: fnv1a("os.errno.linux"), type: T_OPEN, hooks: {
+    kind: c => ERRNO[c] ? K[ERRNO[c][2]] : K.Unknown,
+    recovery: c => c === 4 ? R.Retry : defRec(ERRNO[c] ? K[ERRNO[c][2]] : K.Unknown),
+    name: c => ERRNO[c] ? ERRNO[c][0] : "",
+    message: c => ERRNO[c] ? ERRNO[c][1] : "" } }
+};
+const ec = (dom, code) => ({ dom, code: code | 0 });
+const bitsOf = e => e.code >>> 0;
+const entryOf = e => e.dom.type === T_TABLE ? (e.dom.entries[e.code - 1] || null) : null;
+const dominant = (d, raw) => d.type === T_BITS ? (d.bits.find(b => (raw & b.mask) !== 0) || null) : null;
+function kindOf(e) { if (e.dom.type === T_TABLE) return (entryOf(e) || { kind: K.Unknown }).kind; if (e.dom.type === T_BITS) return (dominant(e.dom, bitsOf(e)) || { kind: K.Unknown }).kind; return e.dom.hooks.kind(e.code); }
+function recOf(e) { if (e.dom.type === T_TABLE) { const x = entryOf(e); return x ? x.recovery : defRec(K.Unknown); } if (e.dom.type === T_BITS) { const b = dominant(e.dom, bitsOf(e)); return b ? b.recovery : defRec(K.Unknown); } return e.dom.hooks.recovery ? e.dom.hooks.recovery(e.code) : defRec(kindOf(e)); }
+function nameOf(e) { if (e.dom.type === T_TABLE) return (entryOf(e) || {}).name || ""; if (e.dom.type === T_BITS) return (dominant(e.dom, bitsOf(e)) || {}).name || ""; return e.dom.hooks.name(e.code); }
+function msgOf(e) { if (e.dom.type === T_TABLE) return (entryOf(e) || {}).message || ""; if (e.dom.type === T_BITS) return (dominant(e.dom, bitsOf(e)) || {}).message || ""; return e.dom.hooks.message(e.code); }
+function formatOf(e) {
+  if (e.dom.type === T_BITS) {
+    const raw = bitsOf(e); let known = 0; const parts = [];
+    for (const b of e.dom.bits) if (raw & b.mask) { parts.push(b.name); known = (known | (raw & b.mask)) >>> 0; }
+    const unknown = (raw & ~known) >>> 0; if (unknown) parts.push("+" + hx(unknown));
+    return parts.join("|") + " (" + hx(raw) + ")";
+  }
+  return msgOf(e) || "unknown errno";
+}
+const label = e => e.dom.type === T_BITS ? `${e.dom.name}/${formatOf(e).split(" ")[0]}` : `${e.dom.name}/${nameOf(e) || e.code}`;
+
+/* ===================================================================== hero sayaçları */
+function countUp(el) {
+  const to = +el.dataset.count; if (reduceMotion || to === 0) { el.textContent = to; return; }
+  const t0 = performance.now();
+  const tick = t => { const p = Math.min(1, (t - t0) / 900); el.textContent = Math.round(to * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+}
+
+/* ===================================================================== 01 üç yer */
+const ADDS = [
+  { to: "cat", t: "Recovery sütunu (ErrorEntry)", s: "dolgu baytında · satır yine 48 B" },
+  { to: "cat", t: "BitEntry tablosu (bitmask)", s: "yeni domain türü" },
+  { to: "cat", t: "errno statik ad + mesaj", s: "EAGAIN, …" },
+  { to: "log", t: "const char* file", s: "+8 B" },
+  { to: "log", t: "uint32_t line", s: "dolguya oturur" },
+];
+let addTimer = [];
+function showAdds() {
+  resetAdds();
+  ADDS.forEach((a, i) => addTimer.push(setTimeout(() => {
+    const c = document.createElement("div"); c.className = "chip add";
+    c.innerHTML = `<span>+ ${esc(a.t)}</span><small>${esc(a.s)}</small>`;
+    $(a.to === "cat" ? "#catSlots" : "#logSlots").appendChild(c);
+    requestAnimationFrame(() => requestAnimationFrame(() => c.classList.add("in")));
+    if (a.to === "log") $("#evSize").textContent = "40 B";
+    $("#lock").animate([{ transform: "scale(1)" }, { transform: "scale(1.03)" }, { transform: "scale(1)" }], { duration: 400 });
+  }, reduceMotion ? 0 : 450 * i)));
+}
+function resetAdds() { addTimer.forEach(clearTimeout); addTimer = []; $$(".chip.add").forEach(c => c.remove()); $("#evSize").textContent = "32 B"; }
+
+/* ===================================================================== 02 problem */
+const MODS = [
+  { n: "drv.i2c", errs: ["NACK","BUS_BUSY","TIMEOUT"] }, { n: "drv.spi", errs: ["CRC","TIMEOUT"] },
+  { n: "net.tcp", errs: ["CONN_RESET","TIMEOUT"] }, { n: "sensor.temp", errs: ["OUT_OF_RANGE"] },
+  { n: "storage.fs", errs: ["NOT_FOUND","NO_SPACE"] }, { n: "motor.ctl", errs: ["OVERCURRENT","TIMEOUT"] },
+  { n: "can.bus", errs: ["BUS_OFF","TIMEOUT"] }, { n: "app.cfg", errs: ["PARSE"] }
+];
+let modCount = 0;
+function modPos(i, n) { const a = -Math.PI / 2 + (i / Math.max(n, 1)) * Math.PI * 2; return [50 + 38 * Math.cos(a), 50 + 37 * Math.sin(a)]; }
+function renderProblem() {
+  const ob = $("#oldBoard"), svg = $("#oldSvg"), c = $("#central");
+  $$(".mod", ob).forEach(m => m.remove()); svg.innerHTML = "";
+  const vals = ["RV_SUCCESS = 0", "RV_FAIL"]; let timeouts = 0;
+  for (let i = 0; i < modCount; i++) {
+    const m = MODS[i];
+    m.errs.forEach(e => { vals.push(`RV_${m.n.split(".")[1].toUpperCase()}_${e}`); if (e === "TIMEOUT") timeouts++; });
+    const [x, y] = modPos(i, modCount);
+    const d = document.createElement("div"); d.className = "mod"; d.textContent = m.n; d.style.left = x + "%"; d.style.top = y + "%"; ob.appendChild(d);
+    svg.insertAdjacentHTML("beforeend", `<line x1="${x}%" y1="${y}%" x2="50%" y2="50%" style="stroke:var(--err-line)" stroke-width="1.5" stroke-dasharray="4 4" opacity=".8"/>`);
+  }
+  c.innerHTML = `<div class="ttl">retval.h — enum RetVal</div>${vals.length > 6 ? `<div style="color:var(--dim)">… ${vals.length - 6} değer daha</div>` : ""}${vals.slice(-6).map(v => `<div>${esc(v)},</div>`).join("")}`;
+  c.classList.remove("shake"); void c.offsetWidth; if (modCount) c.classList.add("shake");
+  $("#mOldVals").textContent = vals.length; $("#mOldRebuild").textContent = modCount; $("#mOldTo").textContent = timeouts;
+  const nb = $("#newBoard");
+  $$(".dombox", nb).forEach((b, i) => { if (i >= modCount) b.remove(); });
+  for (let i = $$(".dombox", nb).length; i < modCount; i++) {
+    const m = MODS[i], b = document.createElement("div"); b.className = "dombox";
+    b.style.left = (14 + (i % 4) * 24) + "%"; b.style.top = (18 + Math.floor(i / 4) * 34) + "%";
+    b.innerHTML = `<div class="dn">${m.n}</div>${m.errs.slice(0, 2).map((e, k) => `<div>${k + 1}: ${e.toLowerCase()}</div>`).join("")}<div style="color:var(--dim)">id ${hx(fnv1a(m.n))}</div>`;
+    nb.appendChild(b); requestAnimationFrame(() => requestAnimationFrame(() => b.classList.add("in")));
+  }
+  $("#mNewRebuild").textContent = modCount ? 1 : 0;
+  $("#addMod").disabled = modCount >= MODS.length;
+}
+
+/* ===================================================================== 03 katmanlar */
+const LAYERS = [
+  { nm: "Result<T> / Status", col: "var(--ok)", ds: "Taşıyıcı: değer ya da hata · başarı ya da hata. [[nodiscard]], heap yok, exception yok. 16 B.", fl: "rt/error/Result.hpp",
+    code: `rt::Result<float> Read();         // değer ya da hata
+rt::Status        Init();         // başarı ya da hata
+
+return 25.0F;                                         // değer
+return sensor::temp::Err::NotInitialized;             // modül hatası
+return rt::CheckBits(StatusDomain::Domain, rawBits);  // donanım register'ı
+return rt::Ok();                                      // başarı
+
+result.IsOk();  result.HasFailed();                   // durum
+result.HasFailedWith(rt::ErrKind::Busy);              // tür
+result.HasFailedWith(rt::Recovery::Fatal);            // kurtarma ipucu
+result.GetValue();  result.GetError();                // içerik (yanlış erişim -> abort)` },
+  { nm: "ErrCode", col: "var(--err)", ds: "{domain*, int32 kod}. Her zaman bir hatadır. Yeni yetenekler (recovery, bitler) domain'in statik verisinden okunur; veri üyesi eklenmez.", fl: "rt/error/ErrCode.h",
+    code: `rt::ErrCode error = drv::i2c::Err::Nack;
+error.GetDomain().GetName()   // "drv.i2c"
+error.GetKind()               // ErrKind::IoError
+error.GetRecovery()           // Recovery::Retry  (tabloda ezildi)
+error.IsTransient()           // true
+error.GetName()               // "Nack"
+error.GetMessageText()        // "NACK received"
+
+drv::i2c::Err i2cError{};
+if (error.TryAs(i2cError)) { switch (i2cError) { ... } }   // modül enum'una geri dönüş
+
+rt::ErrCode busError = Statuses::BusTimeout | Statuses::CableBreak;
+busError.HasBit(Statuses::BusTimeout)       // true — bitmask
+busError.GetBits()                          // 0x00000014` },
+  { nm: "ErrorDomain", col: "var(--dom)", ds: "Bir modülün hata alanı: tür (Table / Bitmask / Open), kalıcı id (FNV-1a), ad, tablo ya da kancalar. constexpr, .rodata'da.", fl: "rt/error/ErrorDomain.h",
+    code: `class ErrorDomain {   // yalnızca MakeDomain / MakeBitmaskDomain / MakeOpenDomain kurar (consteval)
+public:
+    uint32_t   GetId() const;        // ComputeDomainId(name) — FNV-1a
+    DomainType GetType() const;      // Table | Open | Bitmask
+    StringView GetName() const;      // "drv.i2c"
+    uint32_t   GetBitUnion() const;  // bitmask: tüm maskeler
+    Span<const ErrorEntry> GetEntries() const;          // tablolu: kod i+1 -> satır i (O(1))
+    Span<const BitEntry>   GetBitEntries() const;       // bitmask: sıra = öncelik
+    const OpenDomainHooks&      GetHooks() const;       // açık uçlu: GetKind, GetRecovery, GetName, GetMessageText, Format
+};` },
+  { nm: "ErrKind · Recovery", col: "var(--busy)", ds: "Modüller arası ortak tür ve kurtarma ipucu. KAPALI kümeler: çağıranlar buna göre dallanır. Yalnızca sona ekleme.", fl: "rt/error/ErrKind.h · rt/error/Recovery.h",
+    code: `enum class ErrKind : int32_t {
+    Unknown = 1, Timeout, WouldBlock, Busy, Cancelled, DeadlineMissed,
+    InvalidArgument, OutOfRange, InvalidState, NotFound, AlreadyExists,
+    PermissionDenied, NoResources, NotSupported, IoError, ProtocolError, Internal,
+};
+enum class Recovery : uint8_t { Retry = 1, Degrade, Fatal, None };
+constexpr Recovery GetDefaultRecovery(ErrKind kind);   // satırda yazılmazsa geçerli olan` }
+];
+function renderLayers() {
+  const box = $("#layerList");
+  box.innerHTML = LAYERS.map((l, i) => `<div class="layer" data-i="${i}" tabindex="0"><div class="nm" style="color:${l.col}">${esc(l.nm)}</div><div class="ds">${esc(l.ds)}</div><div class="fl">${l.fl}</div></div>`).join("");
+  const sel = i => { $$(".layer", box).forEach(x => x.classList.toggle("sel", +x.dataset.i === i)); $("#layerDetail").innerHTML = `<pre class="hl">${esc(LAYERS[i].code)}</pre>`; hlAll(); };
+  $$(".layer", box).forEach(x => { x.onclick = () => sel(+x.dataset.i); x.onkeydown = e => { if (e.key === "Enter") sel(+x.dataset.i); }; });
+  sel(0);
+}
+
+/* ===================================================================== 04 bitmask laboratuvarı */
+let reg = 0x14;
+const NAMED = { 0: "TxFifoFull", 1: "RxParityErr", 2: "BusTimeout", 3: "DmaBusFault", 4: "CableBreak", 8: "READY" };
+function renderBits() {
+  const mk = (from, to) => { let h = ""; for (let i = from; i >= to; i--) { const on = (reg >>> i) & 1; const named = NAMED[i] && i !== 8; h += `<button class="bit ${on ? "on" : ""} ${named ? "named" : ""}" data-b="${i}" title="bit ${i}${NAMED[i] ? " — " + NAMED[i] : ""}"><span class="ix">${i}</span>${on}</button>`; } return h; };
+  $("#regHi").innerHTML = mk(31, 16); $("#regLo").innerHTML = mk(15, 0);
+  $$(".bit").forEach(b => b.onclick = () => { reg = (reg ^ (1 << +b.dataset.b)) >>> 0; renderBits(); });
+  $("#regHex").textContent = hx(reg);
+  const d = D.bus, failed = (reg & d.bitUnion) !== 0;
+  $("#regCheck").innerHTML = `<code>CheckBits()</code> → ${failed ? '<span class="pill err">hata</span>' : '<span class="pill ok">Ok()</span>'}${!failed && reg ? ' <span style="color:var(--dim)">(tablodaki hiçbir bit set değil)</span>' : ""}`;
+  const dom = dominant(d, reg);
+  $("#prio").innerHTML = d.bits.map((b, i) => {
+    const set = (reg & b.mask) !== 0;
+    return `<div class="prow ${set ? "set" : ""} ${dom === b ? "dom" : ""}"><span class="no">${i + 1}</span><span>${hx(b.mask).replace("0x000000", "0x")}</span><span>${esc(b.name)} <span style="color:var(--dim)">· ${KINDS[b.kind - 1]} · ${RECN[b.recovery]}${b.recovery !== defRec(b.kind) ? " (ezildi)" : ""}</span></span>${dom === b ? '<span class="badge">BASKIN</span>' : set ? '<span style="color:var(--wire)">set</span>' : ""}</div>`;
+  }).join("");
+  if (!failed) { $("#bitOut").innerHTML = `<div class="orow"><span>sonuç</span><b>rt::Ok() — hata yok, Status başarı</b></div>`; return; }
+  const e = ec(d, reg);
+  const rows = [["Format(buffer)", formatOf(e)], ["GetName()", nameOf(e) || "(boş — baskın bit yok)"], ["GetMessageText()", msgOf(e) || "(boş)"], ["GetKind()", "ErrKind::" + KINDS[kindOf(e) - 1]], ["GetRecovery()", "Recovery::" + RECN[recOf(e)]], ["HasBit(BusTimeout)", String(((reg & 4) >>> 0) === 4)], ["GetBits()", hx(reg) + "  (int32: " + (reg | 0) + ")"]];
+  $("#bitOut").innerHTML = rows.map(([a, b]) => `<div class="orow"><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join("");
+}
+
+/* ===================================================================== wire v2 encoder / decoder (C++ ile aynı) */
+const RT = { Hello: 1, DomainDef: 2, ErrorEvent: 3, FileDef: 4 };
+const RTN = { 1: "Hello", 2: "DomainDef", 3: "ErrorEvent", 4: "FileDef" };
+const W = {
+  u8: v => [v & 255], u16: v => [v & 255, (v >>> 8) & 255],
+  u32: v => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255],
+  u64: v => { const b = []; let x = BigInt(v); for (let i = 0; i < 8; i++) { b.push(Number(x & 255n)); x >>= 8n; } return b; },
+  str: s => { const u = [...new TextEncoder().encode(s)]; return [...W.u16(u.length), ...u]; }
+};
+function record(type, fields) {
+  const len = fields.reduce((a, f) => a + f.b.length, 0);
+  return { type, fields: [{ n: "type", d: RTN[type], b: [type] }, { n: "length", d: len + " B payload", b: W.u16(len) }, ...fields] };
+}
+const flat = recs => recs.flatMap(r => r.fields.flatMap(f => f.b));
+class Encoder {
+  constructor() { this.doms = new Set(); this.files = new Set(); }
+  reset() { this.doms.clear(); this.files.clear(); }
+  hello() {
+    const r = [record(RT.Hello, [{ n: "magic", d: '"RTER"', b: [82, 84, 69, 82] }, { n: "version", d: "2", b: [2] }, { n: "kindDomainId", d: hx(D.rt.id) + ' = domainId("rt")', b: W.u32(D.rt.id) }]), this.def(D.rt)];
+    this.doms.add(D.rt.id); return r;
+  }
+  def(d) {
+    const tn = ["tablolu", "açık uçlu", "bitmask"][d.type];
+    const f = [{ n: "id", d: `${hx(d.id)} = FNV-1a("${d.name}")`, b: W.u32(d.id) }, { n: "type", d: tn, b: [d.type] }, { n: "name", d: `"${d.name}"`, b: W.str(d.name) }];
+    const rows = d.type === T_BITS ? d.bits.map(b => ({ v: b.mask, ...b })) : d.type === T_TABLE ? d.entries.map(e => ({ v: e.code, ...e })) : [];
+    f.push({ n: "count", d: rows.length + " satır", b: W.u16(rows.length) });
+    rows.forEach((e, i) => f.push({ n: `satır ${i + 1}`, d: `${d.type === T_BITS ? "mask " + hx(e.v) : "kod " + e.v} · ${e.name} · "${e.message}" · ${KINDS[e.kind - 1]} · ${RECN[e.recovery]}`, b: [...W.u32(e.v), ...W.u16(e.kind), ...W.u8(e.recovery), ...W.str(e.name), ...W.str(e.message)] }));
+    return record(RT.DomainDef, f);
+  }
+  encode(ev) {
+    const out = [], e = ev.err, d = e.dom;
+    if (!this.doms.has(d.id)) { out.push(this.def(d)); this.doms.add(d.id); }
+    const hasLoc = !!ev.file, fileId = hasLoc ? fnv1a(ev.file) : 0;
+    if (hasLoc && !this.files.has(fileId)) { out.push(record(RT.FileDef, [{ n: "fileId", d: `${hx(fileId)} = FNV-1a(yol)`, b: W.u32(fileId) }, { n: "path", d: `"${ev.file}"`, b: W.str(ev.file) }])); this.files.add(fileId); }
+    let name = "", text = "";
+    if (d.type === T_OPEN) { name = nameOf(e); text = formatOf(e); }
+    const flags = (text ? 1 : 0) | (hasLoc ? 2 : 0) | (name ? 4 : 0);
+    const k = kindOf(e), rc = recOf(e);
+    const f = [{ n: "timestampNs", d: ev.ts + " ns", b: W.u64(ev.ts) }, { n: "taskId", d: String(ev.task), b: W.u32(ev.task) }, { n: "domainId", d: `${hx(d.id)} (${d.name})`, b: W.u32(d.id) },
+      { n: "code", d: d.type === T_BITS ? `ham register ${hx(e.code)}` : String(e.code), b: W.u32(e.code >>> 0) }, { n: "kind", d: `${k} = ErrKind::${KINDS[k - 1]}`, b: W.u16(k) }, { n: "recovery", d: `${rc} = Recovery::${RECN[rc]}`, b: W.u8(rc) },
+      { n: "flags", d: [text && "metin", hasLoc && "konum", name && "ad"].filter(Boolean).join(" + ") || "yok", b: [flags] }];
+    if (text) f.push({ n: "text", d: `"${text}" (gönderende üretildi)`, b: W.str(text) });
+    if (hasLoc) f.push({ n: "fileId + line", d: `${hx(fileId)} : ${ev.line}`, b: [...W.u32(fileId), ...W.u32(ev.line)] });
+    if (name) f.push({ n: "name", d: `"${name}"`, b: W.str(name) });
+    out.push(record(RT.ErrorEvent, f));
+    return out;
+  }
+}
+class Decoder {   // yalnızca baytlara bakar
+  constructor() { this.pending = []; this.domains = new Map(); this.files = new Map(); this.kindId = 0; this.version = 2; }
+  feed(bytes, onEvent) {
+    this.pending.push(...bytes); const p = this.pending; let pos = 0;
+    while (p.length - pos >= 3) {
+      const type = p[pos], len = p[pos + 1] | (p[pos + 2] << 8);
+      if (p.length - pos - 3 < len) break;
+      const Rd = this.reader(p.slice(pos + 3, pos + 3 + len)); pos += 3 + len;
+      if (type === 1) { Rd.bytes(4); this.version = Rd.u8(); this.kindId = Rd.u32(); }
+      else if (type === 2) {
+        const d = { id: Rd.u32(), type: Rd.u8(), name: Rd.str(), entries: [] };
+        const n = Rd.u16(); for (let i = 0; i < n; i++) d.entries.push({ value: Rd.u32(), kind: Rd.u16(), recovery: Rd.u8(), name: Rd.str(), message: Rd.str() });
+        this.domains.set(d.id, d);
+      } else if (type === 4) { const id = Rd.u32(); this.files.set(id, Rd.str()); }
+      else if (type === 3) {
+        const ev = { ts: Rd.u64(), task: Rd.u32(), dom: Rd.u32(), code: Rd.u32(), kind: Rd.u16(), recovery: Rd.u8() };
+        const fl = Rd.u8(); const text = fl & 1 ? Rd.str() : ""; let fileId = 0, line = 0;
+        if (fl & 2) { fileId = Rd.u32(); line = Rd.u32(); }
+        const nm = fl & 4 ? Rd.str() : "";
+        const d = this.domains.get(ev.dom); let codeName = "", message = "", isBits = false;
+        if (d && d.type === 2) {
+          isBits = true; let known = 0; const parts = [];
+          for (const b of d.entries) if (ev.code & b.value) { if (!known) message = b.message; parts.push(b.name); known = (known | (ev.code & b.value)) >>> 0; }
+          const unk = (ev.code & ~known) >>> 0; if (unk) parts.push("+" + hx(unk)); codeName = parts.join("|");
+        } else if (d) { const e = d.entries[ev.code - 1]; if (e) { codeName = e.name; message = e.message; } }
+        const kd = this.domains.get(this.kindId), ke = kd && kd.entries[ev.kind - 1];
+        onEvent({ ...ev, isBits, domainName: d ? d.name : "domain#" + hex8(ev.dom), codeName: nm || codeName || String(ev.code | 0), message: text || message,
+          kindName: ke ? ke.name : "ErrKind#" + ev.kind, recName: RECN[ev.recovery] || "", file: fl & 2 ? (this.files.get(fileId) || "file#" + hex8(fileId)) : "", line });
+      }
+    }
+    this.pending = p.slice(pos);
+  }
+  reader(b) {
+    let i = 0;
+    const le = n => { let v = 0n; for (let k = 0; k < n; k++) v |= BigInt(b[i + k]) << BigInt(8 * k); i += n; return v; };
+    return { u8: () => Number(le(1)), u16: () => Number(le(2)), u32: () => Number(le(4)), u64: () => le(8), bytes: n => { const s = b.slice(i, i + n); i += n; return s; }, str() { const n = this.u16(); return new TextDecoder().decode(new Uint8Array(this.bytes(n))); } };
+  }
+}
+
+/* ---------- kablo görünümü ---------- */
+function appendWire(recs) {
+  const box = $("#wireView");
+  recs.forEach(r => {
+    const cls = { 1: "hello", 2: "def", 3: "ev", 4: "file" }[r.type];
+    const size = r.fields.reduce((a, f) => a + f.b.length, 0);
+    const div = document.createElement("div"); div.className = `rec ${cls} new`;
+    const MAXB = 44; let shown = 0;
+    const html = r.fields.map((f, i) => {
+      if (shown >= MAXB) return "";
+      const bs = f.b.slice(0, MAXB - shown); shown += bs.length;
+      const cl = f.n === "fileId + line" || f.n === "fileId" || f.n === "path" ? "fx" : i < 2 ? "f0" : "f" + (((i - 1) % 6) + 1);
+      return `<span class="fld ${cl}" data-n="${esc(f.n)}" data-d="${esc(f.d)}" data-l="${f.b.length}">${bs.map(hex2).join(" ")}${bs.length < f.b.length ? "…" : ""}</span>`;
+    }).join("") + (shown >= MAXB ? `<span class="fld" style="color:var(--dim)">… +${size - MAXB} B</span>` : "");
+    div.innerHTML = `<div class="rt">${RTN[r.type]}</div><div class="bytes">${html}</div><div class="sz">${size} B</div>`;
+    box.appendChild(div); box.scrollTop = box.scrollHeight;
+  });
+}
+$("#wireView").addEventListener("mouseover", e => {
+  const f = e.target.closest(".fld"); if (!f || !f.dataset.n) return;
+  $("#fieldInfo").innerHTML = `<b>${esc(f.dataset.n)}</b> · ${esc(f.dataset.l)} B · ${esc(f.dataset.d)}`;
+});
+
+/* ===================================================================== 06 simülasyon */
+const FILE = "app/control_loop.cpp";
+const STAGES = [
+  { id: "bus", z: "rt", zone: "RT GÖREV", t: "Sürücü", f: "readReg16() / REG_STATUS" },
+  { id: "raw", z: "rt", zone: "RT GÖREV", t: "TempSensor::\u200breadRaw", f: "kind == Busy → anında tekrar" },
+  { id: "cel", z: "rt", zone: "RT GÖREV", t: "readCelsius", f: "RT_TRY_ASSIGN + aralık" },
+  { id: "task", z: "rt", zone: "RT GÖREV", t: "Kontrol döngüsü", f: "recovery() + rep.check()" },
+  { id: "ring", z: "nrt", zone: "KUYRUK", t: "SpscRing", f: "40 B/slot, lock-free" },
+  { id: "enc", z: "nrt", zone: "DRAIN", t: "ErrorLog\u200bEncoder", f: "DomainDef? FileDef? + Event" },
+  { id: "net", z: "remote", zone: "TAŞIMA", t: "Bayt akışı", f: "dosya / soket / seri" },
+  { id: "dec", z: "remote", zone: "ALICI", t: "ErrorLog\u200bDecoder", f: "log_viewer" }
+];
+const ACTION = { 1: "sonraki periyotta tekrar dene", 2: "azaltılmış moda geç", 3: "GÜVENLİ DURUMA GEÇ", 4: "bir şey yapma" };
+const SCN = [
+  { k: "nack", lbl: "I2C NACK", pill: "err", bus: [ec(D.i2c, 1)], line: 81 },
+  { k: "busyok", lbl: "Busy ×2 → başarı", pill: "busy", bus: [ec(D.i2c, 2), ec(D.i2c, 3)], line: 81 },
+  { k: "busy3", lbl: "Busy ×3 (hak biter)", pill: "busy", bus: [ec(D.i2c, 2), ec(D.i2c, 2), ec(D.i2c, 2)], line: 81 },
+  { k: "range", lbl: "Okuma aralık dışı", pill: "err", raw: 0x0960, line: 81 },
+  { k: "hw", lbl: "Register 0x14 (bitmask)", pill: "wire", hw: 0x14, line: 75 },
+  { k: "eagain", lbl: "errno EAGAIN", pill: "info", direct: ec(D.errno, 11), line: 77 },
+  { k: "deadline", lbl: "DeadlineMissed", pill: "busy", direct: ec(D.rt, K.DeadlineMissed), line: 79 }
+];
+const sim = { enc: new Encoder(), dec: new Decoder(), ring: [], head: 0, tail: 0, dropped: 0, bytes: 0, busy: false, helloSent: false, t0: 0, speed: 1 };
+const sleep = ms => new Promise(r => setTimeout(r, reduceMotion ? 0 : ms / sim.speed));
+
+function renderPipe() {
+  $("#pipe").innerHTML = STAGES.map((s, i) => `<div class="stage ${s.z}" id="st-${s.id}"><span class="badge">${i + 1}</span><div class="zone">${s.zone}</div><div class="t">${s.t}</div><div class="f">${s.f}</div></div>`).join("");
+  $("#scenarios").innerHTML = SCN.map(s => `<button class="btn" data-k="${s.k}"><span class="pill ${s.pill}" style="padding:1px 7px">${{ info: "OS", busy: "≈", wire: "▦" }[s.pill] || "!"}</span>${s.lbl}</button>`).join("");
+  $$("#scenarios .btn").forEach(b => b.onclick = () => run(SCN.find(s => s.k === b.dataset.k)));
+  renderRing();
+}
+function renderRing() {
+  $("#ring").innerHTML = Array.from({ length: 8 }, (_, i) => {
+    const filled = (i - sim.tail % 8 + 8) % 8 < sim.head - sim.tail, ev = sim.ring[i];
+    return `<div class="slot ${filled ? "full" : ""}">${i === sim.head % 8 ? '<span class="hp">H</span>' : ""}${i === sim.tail % 8 ? '<span class="tp">T</span>' : ""}${filled && ev ? esc(ev.err.dom.name.split(".").pop()) + "<br>" + esc((nameOf(ev.err) || String(ev.err.code)).slice(0, 10)) : i}</div>`;
+  }).join("");
+  $("#rFill").textContent = sim.head - sim.tail; $("#rDrop").textContent = sim.dropped; $("#rBytes").textContent = sim.bytes;
+}
+function log(tag, msg, cls = "i") { const c = $("#console"), d = document.createElement("div"); d.className = "l " + cls; d.innerHTML = `<span class="tag">${esc(tag)}</span>${msg}`; c.appendChild(d); c.scrollTop = c.scrollHeight; }
+function activate(id, kind = "") { $$(".stage").forEach(s => s.classList.remove("act", "e", "o")); if (!id) return; const el = $("#st-" + id); el.classList.add("act"); if (kind) el.classList.add(kind); }
+function moveToken(id, text, ok = false) {
+  const tk = $("#token"); if (!id) { tk.style.opacity = 0; return; }
+  const a = $("#simCard").getBoundingClientRect(), b = $("#st-" + id).getBoundingClientRect();
+  tk.textContent = text; tk.classList.toggle("ok", ok);
+  tk.style.left = (b.left - a.left + b.width / 2) + "px"; tk.style.top = (b.top - a.top + b.height - 6) + "px"; tk.style.opacity = 1;
+}
+const nowNs = () => BigInt(Math.round((performance.now() - sim.t0) * 1e6));
+function setBusy(v) { sim.busy = v; $$("#scenarios .btn, #burst, #relink, #clearSim").forEach(b => b.disabled = v); }
+function sendBytes(recs) {
+  const bytes = flat(recs); sim.bytes += bytes.length; appendWire(recs);
+  sim.dec.feed(bytes, ev => {
+    const v = $("#viewer"), r = document.createElement("div"); r.className = "row";
+    const base = ev.file ? ev.file.split(/[\\/]/).pop() : "";
+    r.innerHTML = `<span class="ts">+${(Number(ev.ts) / 1e6).toFixed(1)}ms</span><span><span class="dn">${esc(ev.domainName)}</span>/<span class="cn">${esc(ev.codeName)}</span>${ev.isBits ? ` <span class="raw">[${hx(ev.code)}]</span>` : ""} <span class="gn">(${esc(ev.kindName)}${ev.recName ? ", " + esc(ev.recName) : ""})</span>${ev.message ? `: <span class="ms">${esc(ev.message)}</span>` : ""}${base ? ` <span class="loc">@ ${esc(base)}:${ev.line}</span>` : ""}</span>`;
+    v.appendChild(r); v.scrollTop = v.scrollHeight;
+    log("decoder", `<b>${esc(ev.domainName)}/${esc(ev.codeName)}</b> (${esc(ev.kindName)}, ${esc(ev.recName)})${base ? " @ " + esc(base) + ":" + ev.line : ""} — yalnızca baytlardan`, "d");
+  });
+  $("#vDomains").textContent = `${sim.dec.domains.size} domain · ${sim.dec.files.size} dosya`;
+  renderRing(); return bytes.length;
+}
+function ensureHello() {
+  if (sim.helloSent) return;
+  sim.t0 = performance.now(); sim.helloSent = true;
+  log("encoder", `bağlantı açıldı → <b>Hello v2</b> + "rt" DomainDef (${sendBytes(sim.enc.hello())} B)`, "i");
+}
+function push(err, line) {
+  if (sim.head - sim.tail === 8) { sim.dropped++; renderRing(); return false; }
+  sim.ring[sim.head % 8] = { ts: nowNs(), task: 7, err, file: FILE, line }; sim.head++; renderRing(); return true;
+}
+async function drainOne(anim) {
+  if (sim.head === sim.tail) return false;
+  const ev = sim.ring[sim.tail % 8]; sim.tail++; renderRing();
+  if (anim) { activate("enc"); moveToken("enc", label(ev.err)); await sleep(500); }
+  const firstDom = !sim.enc.doms.has(ev.err.dom.id), firstFile = !sim.enc.files.has(fnv1a(ev.file));
+  const recs = sim.enc.encode(ev);
+  let idx = 0;
+  if (firstDom) { log("encoder", `"${esc(ev.err.dom.name)}" ilk kez → <b>DomainDef</b> (${flat([recs[idx]]).length} B, ${["tablolu", "açık uçlu", "bitmask"][ev.err.dom.type]})`, "w"); idx++; }
+  if (firstFile) { log("encoder", `"${esc(ev.file)}" ilk kez → <b>FileDef</b> (${flat([recs[idx]]).length} B) — sonra yalnızca 8 B`, "w"); }
+  log("encoder", `ErrorEvent → ${flat([recs[recs.length - 1]]).length} B${ev.err.dom.type === T_OPEN ? " (ad + OS metni olaya eklendi — gönderende üretildi)" : ""}`, "i");
+  if (anim) { activate("net"); moveToken("net", flat(recs).length + " B"); await sleep(500); activate("dec", "o"); moveToken("dec", label(ev.err)); await sleep(300); }
+  sendBytes(recs); return true;
+}
+async function reportAndShip(err, line) {
+  const rc = recOf(err);
+  log("karar", `<code>GetRecovery()</code> = <b>${RECN[rc]}</b> → kontrol döngüsü: ${ACTION[rc]}`, rc === 3 ? "e" : "r");
+  await sleep(450);
+  log("RT döngüsü", `<code>rep.${err.dom === D.rt || err.dom === D.errno ? "report" : "check"}(…)</code> @ ${FILE}:${line} → <code>tryPush({ts, ${esc(label(err))}, file, line, task})</code> — 40 B memcpy`, "e");
+  await sleep(450);
+  activate("ring", "e"); moveToken("ring", label(err)); push(err, line); await sleep(500);
+  await drainOne(true);
+}
+async function run(s) {
+  if (sim.busy) return; setBusy(true); $("#stepNote").textContent = s.lbl; ensureHello();
+  log("—", `<b>senaryo: ${esc(s.lbl)}</b>`, "w");
+  let err = null;
+  if (s.direct) {
+    activate("task", "e"); moveToken("task", label(s.direct));
+    log("RT döngüsü", s.direct.dom === D.errno ? `::read() &lt; 0 → <code>rt::os::FromLastErrno()</code> → <b>EAGAIN</b> (statik tablodan ad + mesaj)` : `periyot taşması → <code>rep.report(rt::ErrKind::DeadlineMissed)</code>`, "e");
+    err = s.direct; await sleep(700);
+  } else if (s.hw !== undefined) {
+    activate("bus", "e"); moveToken("bus", "REG_STATUS = " + hx(s.hw));
+    log("sürücü", `REG_STATUS = <b>${hx(s.hw)}</b> → <code>rt::CheckBits(StatusDomain::Domain, raw)</code>`, "e"); await sleep(600);
+    err = ec(D.bus, s.hw);
+    log("bitmask", `set bitler: <b>${esc(formatOf(err))}</b> · baskın (tabloda üstte): <b>${esc(nameOf(err))}</b> · ham değer kayıpsız`, "w");
+    activate("task", "e"); moveToken("task", label(err)); await sleep(700);
+  } else {
+    const script = s.bus || []; let attempt = 0, result = null;
+    for (;;) {
+      attempt++;
+      activate("bus"); moveToken("bus", "readReg16(0x48)", true); await sleep(420);
+      const out = script[attempt - 1];
+      if (out) {
+        activate("bus", "e"); moveToken("bus", label(out));
+        log("I2C", `deneme ${attempt}: <code>readReg16</code> → <b>${esc(label(out))}</b>`, "e"); await sleep(420);
+        activate("raw", "e"); moveToken("raw", label(out));
+        const isBusy = kindOf(out) === K.Busy;
+        if (isBusy && attempt < 3) { log("readRaw", `<code>HasFailedWith(ErrKind::Busy)</code> = true → anında tekrar (${attempt}/3)`, "w"); await sleep(520); continue; }
+        log("readRaw", isBusy ? `Busy ama hak bitti (3/3) → döndür` : `kind = ${KINDS[kindOf(out) - 1]} ≠ Busy → anında tekrar denenmez`, "e");
+        result = out; await sleep(520); break;
+      }
+      const raw = s.raw ?? 0x0190;
+      activate("bus", "o"); moveToken("bus", hx(raw).replace("0x0000", "0x"), true);
+      log("I2C", `deneme ${attempt}: <code>readReg16</code> → ok`, "o"); await sleep(420);
+      const c = ((raw << 16) >> 16) * 0.0625;
+      activate("cel"); moveToken("cel", c.toFixed(2) + " °C", true);
+      if (c > 125 || c < -55) { result = ec(D.temp, 2); log("readCelsius", `${c.toFixed(1)} °C fiziksel aralık dışında → <b>sensor.temp/ReadingOutOfRange</b>`, "e"); activate("cel", "e"); moveToken("cel", label(result)); await sleep(600); }
+      else { log("readCelsius", `${c.toFixed(2)} °C — aralıkta → <code>return celsius;</code>`, "o"); activate("cel", "o"); await sleep(500); }
+      break;
+    }
+    if (result && result.dom === D.i2c) { activate("cel", "e"); moveToken("cel", label(result)); log("readCelsius", `<code>RT_TRY_ASSIGN</code>: hata → olduğu gibi yukarı aktarılır (yeniden raporlanmaz)`, "e"); await sleep(600); }
+    err = result;
+    if (!err) { activate("task", "o"); moveToken("task", "Result ok", true); log("kontrol", `başarı → rapor yok, değer kullanılır`, "o"); await sleep(700); activate(null); moveToken(null); setBusy(false); return; }
+    activate("task", "e"); moveToken("task", label(err));
+  }
+  await reportAndShip(err, s.line);
+  await sleep(400); activate(null); moveToken(null); setBusy(false);
+}
+async function burst() {
+  if (sim.busy) return; setBusy(true); ensureHello();
+  log("—", `<b>patlama: RT görevi 12 hatayı art arda iter; drain thread yavaş</b>`, "w");
+  const pool = [ec(D.i2c, 1), ec(D.bus, 0x14), ec(D.temp, 2), ec(D.i2c, 2), ec(D.errno, 110), ec(D.rt, K.DeadlineMissed)];
+  activate("ring", "e");
+  for (let i = 0; i < 12; i++) {
+    const e = pool[i % pool.length], ok = push(e, 81); moveToken("ring", label(e));
+    log("tryPush", ok ? `${esc(label(e))} → kuyruğa` : `<b>kuyruk dolu</b> → düşürüldü, RT görevi <b>beklemedi</b> (dropped=${sim.dropped})`, ok ? "e" : "w");
+    await sleep(140);
+  }
+  await sleep(400); log("drain", "kuyruk boşaltılıyor…", "i");
+  while (await drainOne(false)) { activate("enc"); moveToken("enc", "encode"); await sleep(170); }
+  if (sim.dropped) log("drain", `<code>ring.dropped()</code> = ${sim.dropped} → drain thread bunu ayrıca raporlar`, "w");
+  activate(null); moveToken(null); setBusy(false);
+}
+function relink() { sim.enc.reset(); sim.helloSent = false; log("encoder", `<code>resetLink()</code> — yeni bağlantı: DomainDef ve FileDef'ler yeniden gönderilecek`, "w"); }
+function clearSim() {
+  Object.assign(sim, { enc: new Encoder(), dec: new Decoder(), ring: [], head: 0, tail: 0, dropped: 0, bytes: 0, helloSent: false });
+  $("#console").innerHTML = ""; $("#viewer").innerHTML = ""; $("#wireView").innerHTML = "";
+  $("#vDomains").textContent = "0 domain · 0 dosya"; $("#fieldInfo").textContent = "Bir bayta gelin…"; renderRing(); activate(null); moveToken(null);
+}
+
+/* ===================================================================== 08 bellek */
+const TYPES = [{ k: "void", lbl: "Status", size: 0, align: 1 }, { k: "u16", lbl: "uint16_t", size: 2, align: 2 }, { k: "u64", lbl: "uint64_t", size: 8, align: 8 }, { k: "f64", lbl: "double", size: 8, align: 8 }, { k: "str", lbl: "std::string", size: 32, align: 8 }];
+let memT = TYPES[0], memS = "ok";
+const roundUp = (x, a) => Math.ceil(x / a) * a;
+function renderMem() {
+  $("#segT").innerHTML = TYPES.map(t => `<button data-k="${t.k}" class="${t === memT ? "on" : ""}">${t.k === "void" ? "Status" : "Result&lt;" + esc(t.lbl) + "&gt;"}</button>`).join("");
+  $$("#segT button").forEach(b => b.onclick = () => { memT = TYPES.find(t => t.k === b.dataset.k); renderMem(); });
+  $$("#segS button").forEach(b => { b.classList.toggle("on", b.dataset.s === memS); b.onclick = () => { memS = b.dataset.s; renderMem(); }; });
+  const isVoid = memT.k === "void", us = isVoid ? 8 : roundUp(Math.max(4, memT.size), Math.max(4, memT.align)), size = isVoid ? 16 : roundUp(8 + us, 8);
+  const err = memS !== "ok", bits = memS === "bits";
+  const domTxt = !err ? "nullptr → BAŞARI" : bits ? "&StatusDomain::Domain (drv.bus_hw)" : "&ErrDomain::Domain (drv.i2c)";
+  const codeTxt = bits ? "code = 0x00000014<br><small>ham register (bit_cast)</small>" : "code = 1<br><small>Nack</small>";
+  const cells = [`<div class="mcell ptr ${err ? "" : "null"}" style="flex:8">domain<br><small>${domTxt}</small></div>`];
+  if (isVoid) cells.push(`<div class="mcell ${err ? "code" : "pad"}" style="flex:4">${err ? codeTxt : "code<br><small>kullanılmıyor</small>"}</div><div class="mcell pad" style="flex:4">pad<br><small>4 B</small></div>`);
+  else cells.push(`<div class="mcell ${err ? "code" : "val"}" style="flex:${us}">${err ? codeTxt : `value : ${esc(memT.lbl)}<br><small>${us} B union</small>`}</div>` + (size - 8 - us ? `<div class="mcell pad" style="flex:${size - 8 - us}">pad</div>` : ""));
+  $("#membar").innerHTML = cells.join("");
+  $("#ruler").innerHTML = Array.from({ length: size / 4 }, (_, i) => `<span>${i * 4}</span>`).join("");
+  const ex = isVoid ? 24 : roundUp(Math.max(16, memT.size) + 1, 8);
+  $("#memnote").innerHTML = (!err ? "Başarı: <code>domain == nullptr</code>, ayrı bir bayrak gerekmez." : bits ? "Bitmask hata: union'da ham 32-bit register değeri yaşar; en yüksek bit dahil kayıpsız. Yeni alan yok." : "Hata: <code>domain</code> göstericisi domain'i gösterir, union'da <code>code</code> yaşar.") +
+    ` Toplam <b>${size} B</b>.` + (size === 16 ? " SysV x86-64 ve AArch64'te <b>iki register'da</b> döner; Windows x64 ve ARM32'de gizli gösterici ile (ABI özelliği)." : " Değer zaten büyük; tasarım boyutu artırmaz.") + (memT.k === "str" ? ` <span style="color:var(--dim)">(libstdc++ std::string = 32 B)</span>` : "");
+  const mx = Math.max(size, ex, 40);
+  $("#sizes").innerHTML = [[isVoid ? "rt::Status" : "rt::Result<T>", size, "var(--ok)"], [isVoid ? "expected<void,ErrCode>" : "expected<T,ErrCode>", ex, "var(--err)"], ["ErrCode", 16, "var(--dom)"], ["log::ErrorEvent (yalnızca rapor)", 40, "var(--wire)"]]
+    .map(([n, v, c]) => `<div class="szrow"><span>${esc(n)}</span><div style="background:var(--inset);border-radius:5px"><div class="szbar" style="width:${(v / mx) * 100}%;background:${c}"></div></div><b>${v} B</b></div>`).join("");
+}
+
+/* ===================================================================== 09 sorular */
+const PICK = [ec(D.i2c, 1), ec(D.i2c, 3), ec(D.i2c, 6), ec(D.rt, K.Unknown), ec(D.bus, 0x14), ec(D.bus, 0x01), ec(D.errno, 11), ec(D.errno, 4)];
+let picked = 0;
+function ctorOf(e) {
+  if (e.dom === D.errno) return `rt::os::FromErrno(${ERRNO[e.code][0]})`;
+  if (e.dom === D.rt) return `rt::ErrKind::${KINDS[e.code - 1]}`;
+  if (e.dom === D.bus) return e.code === 0x14 ? "Statuses::BusTimeout | Statuses::CableBreak" : "Statuses::TxFifoFull";
+  return `drv::i2c::Err::${nameOf(e)}`;
+}
+const TYPE_TR = ["tablolu", "açık uçlu", "bitmask"];
+const TYPE_PILL = ["info", "dom", "busy"];
+function definitionOf(e) {
+  const d = e.dom;
+  if (d.type === T_TABLE) {
+    const x = entryOf(e), over = x.recovery !== defRec(x.kind);
+    const where = d === D.rt ? "rt::ErrKind'ın kendi domain'i — Src/RtBase/include/rt/error/ErrCode.h" : d === D.i2c ? "örnek sürücü: drv/i2c/I2cError.h" : "örnek modül";
+    return `// ${d.name} — rt::MakeDomain("${d.name}", Entries)\n// ${where}\n// {kod, ad, mesaj, ErrKind${over ? ", Recovery" : ""}}\nrt::ErrorEntry{${x.code}, "${x.name}", "${x.message}", rt::ErrKind::${KINDS[x.kind - 1]}${over ? ", rt::Recovery::" + RECN[x.recovery] : ""}},` + (over ? `   // recovery ezildi` : `   // recovery: varsayılan (${RECN[x.recovery]})`);
+  }
+  if (d.type === T_BITS) {
+    const raw = bitsOf(e), dm = dominant(d, raw);
+    return `// ${d.name} — rt::MakeBitmaskDomain("${d.name}", BitEntries)\n// örnek sürücü: drv/bus_hw/BusHwError.h — SIRA = ÖNCELİK\n// ham değer: ${hx(raw)}\n` +
+      d.bits.map(b => `rt::BitEntry{0x${b.mask.toString(16).padStart(2, "0")}, "${b.name}", ..., rt::ErrKind::${KINDS[b.kind - 1]}${b.recovery !== defRec(b.kind) ? ", rt::Recovery::" + RECN[b.recovery] : ""}},${(raw & b.mask) ? (b === dm ? "   // <- set, BASKIN" : "   // <- set") : ""}`).join("\n");
+  }
+  const c = e.code;
+  return `// ${d.name} — açık uçlu: tablo yok\n// kancalar: Src/RtOs/src/common/ErrnoError.cpp (statik errno tablosu)\nGetKind(${c})        = rt::ErrKind::${KINDS[kindOf(e) - 1]}\nGetRecovery(${c})    = rt::Recovery::${RECN[recOf(e)]}${c === 4 ? "   // EINTR özel: Retry" : ""}\nGetName(${c})        = "${nameOf(e)}"\nGetMessageText(${c}) = "${msgOf(e)}"`;
+}
+function renderQ() {
+  $("#errPick").innerHTML = PICK.map((e, i) => `<button class="btn sm ${i === picked ? "on" : ""}" data-i="${i}">${esc(e.dom === D.bus ? "bus_hw " + hx(e.code).replace("0x000000", "0x") : label(e))}</button>`).join("");
+  $$("#errPick button").forEach(b => b.onclick = () => { picked = +b.dataset.i; renderQ(); });
+  const e = PICK[picked], d = e.dom;
+  const k = kindOf(e), rc = recOf(e), rcDefault = defRec(k);
+  let recSrc;
+  if (d.type === T_OPEN) recSrc = e.code === 4 ? "errno kancası (EINTR türü Cancelled → None olurdu, ama sistem çağrısı sinyalle kesildi: tekrar dene)" : "errno kancası → GetDefaultRecovery(kind)";
+  else if (d.type === T_BITS) recSrc = `baskın bitin satırından (${nameOf(e)})` + (rc !== rcDefault ? ", satırda ezilmiş" : ", varsayılan");
+  else recSrc = rc !== rcDefault ? `tablo satırında ezildi (varsayılan ${RECN[rcDefault]} olurdu)` : `varsayılan: ${KINDS[k - 1]} → ${RECN[rc]}`;
+  const props = [
+    ["oluşturma", ctorOf(e)],
+    ["domain", `${d.name}  ·  ${TYPE_TR[d.type]}  ·  id ${hx(d.id)}`],
+    ["GetCode()", d.type === T_BITS ? `${e.code | 0}  (GetBits() = ${hx(bitsOf(e))} — ham register)` : String(e.code)],
+    ["GetName()", nameOf(e) || "(boş)"],
+    ["GetMessageText()", msgOf(e) || "(boş)"],
+    ["GetKind()", `ErrKind::${KINDS[k - 1]}`],
+    ["GetRecovery()", `Recovery::${RECN[rc]}  —  ${recSrc}`],
+    ["IsTransient()", String(rc === R.Retry)],
+    ["Format(buffer)", formatOf(e)],
+  ];
+  $("#qProps").innerHTML = `<div class="codehead" style="margin:4px 0 8px"><span>kimlik kartı</span><span class="pill ${TYPE_PILL[d.type]}">${TYPE_TR[d.type]}</span></div>
+    <div class="out" style="margin-top:0">${props.map(([a, b]) => `<div class="orow"><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join("")}</div>
+    <div class="codehead" style="margin:14px 0 6px"><span>tanımı</span><span>kodda nerede durduğu</span></div>
+    <pre class="hl" id="qDef"></pre>`;
+  setCode($("#qDef"), definitionOf(e));
+  const isNack = d === D.i2c && e.code === 1;
+  const rows = [
+    ["e == drv::i2c::Err::Nack", isNack ? "true" : "false", isNack ? "t" : "f", d === D.rt && e.code === 1 ? "Kodu 1 ama domain'i farklı (rt) → eşit değil." : "Domain id + kod birlikte karşılaştırılır."],
+    ["e.Is(rt::ErrKind::Busy)", String(k === K.Busy), k === K.Busy ? "t" : "f", `GetKind() = ErrKind::${KINDS[k - 1]}` + (d.type === T_BITS ? " (baskın bitten)" : d.type === T_OPEN ? " (GetKind kancası)" : " (tablodan O(1))")],
+    ["e.GetRecovery()", "Recovery::" + RECN[rc], "v", recSrc],
+    ["e.IsTransient()", String(rc === R.Retry), rc === R.Retry ? "t" : "f", "= GetRecovery() == Retry"],
+    ["e.TryAs(i2cError)", d === D.i2c ? `true → Err::${nameOf(e)}` : "false", d === D.i2c ? "t" : "f", d === D.i2c ? "switch için modül enum'u (çıkış parametresi)" : "başka domain'in hatası; i2cError değişmez"],
+    ["e.HasBit(Statuses::BusTimeout)", String(d === D.bus && (e.code & 4) === 4), d === D.bus && (e.code & 4) === 4 ? "t" : "f", d === D.bus ? `Ham değer ${hx(e.code)}: hiçbir bit kaybolmaz.` : "Bitmask olmayan domain'lerde her zaman false."]
+  ];
+  $("#qAnswers").innerHTML = `<div class="codehead" style="margin-bottom:10px"><span>sorular</span><span>${esc(ctorOf(e))}</span></div>` +
+    rows.map(([q, v, c, h]) => `<div class="qrow"><span>${esc(q)}</span><span class="ans ${c}">${esc(v)}</span>${h ? `<span class="qhint">${esc(h)}</span>` : ""}</div>`).join("");
+}
+
+/* ===================================================================== 07 ErrorReporter laboratuvarı */
+D.uart = tableDomain("drv.uart", [["Overrun", "receive overrun", "IoError"], ["FramingError", "framing error", "ProtocolError"]]);
+const RFILE = "app/control_task.cpp";
+const SRC = [
+  [30, "void ControlTask::cycle() noexcept {"],
+  [31, "    const uint32_t raw = uart_.status();"],
+  [32, "    if (raw & kOverrun)"],
+  [33, "        (void)rep_.report(drv::uart::Err::Overrun);", [["A", "report"]]],
+  [34, ""],
+  [35, "    auto t = rep_.check(sensor_.readCelsius());", [["B", "hata"], ["Bok", "başarı"]]],
+  [36, "    if (!t) { decide(t.GetError().GetRecovery()); return; }"],
+  [37, ""],
+  [38, "    if (elapsed() > kPeriod)"],
+  [39, "        (void)rep_.report(rt::ErrKind::DeadlineMissed);", [["C", "report"]]],
+  [40, "}"],
+];
+const CALLS = {
+  A: { line: 33, kind: "report", err: () => ec(D.uart, 1) },
+  B: { line: 35, kind: "check", err: () => ec(D.i2c, 4) },
+  Bok: { line: 35, kind: "check", err: () => null },
+  C: { line: 39, kind: "report", err: () => ec(D.rt, K.DeadlineMissed) },
+};
+const REP = { ring: [], head: 0, tail: 0, dropped: 0, enc: new Encoder(), hello: false, t0: performance.now(), clock: "steady", busy: false };
+const repNow = () => REP.clock === "steady" ? BigInt(Math.round((performance.now() - REP.t0) * 1e6)) : BigInt(Math.floor(performance.now() - REP.t0)) * 1000000n;
+function renderSrc(hot) {
+  $("#srcList").innerHTML = SRC.map(([ln, code, btns]) => `<div class="src ${ln === hot ? "hot" : ""}"><span class="ln">${ln}</span><span>${esc(code)}</span><span>${(btns || []).map(([k, t]) => `<button class="go ${k === "Bok" ? "ok" : ""}" data-k="${k}">${k === "Bok" ? "B" : k}: ${t} ▶</button>`).join(" ")}</span></div>`).join("");
+  $$("#srcList .go").forEach(b => b.onclick = () => repCall(b.dataset.k, true));
+}
+function renderRSteps(call, err, ts, pushed, active) {
+  const isCheck = call.kind === "check";
+  const steps = [
+    `<b>Konum</b>: <code>source_location::current()</code> çağıran satırda değerlendirildi → <b>"${RFILE}"</b>, satır <b>${call.line}</b>. Derleme zamanı sabiti; maliyet yok.`,
+    isCheck ? `<b>check</b>: <code>r.HasFailed()</code> = <b>${err ? "true" : "false"}</b>${err ? " → <code>report(r.GetError(), loc)</code>" : " → rapor YOK, sonuç aynen döner"}` : `<b>report</b>: ErrCode doğrudan verildi (<code>${esc(err ? label(err) : "")}</code>)`,
+    `<b>Saat</b>: <code>clock_()</code> → ${ts !== null ? `<b>${ts} ns</b>` : "—"} <span style="color:var(--dim)">(${REP.clock === "steady" ? "steadyClockNs" : "myRtosClockNs: 1 ms çözünürlük"})</span>`,
+    `<b>Olay</b>: <code>ErrorEvent{ts, error, file, line, taskId}</code> — 40 B, yığında (stack), heap yok`,
+    `<b>Kuyruk</b>: <code>ring_.tryPush(ev)</code> → ${pushed === null ? "—" : pushed ? "<b>true</b>: 40 B memcpy + <code>head.store(release)</code>" : "<b>false</b>: kuyruk dolu, <code>dropped()</code>++ — RT görevi BEKLEMEDİ"}`
+  ];
+  $("#rSteps").innerHTML = steps.map((t, i) => {
+    const skip = !err && i >= 2;
+    return `<div class="rstep ${i < active ? "on" : ""} ${skip ? "skip" : ""}"><span class="n">${i + 1}</span><span>${t}</span></div>`;
+  }).join("");
+}
+function renderEv(ev) {
+  const cells = ev ? [
+    ["ts", 8, `timestampNs<br><small>${ev.ts} ns</small>`],
+    ["ptr", 8, `error.dom_<br><small>&amp;k…Domain (${esc(ev.err.dom.name)})</small>`],
+    ["code", 4, `error.code_<br><small>${ev.err.code} (${esc(nameOf(ev.err))})</small>`],
+    ["pad", 4, `pad<br><small>4 B</small>`],
+    ["fl", 8, `file<br><small>→ "${esc(ev.file)}"</small>`],
+    ["tk", 4, `line<br><small>${ev.line}</small>`],
+    ["tk", 4, `taskId<br><small>${ev.task}</small>`],
+  ] : [["pad", 40, "henüz olay yok — yukarıdaki satırlardan birini çağırın"]];
+  $("#rEvBar").innerHTML = cells.map(([c, w, t]) => `<div class="mcell ${c}" style="flex:${w}">${t}</div>`).join("");
+  $("#rEvRuler").innerHTML = Array.from({ length: 10 }, (_, i) => `<span>${i * 4}</span>`).join("");
+  $("#rEvNote").textContent = ev ? "offset 0 / 8 / 16 / 24 / 32 / 36" : "";
+}
+function renderRRing() {
+  $("#rRing").innerHTML = Array.from({ length: 8 }, (_, i) => {
+    const filled = (i - REP.tail % 8 + 8) % 8 < REP.head - REP.tail, ev = REP.ring[i];
+    return `<div class="slot ${filled ? "full" : ""}">${i === REP.head % 8 ? '<span class="hp">H</span>' : ""}${i === REP.tail % 8 ? '<span class="tp">T</span>' : ""}${filled && ev ? esc(ev.err.dom.name.split(".").pop()) + "<br>:" + ev.line : i}</div>`;
+  }).join("");
+  $("#rrFill").textContent = REP.head - REP.tail; $("#rrDrop").textContent = REP.dropped;
+}
+const tick = ms => new Promise(r => setTimeout(r, reduceMotion ? 0 : ms));
+async function repCall(k, anim) {
+  if (REP.busy && anim) return; REP.busy = anim;
+  const call = CALLS[k], err = call.err();
+  renderSrc(call.line);
+  let ts = null, pushed = null;
+  if (anim) for (let i = 1; i <= 2; i++) { renderRSteps(call, err, ts, pushed, i); await tick(260); }
+  if (err) {
+    ts = repNow();
+    if (anim) { renderRSteps(call, err, ts, pushed, 3); await tick(260); renderRSteps(call, err, ts, pushed, 4); await tick(260); }
+    const ev = { ts, task: 7, err, file: RFILE, line: call.line };
+    if (REP.head - REP.tail === 8) { REP.dropped++; pushed = false; }
+    else { REP.ring[REP.head % 8] = ev; REP.head++; pushed = true; }
+    renderEv(ev); renderRRing();
+  }
+  renderRSteps(call, err, ts, pushed, err ? 5 : 2);
+  $("#rResult").innerHTML = !err ? '<span class="pill ok">başarı: olay yok</span>' : pushed ? '<span class="pill ok">report() → true</span>' : '<span class="pill err">report() → false (düşürüldü)</span>';
+  REP.busy = false;
+}
+function repDrain() {
+  if (REP.head === REP.tail) { $("#rOut").insertAdjacentHTML("beforeend", `<div class="row"><span class="ms">kuyruk boş</span></div>`); return; }
+  const ev = REP.ring[REP.tail % 8]; REP.tail++; renderRRing();
+  const parts = [];
+  if (!REP.hello) { REP.hello = true; parts.push(`Hello+rt ${flat(REP.enc.hello()).length} B`); }
+  const recs = REP.enc.encode(ev);
+  recs.forEach(r => parts.push(`${RTN[r.type]} ${flat([r]).length} B`));
+  const o = $("#rOut");
+  o.insertAdjacentHTML("beforeend", `<div class="row"><span><span class="dn">${esc(ev.err.dom.name)}</span>/<span class="cn">${esc(nameOf(ev.err))}</span> <span class="gn">(${KINDS[kindOf(ev.err) - 1]}, ${RECN[recOf(ev.err)]})</span> <span class="loc">@ control_task.cpp:${ev.line}</span><br><span class="ms">→ ${esc(parts.join(" + "))}</span></span></div>`);
+  o.scrollTop = o.scrollHeight;
+}
+async function repFill() { for (let i = 0; i < 9; i++) { await repCall("C", false); await tick(60); } }
+function repReset() { Object.assign(REP, { ring: [], head: 0, tail: 0, dropped: 0, enc: new Encoder(), hello: false }); $("#rOut").innerHTML = ""; renderRRing(); renderEv(null); renderSrc(0); renderRSteps(CALLS.A, null, null, null, 0); $("#rResult").innerHTML = ""; }
+
+const DUP = {
+  bad: { code: `// drv/i2c_bus.cpp
+rt::Result<uint16_t> I2cBus::readReg(uint8_t a) {
+    if (nack()) {
+        rep_.report(Err::Nack);                     // 1. rapor
+        return Err::Nack;
+    }
+    ...
+}
+// sensors/temp_sensor.cpp
+rt::Result<float> TempSensor::read() {
+    auto raw = bus_.readReg(kTemp);
+    if (!raw) { rep_.report(raw.GetError());   // 2. rapor
+                return raw.GetError(); }
+    ...
+}
+// app/control_task.cpp
+auto t = rep_.check(sensor_.read());   // 3. rapor`,
+    log: [["i2c_bus.cpp", 14], ["temp_sensor.cpp", 31], ["control_task.cpp", 35]] },
+  good: { code: `// drv/i2c_bus.cpp — hata BURADA oluşuyor
+rt::Result<uint16_t> I2cBus::readReg(uint8_t a) {
+    if (nack()) {
+        rep_.report(Err::Nack);                     // tek rapor, asıl kaynak
+        return Err::Nack;
+    }
+    ...
+}
+// sensors/temp_sensor.cpp
+rt::Result<float> TempSensor::read() {
+    RT_TRY_ASSIGN(const uint16_t raw, bus_.readReg(kTemp));   // yalnızca aktar
+    ...
+}
+// app/control_task.cpp
+auto t = sensor_.read();                           // yalnızca karar ver
+if (!t) decide(t.GetError().GetRecovery());
+
+// Not: sürücünün reporter'ı yoksa, tek raporu en üstte
+//      rep_.check(sensor_.read()) ile verin (konum = o satır).`,
+    log: [["i2c_bus.cpp", 14]] }
+};
+let dupMode = "bad";
+function renderDup() {
+  $$("#dupSeg button").forEach(b => { b.classList.toggle("on", b.dataset.d === dupMode); b.onclick = () => { dupMode = b.dataset.d; renderDup(); }; });
+  setCode($("#dupCode"), DUP[dupMode].code);
+  const L = DUP[dupMode].log;
+  $("#dupLog").innerHTML = L.map(([f, l], i) => `<div class="row"><span class="ts">+${(i * 0.002).toFixed(3)}ms</span><span><span class="dn">drv.i2c</span>/<span class="cn">Nack</span> <span class="gn">(IoError, Retry)</span> <span class="loc">@ ${f}:${l}</span></span></div>`).join("");
+  $("#dupCount").innerHTML = L.length > 1 ? `<span class="pill err">1 arıza → ${L.length} log satırı</span>` : `<span class="pill ok">1 arıza → 1 satır, asıl kaynak</span>`;
+}
+function initReporter() {
+  $$("#rClock button").forEach(b => b.onclick = () => { REP.clock = b.dataset.c; $$("#rClock button").forEach(x => x.classList.toggle("on", x === b)); });
+  $("#rFill").onclick = repFill; $("#rDrain").onclick = repDrain; $("#rReset").onclick = repReset;
+  repReset(); renderDup();
+}
+
+/* ===================================================================== 10 domain oluşturucu */
+let dMode = "table";
+let dRows = { table: [[1, "ConnectionRefused", "connection refused", "IoError", ""], [2, "ConnectionReset", "connection reset", "IoError", "Retry"], [3, "HandshakeFailed", "handshake failed", "ProtocolError", ""]],
+              bitmask: [["0x10", "Overcurrent", "motor overcurrent", "Internal", "Fatal"], ["0x04", "StallDetected", "motor stall", "IoError", ""], ["0x01", "TempWarning", "driver temperature high", "OutOfRange", "Retry"]] };
+let dNames = { table: "net.tcp", bitmask: "drv.motor_hw" };
+function renderDomain() {
+  $$("#dMode button").forEach(b => { b.classList.toggle("on", b.dataset.m === dMode); b.onclick = () => { dNames[dMode] = $("#dName").value; dMode = b.dataset.m; $("#dName").value = dNames[dMode]; renderDomain(); }; });
+  $("#dHead").innerHTML = `<th style="width:${dMode === "table" ? 62 : 104}px">${dMode === "table" ? "kod" : "maske"}</th><th>ad</th><th>mesaj</th><th style="width:132px">ErrKind</th><th style="width:132px">Recovery</th><th style="width:22px"></th>`;
+  const rows = dRows[dMode];
+  $("#dTable tbody").innerHTML = rows.map((r, i) => `<tr><td><input ${dMode === "table" ? 'type="number"' : ""} data-i="${i}" data-c="0" value="${esc(r[0])}" spellcheck="false"></td><td><input data-i="${i}" data-c="1" value="${esc(r[1])}" spellcheck="false"></td><td><input data-i="${i}" data-c="2" value="${esc(r[2])}" spellcheck="false"></td><td><select data-i="${i}" data-c="3">${KINDS.map(n => `<option ${n === r[3] ? "selected" : ""}>${n}</option>`).join("")}</select></td><td><select data-i="${i}" data-c="4"><option value="" ${!r[4] ? "selected" : ""}>(varsayılan → ${RECN[defRec(K[r[3]])]})</option>${["Retry", "Degrade", "Fatal", "None"].map(n => `<option ${n === r[4] ? "selected" : ""}>${n}</option>`).join("")}</select></td><td><button class="x" data-del="${i}" title="sil">×</button></td></tr>`).join("");
+  $$("#dTable input, #dTable select").forEach(el => el.oninput = () => { const i = +el.dataset.i, c = +el.dataset.c; rows[i][c] = (dMode === "table" && c === 0) ? parseInt(el.value || "0", 10) : el.value; if (c === 3) renderDomain(); else validate(); });
+  $$("[data-del]").forEach(b => b.onclick = () => { rows.splice(+b.dataset.del, 1); renderDomain(); });
+  validate();
+}
+function validate() {
+  const name = $("#dName").value.trim(), rows = dRows[dMode], errs = [], bad = new Set();
+  const nameOk = /^[a-z0-9._]+$/.test(name) && !name.startsWith(".") && !name.endsWith(".");
+  if (!nameOk) errs.push("domain name must match [a-z0-9._]+ and not start or end with '.'");
+  let seen = 0;
+  rows.forEach((r, i) => {
+    if (dMode === "table") { if (r[0] !== i + 1) { errs.push(`row ${i + 1}: error codes must start at 1 and be in order without gaps`); bad.add(`${i}-0`); } }
+    else {
+      const m = /^(0x)?[0-9a-f]+$/i.test(String(r[0]).trim()) ? (parseInt(String(r[0]), 16) >>> 0) : NaN;
+      if (!m) { errs.push(`row ${i + 1}: bit entry has a zero mask`); bad.add(`${i}-0`); }
+      else if ((seen & m) !== 0) { errs.push(`row ${i + 1}: bit entry masks overlap`); bad.add(`${i}-0`); }
+      if (m) seen = (seen | m) >>> 0;
+    }
+    if (!String(r[1]).trim()) { errs.push(`row ${i + 1}: ${dMode === "table" ? "error" : "bit"} entry has an empty symbolic name`); bad.add(`${i}-1`); }
+    if (!String(r[2]).trim()) { errs.push(`row ${i + 1}: ${dMode === "table" ? "error" : "bit"} entry has an empty message`); bad.add(`${i}-2`); }
+    if (r[1] && rows.findIndex(x => x[1] === r[1]) !== i) { errs.push(`row ${i + 1}: duplicate symbolic name in error domain`); bad.add(`${i}-1`); }
+  });
+  $("#dName").classList.toggle("bad", !nameOk);
+  $$("#dTable input").forEach(el => el.classList.toggle("bad", bad.has(`${el.dataset.i}-${el.dataset.c}`)));
+  const id = fnv1a(name); $("#dId").textContent = "id = " + hx(id);
+  const v = $("#dVerdict");
+  if (errs.length) { v.className = "verdict bad"; v.innerHTML = `<b>derleme hatası</b> — call to non-constexpr function<br><code>rt::detail::ErrorDomainDefinitionIsInvalid(const char*)</code><br>` + errs.slice(0, 4).map(e => "→ " + esc(e)).join("<br>") + (errs.length > 4 ? `<br>… +${errs.length - 4}` : ""); }
+  else { v.className = "verdict ok"; v.innerHTML = `<b>${dMode === "table" ? "MakeDomain" : "MakeBitmaskDomain"} kabul etti</b> · ${rows.length} satır · ${dMode === "table" ? "kod → satır O(1)" : "bitUnion = " + hx(seen) + " · sıra = öncelik"} · id ${hx(id)}`; }
+  const ns = (nameOk ? name : "my.module").split(".").filter(Boolean).join("::");
+  const ident = s => String(s).replace(/[^A-Za-z0-9_]/g, "") || "Unnamed";
+  const rec = r => r[4] ? `, rt::Recovery::${r[4]}` : "";
+  let code;
+  const hdr = "#pragma once\n\n#include <rt/error/Result.hpp>\n\n#include <array>\n#include <cstdint>\n\n";
+  if (dMode === "table") code = hdr + `namespace ${ns}
+{
+
+// 1) Enum: int32_t, 1'den başlar. Yeni değerler SONA eklenir.
+enum class Err : std::int32_t
+{
+${rows.map((r, i) => `    ${ident(r[1])}${i === 0 ? " = 1" : ""},`).join("\n")}
+};
+
+// 2) Tablo + derleme zamanında doğrulanan domain.
+//    Recovery yazılmazsa ErrKind'dan türetilir.
+class ErrDomain
+{
+public:
+    static constexpr std::array Entries{
+${rows.map(r => `        rt::ErrorEntry{static_cast<std::int32_t>(Err::${ident(r[1])}), "${r[1]}", "${r[2]}", rt::ErrKind::${r[3]}${rec(r)}},`).join("\n")}
+    };
+    static constexpr rt::ErrorDomain Domain = rt::MakeDomain("${name}", Entries);
+};
+
+// 3) ADL kancası: Err değerini rt::ErrCode / rt::Result'a çevrilebilir yapar
+constexpr const rt::ErrorDomain& GetErrorDomain(Err /*unused*/)
+{
+    return ErrDomain::Domain;
+}
+
+} // namespace ${ns}`;
+  else code = hdr + `namespace ${ns}
+{
+
+// 1) Bit enum'u: değerler register bit maskeleridir
+enum class Statuses : std::uint32_t
+{
+${rows.map(r => `    ${ident(r[1])} = ${String(r[0]).toLowerCase().startsWith("0x") ? r[0] : "0x" + r[0]}U,`).join("\n")}
+};
+
+// 2) Tablo: SIRA = ÖNCELİK (en kritik en üstte)
+class StatusDomain
+{
+public:
+    static constexpr std::array BitEntries{
+${rows.map(r => `        rt::BitEntry{static_cast<std::uint32_t>(Statuses::${ident(r[1])}), "${r[1]}", "${r[2]}", rt::ErrKind::${r[3]}${rec(r)}},`).join("\n")}
+    };
+    static constexpr rt::ErrorDomain Domain = rt::MakeBitmaskDomain("${name}", BitEntries);
+};
+
+// 3) ADL kancası
+constexpr const rt::ErrorDomain& GetErrorDomain(Statuses /*unused*/)
+{
+    return StatusDomain::Domain;
+}
+
+// Kullanım: rt::Status Poll() { return rt::CheckBits(StatusDomain::Domain, ReadStatusRegister()); }
+} // namespace ${ns}`;
+  setCode($("#dCode"), code);
+}
+
+/* ===================================================================== başlatma */
+function onScroll() {
+  const h = document.documentElement; $("#progress").style.width = (h.scrollTop / (h.scrollHeight - h.clientHeight) * 100) + "%";
+  let cur = ""; $$("section[id]").forEach(s => { if (s.getBoundingClientRect().top < 120) cur = s.id; });
+  $$("nav a").forEach(a => a.classList.toggle("act", a.getAttribute("href") === "#" + cur));
+}
+document.addEventListener("scroll", onScroll, { passive: true });
+window.addEventListener("resize", () => moveToken(null));
+$("#showAdds").onclick = showAdds; $("#resetAdds").onclick = resetAdds;
+$("#addMod").onclick = () => { if (modCount < MODS.length) { modCount++; renderProblem(); } };
+$("#resetMod").onclick = () => { modCount = 0; $$("#newBoard .dombox").forEach(b => b.remove()); renderProblem(); };
+$$("[data-preset]").forEach(b => b.onclick = () => { reg = parseInt(b.dataset.preset, 16) >>> 0; renderBits(); });
+$("#burst").onclick = burst; $("#relink").onclick = relink; $("#clearSim").onclick = clearSim;
+$("#speed").oninput = e => { sim.speed = +e.target.value; $("#speedV").textContent = sim.speed.toFixed(1) + "×"; };
+$("#dName").oninput = validate;
+$("#dAdd").onclick = () => { const rows = dRows[dMode]; rows.push(dMode === "table" ? [rows.length + 1, "NewError" + (rows.length + 1), "new error", "Unknown", ""] : ["0x" + (1 << Math.min(rows.length + 5, 30)).toString(16), "NewBit" + (rows.length + 1), "new bit", "IoError", ""]); renderDomain(); };
+
+hlAll(); $$("[data-count]").forEach(countUp);
+modCount = 2; renderProblem(); renderLayers(); renderBits(); renderPipe(); renderMem(); renderQ(); renderDomain(); initReporter(); onScroll();
+log("hazır", "bir senaryo seçin — ilk olayda bağlantı açılır ve <b>Hello v2</b> gönderilir", "i");
+</script>
+</body>
+</html>

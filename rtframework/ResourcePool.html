@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · ResourcePool</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.slots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 14px 0 8px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 10px 8px; background: var(--bg2); font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.slot b { display: block; font: 700 13px var(--mono); color: var(--strong); margin-bottom: 4px }
+.slot.taken { border-color: var(--ok-line); background: var(--ok-bg) }
+.slot button { margin-top: 8px; width: 100% }
+@media (max-width: 640px) { .slots { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>ResourcePool<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · RESOURCEPOOL</div>
+  <h1>Bir kez kur,<br><span class="grad">tekrar tekrar ödünç ver</span></h1>
+  <p class="lead"><code>rt::ResourcePool&lt;T, N&gt;</code> kurması pahalı nesneleri baştan, bir kez kurar ve çalışma evresinde ödünç verir. Almak ve geri vermek yalnızca el değiştirmedir: kurucu çalışmaz, heap'e gidilmez. Nesne <a href="Owned.html"><code>rt::Owned&lt;T&gt;</code></a> ile alınır ve kapsam bitince kendiliğinden döner.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>kurucu çağrısı, çalışma evresinde</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma, çalışma evresinde</span></div>
+    <div class="stat"><b data-count="2">0</b><span>biçim: sabit <code>N</code> ya da <code>StartUp(count)</code></span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/memory/ResourcePool.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/memory/ResourcePool.hpp</code> (yalnızca başlık), testler: <code>Src/RtBase/tests/memory/ResourcePoolTest.cpp</code>. Karar: ADR 0006. Her alışta nesneyi yeniden kuran tip: <a href="ObjectPool.html"><code>rt::ObjectPool</code></a>. Thread'ler arası paylaşılan havuz <span class="soon">TASARIM</span> aşamasında.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Çalışma evresinde <code>new</code> yasak. Ama iş sırasında geçici olarak bir nesneye ihtiyaç duyulur: bir çerçeve tamponu, bir ayrıştırıcı, bir bağlantı kaydı. Bunları her seferinde kurmak pahalı, elle "kullanımda" bayrağı tutmak ise unutulmaya açıktır.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ elle bayrak</span><span>geri vermek unutulur</span></div>
+<pre class="hl">struct Slot { Frame Value; bool IsUsed{false}; };
+std::array&lt;Slot, MaxFrames&gt; frames;
+
+Frame* frame = FindFree();     // nullptr olabilir
+frame-&gt;Fill(input);
+if (!Send(*frame)) { return; } // bayrak açık kaldı: sızıntı
+Release(frame);</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::ResourcePool</span><span>her çıkışta geri döner</span></div>
+<pre class="hl">rt::ResourcePool&lt;Frame, MaxFrames&gt; frames;
+
+RT_TRY_ASSIGN(rt::Owned&lt;Frame&gt; frame, frames.Acquire());
+frame-&gt;Fill(input);
+RT_TRY(Send(*frame));          // hata dönse de Frame havuza döner
+return rt::Ok();</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Al ve kullan</button><button>Temizleme</button><button>Çalışma anı boyutu</button><button>Sayaçlar</button><button>Hata durumu</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/memory/ResourcePool.hpp&gt;
+
+class Recorder
+{
+public:
+    rt::Status Record(rt::Span&lt;const std::byte&gt; input)
+    {
+        RT_TRY_ASSIGN(rt::Owned&lt;Frame&gt; frame, frames.Acquire());   // NoResources: hepsi dışarıda
+        frame-&gt;Fill(input);
+        RT_TRY(Write(*frame));
+        return rt::Ok();
+    }                                                              // Frame burada havuza döner
+
+private:
+    rt::ResourcePool&lt;Frame, MaxFrames&gt; frames;    // üye: Frame'ler Recorder'ın içinde, heap yok
+};</pre>
+<div class="tip"><b>✓</b><span><code>MaxFrames</code> tane <code>Frame</code>, havuz kurulurken varsayılan kurucuyla bir kez kurulur ve havuzla birlikte yıkılır.</span></div></div>
+    <div class="tab">
+<pre class="hl">// Temizleme işlevi yoksa nesne, son kullananın bıraktığı gibi kalır.
+rt::ResourcePool&lt;Frame, MaxFrames&gt; frames;
+
+// Verilirse, geri dönen her nesne için çağrılır.
+void ClearFrame(Frame&amp; frame) { frame.Clear(); }
+rt::ResourcePool&lt;Frame, MaxFrames&gt; cleanFrames{&amp;ClearFrame};
+
+// Yakalamasız lambda da olur.
+rt::ResourcePool&lt;Frame, MaxFrames&gt; lambdaFrames{[](Frame&amp; frame) { frame.Clear(); }};</pre>
+<div class="note"><b>ℹ</b><span>Temizleme geri verirken çalışır, alırken değil: havuzda bekleyen nesne temizdir ve <code>Acquire()</code> maliyeti sabit kalır.</span></div></div>
+    <div class="tab">
+<pre class="hl">// Kapasite yapılandırmadan geliyorsa: tek ayırma StartUp() içinde, sonrası aynı.
+class Recorder
+{
+public:
+    rt::Status StartUp(const Config&amp; config)
+    {
+        RT_TRY(frames.StartUp(config.FrameCount));   // ayırır ve Frame'leri kurar, bir kez
+        return rt::Ok();
+    }
+
+private:
+    rt::DynamicResourcePool&lt;Frame&gt; frames;
+};</pre>
+<div class="note"><b>ℹ</b><span><code>StartUp(0)</code> ya da sınırın üstünde bir sayı <code>ErrKind::InvalidArgument</code> döner; bellek yoksa <code>ErrKind::NoResources</code>. İki havuz türünden alınan sahiplik aynı tiptir: <code>rt::Owned&lt;Frame&gt;</code>.</span></div></div>
+    <div class="tab">
+<pre class="hl">frames.GetCapacity();        // toplam nesne sayısı
+frames.GetUsedCount();       // şu an dışarıda olanlar
+frames.GetFreeCount();       // Acquire() ile alınabilecekler
+frames.IsExhausted();        // hepsi dışarıda mı
+
+frames.GetPeakUsedCount();   // aynı anda en çok kaç nesne dışarıdaydı: havuzu buna göre boyutlandır
+frames.GetExhaustedCount();  // Acquire() kaç kez "yok" dedi: 0 olmalı
+frames.ResetCounters();      // iki sayacı yeniden başlatır</pre></div>
+    <div class="tab">
+<pre class="hl">rt::ResourcePool&lt;Frame, 1&gt; frames;
+
+auto first = frames.Acquire();
+auto second = frames.Acquire();       // hata: ErrKind::NoResources, hiçbir şey değişmez
+
+rt::DynamicResourcePool&lt;Frame&gt; later;
+(void)later.Acquire();                // RT_ASSERT: StartUp() çağrılmadı
+(void)later.StartUp(4);
+(void)later.StartUp(4);               // RT_ASSERT: ikinci StartUp()
+
+// Nesnesi dışarıdayken yıkılan havuz: RT_ASSERT (hata kancası, abort)</pre>
+<div class="note"><b>ℹ</b><span>Havuzun dolması çalışma anı durumudur ve hata olarak döner. Diğerleri programcı hatasıdır (<a href="FaultHandler.html">RT_ASSERT</a>).</span></div></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Havuz, nesneleri bir dizide ve her nesne için bir "sonraki boş" numarası tutar; boş olanlar bir yığın oluşturur. Almak yığının tepesini verir, geri vermek tepeye koyar: ikisi de döngüsüz, birkaç atamadır. Aşağıda <code>rt::ResourcePool&lt;Frame, 4&gt;</code>: sonuçlar C++ koduyla aynıdır.</p>
+  <div class="card">
+    <div class="controls"><button class="btn pri" id="pAcquire">Acquire()</button><button class="btn" id="pClean">Temizleme işlevi: yok</button><button class="btn" id="pReset">ResetCounters()</button></div>
+    <div class="slots" id="pSlots"></div>
+    <div class="out" id="pOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Sıra</h3>
+      <p class="sub" style="margin:0">Yeni havuz nesneleri 0, 1, 2, … sırasıyla verir. Sonra, <b>en son geri verilen ilk verilir</b>: belleği büyük olasılıkla hâlâ önbellektedir.</p></div>
+    <div class="card"><h3>Bellek</h3>
+      <p class="sub" style="margin:0">Nesnelerin kendisi ve nesne başına 4 byte'lık bir numara. Sabit boyutlu havuzda hepsi havuz nesnesinin içindedir; <code>DynamicResourcePool</code> ikisini <code>StartUp()</code> içinde bir kez ayırır.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Havuz taşınmaz</h3><p class="sub" style="margin:0">Kopyalanamaz ve taşınamaz, çünkü her <code>Owned&lt;T&gt;</code> onun adresini tutar. Üye ya da statik nesne olur; büyük havuz yerel değişken olmaz.</p></div></div>
+    <div class="step"><div><h3>Havuz, verdiklerinden uzun yaşar</h3><p class="sub" style="margin:0">Yıkılırken bütün nesneler geri dönmüş olmalıdır. Sınıfta havuzu, ondan alan üyelerden <b>önce</b> tanımla: üyeler ters sırayla yıkılır.</p></div></div>
+    <div class="step"><div><h3>Tek thread</h3><p class="sub" style="margin:0">Havuz ve ondan alınan <code>Owned&lt;T&gt;</code>'ler aynı thread'de kullanılır. Kilit yoktur; paylaşılan havuz ayrı bir tip olarak gelecek.</p></div></div>
+    <div class="step"><div><h3>Eski veri kalır</h3><p class="sub" style="margin:0">Temizleme işlevi vermediysen aldığın nesne öncekinin verisini taşır. Ya işlev ver ya da nesneyi kullanmadan önce kendin doldur.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Her alışta temiz, yeni kurulmuş bir nesne gerekiyorsa (küçük düz veri, mesaj) doğru tip <a href="ObjectPool.html"><code>rt::ObjectPool</code></a>'dur; <code>ResourcePool</code> kurması pahalı, kalıcı nesneler içindir.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>Acquire()</code></td><td class="yes">✓</td><td>O(1), döngü yok, kurucu yok, heap yok.</td></tr>
+      <tr><td>Geri verme (<code>Owned&lt;T&gt;</code> kapsamdan çıkar)</td><td class="yes">✓</td><td>O(1) ve bir dolaylı çağrı; artı temizleme işlevinin süresi (senin kodun).</td></tr>
+      <tr><td>Sayaçlar, <code>ResetCounters()</code></td><td class="yes">✓</td><td>Birkaç okuma ve atama.</td></tr>
+      <tr><td><code>ResourcePool&lt;T, N&gt;</code> kurma</td><td class="no">✗</td><td><code>N</code> kurucu çalışır: başlangıç evresi işi.</td></tr>
+      <tr><td><code>DynamicResourcePool::StartUp()</code></td><td class="no">✗</td><td>Heap ayırır: yalnızca başlangıç evresinde.</td></tr>
+      <tr><td>İki thread'den aynı havuz</td><td class="no">✗</td><td>Kilit taşımaz.</td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:12px">Testi: <code>ResourcePool.AcquireAndReleaseDoNotAllocate</code> ve <code>DynamicResourcePool.AllocatesOnlyInStartUp</code>, 200 çevrimi <a href="AllocGuard.html"><code>rt::AllocGuard</code></a> altında koşturur ve 0 ayırma bekler.</p>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ana karar: <code>Doc/AI/decisions/0006-pools-and-owned.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden nesneler baştan kuruluyor?</h3><div class="why"><p>Kurulum maliyeti başlangıç evresinde bir kez ödenir; çalışma evresi yalnızca el değiştirir. Her alışta kurmak isteyenler için ayrı tip var: <a href="ObjectPool.html"><code>rt::ObjectPool</code></a>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden kilit yok?</h3><div class="why"><p>RtBase işletim sistemi başlığı kullanmaz ve tek thread'in havuzu kilit bedeli ödememelidir. Thread'ler arası paylaşılan havuz bir üst katmanda, ayrı tip olarak gelecek.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden iki biçim?</h3><div class="why"><p>Sabit <code>N</code> hiç heap kullanmaz ve çoğu yerde yeter. Kapasitesi yapılandırmadan gelen ürünler için <code>DynamicResourcePool</code> var. İkisi aynı çekirdeği kullanır ve aynı <code>Owned&lt;T&gt;</code>'yi verir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden dolunca hata, bekleme değil?</h3><div class="why"><p>Beklemek kilit ve semafor ister; bu tipte ikisi de yok. Dolu havuz bir boyutlandırma hatasıdır: <code>GetExhaustedCount()</code> sıfır kalmalı, <code>GetPeakUsedCount()</code> doğru boyutu söyler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Temizleme neden işlev, neden sanal değil?</h3><div class="why"><p>Kullanıcı tipleri çerçeveden türemez ve çerçeve kancası taşımaz (ADR 0004). Havuza verilen düz bir işlev, <code>T</code>'ye hiçbir şey dayatmaz.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden tutamaç ve nesil sayacı yok?</h3><div class="why"><p>İlk sürümde sahiplik yeterli. Bayat erişimi yakalayan tutamaç, <code>rt::SlotMap</code> ve <code>rt::StaticList</code> ile birlikte, tek biçimde tasarlanacak.</p></div></div>
+  </div>
+</section>
+</main>
+
+<footer>RtFramework · ResourcePool · kod: <code>Src/RtBase/include/rt/memory/ResourcePool.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: rt::ResourcePool<Frame, 4>. ResourcePool.hpp ve detail/SlotStack.hpp ile aynı sonuçlar.
+(function () {
+  const capacity = 4, inUse = capacity + 1;
+  const links = [1, 2, 3, 4];           // boş slot: altındaki boş slot; 4 = yığının sonu; 5 = kullanımda
+  const ids = [0, 0, 0, 0];             // Frame::Id: her alışta yazılan değer
+  let top = 0, used = 0, peak = 0, exhausted = 0, cleanUp = false, nextId = 1, last = "";
+
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    let html = "";
+    for (let i = 0; i < capacity; ++i) {
+      const out = links[i] === inUse;
+      html += '<div class="slot' + (out ? " taken" : "") + '"><b>Frame ' + i + "</b>Id = " + ids[i] + "<br>" + (out ? "dışarıda" : "havuzda") +
+        (out ? '<button class="btn" data-i="' + i + '">geri ver</button>' : "") + "</div>";
+    }
+    const box = document.getElementById("pSlots");
+    box.innerHTML = html;
+    box.querySelectorAll("button").forEach(function (button) {
+      button.onclick = function () {
+        const i = Number(button.dataset.i);
+        if (cleanUp) { ids[i] = 0; }
+        links[i] = top; top = i; --used;
+        last = "Frame " + i + " geri döndü" + (cleanUp ? " (temizlendi)" : "");
+        render();
+      };
+    });
+    document.getElementById("pClean").textContent = "Temizleme işlevi: " + (cleanUp ? "var" : "yok");
+    document.getElementById("pOut").innerHTML =
+      row("son işlem", last || "—") +
+      row("sıradaki Acquire()", top === capacity ? "ErrKind::NoResources" : "Frame " + top) +
+      row("GetUsedCount() · GetFreeCount()", used + " · " + (capacity - used)) +
+      row("GetPeakUsedCount()", peak) +
+      row("GetExhaustedCount()", exhausted);
+  }
+  document.getElementById("pAcquire").onclick = function () {
+    if (top === capacity) { ++exhausted; last = "Acquire(): ErrKind::NoResources"; render(); return; }
+    const i = top; top = links[i]; links[i] = inUse; ++used; if (used > peak) { peak = used; }
+    last = "Acquire(): Frame " + i + (ids[i] !== 0 ? " (eski Id = " + ids[i] + " duruyor)" : "");
+    ids[i] = nextId++;
+    render();
+  };
+  document.getElementById("pClean").onclick = function () { cleanUp = !cleanUp; render(); };
+  document.getElementById("pReset").onclick = function () { peak = used; exhausted = 0; last = "ResetCounters()"; render(); };
+  render();
+})();
+</script>
+</body>
+</html>
