@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · StaticQueue</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0; min-height: 46px }
+.node { border: 1px solid var(--ok-line); background: var(--ok-bg); border-radius: 10px; padding: 7px 10px; font: 500 12px var(--mono); color: var(--dim) }
+.node b { display: block; font: 600 15px var(--mono); color: var(--strong) }
+.arrow { font: 500 14px var(--mono); color: var(--dim) }
+.emptylist { font: 500 13px var(--mono); color: var(--dim) }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; background: var(--bg2); font: 500 11.5px var(--mono); color: var(--dim); min-width: 0 }
+.slot.used { border-color: var(--ok-line) }
+.slot.front { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>StaticQueue<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · STATICQUEUE</div>
+  <h1>Sırasını bekleyen iş,<br><span class="grad">sabit kapasiteli kuyruk</span></h1>
+  <p class="lead"><code>rt::StaticQueue&lt;T, N&gt;</code> sabit kapasiteli, ilk giren ilk çıkar kuyruğudur. Elemanlar nesnenin içinde durur; heap hiç kullanılmaz. Kuyruk doluysa yeni eleman reddedilir ve bu bir <code>rt::Status</code> ile bildirilir: bekleyenlerden hiçbiri kaybolmaz. İki ucu da açıktır: acil iş öne eklenebilir, son eklenen geri alınabilir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>O(1): her ekleme ve her alma</span></div>
+    <div class="stat"><b data-count="2">0</b><span>açık uç: ön ve arka</span></div>
+    <div class="stat"><b data-count="0">0</b><span>kayıp: dolu kuyruk reddeder</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma (çalışma evresinde)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/container/StaticQueue.hpp</code> (yalnızca başlık), testler: <code>Src/RtBase/tests/container/StaticQueueTest.cpp</code>. Karar: ADR 0010. Aynı karardaki diğer iki tip: en eskinin üzerine yazan <a href="RingBuffer.html"><code>rt::RingBuffer</code></a> ve iki iş parçacığı arasındaki kilitsiz <a href="SpscQueue.html"><code>rt::SpscQueue</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub"><code>std::queue</code> büyüdükçe heap'ten bellek ayırır: süresi belirsizdir ve bellek biterse ne olacağı belli değildir. Gerçek zamanlı kodda kuyruğun üst sınırı baştan bilinmeli, dolduğunda ne olduğu da çağıran tarafından görülmelidir.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ std::queue</span><span>sınırsız, heap</span></div>
+<pre class="hl">std::queue&lt;Command&gt; commands;
+
+commands.push(command);   // heap ayırabilir
+                          // sınır yok: üretici hızlıysa
+                          // bellek bitene kadar büyür</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::StaticQueue</span><span>sınırlı, heap yok</span></div>
+<pre class="hl">#include &lt;rt/container/StaticQueue.hpp&gt;
+
+rt::StaticQueue&lt;Command, 16&gt; commands;
+
+RT_TRY(commands.PushBack(command));
+// 16 komut bekliyorsa: NoResources.
+// Sonuç [[nodiscard]]: yok sayılamaz.</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Ekle ve al</button><button>Tek adımda al</button><button>İki uç</button><button>Bakma ve gezinme</button><button>Bekleyeni iptal</button><button>Kapasite başlangıçta</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/StaticQueue.hpp&gt;
+
+rt::StaticQueue&lt;Command, MaxCommands&gt; commands;
+
+RT_TRY(commands.PushBack(command));             // kopyalar ya da taşır
+RT_TRY(commands.EmplaceBack(id, argument));     // yerinde kurar
+
+// Önce bak, sonra çıkar: eleman kopyalanmaz
+while (!commands.empty())
+{
+    Execute(commands.GetFront());
+    commands.PopFront();
+}
+
+// Dolu kuyruk: NoResources; hiçbir şey değişmez, taşınacak değere dokunulmaz.</pre></div>
+    <div class="tab">
+<pre class="hl">// Elemanı dışarı taşıyıp çıkarır. Boş kuyruk hata değildir: false döner, out'a dokunulmaz.
+Command command;
+while (commands.TryPopFront(command))
+{
+    Execute(command);
+}</pre></div>
+    <div class="tab">
+<pre class="hl">RT_TRY(commands.PushFront(stop));      // acil: bekleyenlerin önüne geçer, sıradaki o olur
+
+commands.PopBack();                    // son ekleneni geri al
+Command&amp; newest = commands.GetBack();
+
+// GetFront, GetBack, PopFront, PopBack boş kuyrukta programcı hatasıdır (RT_ASSERT).</pre></div>
+    <div class="tab">
+<pre class="hl">const Command&amp; third = commands[2];    // 0 = ön (sıradaki); size() ve üstü RT_ASSERT
+
+for (const Command&amp; command : commands) // önden arkaya
+{
+    Log(command);
+}
+
+commands.size();          // bekleyen
+commands.GetFreeCount();  // kalan yer
+commands.IsFull();
+commands.GetCapacity();
+commands.Clear();         // hepsini yok eder</pre></div>
+    <div class="tab">
+<pre class="hl">// Kuyruğun ortasından eleman çıkmaz. İptal gerekiyorsa: elemanlar rt::SlotMap'te,
+// kuyrukta yalnızca tutamaçları durur.
+#include &lt;rt/container/SlotMap.hpp&gt;
+#include &lt;rt/container/StaticQueue.hpp&gt;
+
+rt::SlotMap&lt;Request, MaxRequests&gt; requests;
+rt::StaticQueue&lt;rt::Handle&lt;Request&gt;, MaxRequests&gt; waiting;
+
+// Ekle
+RT_TRY_ASSIGN(const rt::Handle&lt;Request&gt; handle, requests.Insert(request));
+RT_TRY(waiting.PushBack(handle));
+
+// İptal: O(1). Tutamaç kuyrukta sırası gelene kadar yer tutar.
+requests.Remove(handle);
+
+// Tüket: haritanın artık tanımadığı tutamaç atlanır
+rt::Handle&lt;Request&gt; next;
+while (waiting.TryPopFront(next))
+{
+    if (Request* const request = requests.Find(next); request != nullptr)
+    {
+        Process(*request);
+        requests.Remove(next);
+    }
+}</pre></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicQueue&lt;Command&gt; commands;
+
+rt::Status Controller::StartUp(const Config&amp; config)
+{
+    RT_TRY(commands.StartUp(config.CommandCount));   // tek ayırma burada
+    return rt::Ok();
+}
+// StartUp()'tan sonra rt::StaticQueue ile aynı; çalışma evresinde ayırma yok.
+// StartUp()'tan önce eklemek programcı hatasıdır (RT_ASSERT).</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Sıralı tutulan ya da ortasından eleman silinen bir kuyruk gerekiyorsa <a href="StaticList.html"><code>rt::StaticList</code></a> kullan. Yalnızca sona ekleyip sıra numarasıyla erişiyorsan <a href="StaticVector.html"><code>rt::StaticVector</code></a> yeter.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Elemanlar bir halkada durur: belleğin sonuna gelen bir sonraki eleman başa döner. Kuyruk iki sayı tutar: önün yeri ve eleman sayısı. Eleman alınınca diğerleri kaydırılmaz; yalnızca ön ilerler. Aşağıda bir <code>rt::StaticQueue&lt;int, 6&gt;</code> var. Davranış C++ koduyla aynıdır.</p>
+  <div class="card">
+    <div class="fields">
+      <label>Değer <input id="qValue" type="number" step="1" value="4"></label>
+    </div>
+    <div class="controls"><button class="btn pri" id="qBack">PushBack</button><button class="btn" id="qFront">PushFront</button><button class="btn" id="qPopFront">PopFront</button><button class="btn" id="qPopBack">PopBack</button><button class="btn" id="qClear">Clear</button><button class="btn" id="qReset">Sıfırla</button></div>
+    <div class="cap">Kuyruk sırası (ön solda: sıradaki alınacak)</div>
+    <div class="chain" id="qChain"></div>
+    <div class="cap">Bellekteki yerler (çerçeveli olan: ön)</div>
+    <div class="slots" id="qSlots"></div>
+    <div class="out" id="qOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Adresler sabit</h3>
+      <p class="sub" style="margin:0">Eleman kurulduğu yerde kalır; çıkarılana kadar adresi değişmez. Bu yüzden <code>EmplaceBack</code> ile kurulan tipin kopyalanabilir ya da taşınabilir olması gerekmez. Yalnızca <code>TryPopFront</code> taşıma ataması ister.</p></div>
+    <div class="card"><h3>Her kapasite olur</h3>
+      <p class="sub" style="margin:0">Kapasitenin ikinin kuvveti olması gerekmez ve <code>N</code> yerin hepsi kullanılır: halka, dolu ile boşu eleman sayısından ayırır.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Eklemenin sonucuna bak</h3><p class="sub" style="margin:0">Dolu kuyruk olağan bir durumdur: <code>NoResources</code> döner. Ne yapılacağına çağıran karar verir (yukarı bildir, say, eskisini at). Sonuç <code>[[nodiscard]]</code>'dır; yok saymak derleme hatasıdır.</p></div></div>
+    <div class="step"><div><h3>Uçlara erişmeden önce boş mu diye bak</h3><p class="sub" style="margin:0"><code>GetFront</code>, <code>GetBack</code>, <code>PopFront</code>, <code>PopBack</code> boş kuyrukta programcı hatasıdır (<code>RT_ASSERT</code>). Boşluk olağansa <code>TryPopFront</code> kullan.</p></div></div>
+    <div class="step"><div><h3>Gezinirken ekleme ve alma yok</h3><p class="sub" style="margin:0">Gezinme sırasında kuyruğa eleman ekleme ya da kuyruktan alma. Elemanın içeriğini değiştirmek serbesttir.</p></div></div>
+    <div class="step"><div><h3>Kuyruk kopyalanmaz ve taşınmaz</h3><p class="sub" style="margin:0">Başvuruyla geçir. Kuyruğu bir sınıfın üyesi yap; o sınıf da yerinde kalır.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Kuyruk tek iş parçacığı içindir; kilidi yoktur. Bir kesme ya da başka bir iş parçacığı ekleyecekse bu tip değil, <a href="SpscQueue.html"><code>rt::SpscQueue</code></a> gerekir.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>PushBack</code>, <code>PushFront</code>, <code>EmplaceBack</code>, <code>EmplaceFront</code></td><td class="yes">✓</td><td>O(1) ve <code>T</code>'nin kurucusu; heap yok.</td></tr>
+      <tr><td><code>PopFront</code>, <code>PopBack</code>, <code>TryPopFront</code></td><td class="yes">✓</td><td>O(1) ve <code>T</code>'nin yıkıcısı (<code>TryPopFront</code>'ta bir de taşıma ataması).</td></tr>
+      <tr><td><code>GetFront</code>, <code>GetBack</code>, <code>operator[]</code>, sayaçlar</td><td class="yes">✓</td><td>Birkaç tam sayı işlemi; bölme yok.</td></tr>
+      <tr><td>Gezinme, <code>Clear</code></td><td class="mid">~</td><td>O(n): en çok kapasite kadar adım.</td></tr>
+      <tr><td><code>DynamicQueue::StartUp</code></td><td class="no">✗</td><td>Bellek ayırır; yalnızca başlangıç evresinde.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0010-queues-and-ring-buffers.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden üç ayrı tip, bir parametre değil?</h3><div class="why"><p>Dolunca reddetmek ile en eskinin üzerine yazmak farklı arayüz ister: birinde ekleme başarısız olabilir, diğerinde olamaz. Davranış tipin adında durunca koda bakan hangisi olduğunu görür.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>PopFront</code> eleman döndürmüyor?</h3><div class="why"><p>Döndürmek her alışta bir taşıma ister ve taşınamayan tipleri dışarıda bırakır. <code>GetFront</code> ile yerinde bakılır, <code>PopFront</code> ile çıkarılır. Tek adım isteyen için <code>TryPopFront</code> vardır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden iki ucu açık?</h3><div class="why"><p>"Bu işi öne al" ve "son ekleneni geri al" sık gelen isteklerdir ve halkada bedelsizdir. Ayrı bir çift uçlu tip yazmak yerine kuyruk ikisini de yapar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden hazır bir iptal edilebilir kuyruk yok?</h3><div class="why"><p><a href="SlotMap.html">SlotMap</a> ile tutamaç kuyruğu aynı işi iki hazır parçayla görür (Kullanım, "Bekleyeni iptal"). Kalıp yaygınlaşırsa ayrı tip o zaman eklenir.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Karar bekliyor:</b> birden çok üreticili kuyruk ve bekleyerek alma (RtOs, <code>MessageQueue</code>), iş parçacıkları arası sahiplik devri.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · StaticQueue · kod: <code>Src/RtBase/include/rt/container/StaticQueue.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+
+<script>
+"use strict";
+// Model: rt::StaticQueue<int, 6>. detail/Ring.hpp ile aynı davranış: ön ve sayı.
+(function () {
+  const CAPACITY = 6;
+  let cells, front, count, lastNote;
+  function reset() { cells = new Array(CAPACITY).fill(null); front = 0; count = 0; lastNote = "hazır"; }
+  function place(index) { const untilEnd = CAPACITY - front; return index < untilEnd ? front + index : index - untilEnd; }
+  function readValue() {
+    const value = Math.trunc(Number(document.getElementById("qValue").value));
+    return Number.isFinite(value) ? value : 0;
+  }
+  function bump() { document.getElementById("qValue").value = readValue() + 1; }
+  function pushBack() {
+    const value = readValue();
+    if (count === CAPACITY) { lastNote = "PushBack(" + value + ") → NoResources (kuyruk dolu)"; return; }
+    cells[place(count)] = value; ++count; bump();
+    lastNote = "PushBack(" + value + ") → Ok";
+  }
+  function pushFront() {
+    const value = readValue();
+    if (count === CAPACITY) { lastNote = "PushFront(" + value + ") → NoResources (kuyruk dolu)"; return; }
+    front = front === 0 ? CAPACITY - 1 : front - 1;
+    cells[front] = value; ++count; bump();
+    lastNote = "PushFront(" + value + ") → Ok";
+  }
+  function popFront() {
+    if (count === 0) { lastNote = "PopFront: boş kuyruk, programcı hatası (RT_ASSERT)"; return; }
+    lastNote = "PopFront: " + cells[front] + " çıktı";
+    cells[front] = null; front = front + 1 === CAPACITY ? 0 : front + 1; --count;
+  }
+  function popBack() {
+    if (count === 0) { lastNote = "PopBack: boş kuyruk, programcı hatası (RT_ASSERT)"; return; }
+    const last = place(count - 1);
+    lastNote = "PopBack: " + cells[last] + " çıktı";
+    cells[last] = null; --count;
+  }
+  function clear() { while (count > 0) { popFront(); } front = 0; lastNote = "Clear: kuyruk boş"; }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const chain = document.getElementById("qChain");
+    chain.innerHTML = "";
+    if (count === 0) { chain.innerHTML = '<span class="emptylist">boş kuyruk</span>'; }
+    for (let index = 0; index < count; ++index) {
+      if (index > 0) { const arrow = document.createElement("span"); arrow.className = "arrow"; arrow.textContent = "←"; chain.appendChild(arrow); }
+      const node = document.createElement("div");
+      node.className = "node";
+      node.innerHTML = "<b></b>";
+      node.querySelector("b").textContent = cells[place(index)];
+      node.appendChild(document.createTextNode("[" + index + "]" + (index === 0 ? " ön" : "") + (index === count - 1 ? " arka" : "")));
+      chain.appendChild(node);
+    }
+    const box = document.getElementById("qSlots");
+    box.innerHTML = "";
+    cells.forEach(function (value, index) {
+      const cell = document.createElement("div");
+      cell.className = "slot" + (value !== null ? " used" : "") + (index === front ? " front" : "");
+      cell.textContent = "yer " + index + " · " + (value !== null ? value : "boş");
+      box.appendChild(cell);
+    });
+    document.getElementById("qOut").innerHTML =
+      row("son işlem", lastNote) +
+      row("size() · GetFreeCount() · IsFull()", count + " · " + (CAPACITY - count) + " · " + (count === CAPACITY)) +
+      row("GetFront() · GetBack()", count ? cells[front] + " · " + cells[place(count - 1)] : "boş kuyruk: RT_ASSERT") +
+      row("önün yeri", front);
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("qBack", pushBack); on("qFront", pushFront); on("qPopFront", popFront); on("qPopBack", popBack); on("qClear", clear); on("qReset", function () { reset(); document.getElementById("qValue").value = 1; });
+  reset();
+  [1, 2, 3].forEach(function (value) { document.getElementById("qValue").value = value; pushBack(); });
+  lastNote = "üç eleman eklendi"; render();
+})();
+</script>
+</body>
+</html>

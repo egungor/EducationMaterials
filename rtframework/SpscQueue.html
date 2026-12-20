@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · SpscQueue</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0; min-height: 46px }
+.node { border: 1px solid var(--ok-line); background: var(--ok-bg); border-radius: 10px; padding: 7px 10px; font: 500 12px var(--mono); color: var(--dim) }
+.node b { display: block; font: 600 15px var(--mono); color: var(--strong) }
+.arrow { font: 500 14px var(--mono); color: var(--dim) }
+.emptylist { font: 500 13px var(--mono); color: var(--dim) }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; background: var(--bg2); font: 500 11.5px var(--mono); color: var(--dim); min-width: 0 }
+.slot.used { border-color: var(--ok-line) }
+.slot.front { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 4px }
+.side { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0 }
+.side h4 { margin: 0 0 8px; font: 600 13px var(--mono); color: var(--strong) }
+.slot.tail { outline: 2px dashed var(--ok-line); outline-offset: 1px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>SpscQueue<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · SPSCQUEUE</div>
+  <h1>Bir üretici, bir tüketici,<br><span class="grad">kilitsiz kuyruk</span></h1>
+  <p class="lead"><code>rt::SpscQueue&lt;T, N&gt;</code> tam olarak bir üretici ile bir tüketici arasındaki sabit kapasiteli kuyruktur (SPSC: single producer, single consumer). Kilit yoktur, bekleme yoktur, heap yoktur; her çağrı sabit sayıda adımdır. Kesmeden göreve ya da bir iş parçacığından diğerine veri geçirmenin yoludur.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>kilit: iki taraf birbirini bekletmez</span></div>
+    <div class="stat"><b data-count="1">0</b><span>üretici ve 1 tüketici, daha fazlası değil</span></div>
+    <div class="stat"><b data-count="64">0</b><span>byte: iki tarafın verisi arasındaki ayrım</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma (çalışma evresinde)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/container/SpscQueue.hpp</code> (yalnızca başlık), testler: <code>Src/RtBase/tests/container/SpscQueueTest.cpp</code> (iki gerçek iş parçacığıyla yük testi dahil). Karar: ADR 0010. Tek iş parçacığı için <a href="StaticQueue.html"><code>rt::StaticQueue</code></a>, geçmiş tutmak için <a href="RingBuffer.html"><code>rt::RingBuffer</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Kesme işleyicisi kilit alamaz: kilidi tutan görev çalışamadığı için sonsuza kadar bekler. Yüksek öncelikli bir iş parçacığının da düşük öncelikliyi beklemesi istenmez. İki taraf arasında veriyi kilitsiz geçiren bir yapı gerekir.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ kilitli kuyruk, kesmeden</span><span>kilitlenme</span></div>
+<pre class="hl">void OnAdcInterrupt()
+{
+    // kilidi al: görev o an kilidi tutuyorsa
+    // kesme sonsuza kadar bekler
+    queue.PushBack(ReadAdc());
+}
+
+// Kilitsiz, korumasız StaticQueue: iki taraf
+// aynı sayacı değiştirir, kuyruk bozulur.</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::SpscQueue</span><span>kilitsiz, sabit adım</span></div>
+<pre class="hl">#include &lt;rt/container/SpscQueue.hpp&gt;
+
+rt::SpscQueue&lt;Sample, 64&gt; samples;
+
+void OnAdcInterrupt()                     // tek üretici
+{
+    static_cast&lt;void&gt;(samples.TryPush(ReadAdc()));
+}                                         // dolu: sayılır</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Üretici</button><button>Tüketici</button><button>İzleme</button><button>Sahiplik taşıma</button><button>Kapasite başlangıçta</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/SpscQueue.hpp&gt;
+
+rt::SpscQueue&lt;Sample, 64&gt; samples;
+
+// Yalnızca üretici tarafı çağırır.
+if (!samples.TryPush(sample))            // kopyalar ya da taşır
+{
+    // Dolu: eleman girmedi, GetRejectedCount() bir arttı. Hata değil; ne yapılacağı sana kalmış.
+}
+
+const bool added{samples.TryEmplace(timestamp, value)};   // yerinde kurar
+
+// Sonuç [[nodiscard]]'dır. Bilerek atıyorsan açıkça yaz:
+static_cast&lt;void&gt;(samples.TryPush(sample));</pre></div>
+    <div class="tab">
+<pre class="hl">// Yalnızca tüketici tarafı çağırır.
+Sample sample;
+while (samples.TryPop(sample))           // boş: false, sample'a dokunulmaz
+{
+    Process(sample);
+}
+
+// Beklemek isteyen tüketici kendi uyandırmasını kullanır (RtOs semaforu, periyodik adım):
+// bu tip hiçbir zaman beklemez.</pre></div>
+    <div class="tab">
+<pre class="hl">// Bu üçü her iş parçacığından okunabilir.
+const std::size_t rejected{samples.GetRejectedCount()};   // dolu olduğu için giremeyen
+const std::size_t waiting{samples.GetApproximateSize()};  // yaklaşık: okurken değişmiş olabilir
+const std::size_t capacity{samples.GetCapacity()};
+
+// size(), empty(), gezinme, operator[] ve Clear() yoktur: karşı taraf o anda kuyruğu
+// değiştiriyor olabilir. Boş mu? TryPop söyler. Dolu mu? TryPush söyler.</pre></div>
+    <div class="tab">
+<pre class="hl">// Büyük veriyi kopyalamadan geçir: nesne havuzda kalır, kuyruk sahipliği taşır.
+#include &lt;rt/memory/ObjectPool.hpp&gt;
+
+rt::SpscQueue&lt;rt::Owned&lt;Frame&gt;, 8&gt; frames;
+
+// Üretici
+RT_TRY_ASSIGN(rt::Owned&lt;Frame&gt; frame, pool.Acquire());
+Fill(*frame);
+if (!frames.TryPush(std::move(frame)))
+{
+    // Dolu: frame hâlâ bizde, taşınmadı.
+}
+
+// Tüketici
+rt::Owned&lt;Frame&gt; received;
+if (frames.TryPop(received))
+{
+    Process(*received);
+}   // received burada nesneyi havuza geri verir</pre>
+<div class="warn"><b>⚠</b><span>Havuzların kilidi yoktur: nesneyi alan ve bırakan taraf farklı iş parçacıklarıysa havuz bozulur. İş parçacıkları arası sahiplik devri ayrıca tasarlanacak <span class="soon">TASARIM</span>; o zamana kadar bu kalıp yalnızca iki taraf aynı iş parçacığında çalışıyorsa ya da havuz dışarıdan korunuyorsa güvenlidir.</span></div></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicSpscQueue&lt;Sample&gt; samples;
+
+rt::Status Filter::StartUp(const Config&amp; config)
+{
+    RT_TRY(samples.StartUp(config.SampleQueueLength));   // tek ayırma burada
+    EnableAdcInterrupt();                                // üretici ancak şimdi başlar
+    return rt::Ok();
+}
+// StartUp() karşı tarafa karşı korumalı değildir: önce StartUp(), sonra üretici ve tüketici.
+// StartUp()'tan önce TryPush programcı hatasıdır (RT_ASSERT).</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Kuyrukta iki sıra numarası vardır. <b>tail</b>'i yalnızca üretici yazar: sıradaki elemanın kurulacağı yer. <b>head</b>'i yalnızca tüketici yazar: sıradaki alınacak eleman. Her taraf kendi numarasını yazar, karşınınkini yalnızca okur; bu yüzden kilit gerekmez. Aşağıda bir <code>rt::SpscQueue&lt;int, 4&gt;</code> var; iki tarafı ayrı ayrı çalıştır. Davranış C++ koduyla aynıdır.</p>
+  <div class="card">
+    <div class="sides">
+      <div class="side"><h4>Üretici (kesme)</h4>
+        <div class="controls"><button class="btn pri" id="sPush">TryPush</button><button class="btn" id="sBurst">3 kez TryPush</button></div></div>
+      <div class="side"><h4>Tüketici (görev)</h4>
+        <div class="controls"><button class="btn pri" id="sPop">TryPop</button><button class="btn" id="sDrain">Boşalana kadar TryPop</button></div></div>
+    </div>
+    <div class="cap">Bellekteki yerler: kapasite 4, yer 5 (düz çerçeve: head, kesikli çerçeve: tail)</div>
+    <div class="slots" id="sSlots"></div>
+    <div class="out" id="sOut"></div>
+    <div class="controls"><button class="btn" id="sReset">Sıfırla</button></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Neden bir yer hep boş?</h3>
+      <p class="sub" style="margin:0"><code>head == tail</code> "boş" demektir. Bütün yerler dolabilseydi dolu kuyrukta da <code>head == tail</code> olurdu ve ikisini ayırmak için iki tarafın birlikte yazdığı bir sayaç gerekirdi. Bunun yerine nesne <code>N + 1</code> yer tutar: sen <code>N</code> dersin, <code>N</code> eleman sığar.</p></div>
+    <div class="card"><h3>Sıra önemli: önce kur, sonra duyur</h3>
+      <p class="sub" style="margin:0">Üretici elemanı kurar, sonra <code>tail</code>'i ilerletir. Tüketici ilerlemiş <code>tail</code>'i gördüğünde eleman hazırdır. Tüketici elemanı taşır ve yok eder, sonra <code>head</code>'i ilerletir; üretici o yeri ancak ondan sonra yeniden kullanır.</p></div>
+    <div class="card"><h3>Ayrı önbellek satırları</h3>
+      <p class="sub" style="margin:0">Üreticinin yazdığı veri ile tüketicinin yazdığı veri 64 byte'a hizalanmış ayrı bloklarda durur. Aynı satırda olsalardı her yazma karşı çekirdeğin önbelleğini geçersiz kılardı ("false sharing"). Bedeli: nesne başına yaklaşık iki satır dolgu.</p></div>
+    <div class="card"><h3>Derleme zamanı denetimi</h3>
+      <p class="sub" style="margin:0"><code>std::atomic&lt;std::size_t&gt;</code> hedefte kilitsiz değilse kod derlenmez (<code>static_assert</code>). Sayaç yalnızca üretici tarafından yazıldığı için okuma-değiştirme-yazma komutu gerektirmez.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Tam olarak bir üretici, bir tüketici</h3><p class="sub" style="margin:0"><code>TryPush</code> / <code>TryEmplace</code>'i hep aynı tek taraf, <code>TryPop</code>'u hep aynı tek taraf çağırır. İkinci bir üretici ya da tüketici kuyruğu bozar ve bu denetlenemez: kimin hangi taraf olduğu tasarımda yazılı olmalıdır.</p></div></div>
+    <div class="step"><div><h3>Dolu ve boş olağandır</h3><p class="sub" style="margin:0">İkisi de <code>false</code> döner; hiçbir çağrı beklemez. Dolu kuyrukta ne yapılacağına üretici karar verir: at ve say (kesmede tek seçenek), ya da sonra yeniden dene.</p></div></div>
+    <div class="step"><div><h3>Reddedilenleri izle</h3><p class="sub" style="margin:0"><code>GetRejectedCount()</code> artıyorsa tüketici yetişemiyor ya da kapasite küçük demektir. Sayacı tanılama çıktına ekle.</p></div></div>
+    <div class="step"><div><h3>Yaklaşık boyuta göre karar verme</h3><p class="sub" style="margin:0"><code>GetApproximateSize()</code> döndüğü anda eskimiş olabilir. İzleme içindir; "boşsa şunu yap" kararı için <code>TryPop</code>'un sonucunu kullan.</p></div></div>
+    <div class="step"><div><h3>Kurulum ve yıkım tek taraflıdır</h3><p class="sub" style="margin:0"><code>DynamicSpscQueue::StartUp()</code> ve yıkıcı çalışırken karşı taraf kuyruğa dokunmamalıdır: önce kur, sonra kesmeyi aç; önce üreticiyi durdur, sonra yık.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Eleman tipinin kurucusu, taşıma ataması ve yıkıcısı çağıran tarafın bağlamında çalışır: üretici kesmeyse <code>T</code>'nin kurucusu kesmede çalışır. Kısa ve bekleme yapmayan tipler kullan.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Kim çağırır</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>TryPush</code>, <code>TryEmplace</code></td><td class="yes">✓</td><td>üretici (kesme olabilir)</td><td>Sabit adım: iki atomik okuma, bir kurucu, bir atomik yazma. Kilit ve döngü yok.</td></tr>
+      <tr><td><code>TryPop</code></td><td class="yes">✓</td><td>tüketici</td><td>Sabit adım: iki atomik okuma, taşıma ataması, yıkıcı, bir atomik yazma.</td></tr>
+      <tr><td><code>GetRejectedCount</code>, <code>GetApproximateSize</code>, <code>GetCapacity</code></td><td class="yes">✓</td><td>herkes</td><td>Atomik okuma.</td></tr>
+      <tr><td>Yıkıcı</td><td class="mid">~</td><td>tek taraf</td><td>O(n): kalan elemanları yok eder; karşı taraf durmuş olmalı.</td></tr>
+      <tr><td><code>DynamicSpscQueue::StartUp</code></td><td class="no">✗</td><td>tek taraf</td><td>Bellek ayırır; yalnızca başlangıç evresinde, karşı taraf başlamadan.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0010-queues-and-ring-buffers.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>bool</code>, <code>rt::Status</code> değil?</h3><div class="why"><p>Dolu ve boş hata değildir, her döngüde karşılaşılan olağan durumlardır. Kesme işleyicisinde hata nesnesi taşımanın anlamı da yoktur. İki sonuç vardır: girdi ya da girmedi.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>size()</code> ve <code>Clear()</code> yok?</h3><div class="why"><p>Kesin boyut iki tarafın numarasını aynı anda okumayı gerektirir; bu kilitsiz mümkün değildir. <code>Clear()</code> ise iki numarayı birden yazardı. Olmayan işlev yanlış kullanılamaz; yaklaşık olan adında bunu söyler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden her taşınabilir tip, yalnızca düz veri değil?</h3><div class="why"><p><code>rt::Owned&lt;T&gt;</code> gibi sahiplik taşıyan elemanlar kuyruktan geçebilsin diye. Eleman yerinde kurulur ve alınırken taşınıp yok edilir; düz veri için bu bir kopyadan ibarettir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden üzerine yazan bir biçimi yok?</h3><div class="why"><p>En eskinin üzerine yazmak için üreticinin <code>head</code>'i de ilerletmesi gerekir; o zaman iki taraf aynı numarayı yazar ve tüketici yarım eleman okuyabilir. Kilitsiz "son değer" yapısı ayrı bir tasarımdır.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Karar bekliyor:</b> birden çok üreticili kuyruk ve bekleyerek alma (RtOs, <code>MessageQueue</code>), iş parçacıkları arası sahiplik devri ve paylaşılan havuz.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · SpscQueue · kod: <code>Src/RtBase/include/rt/container/SpscQueue.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+
+<script>
+"use strict";
+// Model: rt::SpscQueue<int, 4>. SpscQueue.hpp ile aynı davranış: kapasite + 1 yer, head ve tail.
+(function () {
+  const SLOT_COUNT = 5;
+  let cells, head, tail, rejected, nextValue, lastNote;
+  function reset() { cells = new Array(SLOT_COUNT).fill(null); head = 0; tail = 0; rejected = 0; nextValue = 1; lastNote = "hazır"; }
+  function next(index) { return index + 1 === SLOT_COUNT ? 0 : index + 1; }
+  function tryPush() {
+    const value = nextValue;
+    if (next(tail) === head) { ++rejected; lastNote = "TryPush(" + value + ") → false (dolu), reddedilen " + rejected; return false; }
+    cells[tail] = value; tail = next(tail); ++nextValue;
+    lastNote = "TryPush(" + value + ") → true";
+    return true;
+  }
+  function tryPop() {
+    if (head === tail) { lastNote = "TryPop → false (boş)"; return false; }
+    lastNote = "TryPop → true, out = " + cells[head];
+    cells[head] = null; head = next(head);
+    return true;
+  }
+  function size() { return tail >= head ? tail - head : tail + SLOT_COUNT - head; }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const box = document.getElementById("sSlots");
+    box.innerHTML = "";
+    cells.forEach(function (value, index) {
+      const cell = document.createElement("div");
+      cell.className = "slot" + (value !== null ? " used" : "") + (index === head ? " front" : "") + (index === tail && index !== head ? " tail" : "");
+      cell.textContent = "yer " + index + " · " + (value !== null ? value : "boş") + (index === head ? " · head" : "") + (index === tail ? " · tail" : "");
+      box.appendChild(cell);
+    });
+    document.getElementById("sOut").innerHTML =
+      row("son işlem", lastNote) +
+      row("head · tail", head + " · " + tail) +
+      row("bekleyen · kapasite", size() + " · " + (SLOT_COUNT - 1)) +
+      row("reddedilen", rejected);
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("sPush", tryPush);
+  on("sBurst", function () { let added = 0; for (let i = 0; i < 3; ++i) { if (tryPush()) { ++added; } } lastNote = "3 kez TryPush: " + added + " girdi, " + (3 - added) + " reddedildi"; });
+  on("sPop", tryPop);
+  on("sDrain", function () { let taken = 0; while (tryPop()) { ++taken; } lastNote = "TryPop × " + taken + ", sonra false (boş)"; });
+  on("sReset", reset);
+  reset(); tryPush(); tryPush(); lastNote = "iki eleman eklendi"; render();
+})();
+</script>
+</body>
+</html>
