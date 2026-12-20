@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Duration ve TimePoint</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input, .fields select { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.result { font: 600 15px var(--mono); color: var(--strong); white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; background: var(--bg2); margin: 8px 0 }
+.ticks { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0 4px }
+.tick { width: 26px; height: 18px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg2) }
+.tick.full { border-color: var(--ok-line); background: var(--ok-bg) }
+.tick.part { border-color: var(--busy-line); background: var(--ok-bg) }
+.tickmore { font: 500 12px var(--mono); color: var(--dim); align-self: center }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>Duration<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · DURATION / TIMEPOINT</div>
+  <h1>Süre ve an,<br><span class="grad">birimi tipin içinde</span></h1>
+  <p class="lead"><code>rt::Duration</code> bir zaman aralığıdır (zaman aşımı, periyot, iki an arasındaki fark). <code>rt::TimePoint</code> monoton saat üzerindeki bir andır (son tarih, başlangıç anı). İkisi de tek bir 64 bit nanosaniye sayısı tutar. Çıplak sayı süre yerine geçmez: <code>Receive(5)</code> derlenmez, <code>Receive(5_ms)</code> derlenir. Aritmetik taşmaz, en uç değerde kalır.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="8">0</b><span>byte: her iki tip de</span></div>
+    <div class="stat"><b data-count="1">0</b><span>ns çözünürlük</span></div>
+    <div class="stat"><b data-count="292">0</b><span>yıl: iki yönde aralık</span></div>
+    <div class="stat"><b data-count="0">0</b><span>taşma: sonuç uçta kalır</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/time/Duration.h</code>, <code>TimePoint.h</code>, <code>Chrono.hpp</code> (yalnızca başlık), testler: <code>Src/RtBase/tests/time/</code>. Karar: ADR 0008. Bunlar yalnızca değer tipleridir: "şimdi"yi veren saat (<code>rt::os::Clock</code>), testler için sahte saat ve duvar saati (tarih) tipi <span class="soon">TASARIM</span> aşamasında.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Tam sayı olarak taşınan süre birimini kaybeder. <code>std::chrono</code> birimi korur, ama her birim ayrı bir şablon tipidir, aritmetiği sessizce taşar ve saatinin bütün hedeflerde çalıştığı doğrulanmadı.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ tam sayı</span><span>birim adda, hata çalışırken</span></div>
+<pre class="hl">bool Receive(std::uint32_t timeoutMsec);
+
+Receive(5000);          // 5 s mi, 5000 us mi?
+Receive(periodUsec);    // derlenir; 1000 kat uzun bekler
+
+std::uint32_t left = deadlineMsec - nowMsec;
+// süre geçtiyse: 4 milyar ms bekle</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::Duration</span><span>birim tipte, hata derlemede</span></div>
+<pre class="hl">#include &lt;rt/time/Duration.h&gt;
+using namespace rt::literals;
+
+bool Receive(rt::Duration timeout);
+
+Receive(5_s);
+Receive(period);        // birimi kendi içinde
+// Receive(5000);       // derlenmez
+
+const rt::Duration left{deadline - now};
+// süre geçtiyse negatif: "bekleme, bir kez dene"</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <p class="sub">Sabit yazarken <code>5_ms</code>, değişkenden kurarken adlı işlev.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Kurma</button><button>Okuma ve yuvarlama</button><button>Son tarih</button><button>Sonsuz</button><button>Metin</button><button>std::chrono</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/time/Duration.h&gt;
+
+using namespace rt::literals;    // yalnızca .cpp dosyasında
+
+const rt::Duration timeout{5_ms};                   // _ns _us _ms _s _min _h
+const rt::Duration period{rt::Duration::FromMicroseconds(config.periodUsec)};
+const rt::Duration travel{rt::Duration::FromSeconds(distanceM / speedMps)};  // double: yalnızca saniye
+
+const rt::Duration total{timeout + 500_us};         // 5.5 ms
+const rt::Duration window{period * 4};
+const std::int64_t cycleCount{1_s / period};        // bir saniyede kaç periyot
+
+// rt::Duration wrong{5};        // derlenmez: birim yok
+// const auto age = 3'000'000_h; // derlenmez: aralığın (292 yıl) dışında</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Duration elapsed{1900_us};
+
+elapsed.GetNanoseconds();     // 1'900'000: kayıpsız
+elapsed.GetMilliseconds();    // 1: sıfıra doğru keser
+elapsed.GetSecondsAsDouble(); // 0.0019: fiziksel hesap için
+
+// Yuvarlama açık yazılır. Zaman aşımı tike yukarı yuvarlanır: bekleme erken bitmez.
+const rt::Duration tick{500_us};
+const rt::Duration wait{(700_us).RoundUp(tick)};    // 1 ms
+const std::int64_t tickCount{wait / tick};          // 2
+
+(700_us).RoundDown(tick);     // 500 us
+(-700_us).RoundDown(tick);    // -1 ms</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/time/TimePoint.h&gt;
+
+// now: saatten gelen an (rt::os::Clock, RtOs ile gelecek)
+const rt::TimePoint deadline{now + 20_ms};
+
+// ... sonra, yeni bir "now" ile
+const rt::Duration remaining{deadline - now};  // TimePoint - TimePoint = Duration
+if (remaining &lt;= rt::Duration::Zero())
+{
+    return Err::Timeout;   // süre doldu: modülün kendi hata kodu (rt::ErrKind::Timeout türünde)
+}
+
+if (now &gt;= deadline) { /* aynı sorunun diğer yazımı */ }
+
+// deadline + now;                    // derlenmez: iki anın toplamı yoktur
+// rt::TimePoint point{20_ms};        // derlenmez: süre bir an değildir</pre></div>
+    <div class="tab">
+<pre class="hl">// "Süresiz bekle" bir değerdir: en büyük süre.
+queue.Receive(rt::Duration::Infinite());
+
+// Özel durum yazmak gerekmez: toplam doyar.
+const rt::TimePoint deadline{now + timeout};   // timeout sonsuzsa: TimePoint::Max()
+if (deadline.IsNever()) { /* hiçbir zaman dolmaz */ }
+
+timeout.IsInfinite();                          // yalnızca Infinite() için true
+(rt::Duration::Infinite() - 5_ms).IsInfinite(); // false: ama hâlâ 292 yıl</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+
+rt::FixedString&lt;63&gt; line;
+rt::TextBuilder text{line};
+text &lt;&lt; "t=" &lt;&lt; now &lt;&lt; " cycle=" &lt;&lt; elapsed &lt;&lt; " left=" &lt;&lt; remaining;
+// "t=12.345678s cycle=1.9ms left=-250us"
+
+// Duration: kayıpsız, sığan en büyük birimle  ->  0s  250us  1.5ms  2.004s  7200s  inf
+// TimePoint: saniye, altı basamak (kesilir)   ->  12.345678s  never
+
+// Kendi biçimin: sayıyı kendin yaz
+text &lt;&lt; rt::Dec(elapsed.GetMicroseconds(), 8) &lt;&lt; "us";</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/time/Chrono.hpp&gt;
+
+// Yalnızca std::chrono konuşan kodun sınırında; çerçevenin içinde süre rt::Duration'dır.
+const rt::Duration timeout{rt::FromChrono(std::chrono::milliseconds(5))};
+
+const auto native = rt::ToChrono&lt;std::chrono::microseconds&gt;(timeout);  // 5000 us
+
+// İki yön de doyar; Infinite() her zaman hedef tipin max() değeri olur.
+rt::ToChrono&lt;std::chrono::milliseconds&gt;(rt::Duration::Infinite());      // milliseconds::max()</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Yapılandırmadan gelen tam sayı alanının adında birim kalır (<code>periodUsec</code>); koda girdiği ilk satırda <code>rt::Duration</code> olur ve bir daha tam sayıya dönmez.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">İki tip de içinde tek bir <code>std::int64_t</code> nanosaniye sayısı tutar. Aşağıda bir zaman aşımı seç: sayının ne olduğunu, nasıl yazıldığını, tike nasıl yuvarlandığını ve son tarihin nereye düştüğünü gör. Sonuçlar C++ koduyla aynıdır.</p>
+  <div class="card">
+<pre class="hl">const rt::Duration timeout{/* aşağıdaki değer */};
+const rt::Duration wait{timeout.RoundUp(tick)};
+const rt::TimePoint deadline{now + timeout};</pre>
+    <div class="fields">
+      <label>timeout <input id="dValue" type="number" step="1" value="700"></label>
+      <label>birim <select id="dUnit"><option value="1">_ns</option><option value="1000" selected>_us</option><option value="1000000">_ms</option><option value="1000000000">_s</option><option value="60000000000">_min</option><option value="3600000000000">_h</option><option value="inf">Infinite()</option></select></label>
+      <label>tick (us) <input id="dTick" type="number" min="1" step="1" value="500"></label>
+      <label>now (ms, saatin sıfırından beri) <input id="dNow" type="number" min="0" step="1" value="12345"></label>
+    </div>
+    <div class="result" id="dResult"></div>
+    <div class="ticks" id="dTicks"></div>
+    <div class="out" id="dOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Doyan aritmetik</h3>
+      <p class="sub" style="margin:0">Her toplama, çıkarma ve çarpma önce sonucun sığıp sığmadığına bakar. Sığmıyorsa sonuç <code>Max()</code> ya da <code>Min()</code> olur. İşaretli taşma C++'ta tanımsız davranıştır; burada hiç oluşmaz. Yukarıda birimi <code>_h</code> yapıp büyük bir sayı dene.</p></div>
+    <div class="card"><h3>Tipli işlemler</h3>
+      <p class="sub" style="margin:0"><code>TimePoint − TimePoint = Duration</code>, <code>TimePoint ± Duration = TimePoint</code>, <code>Duration ± Duration</code>, <code>Duration × sayı</code>, <code>Duration / sayı</code>, <code>Duration / Duration = sayı</code>, <code>Duration % Duration</code>. Bunların dışındaki her birleşim derleme hatasıdır.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Süre ve an tam sayı olarak dolaşmaz</h3><p class="sub" style="margin:0">İşlev parametresi, üye ve mesaj alanı <code>rt::Duration</code> ya da <code>rt::TimePoint</code> olur. <code>std::chrono</code> yalnızca standart bir işleve değer verirken kullanılır.</p></div></div>
+    <div class="step"><div><h3>Sıfır ya da negatif zaman aşımı: bir kez dene</h3><p class="sub" style="margin:0">Zaman aşımı alan her işlev sıfır ve altını "bekleme, hemen dene" diye okur. <code>deadline - now</code> sonucunu <code>max(…, 0)</code> ile düzeltmen gerekmez.</p></div></div>
+    <div class="step"><div><h3>Bekleme tike yukarı yuvarlanır</h3><p class="sub" style="margin:0">İşletim sistemi tikle sayar (özel işletim sisteminde 500 µs). Bir bekleme istenenden erken bitmez: <code>RoundUp(tick)</code>. Bu yuvarlama RtOs'ta, sistem çağrısının hemen önünde yapılır; değerin kendisi nanosaniye kalır.</p></div></div>
+    <div class="step"><div><h3>TimePoint yalnızca monoton saattir</h3><p class="sub" style="margin:0">Sıfırı belirsizdir (pratikte sistemin açılışı). Yalnızca farklar ve karşılaştırmalar anlamlıdır. Yeniden başlatmadan sonraya saklama, başka bir sürece gönderme, tarih olarak yorumlama.</p></div></div>
+    <div class="step"><div><h3>Doymuş değer geçerli görünür</h3><p class="sub" style="margin:0">Taşan bir hesap hata vermez, uçta kalır. Bunun önemli olduğu yerde sor: <code>IsInfinite()</code>, <code>IsNever()</code>.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Programcı hatası olan üç durum <code>RT_ASSERT</code> ile durur: sıfıra bölme (<code>/</code>, <code>%</code>), sıfır ya da negatif birime yuvarlama, <code>FromSeconds(NaN)</code>.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td>Sabitler (<code>5_ms</code>)</td><td class="yes">✓</td><td>Derleme zamanında hesaplanır; çalışırken maliyeti yoktur.</td></tr>
+      <tr><td>Toplama, çıkarma, karşılaştırma</td><td class="yes">✓</td><td>Birkaç komut; heap yok, sistem çağrısı yok.</td></tr>
+      <tr><td>Çarpma, bölme, <code>From…</code>, <code>Get…</code>, <code>RoundUp</code></td><td class="yes">✓</td><td>O(1); bir 64 bit bölme içerir.</td></tr>
+      <tr><td>Aynıları, 32 bit hedefte</td><td class="mid">~</td><td>64 bit bölme yazılımla yapılır: sabit ama yavaş. Sıkı döngüde birim dönüşümünü döngünün dışına al.</td></tr>
+      <tr><td><code>text &lt;&lt; duration</code>, <code>text &lt;&lt; point</code></td><td class="yes">✓</td><td>En çok 22 karakter ve yaklaşık 30 bölme; heap ve yerel ayar yok.</td></tr>
+      <tr><td><code>FromChrono</code>, <code>ToChrono</code></td><td class="yes">✓</td><td>Aynı doyan aritmetik; saat okumaz.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0008-duration-and-timepoint.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>std::chrono</code> değil?</h3><div class="why"><p>Her arayüzde tek somut tip gerekir: sanal işlevde ve mesaj alanında şablon kullanılamaz. <code>std::chrono</code> aritmetiği sessizce taşar. <code>steady_clock</code> VxWorks ve FreeRTOS araç zincirlerinde doğrulanmadı. Dönüşüm iki yönde vardır (<code>Chrono.hpp</code>), <code>rt::Span</code> ile <code>std::span</code> arasındaki gibi.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden işaretli nanosaniye?</h3><div class="why"><p>Negatif süre gerçek bir değerdir: geçmiş bir son tarihe kalan süre, periyodik görevde gecikme. Nanosaniye <code>clock_gettime</code> ile kayıpsız örtüşür. Platformun tikiyle saymak reddedildi: aynı sayı her platformda başka anlam taşırdı.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden doyma, neden <code>RT_ASSERT</code> değil?</h3><div class="why"><p>Taşma pratikte iki yerden gelir: "sonsuz" ile yapılan işlem ve dışarıdan gelen çok büyük bir sayı. İkisi de sistemi durdurmayı hak etmez. Doyma sayesinde <code>now + Infinite()</code> kendiliğinden "hiçbir zaman" olur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden "sonsuz" ayrı bir tip değil?</h3><div class="why"><p>Ayrı bir <code>Timeout</code> tipi her arayüze ikinci bir tip sokardı; ayrı işlevler (<code>Receive()</code> / <code>ReceiveFor()</code>) zaman aşımını aşağı ileten kodu her yerde <code>if</code> yazmaya zorlardı. Tek değer, tek imza.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden yalnızca monoton an?</h3><div class="why"><p>Duvar saati ileri geri oynar; onunla ölçülen zaman aşımı hiç dolmayabilir. Ayrı tipler karıştırmayı derleme hatasına çevirir. Duvar saati tipi (başlangıç anı, tarih yazımı) onu ilk kullanan bileşenle birlikte tasarlanacak.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden hem <code>5_ms</code> hem adlı işlev?</h3><div class="why"><p>Sabit yazarken ek okunaklıdır, değişkenden kurarken adlı işlev gerekir. Ekler <code>rt::literals</code> ad alanındadır ve derleme zamanında hesaplanır; aralığın dışındaki sabit derlenmez.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Karar bekliyor:</b> saatin arayüzü ve testler için sahte saat (<code>Doc/AI/OpenQuestions.md</code>, Q7); duvar saati tipi. İkisi de RtOs ve Logger tasarımıyla ele alınacak.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Duration / TimePoint · kod: <code>Src/RtBase/include/rt/time/</code> · <a href="index.html">Tüm bileşenler</a></footer>
+
+<script>
+"use strict";
+// Model: rt::Duration ve rt::TimePoint, 64 bit işaretli nanosaniye. Duration.h / TimePoint.h ile aynı sonuçlar.
+(function () {
+  const MAX = 9223372036854775807n, MIN = -9223372036854775808n;
+  function saturate(value) { return value > MAX ? MAX : (value < MIN ? MIN : value); }
+  function readInt(id, fallback) {
+    const text = document.getElementById(id).value.trim();
+    return /^-?\d{1,30}$/.test(text) ? BigInt(text) : fallback;
+  }
+  function durationText(ns) {             // Duration::FormatTo
+    if (ns === MAX) { return "inf"; }
+    if (ns === MIN) { return "-inf"; }
+    const magnitude = ns < 0n ? -ns : ns;
+    let unit = 1000000000n, digits = 9, suffix = "s";
+    if (magnitude !== 0n && magnitude < 1000n) { unit = 1n; digits = 0; suffix = "ns"; }
+    else if (magnitude !== 0n && magnitude < 1000000n) { unit = 1000n; digits = 3; suffix = "us"; }
+    else if (magnitude !== 0n && magnitude < 1000000000n) { unit = 1000000n; digits = 6; suffix = "ms"; }
+    let text = (ns < 0n ? "-" : "") + (magnitude / unit).toString();
+    const fraction = magnitude % unit;
+    if (fraction !== 0n) { text += "." + fraction.toString().padStart(digits, "0").replace(/0+$/, ""); }
+    return text + suffix;
+  }
+  function pointText(ns) {                // TimePoint::FormatTo
+    if (ns === MAX) { return "never"; }
+    const magnitude = ns < 0n ? -ns : ns;
+    return (ns < 0n ? "-" : "") + (magnitude / 1000000000n).toString() + "." +
+      ((magnitude % 1000000000n) / 1000n).toString().padStart(6, "0") + "s";
+  }
+  function roundUp(ns, unit) {            // Duration::RoundUp
+    const remainder = ns % unit;          // BigInt: işaret bölünenden, C++ ile aynı
+    return remainder > 0n ? saturate(ns - remainder + unit) : ns - remainder;
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const unitText = document.getElementById("dUnit").value;
+    const isInfinite = unitText === "inf";
+    document.getElementById("dValue").disabled = isInfinite;
+    const timeout = isInfinite ? MAX : saturate(readInt("dValue", 0n) * BigInt(unitText));
+    let tickUs = readInt("dTick", 500n);
+    if (tickUs < 1n) { tickUs = 1n; }
+    const tick = saturate(tickUs * 1000n);
+    let nowMs = readInt("dNow", 0n);
+    if (nowMs < 0n) { nowMs = 0n; }
+    const now = saturate(nowMs * 1000000n);
+
+    const wait = roundUp(timeout, tick);
+    const tickCount = wait / tick;
+    const deadline = saturate(now + timeout);
+    const tries = timeout <= 0n;
+
+    document.getElementById("dResult").textContent =
+      "text << timeout   ->  " + durationText(timeout) + "\n" +
+      "text << deadline  ->  " + pointText(deadline);
+
+    let ticks = "";
+    if (!tries && wait !== MAX) {
+      const shown = tickCount > 24n ? 24 : Number(tickCount);
+      const exact = timeout % tick === 0n;
+      for (let i = 0; i < shown; ++i) {
+        const last = BigInt(i) === tickCount - 1n;
+        ticks += '<span class="tick ' + (last && !exact ? "part" : "full") + '"></span>';
+      }
+      if (tickCount > 24n) { ticks += '<span class="tickmore">… toplam ' + tickCount.toString() + " tik</span>"; }
+    }
+    document.getElementById("dTicks").innerHTML = ticks;
+
+    document.getElementById("dOut").innerHTML =
+      row("GetNanoseconds()", timeout.toString()) +
+      row("GetMilliseconds() · GetSeconds()", (timeout / 1000000n).toString() + " · " + (timeout / 1000000000n).toString()) +
+      row("IsInfinite() · IsNegative()", (timeout === MAX) + " · " + (timeout < 0n)) +
+      row("zaman aşımı olarak", tries ? "bekleme, bir kez dene" : (timeout === MAX ? "süresiz bekle" : "bekle")) +
+      row("RoundUp(tick)", durationText(wait)) +
+      row("RoundUp(tick) / tick", wait === MAX ? "—" : tickCount.toString() + " tik") +
+      row("deadline.IsNever()", String(deadline === MAX)) +
+      row("deadline - now", durationText(saturate(deadline - now)));
+  }
+  ["dValue", "dUnit", "dTick", "dNow"].forEach(function (id) { document.getElementById(id).oninput = render; });
+  render();
+})();
+</script>
+</body>
+</html>
