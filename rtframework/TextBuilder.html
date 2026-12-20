@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · TextBuilder</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.pieces { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 4px }
+.piece { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; font: 500 12.5px var(--mono); color: var(--dim); background: var(--bg2); white-space: pre }
+.piece.done { border-color: var(--ok-line); background: var(--ok-bg); color: var(--strong) }
+.piece.cut { border-color: var(--busy-line); color: var(--busy) }
+.piece.skip { border-color: var(--err-line); color: var(--err); text-decoration: line-through }
+.result { font: 600 15px var(--mono); color: var(--strong); white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; background: var(--bg2); margin-top: 8px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>TextBuilder<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · TEXTBUILDER</div>
+  <h1>Sayıları metne çevir,<br><span class="grad"><code>snprintf</code> olmadan</span></h1>
+  <p class="lead"><code>rt::TextBuilder</code> sabit bir tampona parça parça metin yazar: <code>text &lt;&lt; "hiz=" &lt;&lt; speed</code>. Hedef bir <a href="FixedString.html"><code>rt::FixedString</code></a> ya da herhangi bir <code>Span&lt;char&gt;</code> olur. Tipler derlemede denetlenir, heap ve yerel ayar (locale) yoktur, tampon asla taşmaz.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma</span></div>
+    <div class="stat"><b data-count="0">0</b><span>biçim metni: tip hatası derlemede çıkar</span></div>
+    <div class="stat"><b data-count="64">0</b><span>karakter: bir sayının en uzun yazımı</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/text/TextBuilder.h&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/text/TextBuilder.h</code> (yalnızca başlık), testler: <code>Src/RtBase/tests/text/TextBuilderTest.cpp</code>. Karar: ADR 0007. Hata sisteminin <code>ErrCode::Format()</code> işlevi de bunu kullanır. <code>{}</code> yer tutuculu biçim, bilimsel gösterim ve süre yazımı <span class="soon">TASARIM</span> aşamasında.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bir log satırı ya da durum metni sayı içerir. <code>snprintf</code> tip denetlemez, yerel ayara bakar ve kesilen metni dönüş değerine bakmayan kimseye söylemez; <code>std::ostringstream</code> ise heap kullanır.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ snprintf</span><span>tip hatası çalışırken çıkar</span></div>
+<pre class="hl">char line[32];
+std::snprintf(line, sizeof(line),
+              "motor %d hiz=%d durum=%s",
+              id, speed, flags);
+// flags bir sayı: %s onu adres sanar, çöker
+// satır kesildiyse kimse bilmez</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::TextBuilder</span><span>tip derlemede, kesme sorulur</span></div>
+<pre class="hl">rt::FixedString&lt;31&gt; line;
+rt::TextBuilder text{line};
+text &lt;&lt; "motor " &lt;&lt; id &lt;&lt; " hiz=" &lt;&lt; speed
+     &lt;&lt; " durum=" &lt;&lt; rt::Hex(flags);
+
+if (text.IsTruncated()) { ++cutLineCount; }</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Satır kur</button><button>Sayı biçimleri</button><button>Kendi tipin</button><button>Ham tampon</button><button>Sığmayınca</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+
+rt::FixedString&lt;63&gt; line{"[pump] "};     // var olan metnin sonuna ekler
+rt::TextBuilder text{line};
+
+text &lt;&lt; "id=" &lt;&lt; id &lt;&lt; ' ' &lt;&lt; "hazir=" &lt;&lt; isReady;   // metin, sayı, char, bool
+
+// line her yazımdan sonra '\0' ile biter:
+Log(line.GetCString());
+
+// Zincir yerine adıyla da yazılır:
+text.Put(" hata=").Put(errorCount);</pre>
+<div class="tip"><b>✓</b><span><code>std::uint8_t</code> ve <code>std::int8_t</code> <b>sayı</b> olarak yazılır (<code>65</code>), yalnızca <code>char</code> karakterdir (<code>A</code>). <code>bool</code> <code>true</code> / <code>false</code> yazar.</span></div></div>
+    <div class="tab">
+<pre class="hl">text &lt;&lt; speed;                     // -1250
+text &lt;&lt; rt::Dec(speed, 6);         // " -1250"   genişlik 6, sağa yaslı
+text &lt;&lt; rt::Dec(7, 3, '0');        // "007"      dolgu karakteri
+text &lt;&lt; rt::Dec(-7, 4, '0');       // "-007"     sıfırlar işaretten sonra
+
+text &lt;&lt; rt::Hex(flags);            // "0x1f"
+text &lt;&lt; rt::Hex(flags, 8);         // "0x0000001f"
+
+text &lt;&lt; rt::Fixed(voltage, 3);     // "12.346"   3 ondalık basamak
+text &lt;&lt; rt::Fixed(voltage, 0);     // "12"
+text &lt;&lt; rt::Fixed(voltage, 2, 8);  // "   12.35" genişlik 8
+
+text &lt;&lt; rt::Ptr(&amp;object);          // "0x00007ffc1234abcd"
+text &lt;&lt; status.GetError();         // ErrCode: Format() ile aynı metin</pre>
+<div class="warn"><b>!</b><span><code>rt::Fixed</code> yarımı sıfırdan uzağa yuvarlar ve sayının ikilik değerinden hesaplar; son basamak <code>printf</code> çıktısından farklı olabilir. Aralık dışında <code>nan</code>, <code>inf</code> ya da <code>ovf</code> (mutlak değer 2⁶³ ve üstü) yazar.</span></div></div>
+    <div class="tab">
+<pre class="hl">namespace motor
+{
+
+struct Motor
+{
+    std::uint8_t Id{0};
+    std::int32_t Speed{0};
+};
+
+// Tipin kendi ad alanında serbest bir Put: builder onu kendisi bulur.
+constexpr void Put(rt::TextBuilder&amp; text, const Motor&amp; motor)
+{
+    text &lt;&lt; "motor " &lt;&lt; motor.Id &lt;&lt; " speed=" &lt;&lt; motor.Speed;
+}
+
+} // namespace motor
+
+text &lt;&lt; "durum: " &lt;&lt; pump;         // "durum: motor 7 speed=-1250"</pre>
+<div class="tip"><b>✓</b><span>Bir <code>enum</code> için de yol budur: <code>Put</code> içinde <code>switch</code> ile adını yaz. <code>enum</code> kendiliğinden sayı olarak yazılmaz.</span></div></div>
+    <div class="tab">
+<pre class="hl">std::array&lt;char, 48&gt; buffer{};
+rt::TextBuilder text{rt::Span&lt;char&gt;(buffer)};
+
+text &lt;&lt; "seq=" &lt;&lt; sequence;
+Send(text.GetView());              // '\0' yok: uzunluk görünümde
+
+text.Terminate();                  // C arayüzü için '\0' ekle (en son çağır)
+std::puts(buffer.data());
+
+// Tamponu kendisi dolduran bir işlevle birlikte:
+const std::size_t written{ReadDeviceName(text.GetFreeSpan())};
+text.Advance(written);</pre></div>
+    <div class="tab">
+<pre class="hl">rt::FixedString&lt;8&gt; line;
+rt::TextBuilder text{line};
+
+text &lt;&lt; "abcdef" &lt;&lt; "ghijk";       // "abcdefgh": metin kesilir
+text.IsTruncated();                // true
+text.GetTruncatedCount();          // 3
+
+rt::FixedString&lt;8&gt; other{"n="};
+rt::TextBuilder number{other};
+number &lt;&lt; 123456789;               // "n=": sayı yarım yazılmaz
+number &lt;&lt; "x";                     // yine "n=": ilk kesmeden sonra yazılmaz
+
+text &lt;&lt; Mode::Run;                 // DERLENMEZ: enum
+text &lt;&lt; 1.5;                       // DERLENMEZ: rt::Fixed(1.5, 2) yaz
+text &lt;&lt; &amp;object;                   // DERLENMEZ: rt::Ptr(&amp;object) yaz
+rt::Hex(-1);                       // DERLENMEZ: işaretsiz değer ister</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Builder hedef tamponu, yazılan uzunluğu ve dışarıda kalan bayt sayısını tutar. Her parça önce küçük bir yerel dizide hazırlanır, sonra tampona kopyalanır. Aşağıdaki satırın değerlerini ve hedefin kapasitesini değiştir: sonuçlar C++ koduyla aynıdır.</p>
+  <div class="card">
+<pre class="hl">rt::FixedString&lt;N&gt; line;
+rt::TextBuilder text{line};
+text &lt;&lt; "motor " &lt;&lt; id &lt;&lt; " hiz=" &lt;&lt; rt::Dec(speed, 6) &lt;&lt; " f=" &lt;&lt; rt::Hex(flags, 4) &lt;&lt; " v=" &lt;&lt; rt::Fixed(voltage, 2);</pre>
+    <div class="fields">
+      <label>N (kapasite) <input id="bCap" type="number" min="1" max="63" value="48"></label>
+      <label>id (uint8_t) <input id="bId" type="number" min="0" max="255" value="7"></label>
+      <label>speed (int32_t) <input id="bSpeed" type="number" value="-1250"></label>
+      <label>flags (uint32_t) <input id="bFlags" type="number" min="0" value="31"></label>
+      <label>voltage (double) <input id="bVolt" type="number" step="any" value="12.3456"></label>
+    </div>
+    <div class="pieces" id="bPieces"></div>
+    <div class="result" id="bResult"></div>
+    <div class="out" id="bOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Sığmayınca</h3>
+      <p class="sub" style="margin:0">Metin karakter sınırında kesilir. Sayı bütün olarak dışarıda kalır: <code>1250</code> yerine <code>12</code> yazmak başka bir sayı yazmaktır. İlk kesmeden sonra hiçbir şey yazılmaz; metin bir boşluktan sonra devam etmez.</p></div>
+    <div class="card"><h3>FixedString ile bağ</h3>
+      <p class="sub" style="margin:0">Hedef bir <code>FixedString</code> ise builder her yazımdan sonra onun uzunluğunu ve sonlandırıcısını günceller. <code>Span&lt;char&gt;</code> hedefte sonlandırıcı yazılmaz; uzunluk <code>GetLength()</code> ile okunur.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Hedef daha uzun yaşar</h3><p class="sub" style="margin:0">Builder hedefin içine bakar. Hedef yıkılmadan önce builder'ın işi bitmelidir; bu sırada hedefi başka bir yoldan değiştirme.</p></div></div>
+    <div class="step"><div><h3>Sığması şart olan metin builder'a verilmez</h3><p class="sub" style="margin:0">Builder keser ve devam eder. Ad, yol, komut gibi metinler için <code>FixedString::Append</code> kullan: sığmazsa hata döner.</p></div></div>
+    <div class="step"><div><h3>Kesme önemliyse sor</h3><p class="sub" style="margin:0">Zincirin sonunda <code>IsTruncated()</code>. Tamponu büyütmek için <code>GetTruncatedCount()</code> kaç bayt eksik kaldığını söyler.</p></div></div>
+    <div class="step"><div><h3>Genişlik ve basamak sınırlıdır</h3><p class="sub" style="margin:0">Genişlik en çok 64, ondalık basamak en çok 9, hex basamağı 1–16. Dışına çıkmak programcı hatasıdır: <code>RT_ASSERT</code>.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td>Metin, <code>char</code>, <code>bool</code></td><td class="yes">✓</td><td>Metnin boyu kadar bayt kopyası.</td></tr>
+      <tr><td>Tam sayı, <code>rt::Dec</code>, <code>rt::Hex</code>, <code>rt::Ptr</code></td><td class="yes">✓</td><td>En çok 20 bölme ve en çok 64 karakter; heap ve yerel ayar yok.</td></tr>
+      <tr><td><code>rt::Fixed</code></td><td class="yes">✓</td><td>Birkaç kayan nokta işlemi ve en çok 29 bölme; tablo araması yok.</td></tr>
+      <tr><td><code>ErrCode</code> — tablolu, bitmask, statik mesajlı</td><td class="yes">✓</td><td>Statik metin kopyası.</td></tr>
+      <tr><td><code>ErrCode</code> — tabloda olmayan errno, Win32</td><td class="no">✗</td><td><code>strerror_r</code> / <code>FormatMessage</code> çağrılır; <a href="ErrorSystem.html">hata sistemi</a> sayfasına bak.</td></tr>
+      <tr><td>Kendi <code>Put</code> işlevin</td><td class="mid">~</td><td>İçinde ne yaptığına bağlı.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ana karar: <code>Doc/AI/decisions/0007-fixed-string-and-text-builder.md</code>, madde 3, 4 ve 5.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>{}</code> biçim metni yok?</h3><div class="why"><p>Biçim metninin derlemede denetlenmesi gerekir; bunu üç derleyicide aynı çalıştırmak en pahalı seçenektir ve çalışma zamanında bir çözümleyici koşar. Zincirleme ekleme o biçimin de çekirdeğidir: ileride üstüne eklenebilir, bugünkü kod değişmez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden sayı yarım yazılmıyor?</h3><div class="why"><p><code>hiz=12</code> ile <code>hiz=1250</code> farklı bilgilerdir. Kesilmiş metin okunabilir, kesilmiş sayı yanıltır. Bu yüzden sayı ya bütün yazılır ya hiç.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden ilk kesmeden sonra yazım duruyor?</h3><div class="why"><p>Uzun bir parça sığmayıp ardından gelen kısa parça sığarsa satır ortasından eksik olur ve eksik olduğu görünmez. Durmak, satırın her zaman baştan itibaren doğru bir ön ek olmasını sağlar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>enum</code> ve işaretçi derlenmiyor?</h3><div class="why"><p><code>enum</code> sessizce sayıya, işaretçi sessizce <code>true</code>'ya dönüşürdü; ikisi de log'u yanlış yapar. Açık yazım (<code>rt::Ptr</code>, kendi <code>Put</code> işlevin) niyeti gösterir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden kayan nokta yalnızca sabit basamaklı?</h3><div class="why"><p>En kısa doğru gösterim ve bilimsel biçim yüzlerce satırlık bir algoritma ve tablolar ister. Telemetri ve log için sabit basamak yeter; diğerleri ihtiyaç çıkınca eklenir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3><code>detail::TextWriter</code> ne oldu?</h3><div class="why"><p>Hata sisteminin iç yardımcısıydı ve aynı işin küçüğünü yapıyordu. Kaldırıldı; <code>ErrCode::Format()</code> artık builder'ı kullanır, imzası ve çıktısı aynıdır.</p></div></div>
+  </div>
+</section>
+</main>
+
+<footer>RtFramework · TextBuilder · kod: <code>Src/RtBase/include/rt/text/TextBuilder.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: rt::TextBuilder bir rt::FixedString<N> hedefe yazar. TextBuilder.h ile aynı sonuçlar.
+(function () {
+  function clampInt(id, low, high, fallback) {
+    const value = Math.trunc(Number(document.getElementById(id).value));
+    if (!Number.isFinite(value)) { return fallback; }
+    return Math.min(high, Math.max(low, value));
+  }
+  function dec(value, width) {            // rt::Dec(value, width): sağa yaslı, boşluk dolgulu
+    return String(value).padStart(width, " ");
+  }
+  function hex(value, digits) {           // rt::Hex(value, digits)
+    return "0x" + value.toString(16).padStart(digits, "0");
+  }
+  function fixed(value, decimals) {       // TextBuilder::FormatFixed
+    if (Number.isNaN(value)) { return "nan"; }
+    const negative = value < 0 || Object.is(value, -0);
+    const magnitude = Math.abs(value);
+    if (!Number.isFinite(value) || magnitude >= 9223372036854775808) { return (negative ? "-" : "") + (Number.isFinite(value) ? "ovf" : "inf"); }
+    const scale = Math.pow(10, decimals);
+    let whole = BigInt(Math.trunc(magnitude));
+    let scaled = Math.trunc((magnitude - Math.trunc(magnitude)) * scale + 0.5);
+    if (scaled >= scale) { scaled -= scale; whole += 1n; }
+    const sign = negative && (whole !== 0n || scaled !== 0) ? "-" : "";
+    return sign + whole.toString() + (decimals > 0 ? "." + String(scaled).padStart(decimals, "0") : "");
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const capacity = clampInt("bCap", 1, 63, 48);
+    const id = clampInt("bId", 0, 255, 0);
+    const speed = clampInt("bSpeed", -2147483648, 2147483647, 0);
+    const flags = clampInt("bFlags", 0, 4294967295, 0);
+    const voltage = Number(document.getElementById("bVolt").value);
+    const pieces = [                      // [metin, sayı mı]
+      ["motor ", false], [String(id), true], [" hiz=", false], [dec(speed, 6), true],
+      [" f=", false], [hex(flags, 4), true], [" v=", false], [fixed(voltage, 2), true]];
+    let line = "", truncated = 0, html = "";
+    pieces.forEach(function (piece) {
+      const text = piece[0], whole = piece[1], room = capacity - line.length;
+      let state = "done";
+      if (truncated > 0) { truncated += text.length; state = "skip"; }
+      else if (text.length <= room) { line += text; }
+      else if (whole) { truncated += text.length; state = "skip"; }
+      else { line += text.slice(0, room); truncated += text.length - room; state = room > 0 ? "cut" : "skip"; }
+      const span = document.createElement("span");
+      span.className = "piece " + state;
+      span.textContent = text;
+      html += span.outerHTML;
+    });
+    document.getElementById("bPieces").innerHTML = html;
+    document.getElementById("bResult").textContent = '"' + line + '"';
+    document.getElementById("bOut").innerHTML =
+      row("line.size() · GetFreeCount()", line.length + " · " + (capacity - line.length)) +
+      row("IsTruncated()", truncated > 0 ? "true" : "false") +
+      row("GetTruncatedCount()", truncated);
+  }
+  ["bCap", "bId", "bSpeed", "bFlags", "bVolt"].forEach(function (id) { document.getElementById(id).oninput = render; });
+  render();
+})();
+</script>
+</body>
+</html>
