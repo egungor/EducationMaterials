@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · RingBuffer</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0; min-height: 46px }
+.node { border: 1px solid var(--ok-line); background: var(--ok-bg); border-radius: 10px; padding: 7px 10px; font: 500 12px var(--mono); color: var(--dim) }
+.node b { display: block; font: 600 15px var(--mono); color: var(--strong) }
+.arrow { font: 500 14px var(--mono); color: var(--dim) }
+.emptylist { font: 500 13px var(--mono); color: var(--dim) }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; background: var(--bg2); font: 500 11.5px var(--mono); color: var(--dim); min-width: 0 }
+.slot.used { border-color: var(--ok-line) }
+.slot.front { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>RingBuffer<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · RINGBUFFER</div>
+  <h1>Son N eleman,<br><span class="grad">dolunca en eskinin üzerine</span></h1>
+  <p class="lead"><code>rt::RingBuffer&lt;T, N&gt;</code> son <code>N</code> elemanı tutan sabit kapasiteli bir tampondur. Doluyken eklenen eleman en eskinin yerini alır; ekleme hiçbir zaman başarısız olmaz. Kaç elemanın üzerine yazıldığı sayılır. Sensörün son örnekleri, arızadan önceki son günlük satırları, iz kaydı içindir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>O(1): her ekleme ve her alma</span></div>
+    <div class="stat"><b data-count="0">0</b><span>başarısız ekleme: <code>Push</code> hep girer</span></div>
+    <div class="stat"><b data-count="64">0</b><span>bit: üzerine yazılan sayacı</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma (çalışma evresinde)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/container/RingBuffer.hpp</code> (yalnızca başlık), testler: <code>Src/RtBase/tests/container/RingBufferTest.cpp</code>. Karar: ADR 0010. Halka çekirdeğini <a href="StaticQueue.html"><code>rt::StaticQueue</code></a> ile paylaşır.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Geçmiş tutan bir tampon dolduğunda iki seçenek vardır: yeni gelen reddedilir ya da en eski atılır. Geçmiş için doğrusu ikincisidir: arıza anında en yeni veri en değerlisidir. Bunu elle yazmak her seferinde aynı sarmalama hatalarını davet eder.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ elle halka</span><span>her projede yeniden</span></div>
+<pre class="hl">Sample samples[256];
+std::size_t next = 0;
+bool wrapped = false;
+
+samples[next] = sample;
+next = (next + 1) % 256;       // bölme
+if (next == 0) { wrapped = true; }
+// en eski hangisi? kaç tane var?
+// kaçı kayboldu? her okuyan yeniden hesaplar</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::RingBuffer</span><span>sıra ve sayaç hazır</span></div>
+<pre class="hl">#include &lt;rt/container/RingBuffer.hpp&gt;
+
+rt::RingBuffer&lt;Sample, 256&gt; history;
+
+history.Push(sample);          // 257.si en eskiyi atar
+
+for (const Sample&amp; sample : history) { ... }  // eskiden yeniye
+history.GetOverwrittenCount(); // kaçı gitti</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Ekleme</button><button>Okuma</button><button>Kayıp sayacı</button><button>En eskiyi alma</button><button>Kapasite başlangıçta</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/RingBuffer.hpp&gt;
+
+rt::RingBuffer&lt;Sample, HistoryLength&gt; history;
+
+history.Push(sample);                 // kopyalar ya da taşır; sonuç yok, çünkü başarısız olamaz
+history.Emplace(timestamp, value);    // yerinde kurar
+
+// Doluyken: en eski eleman yok edilir, yenisi onun yerine kurulur.</pre></div>
+    <div class="tab">
+<pre class="hl">const Sample&amp; oldest = history.GetOldest();   // boş tamponda programcı hatası (RT_ASSERT)
+const Sample&amp; newest = history.GetNewest();
+
+const Sample&amp; third = history[2];             // 0 = en eski; size() ve üstü RT_ASSERT
+
+for (const Sample&amp; sample : history)          // en eskiden en yeniye
+{
+    Record(sample);
+}
+
+history.size();          // tutulan
+history.IsFull();        // true: sıradaki Push en eskiyi atar
+history.GetCapacity();</pre></div>
+    <div class="tab">
+<pre class="hl">// Üzerine yazılan her eleman sayılır.
+const std::uint64_t lost{history.GetOverwrittenCount()};
+
+if (lost &gt; 0)
+{
+    Report(lost);
+    history.ResetCounters();   // sayaç sıfırlanır, elemanlar kalır
+}
+
+// Clear() ve PopOldest() ile çıkanlar sayılmaz: onları sen çıkardın.</pre></div>
+    <div class="tab">
+<pre class="hl">// Tampon aynı zamanda tüketilebilir: en eskiden başlayarak al.
+Sample sample;
+while (history.TryPopOldest(sample))   // boş tampon hata değildir: false döner
+{
+    Send(sample);
+}
+
+history.PopOldest();    // bakmadan at; boş tamponda programcı hatası (RT_ASSERT)
+history.Clear();        // hepsini yok eder</pre></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicRingBuffer&lt;Sample&gt; history;
+
+rt::Status Recorder::StartUp(const Config&amp; config)
+{
+    RT_TRY(history.StartUp(config.HistoryLength));   // tek ayırma burada
+    return rt::Ok();
+}
+// StartUp()'tan sonra rt::RingBuffer ile aynı; çalışma evresinde ayırma yok.
+// StartUp()'tan önce eklemek programcı hatasıdır (RT_ASSERT).</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Eleman kaybı kabul edilemiyorsa <a href="StaticQueue.html"><code>rt::StaticQueue</code></a> kullan: dolunca yeni elemanı reddeder ve bunu <code>rt::Status</code> ile bildirir.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Elemanlar bir halkada durur. Tampon doluyken <code>Push</code> önce en eskiyi yok eder, sonra yeni elemanı boşalan yere kurar ve sayacı bir artırır. Aşağıda bir <code>rt::RingBuffer&lt;int, 5&gt;</code> var. Davranış C++ koduyla aynıdır.</p>
+  <div class="card">
+    <div class="fields">
+      <label>Değer <input id="rValue" type="number" step="1" value="4"></label>
+    </div>
+    <div class="controls"><button class="btn pri" id="rPush">Push</button><button class="btn" id="rPop">PopOldest</button><button class="btn" id="rCounters">ResetCounters</button><button class="btn" id="rClear">Clear</button><button class="btn" id="rReset">Sıfırla</button></div>
+    <div class="cap">Tutulanlar (en eski solda)</div>
+    <div class="chain" id="rChain"></div>
+    <div class="cap">Bellekteki yerler (çerçeveli olan: en eski)</div>
+    <div class="slots" id="rSlots"></div>
+    <div class="out" id="rOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Üzerine yazmak, atamak değildir</h3>
+      <p class="sub" style="margin:0">Eski eleman yıkıcısıyla yok edilir, yenisi kurucusuyla kurulur. Bu yüzden <code>Emplace</code> ile kullanılan tipin kopyalanabilir ya da taşınabilir olması gerekmez; kaynak tutan elemanlar da kaynağını düzgün bırakır.</p></div>
+    <div class="card"><h3>Sayaç taşmaz</h3>
+      <p class="sub" style="margin:0">Sayaç 64 bittir: saniyede bir milyon üzerine yazmayla dolması yüz binlerce yıl sürer. 32 bitlik hedefte de aynıdır.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Kayıp kabul edilebiliyorsa kullan</h3><p class="sub" style="margin:0">Bu tip veriyi sessizce atar; tasarımı budur. Komut, istek, olay gibi her biri işlenmesi gereken şeyler için <code>rt::StaticQueue</code> doğru tiptir.</p></div></div>
+    <div class="step"><div><h3>Kaybı görünür kıl</h3><p class="sub" style="margin:0">Tamponu tüketiyorsan <code>GetOverwrittenCount()</code> değerine bak ve sıfırdan büyükse bildir: tüketici üreticiye yetişemiyor demektir.</p></div></div>
+    <div class="step"><div><h3>Uçlara erişmeden önce boş mu diye bak</h3><p class="sub" style="margin:0"><code>GetOldest</code>, <code>GetNewest</code>, <code>PopOldest</code> boş tamponda programcı hatasıdır (<code>RT_ASSERT</code>). Boşluk olağansa <code>TryPopOldest</code> kullan.</p></div></div>
+    <div class="step"><div><h3><code>Emplace</code>'e en eski elemanı verme</h3><p class="sub" style="margin:0">Dolu tamponda <code>Emplace</code>, argümanlarını kullanmadan önce en eski elemanı yok eder. <code>Emplace(history.GetOldest().Value)</code> yok edilmiş nesneyi okur. <code>Push(history.GetOldest())</code> güvenlidir: önce kopyalar.</p></div></div>
+    <div class="step"><div><h3>Gezinirken ekleme ve alma yok; tampon kopyalanmaz</h3><p class="sub" style="margin:0">Gezinme sırasında <code>Push</code> ya da <code>PopOldest</code> çağırma. Tampon kopyalanmaz ve taşınmaz; başvuruyla geçir.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Tampon tek iş parçacığı içindir; kilidi yoktur. Kesmeden yazılıp görevden okunacaksa bu tip değil, <a href="SpscQueue.html"><code>rt::SpscQueue</code></a> gerekir.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>Push</code>, <code>Emplace</code></td><td class="yes">✓</td><td>O(1); doluyken bir yıkıcı ve bir kurucu. Heap yok.</td></tr>
+      <tr><td><code>PopOldest</code>, <code>TryPopOldest</code></td><td class="yes">✓</td><td>O(1) ve <code>T</code>'nin yıkıcısı (<code>TryPopOldest</code>'ta bir de taşıma ataması).</td></tr>
+      <tr><td><code>GetOldest</code>, <code>GetNewest</code>, <code>operator[]</code>, sayaçlar</td><td class="yes">✓</td><td>Birkaç tam sayı işlemi; bölme yok.</td></tr>
+      <tr><td>Gezinme, <code>Clear</code></td><td class="mid">~</td><td>O(n): en çok kapasite kadar adım.</td></tr>
+      <tr><td><code>DynamicRingBuffer::StartUp</code></td><td class="no">✗</td><td>Bellek ayırır; yalnızca başlangıç evresinde.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0010-queues-and-ring-buffers.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Push</code> bir şey döndürmüyor?</h3><div class="why"><p>Başarısız olamayan bir işlevin <code>rt::Status</code> döndürmesi her çağıranı gereksiz bir denetime zorlar. Kayıp bir hata değil, bu tipin olağan davranışıdır; bu yüzden sonuç yerine sayaç vardır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden ayrı bir tip, <code>StaticQueue</code>'nun bir seçeneği değil?</h3><div class="why"><p>İkisinin ekleme arayüzü farklıdır: biri reddedebilir, diğeri edemez. Adlar da farklıdır: kuyrukta ön ve arka, geçmişte en eski ve en yeni. Tip adı, koda bakana verinin kaybolabileceğini söyler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden yalnızca en eski uçtan alınıyor?</h3><div class="why"><p>Tampon bir geçmiştir: sırayı bozmadan tüketmenin tek yolu en eskiden başlamaktır. En yeniyi geri almak ya da öne eklemek kuyruk işidir; onlar <code>rt::StaticQueue</code>'dadır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Clear</code> sayacı sıfırlamıyor?</h3><div class="why"><p>Sayaç "istemeden kaybedilen" elemanları sayar. Tamponu boşaltmak bilinçli bir iştir ve geçmişteki kaybı silmemelidir. İkisi ayrı çağrıdır: <code>Clear()</code> ve <code>ResetCounters()</code>.</p></div></div>
+  </div>
+</section>
+</main>
+
+<footer>RtFramework · RingBuffer · kod: <code>Src/RtBase/include/rt/container/RingBuffer.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+
+<script>
+"use strict";
+// Model: rt::RingBuffer<int, 5>. RingBuffer.hpp ve detail/Ring.hpp ile aynı davranış.
+(function () {
+  const CAPACITY = 5;
+  let cells, front, count, overwritten, lastNote;
+  function reset() { cells = new Array(CAPACITY).fill(null); front = 0; count = 0; overwritten = 0; lastNote = "hazır"; }
+  function place(index) { const untilEnd = CAPACITY - front; return index < untilEnd ? front + index : index - untilEnd; }
+  function readValue() {
+    const value = Math.trunc(Number(document.getElementById("rValue").value));
+    return Number.isFinite(value) ? value : 0;
+  }
+  function destroyFront() { cells[front] = null; front = front + 1 === CAPACITY ? 0 : front + 1; --count; }
+  function push() {
+    const value = readValue();
+    lastNote = "Push(" + value + ")";
+    if (count === CAPACITY) { lastNote += ": " + cells[front] + " üzerine yazıldı"; destroyFront(); ++overwritten; }
+    cells[place(count)] = value; ++count;
+    document.getElementById("rValue").value = value + 1;
+  }
+  function pop() {
+    if (count === 0) { lastNote = "PopOldest: boş tampon, programcı hatası (RT_ASSERT)"; return; }
+    lastNote = "PopOldest: " + cells[front] + " çıktı";
+    destroyFront();
+  }
+  function clear() { while (count > 0) { destroyFront(); } front = 0; lastNote = "Clear: tampon boş, sayaç aynı"; }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const chain = document.getElementById("rChain");
+    chain.innerHTML = "";
+    if (count === 0) { chain.innerHTML = '<span class="emptylist">boş tampon</span>'; }
+    for (let index = 0; index < count; ++index) {
+      if (index > 0) { const arrow = document.createElement("span"); arrow.className = "arrow"; arrow.textContent = "→"; chain.appendChild(arrow); }
+      const node = document.createElement("div");
+      node.className = "node";
+      node.innerHTML = "<b></b>";
+      node.querySelector("b").textContent = cells[place(index)];
+      node.appendChild(document.createTextNode("[" + index + "]" + (index === 0 ? " en eski" : "") + (index === count - 1 ? " en yeni" : "")));
+      chain.appendChild(node);
+    }
+    const box = document.getElementById("rSlots");
+    box.innerHTML = "";
+    cells.forEach(function (value, index) {
+      const cell = document.createElement("div");
+      cell.className = "slot" + (value !== null ? " used" : "") + (index === front && count > 0 ? " front" : "");
+      cell.textContent = "yer " + index + " · " + (value !== null ? value : "boş");
+      box.appendChild(cell);
+    });
+    document.getElementById("rOut").innerHTML =
+      row("son işlem", lastNote) +
+      row("size() · IsFull()", count + " · " + (count === CAPACITY)) +
+      row("GetOldest() · GetNewest()", count ? cells[front] + " · " + cells[place(count - 1)] : "boş tampon: RT_ASSERT") +
+      row("üzerine yazılan", overwritten);
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("rPush", push); on("rPop", pop); on("rClear", clear);
+  on("rCounters", function () { overwritten = 0; lastNote = "ResetCounters: sayaç sıfır, elemanlar aynı"; });
+  on("rReset", function () { reset(); document.getElementById("rValue").value = 1; });
+  reset();
+  [1, 2, 3].forEach(function (value) { document.getElementById("rValue").value = value; push(); });
+  lastNote = "üç eleman eklendi"; render();
+})();
+</script>
+</body>
+</html>
