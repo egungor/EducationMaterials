@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · FixedString</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.cells { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 6px; margin: 14px 0 8px }
+.cell { border: 1px solid var(--line); border-radius: 9px; padding: 8px 2px; background: var(--bg2); text-align: center; font: 500 11px var(--mono); color: var(--dim); min-width: 0 }
+.cell b { display: block; font: 700 15px var(--mono); color: var(--strong); min-height: 22px }
+.cell.used { border-color: var(--ok-line); background: var(--ok-bg) }
+.cell.end { border-color: var(--busy-line) }
+.textin { flex: 1 1 180px; min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>FixedString<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · FIXEDSTRING</div>
+  <h1>Heap kullanmayan metin,<br><span class="grad">sessizce kesilmeyen</span></h1>
+  <p class="lead"><code>rt::FixedString&lt;N&gt;</code> en çok <code>N</code> karakter tutan, karakterleri nesnenin içinde duran bir metindir. Her zaman <code>'\0'</code> ile biter, yani C arayüzlerine doğrudan verilir. Sığmayan metin ya çağıranın gördüğü bir hatadır ya da adı "kes" diyen bir işlevle bilerek kesilir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma</span></div>
+    <div class="stat"><b data-count="33">0</b><span>byte: <code>FixedString&lt;31&gt;</code></span></div>
+    <div class="stat"><b data-count="2">0</b><span>yol: hata dön ya da adıyla kes</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/text/FixedString.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/text/FixedString.hpp</code> (yalnızca başlık), testler: <code>Src/RtBase/tests/text/FixedStringTest.cpp</code>. Karar: ADR 0007. Sayıları metne çeviren tip: <a href="TextBuilder.html"><code>rt::TextBuilder</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Gerçek zamanlı kodda <code>std::string</code> yok, çünkü heap kullanır. Geriye kalan <code>char</code> dizisi ise iki hataya açıktır: sığmayan metin fark edilmeden kesilir ve sonlandırıcı unutulur.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ char dizisi</span><span>kesilir, kimse bilmez</span></div>
+<pre class="hl">char name[16];
+std::strncpy(name, input, sizeof(name));
+// input 16 karakter ya da uzunsa:
+//  - ad kesildi, hata yok
+//  - '\0' yazılmadı: okuyan taşar
+OpenDevice(name);</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::FixedString</span><span>sığmayan metin hatadır</span></div>
+<pre class="hl">rt::FixedString&lt;15&gt; name;
+RT_TRY(name.Assign(input));
+// sığmadıysa buraya gelinmez:
+// çağıran ErrKind::NoResources görür
+
+OpenDevice(name.GetCString());   // her zaman '\0' ile biter</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Kur</button><button>Ekle</button><button>Bilerek kes</button><button>Oku ve karşılaştır</button><button>Hata durumu</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/text/FixedString.hpp&gt;
+
+rt::FixedString&lt;31&gt; empty;                 // boş
+rt::FixedString&lt;31&gt; name{"pump-left"};     // sabit metin: boyu derlemede denetlenir
+
+// Boyu çalışma zamanında belli olan metin: sığmazsa hata.
+RT_TRY_ASSIGN(const rt::FixedString&lt;31&gt; label, rt::FixedString&lt;31&gt;::From(input));
+
+// Ya da bilerek kes.
+const auto shortLabel = rt::FixedString&lt;31&gt;::FromTruncated(input);
+
+// Küçük kapasiteden büyüğe kopya her zaman sığar, denetim gerekmez.
+rt::FixedString&lt;63&gt; wide{name};</pre></div>
+    <div class="tab">
+<pre class="hl">rt::FixedString&lt;31&gt; path{"/dev/"};
+
+RT_TRY(path.Append("ttyS"));       // sığmazsa: NoResources, path değişmez
+RT_TRY(path.PushBack('0'));        // tek karakter
+
+RT_TRY(path.Assign("/dev/null"));  // metni değiştir; sığmazsa eski metin durur
+
+path.PopBack();                    // son karakteri at
+path.Shorten(4);                   // ilk 4 karakter kalsın: "/dev"
+path.Clear();                      // boşalt</pre>
+<div class="tip"><b>✓</b><span><code>Append</code> ve <code>Assign</code> ya hepsini yazar ya hiçbirini: yarım yazılmış bir yol ya da ad oluşmaz.</span></div></div>
+    <div class="tab">
+<pre class="hl">rt::FixedString&lt;63&gt; line{"durum: "};
+
+// Sığanı yazar, yazamadığı bayt sayısını döner.
+const std::size_t cutCount{line.AppendTruncated(longMessage)};
+if (cutCount &gt; 0)
+{
+    ++truncatedLineCount;          // istersen say; metin yine de geçerli
+}
+
+// Değiştirerek kesme:
+const std::size_t lost{line.AssignTruncated(longMessage)};</pre>
+<div class="tip"><b>✓</b><span>Kesme UTF-8 karakterini ortadan bölmez: <code>ğ</code> (2 bayt) için tek bayt yer kaldıysa karakter bütün olarak dışarıda kalır.</span></div></div>
+    <div class="tab">
+<pre class="hl">const rt::FixedString&lt;15&gt; name{"pump"};
+
+name.size();            // 4      (sabit süre; strlen yok)
+name.GetFreeCount();    // 11
+name.GetCString();      // "pump" + '\0': C arayüzlerine
+name[0];                // 'p'    (sınır dışı: RT_ASSERT)
+name.StartsWith("pu");  // true
+
+rt::StringView view = name;        // görünüme kendiliğinden dönüşür
+for (const char character : name) { /* ... */ }
+
+name == "pump";                               // true
+name == rt::FixedString&lt;63&gt;{"pump"};          // true: kapasite farkı önemli değil
+name &lt; rt::FixedString&lt;15&gt;{"valve"};          // true: bayt sırası</pre></div>
+    <div class="tab">
+<pre class="hl">rt::FixedString&lt;4&gt; code{"pumps"};       // DERLENMEZ: sabit metin sığmıyor
+rt::FixedString&lt;8&gt; text{view};          // DERLENMEZ: From() ya da FromTruncated() kullan
+code.Append("x");                       // DERLENMEZ (uyarı = hata): dönen Status atılamaz
+
+rt::FixedString&lt;4&gt; name{"abc"};
+name.Append("de");                      // ErrKind::NoResources, name hâlâ "abc"
+name.Append(rt::StringView("a\0b", 3)); // ErrKind::InvalidArgument: içinde '\0' var
+
+name[3];                                // RT_ASSERT: index &lt; length
+rt::FixedString&lt;4&gt;{}.PopBack();         // RT_ASSERT: length &gt; 0</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">İçinde <code>N + 1</code> baytlık bir dizi ve uzunluk vardır. Her değişiklikten sonra metnin hemen ardına <code>'\0'</code> yazılır. Aşağıda <code>rt::FixedString&lt;8&gt;</code>: metni yaz, bir işlev seç. Sonuçlar C++ koduyla aynıdır (metin UTF-8 baytları olarak sayılır).</p>
+  <div class="card">
+    <div class="controls"><input class="textin" id="fText" value="pump" aria-label="Eklenecek metin"><button class="btn pri" id="fAppend">Append()</button><button class="btn" id="fTrunc">AppendTruncated()</button><button class="btn" id="fClear">Clear()</button></div>
+    <div class="cells" id="fCells"></div>
+    <div class="out" id="fOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Bellek</h3>
+      <p class="sub" style="margin:0">Uzunluk, kapasiteye yeten en küçük tipte tutulur: 255 karaktere kadar 1 bayt. <code>FixedString&lt;31&gt;</code> 31 + 1 + 1 = 33 bayttır; nesnenin 32 bayta oturması gerekiyorsa <code>FixedString&lt;30&gt;</code> yazılır.</p></div>
+    <div class="card"><h3>Düz veri</h3>
+      <p class="sub" style="margin:0">Nesne <code>memcpy</code> ile kopyalanabilir ve bir mesajın alanı olabilir. Sonlandırıcıdan sonraki baytlar sıfırlanmaz; bayt bayt karşılaştırma yerine <code>==</code> kullanılır.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Dönen <code>Status</code> sınanır</h3><p class="sub" style="margin:0"><code>Append</code>, <code>Assign</code>, <code>PushBack</code> ve <code>From</code> hata dönebilir: <code>RT_TRY</code> ile yukarı ver ya da kendin ele al. Atmak derleme hatasıdır.</p></div></div>
+    <div class="step"><div><h3>Kesmek bir karardır</h3><p class="sub" style="margin:0">Kimlik, yol, komut gibi metinlerde kesme gerçek hata üretir: <code>Append</code> kullan. Log satırı gibi "sığdığı kadar yeter" durumlarında <code>AppendTruncated</code>.</p></div></div>
+    <div class="step"><div><h3><code>N</code> karakter sayısıdır</h3><p class="sub" style="margin:0">Sonlandırıcı için ayrıca yer ayırma: <code>FixedString&lt;15&gt;</code> 15 karakter alır. Türkçe harfler UTF-8'de 2 bayt tutar; kapasite bayt sayar.</p></div></div>
+    <div class="step"><div><h3>Görünüm metinden uzun yaşamaz</h3><p class="sub" style="margin:0"><code>GetCString()</code> ve <code>StringView</code> metnin içine bakar; metin değişince ya da yıkılınca geçersizdir.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>size()</code>, <code>GetCString()</code>, <code>[]</code>, <code>GetView()</code></td><td class="yes">✓</td><td>Sabit süre; uzunluk saklıdır.</td></tr>
+      <tr><td><code>Append</code>, <code>Assign</code>, <code>From</code> ve kesen biçimleri</td><td class="yes">✓</td><td>Eklenen metnin boyu kadar bayt kopyası; heap yok. En kötü süre kapasiteyle sınırlıdır.</td></tr>
+      <tr><td><code>PushBack</code>, <code>PopBack</code>, <code>Shorten</code>, <code>Clear</code></td><td class="yes">✓</td><td>Birkaç atama.</td></tr>
+      <tr><td><code>==</code>, <code>&lt;</code></td><td class="yes">✓</td><td>En çok kısa metnin boyu kadar karşılaştırma.</td></tr>
+      <tr><td>Kopyalama</td><td class="yes">✓</td><td>Bütün tampon kopyalanır: <code>N + 1</code> bayt ve uzunluk.</td></tr>
+      <tr><td>İki thread'den aynı nesne</td><td class="no">✗</td><td>Kilit yok; her kap gibi tek thread ya da sahibinin kilidi.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ana karar: <code>Doc/AI/decisions/0007-fixed-string-and-text-builder.md</code>, madde 1 ve 2.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden iki ayrı işlev?</h3><div class="why"><p>Tek işlev "hep kes" olsaydı kesilmiş bir dosya adı fark edilmeden kullanılırdı; "hep hata" olsaydı her log satırı kendi kesmesini yazardı. İki ad, kesmeyi çağıranın bilerek seçtiği bir şey yapar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden her zaman <code>'\0'</code>?</h3><div class="why"><p><code>open()</code>, görev adları ve çoğu sürücü arayüzü C metni ister. Sonlandırıcı hep yerinde olunca kopyalamaya gerek kalmaz ve "unutuldu" hatası olamaz. Bedeli bir bayttır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>N</code> bayt değil karakter sayısı?</h3><div class="why"><p>"15 karakterlik ad" yazan biri 15 karakter bekler. <code>N</code> toplam bayt olsaydı 14'te hata alırdı: bir eksik hatasına davetiye.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden içinde <code>'\0'</code> olan metin reddediliyor?</h3><div class="why"><p><code>GetCString()</code> ile okuyan kişi metnin yalnızca ilk parçasını görürdü; uzunluk ile içerik birbirini tutmazdı.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>c_str()</code> değil <code>GetCString()</code>?</h3><div class="why"><p>Kılavuz yalnızca standart kütüphanenin ve aralık döngüsünün aradığı adları (<code>size</code>, <code>data</code>, <code>begin</code>…) küçük harfle bırakır; diğer her işlev PascalCase'dir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden UTF-8 doğrulanmıyor?</h3><div class="why"><p>Doğrulama her eklemede bütün metni taramak demektir. Metin bayt dizisi olarak taşınır; yalnızca kesme noktası karakter sınırına çekilir, çünkü yarım karakter her okuyucuda bozuk görünür.</p></div></div>
+  </div>
+</section>
+</main>
+
+<footer>RtFramework · FixedString · kod: <code>Src/RtBase/include/rt/text/FixedString.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: rt::FixedString<8>. FixedString.hpp ve detail/TextOps.h ile aynı sonuçlar.
+(function () {
+  const capacity = 8;
+  const encoder = new TextEncoder(), decoder = new TextDecoder();
+  let bytes = [];                       // metnin baytları (sonlandırıcı hariç)
+  let last = "";
+
+  function isContinuation(byte) { return (byte & 0xC0) === 0x80; }
+  function measureUntilNul(input) { const at = input.indexOf(0); return at < 0 ? input.length : at; }
+  function measureFit(input, room) {    // TextOps::MeasureFit
+    if (input.length <= room) { return input.length; }
+    let count = room, steps = 0;
+    while (count > 0 && steps < 3 && isContinuation(input[count])) { --count; ++steps; }
+    return isContinuation(input[count]) ? room : count;
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function show(byte) { return byte >= 0x20 && byte < 0x7F ? String.fromCharCode(byte) : byte.toString(16).toUpperCase().padStart(2, "0"); }
+  function render() {
+    let html = "";
+    for (let i = 0; i <= capacity; ++i) {
+      const used = i < bytes.length, end = i === bytes.length;
+      html += '<div class="cell' + (used ? " used" : "") + (end ? " end" : "") + '"><b>' + (used ? show(bytes[i]) : end ? "\\0" : "") + "</b>" + i + "</div>";
+    }
+    document.getElementById("fCells").innerHTML = html;
+    const span = document.createElement("span");
+    span.textContent = '"' + decoder.decode(new Uint8Array(bytes)) + '"';
+    document.getElementById("fOut").innerHTML =
+      row("son işlem", last || "—") +
+      row("GetCString()", span.innerHTML) +
+      row("size() · GetFreeCount()", bytes.length + " · " + (capacity - bytes.length));
+  }
+  function input() { return Array.from(encoder.encode(document.getElementById("fText").value)); }
+  document.getElementById("fAppend").onclick = function () {
+    const added = input();
+    if (measureUntilNul(added) !== added.length) { last = "Append(): ErrKind::InvalidArgument, metin değişmedi"; }
+    else if (added.length > capacity - bytes.length) { last = "Append(): ErrKind::NoResources, metin değişmedi"; }
+    else { bytes = bytes.concat(added); last = "Append(): Ok, " + added.length + " bayt eklendi"; }
+    render();
+  };
+  document.getElementById("fTrunc").onclick = function () {
+    const added = input();
+    const usable = added.slice(0, measureUntilNul(added));
+    const kept = measureFit(usable, capacity - bytes.length);
+    bytes = bytes.concat(usable.slice(0, kept));
+    last = "AppendTruncated(): " + kept + " bayt eklendi, dönen değer " + (added.length - kept);
+    render();
+  };
+  document.getElementById("fClear").onclick = function () { bytes = []; last = "Clear()"; render(); };
+  render();
+})();
+</script>
+</body>
+</html>
