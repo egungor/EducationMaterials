@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · SlotMap ve Handle</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; margin: 12px 0 }
+.slot { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--bg2); font: 500 12px var(--mono); color: var(--dim); min-width: 0; text-align: left; cursor: default }
+.slot b { display: block; font: 600 15px var(--mono); color: var(--strong); margin: 2px 0 }
+.slot.used { border-color: var(--ok-line); background: var(--ok-bg); cursor: pointer }
+.slot.retired { border-color: var(--err-line); color: var(--err) }
+.slot.retired b { color: var(--err); text-decoration: line-through }
+.held { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 12px }
+.hnd { border: 1px solid var(--ok-line); background: var(--ok-bg); color: var(--strong); border-radius: 8px; padding: 5px 8px; font: 500 12.5px var(--mono) }
+.hnd.stale { border-color: var(--err-line); background: transparent; color: var(--err); text-decoration: line-through }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>SlotMap<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · SLOTMAP / HANDLE</div>
+  <h1>Silinen elemanı bilen<br><span class="grad">tutamaç</span></h1>
+  <p class="lead"><code>rt::SlotMap&lt;T, N&gt;</code> sabit kapasiteli bir kaptır: eklediğin her eleman için bir <code>rt::Handle&lt;T&gt;</code> (tutamaç) verir; o tutamaçla O(1) bulur ve silersin. Eleman silindiğinde ona ait bütün tutamaçlar bayatlar: <code>Find</code> başka bir elemana ulaşmak yerine <code>nullptr</code> döner. Zamanlayıcı, abonelik, bekleyen istek gibi "başkası hâlâ gösterirken gidebilen" şeyler içindir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="8">0</b><span>byte: bir tutamaç</span></div>
+    <div class="stat"><b data-count="1">0</b><span>O(1): ekle, bul, sil</span></div>
+    <div class="stat"><b data-count="12">0</b><span>byte: slot başına yönetim verisi</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma (çalışma evresinde)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/container/Handle.hpp</code>, <code>SlotMap.hpp</code> (yalnızca başlık), testler: <code>Src/RtBase/tests/container/SlotMapTest.cpp</code>, <code>HandleSlotsTest.cpp</code>. Karar: ADR 0009. Aynı tutamacı kullanan sıralı kap <a href="StaticList.html"><code>rt::StaticList</code></a>'tir. Tutamacın havuzlarla (<code>rt::ObjectPool</code>) kullanımı ve iptal destekli hazır kuyruk <span class="soon">TASARIM</span> aşamasında.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bir elemanı gösteren işaretçi, eleman silindikten sonra da geçerli görünür. Slot yeniden kullanıldığında aynı adreste başka bir eleman durur ve eski işaretçi sessizce ona ulaşır.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ işaretçi</span><span>silineni bilmez</span></div>
+<pre class="hl">Timer* timer = timers.Add(period);
+// ... timer süresi dolar, silinir;
+// aynı yere yeni bir Timer eklenir
+
+timer->Cancel();   // derlenir, çalışır:
+                   // BAŞKA zamanlayıcıyı iptal eder</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::Handle</span><span>"artık yok" der</span></div>
+<pre class="hl">#include &lt;rt/container/SlotMap.hpp&gt;
+
+rt::SlotMap&lt;Timer, 32&gt; timers;
+const rt::Handle&lt;Timer&gt; handle{timers.Emplace(period).GetValue()};
+// ... silinir, slot yeniden kullanılır
+
+timers.Remove(handle);   // false: hiçbir şey olmaz
+timers.Find(handle);     // nullptr</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <p class="sub">Tutamacı sakla, işaretçiyi değil.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Ekleme</button><button>Bulma</button><button>Silme</button><button>Gezinme</button><button>İptal kalıbı</button><button>Kapasite başlangıçta</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/SlotMap.hpp&gt;
+
+rt::SlotMap&lt;Request, MaxRequests&gt; requests;   // üye ya da statik: yerinden oynamaz
+
+// Kopyalayarak ya da taşıyarak
+rt::Result&lt;rt::Handle&lt;Request&gt;&gt; added{requests.Insert(request)};
+
+// Yerinde kurarak: Request(id, deadline)
+RT_TRY_ASSIGN(const rt::Handle&lt;Request&gt; handle, requests.Emplace(id, deadline));
+
+// Dolu kap: rt::ErrKind::NoResources; hiçbir şey değişmez
+if (requests.IsFull()) { /* ... */ }</pre></div>
+    <div class="tab">
+<pre class="hl">// Gitmiş olabilir: Find, nullptr denetimiyle
+if (Request* request = requests.Find(handle))
+{
+    request-&gt;Complete();
+}
+
+// Var olduğundan eminsin: Get. Yoksa programcı hatası (RT_ASSERT).
+requests.Get(handle).Touch();
+
+requests.Contains(handle);                 // yalnızca soru
+rt::Handle&lt;Request&gt; none;                  // varsayılan: boş, hiçbir kapta geçerli değil
+none.IsNull();                             // true</pre></div>
+    <div class="tab">
+<pre class="hl">// O(1). Elemanın yıkıcısı çalışır, bütün tutamaçları bayatlar.
+const bool removed{requests.Remove(handle)};   // true
+
+// Zaten gitmişse sorun değil: false döner, sonucu yok sayabilirsin.
+requests.Remove(handle);                       // false
+
+requests.Clear();                              // hepsi; bütün tutamaçlar bayat</pre></div>
+    <div class="tab">
+<pre class="hl">// Slot numarası sırasıyla: ekleme sırası DEĞİL. Sıra gerekiyorsa rt::StaticList.
+for (Request&amp; request : requests)
+{
+    if (request.IsExpired(now))
+    {
+        requests.Remove(requests.GetHandle(request));   // o anki elemanı silmek serbest
+    }
+}
+// Gezinirken eleman EKLEME: yeni eleman gezilebilir de gezilmeyebilir de.</pre></div>
+    <div class="tab">
+<pre class="hl">// Elemanlar SlotMap'te, kuyrukta yalnızca tutamaçları dolaşır.
+rt::SlotMap&lt;Job, MaxJobs&gt; jobs;
+
+// İptal eden taraf: kuyruğa dokunmaz, O(1)
+jobs.Remove(handle);
+
+// Tüketen taraf: sırası gelen tutamacı alır
+Job* job{jobs.Find(nextHandle)};
+if (job == nullptr)
+{
+    continue;          // iptal edilmiş: atla
+}
+job-&gt;Run();
+jobs.Remove(nextHandle);</pre></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicSlotMap&lt;Request&gt; requests;
+
+rt::Status Server::StartUp(const Config&amp; config)
+{
+    RT_TRY(requests.StartUp(config.RequestCount));   // tek ayırma burada
+    return rt::Ok();
+}
+// StartUp()'tan sonra rt::SlotMap ile aynı; çalışma evresinde ayırma yok.</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Tutamaç 8 bayttır ve düz kopyalanır: mesaj alanına, başka bir kabın elemanına, kayıt satırına (<code>text &lt;&lt; handle</code> → <code>#12.g3</code>) rahatça girer.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Her slotun bir nesil sayacı vardır. Tutamaç "slot numarası + o andaki nesil"dir. Slot boşaldığında nesil bir artar; eski tutamacın nesli artık tutmaz. Aşağıda <code>rt::SlotMap&lt;int, 6&gt;</code> var: ekle, dolu bir slota tıklayıp sil ve aldığın tutamaçların ne olduğunu izle. Davranış C++ koduyla aynıdır.</p>
+  <div class="card">
+    <div class="controls"><button class="btn pri" id="mAdd">Insert(değer)</button><button class="btn" id="mAge">Slot 0'ı son nesline getir</button><button class="btn" id="mClear">Clear()</button><button class="btn" id="mReset">Sıfırla</button></div>
+    <div class="slots" id="mSlots"></div>
+    <div class="cap">Aldığın tutamaçlar (yeşil: <code>Find</code> elemanı bulur · üstü çizili: bayat, <code>Find</code> → <code>nullptr</code>)</div>
+    <div class="held" id="mHeld"></div>
+    <div class="out" id="mOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Boş slot sırası</h3>
+      <p class="sub" style="margin:0">Boş slotlar bir kuyrukta bekler: en uzun süredir boş olan önce verilir. Böylece kullanım bütün slotlara yayılır ve nesil sayaçları eşit yıpranır. Sil ve ekle: yeni eleman az önce boşalan slota değil, sıradakine gider.</p></div>
+    <div class="card"><h3>Emekli slot</h3>
+      <p class="sub" style="margin:0">Nesil sayacı 32 bittir. Son nesline ulaşmış bir slot boşaldığında başa sarmaz, emekliye ayrılır: bir daha kullanılmaz, kullanılabilir kapasite bir azalır. Bayat bir tutamaç hiçbir koşulda geçerli görünmez. Tek bir slotun bu noktaya gelmesi yaklaşık dört milyar kullanım ister.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>İşaretçiyi değil tutamacı sakla</h3><p class="sub" style="margin:0"><code>Find</code> ve <code>Get</code> ile aldığın işaretçi o eleman silinene kadar geçerlidir; bir işlevin içinde kullan, üyede ya da mesajda saklama.</p></div></div>
+    <div class="step"><div><h3>Tutamacı veren kapla kullan</h3><p class="sub" style="margin:0">Tip, eleman tipini korur (<code>Handle&lt;Motor&gt;</code> bir <code>Sensor</code> kabına girmez), ama aynı tipten iki kabı ayırmaz. Yanlış kaba verilen tutamaç çoğu zaman bulunamaz, bazen başka bir elemanı bulur.</p></div></div>
+    <div class="step"><div><h3>Gitmiş olabilirse <code>Find</code>, olamazsa <code>Get</code></h3><p class="sub" style="margin:0">Bayat tutamaç olağan bir durumdur; <code>Find</code> onu <code>nullptr</code> ile söyler. <code>Get</code> yalnızca elemanın var olduğu kesin olan yerde kullanılır.</p></div></div>
+    <div class="step"><div><h3>Kap yerinden oynamaz</h3><p class="sub" style="margin:0">Kopyalanmaz, taşınmaz: üye ya da statik olur. Yıkıcısı kalan elemanları yıkar.</p></div></div>
+    <div class="step"><div><h3>İptal kalıbında kuyruğu geniş tut</h3><p class="sub" style="margin:0">İptal edilen elemanın tutamacı, sırası gelene kadar kuyrukta yer tutar. Kuyruk kapasitesini buna göre seç.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Programcı hataları <code>RT_ASSERT</code> ile durur: bayat tutamaçla <code>Get</code>, kaba ait olmayan bir nesneyle <code>GetHandle</code>, <code>StartUp()</code>'tan önce ekleme, ikinci <code>StartUp()</code>. Kap tek iş parçacığı içindir; kilidi yoktur.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>Insert</code>, <code>Emplace</code></td><td class="yes">✓</td><td>O(1) ve <code>T</code>'nin kurucusu; heap yok.</td></tr>
+      <tr><td><code>Find</code>, <code>Get</code>, <code>Contains</code>, <code>GetHandle</code></td><td class="yes">✓</td><td>Bir dizi erişimi ve iki karşılaştırma.</td></tr>
+      <tr><td><code>Remove</code></td><td class="yes">✓</td><td>O(1) ve <code>T</code>'nin yıkıcısı.</td></tr>
+      <tr><td>Gezinme, <code>Clear</code></td><td class="mid">~</td><td>O(kapasite): boş slotlar da taranır. Sınırlı ama kapasiteyle büyür.</td></tr>
+      <tr><td><code>DynamicSlotMap::StartUp</code></td><td class="no">✗</td><td>Bellek ayırır; yalnızca başlangıç evresinde.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0009-handles-slotmap-and-staticlist.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden 8 bayt, 32 bit nesil?</h3><div class="why"><p>16 bitlik nesil, saniyede 1000 kullanımla 65 saniyede başa dönerdi; bayat bir tutamaç yeniden geçerli görünebilirdi. 32 bit bunu pratikte ulaşılmaz kılar, emekli slot kuralı da tamamen kapatır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden emekli slot, başa sarma değil?</h3><div class="why"><p>Tutamacın bütün değeri "bayatsa söylerim" sözüdür. Başa sarma bu sözü "neredeyse her zaman"a çevirir; hata aylar sonra çıkar ve yeniden üretilemez. Emekli slot kapasiteden bir eksiltir ve <code>GetRetiredCount()</code> ile görünür.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden elemanlar yerinde duruyor?</h3><div class="why"><p>Sıkıştırılmış düzen gezinmeyi hızlandırır ama her silmede bir eleman taşır, adresleri değiştirir ve <code>T</code>'yi taşınabilir olmaya zorlar. Yerinde duran elemanla silme maliyeti <code>T</code>'nin boyundan bağımsızdır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Remove</code> hata kodu dönmüyor?</h3><div class="why"><p>"Zaten gitmiş" en sık kullanımdır (iptal). Bunu hata yapmak her çağrıya boş bir denetim yazdırırdı. <code>bool</code> döner, yok saymak serbesttir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden tembel silme için ayrı bir mekanizma yok?</h3><div class="why"><p>Bayat tutamaç zaten "iptal edildi" işaretidir. Kapta ayrı bir bayrak, neslin yaptığı işi ikinci kez yapar ve "silindi mi, gizli mi" diye üçüncü bir durum eklerdi.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden kullanıcı tipi bir taban sınıftan türemiyor?</h3><div class="why"><p>ADR 0004: kullanıcı tipleri çerçeveden türemez ve çerçeve kancası taşımaz. Bağlar ve nesil sayacı elemanın içinde değil, kabın kendi kayıtlarında durur.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Karar bekliyor:</b> tutamacın <code>rt::ObjectPool</code> ile kullanımı, iş parçacıkları arası sahiplik devri, iptal destekli hazır kuyruk.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · SlotMap / Handle · kod: <code>Src/RtBase/include/rt/container/</code> · <a href="index.html">Tüm bileşenler</a></footer>
+
+<script>
+"use strict";
+// Model: rt::SlotMap<int, 6>. HandleSlots.h ile aynı davranış: FIFO boş-slot kuyruğu, nesil, emekli slot.
+(function () {
+  const CAPACITY = 6, LAST = 4294967295;
+  let slots, freeQueue, held, nextValue, lastNote;
+  function reset() {
+    slots = []; freeQueue = []; held = []; nextValue = 10; lastNote = "hazır";
+    for (let i = 0; i < CAPACITY; ++i) { slots.push({ state: "free", generation: 1, value: 0 }); freeQueue.push(i); }
+  }
+  function isCurrent(handle) { const s = slots[handle.slot]; return s.state === "used" && s.generation === handle.generation; }
+  function release(index) {               // HandleSlots::Release
+    const s = slots[index];
+    if (s.generation === LAST) { s.state = "retired"; return; }
+    s.generation += 1; s.state = "free"; freeQueue.push(index);
+  }
+  function insert() {                     // SlotMapBase::Emplace
+    if (freeQueue.length === 0) { lastNote = "Insert → NoResources (kap dolu)"; return; }
+    const index = freeQueue.shift();
+    const s = slots[index];
+    s.state = "used"; s.value = nextValue++;
+    held.push({ slot: index, generation: s.generation });
+    if (held.length > 14) { held.shift(); }
+    lastNote = "Insert → #" + index + ".g" + s.generation;
+  }
+  function removeSlot(index) {            // SlotMapBase::Remove
+    if (slots[index].state !== "used") { return; }
+    lastNote = "Remove(#" + index + ".g" + slots[index].generation + ") → true";
+    release(index);
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const box = document.getElementById("mSlots");
+    box.innerHTML = "";
+    slots.forEach(function (s, index) {
+      const cell = document.createElement("button");
+      cell.type = "button";
+      cell.className = "slot " + s.state;
+      const text = s.state === "used" ? String(s.value) : (s.state === "retired" ? "emekli" : "boş");
+      cell.innerHTML = "slot " + index + "<b></b>nesil " + s.generation;
+      cell.querySelector("b").textContent = text;
+      if (s.state === "used") { cell.title = "Sil: Remove"; cell.onclick = function () { removeSlot(index); render(); }; }
+      box.appendChild(cell);
+    });
+    const heldBox = document.getElementById("mHeld");
+    heldBox.innerHTML = "";
+    held.forEach(function (handle) {
+      const tag = document.createElement("span");
+      tag.className = "hnd" + (isCurrent(handle) ? "" : " stale");
+      tag.textContent = "#" + handle.slot + ".g" + handle.generation;
+      heldBox.appendChild(tag);
+    });
+    const used = slots.filter(function (s) { return s.state === "used"; }).length;
+    const retired = slots.filter(function (s) { return s.state === "retired"; }).length;
+    document.getElementById("mOut").innerHTML =
+      row("son işlem", lastNote) +
+      row("size() · GetFreeCount() · GetRetiredCount()", used + " · " + freeQueue.length + " · " + retired) +
+      row("GetCapacity() · IsFull()", CAPACITY + " · " + (freeQueue.length === 0)) +
+      row("boş slot kuyruğu (sıradaki önce)", freeQueue.length ? freeQueue.join(" → ") : "—");
+  }
+  document.getElementById("mAdd").onclick = function () { insert(); render(); };
+  document.getElementById("mClear").onclick = function () {
+    for (let i = 0; i < CAPACITY; ++i) { if (slots[i].state === "used") { release(i); } }
+    lastNote = "Clear()"; render();
+  };
+  document.getElementById("mAge").onclick = function () {   // testlerdeki SetGenerationForTest gibi
+    if (slots[0].state !== "free") { lastNote = "önce slot 0'ı boşalt"; }
+    else { slots[0].generation = LAST; lastNote = "slot 0 son neslinde: bir kez daha kullanılıp emekli olacak"; }
+    render();
+  };
+  document.getElementById("mReset").onclick = function () { reset(); render(); };
+  reset(); insert(); insert(); insert(); lastNote = "üç eleman eklendi"; render();
+})();
+</script>
+</body>
+</html>

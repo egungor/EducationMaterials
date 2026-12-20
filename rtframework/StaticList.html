@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · StaticList</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0; min-height: 58px }
+.node { border: 1px solid var(--ok-line); background: var(--ok-bg); border-radius: 10px; padding: 7px 10px; font: 500 12px var(--mono); color: var(--dim); cursor: pointer; text-align: left }
+.node b { display: block; font: 600 15px var(--mono); color: var(--strong) }
+.node.sel { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.arrow { font: 500 14px var(--mono); color: var(--dim) }
+.emptylist { font: 500 13px var(--mono); color: var(--dim) }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; background: var(--bg2); font: 500 11.5px var(--mono); color: var(--dim); min-width: 0 }
+.slot.used { border-color: var(--ok-line) }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>StaticList<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · STATICLIST</div>
+  <h1>Sıralı liste,<br><span class="grad">ortadan O(1) silme</span></h1>
+  <p class="lead"><code>rt::StaticList&lt;T, N&gt;</code> sabit kapasiteli, sıralı bir listedir. Her eleman bir <a href="SlotMap.html"><code>rt::Handle&lt;T&gt;</code></a> ile gösterilir; o tutamaçla listenin neresinde olursa olsun O(1) silinir, öne ya da sona taşınır. Bağlar elemanın içinde değil, listenin kendi kayıtlarında durur: <code>T</code> hiçbir taban sınıftan türemez. Süresine göre sıralı zamanlayıcı listesi, iptal edilebilen istek kuyruğu, "en son kullanılan" sırası içindir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>O(1): uca ekle, tutamaçla sil, taşı</span></div>
+    <div class="stat"><b data-count="12">0</b><span>byte: slot başına yönetim verisi</span></div>
+    <div class="stat"><b data-count="0">0</b><span>taban sınıf: <code>T</code> düz bir tip</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma (çalışma evresinde)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/container/StaticList.hpp</code> (yalnızca başlık), testler: <code>Src/RtBase/tests/container/StaticListTest.cpp</code>. Karar: ADR 0009. Tutamaç, nesil sayacı ve emekli slot <a href="SlotMap.html">SlotMap sayfasında</a> anlatılır; burada aynen geçerlidir.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Sıralı bir kümenin ortasından eleman çıkarmak dizide O(n) kaydırma ister. Klasik çözüm, elemanın içine bağ koyan listedir; o zaman da her kullanıcı tipi çerçevenin taban sınıfından türemek zorunda kalır.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ dizi ya da taban sınıflı liste</span><span>kaydırma ya da kalıtım</span></div>
+<pre class="hl">// Dizi: iptal için ara, sonra kaydır
+timers.RemoveAt(index);          // O(n) kopya
+
+// Bağ elemanın içinde
+struct Timer : LinkNode { ... }; // çerçeveden türer
+Timer* timer = ...;              // silindi mi? bilinmez</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::StaticList</span><span>düz tip, tutamaç</span></div>
+<pre class="hl">#include &lt;rt/container/StaticList.hpp&gt;
+
+struct Timer { rt::TimePoint Expiry; std::uint32_t Id; };
+
+rt::StaticList&lt;Timer, 32&gt; timers;
+const auto handle = timers.InsertSorted(timer, ExpiresBefore).GetValue();
+
+timers.Remove(handle);           // O(1), ortadan
+timers.Remove(handle);           // false: zaten gitmiş</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <p class="sub"><code>Find</code>, <code>Get</code>, <code>Contains</code>, <code>GetHandle</code> ve sayaçlar <a href="SlotMap.html">SlotMap</a> ile aynıdır.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Ekleme</button><button>Sıralı liste</button><button>Silme</button><button>Taşıma</button><button>Gezinme</button><button>Kapasite başlangıçta</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/StaticList.hpp&gt;
+
+rt::StaticList&lt;Request, MaxRequests&gt; requests;
+
+RT_TRY_ASSIGN(const rt::Handle&lt;Request&gt; last, requests.PushBack(request));
+RT_TRY_ASSIGN(const rt::Handle&lt;Request&gt; first, requests.EmplaceFront(id, deadline));  // yerinde kurar
+
+// Bir tutamacın yanına
+RT_TRY(requests.InsertAfter(first, urgent));
+RT_TRY(requests.InsertBefore(last, other));
+
+// Dolu liste: NoResources. Bayat tutamacın yanına: NotFound. İkisinde de hiçbir şey değişmez.</pre></div>
+    <div class="tab">
+<pre class="hl">// Sıralı tutulan liste: yeni eleman yerini kendisi bulur. O(n): baştan gezer.
+const auto expiresBefore = [](const Timer&amp; a, const Timer&amp; b) { return a.Expiry &lt; b.Expiry; };
+
+RT_TRY_ASSIGN(const rt::Handle&lt;Timer&gt; handle, timers.InsertSorted(timer, expiresBefore));
+
+// Eşit elemanlar geliş sırasını korur: aynı anda dolan iki zamanlayıcıdan önce eklenen önce çalışır.
+
+// Süresi dolanlar hep baştadır
+while (!timers.empty() &amp;&amp; timers.GetFront().Expiry &lt;= now)
+{
+    Fire(timers.GetFront());
+    timers.PopFront();
+}</pre></div>
+    <div class="tab">
+<pre class="hl">timers.Remove(handle);        // true; neresinde olursa olsun O(1)
+timers.Remove(handle);        // false: bayat tutamaç, hiçbir şey olmaz
+
+timers.PopFront();            // boş listede programcı hatası (RT_ASSERT)
+timers.PopBack();
+timers.Clear();               // hepsi; bütün tutamaçlar bayat</pre></div>
+    <div class="tab">
+<pre class="hl">// "En son kullanılan sona": eleman kopyalanmaz, tutamacı ve adresi aynı kalır.
+cache.MoveToBack(handle);     // O(1)
+cache.MoveToFront(handle);
+
+// En eski, baştadır
+Evict(cache.GetFront());
+cache.PopFront();
+
+// Komşular tutamaçla
+const rt::Handle&lt;Entry&gt; next{cache.GetNext(handle)};        // sonda ya da bayatsa: boş tutamaç
+const rt::Handle&lt;Entry&gt; previous{cache.GetPrevious(handle)};</pre></div>
+    <div class="tab">
+<pre class="hl">// Baştan sona
+for (Request&amp; request : requests)
+{
+    if (request.IsCancelled())
+    {
+        requests.Remove(requests.GetHandle(request));   // o anki elemanı silmek serbest
+    }
+}
+
+// Sondan başa: tutamaçla
+for (auto handle = requests.GetBackHandle(); !handle.IsNull(); handle = requests.GetPrevious(handle))
+{
+    Inspect(requests.Get(handle));
+}</pre></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicList&lt;Timer&gt; timers;
+
+rt::Status Scheduler::StartUp(const Config&amp; config)
+{
+    RT_TRY(timers.StartUp(config.TimerCount));   // tek ayırma burada
+    return rt::Ok();
+}
+// StartUp()'tan sonra rt::StaticList ile aynı; çalışma evresinde ayırma yok.</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Sıra önemli değilse <a href="SlotMap.html"><code>rt::SlotMap</code></a> kullan: aynı tutamaç, daha sade arayüz.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Her slotun kaydında üç sayı durur: nesil, sonraki slot, önceki slot. Liste sırası bu bağlardadır; elemanlar bellekte yerinden oynamaz. Aşağıda süreye göre sıralı bir <code>rt::StaticList&lt;Timer, 6&gt;</code> var. Bir eleman seçmek için üstüne tıkla. Davranış C++ koduyla aynıdır.</p>
+  <div class="card">
+    <div class="fields">
+      <label>Expiry (ms) <input id="lExpiry" type="number" min="0" step="1" value="30"></label>
+    </div>
+    <div class="controls"><button class="btn pri" id="lSorted">InsertSorted</button><button class="btn" id="lBack">PushBack</button><button class="btn" id="lRemove">Remove(seçili)</button><button class="btn" id="lFront">MoveToFront(seçili)</button><button class="btn" id="lToBack">MoveToBack(seçili)</button><button class="btn" id="lPop">PopFront</button><button class="btn" id="lReset">Sıfırla</button></div>
+    <div class="cap">Liste sırası (baştan sona)</div>
+    <div class="chain" id="lChain"></div>
+    <div class="cap">Bellekteki slotlar (elemanlar burada durur; sıra değişince yer değişmez)</div>
+    <div class="slots" id="lSlots"></div>
+    <div class="out" id="lOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Silme neden O(1)?</h3>
+      <p class="sub" style="margin:0">Tutamaç slot numarasını taşır; slotun kaydında iki komşusu yazılıdır. Silmek, iki komşuyu birbirine bağlamak ve slotu boş kuyruğuna koymaktır. Arama ve kaydırma yoktur.</p></div>
+    <div class="card"><h3>Gezinirken değişiklik</h3>
+      <p class="sub" style="margin:0">Gezen, o anki elemandan sonrakini hatırlar: o anki elemanı silebilirsin. Eleman eklemek de serbesttir: o anki elemandan sonraya eklenen gezilir, öncesine eklenen gezilmez. O anki eleman dışında birini silmek ya da eleman taşımak yasaktır.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>SlotMap kuralları burada da geçerli</h3><p class="sub" style="margin:0">İşaretçiyi değil tutamacı sakla; tutamacı veren kapla kullan; gitmiş olabilirse <code>Find</code>, olamazsa <code>Get</code>; liste kopyalanmaz ve taşınmaz.</p></div></div>
+    <div class="step"><div><h3><code>InsertSorted</code> sıralı liste ister</h3><p class="sub" style="margin:0">Liste aynı karşılaştırmayla sıralı tutulmuş olmalıdır. Araya <code>PushFront</code> ya da <code>MoveToBack</code> karıştırırsan sıra bozulur ve <code>InsertSorted</code> yanlış yere ekler.</p></div></div>
+    <div class="step"><div><h3><code>InsertSorted</code> O(n)'dir</h3><p class="sub" style="margin:0">En çok <code>size()</code> karşılaştırma yapar. Kapasiteyi buna göre seç; en kötü durumu kapasite belirler.</p></div></div>
+    <div class="step"><div><h3>Uçlara erişmeden önce boş mu diye bak</h3><p class="sub" style="margin:0"><code>GetFront</code>, <code>GetBack</code>, <code>PopFront</code>, <code>PopBack</code> boş listede programcı hatasıdır (<code>RT_ASSERT</code>).</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Liste tek iş parçacığı içindir; kilidi yoktur. Karşılaştırma işlevi listeyi değiştirmemelidir.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>PushBack</code>, <code>PushFront</code>, <code>InsertBefore</code>, <code>InsertAfter</code> ve <code>Emplace</code> biçimleri</td><td class="yes">✓</td><td>O(1) ve <code>T</code>'nin kurucusu; heap yok.</td></tr>
+      <tr><td><code>Remove</code>, <code>PopFront</code>, <code>PopBack</code></td><td class="yes">✓</td><td>O(1) ve <code>T</code>'nin yıkıcısı.</td></tr>
+      <tr><td><code>MoveToFront</code>, <code>MoveToBack</code>, <code>GetNext</code>, <code>GetPrevious</code>, <code>Find</code>, <code>Get</code></td><td class="yes">✓</td><td>Birkaç bağ güncellemesi; eleman kopyalanmaz.</td></tr>
+      <tr><td><code>InsertSorted</code></td><td class="mid">~</td><td>O(n): en çok <code>size()</code> karşılaştırma. Sınırlı, kapasiteyle büyür.</td></tr>
+      <tr><td>Gezinme, <code>Clear</code></td><td class="mid">~</td><td>O(n): yalnızca var olan elemanlar gezilir.</td></tr>
+      <tr><td><code>DynamicList::StartUp</code></td><td class="no">✗</td><td>Bellek ayırır; yalnızca başlangıç evresinde.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0009-handles-slotmap-and-staticlist.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden bağlar elemanın içinde değil?</h3><div class="why"><p>ADR 0004: kullanıcı tipleri çerçeveden türemez, çerçeve kancası taşımaz. Bağları elemanda tutan liste (<code>IntrusiveList</code>) çerçevenin iç kullanımına ayrıldı; kullanıcıya dönük karşılığı budur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>InsertSorted</code> hazır geliyor?</h3><div class="why"><p>Listenin en belirgin kullanımı süreye göre sıralı zamanlayıcı listesidir. Bu döngüyü herkes kendisi yazarsa eşit elemanların sırası her yerde farklı olur. Burada kural tektir: eşitler geliş sırasını korur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>MoveToFront</code> / <code>MoveToBack</code> var?</h3><div class="why"><p>Sil ve yeniden ekle, tutamacı bayatlatır ve elemanı yeniden kurar. Taşıma yalnızca bağları değiştirir: tutamaç ve adres aynı kalır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden bayat tutamacın yanına ekleme hata?</h3><div class="why"><p><code>Remove</code> için "zaten gitmiş" olağandır ve <code>false</code> döner. Ama "şunun yanına ekle" derken o eleman yoksa nereye ekleneceği belirsizdir; sessizce sona eklemek sırayı bozardı. <code>NotFound</code> döner, hiçbir şey eklenmez.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Karar bekliyor:</b> iptal destekli hazır kuyruk tipi ve iş parçacıkları arası sahiplik devri; kuyruk tasarımıyla ele alınacak.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · StaticList · kod: <code>Src/RtBase/include/rt/container/StaticList.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+
+<script>
+"use strict";
+// Model: rt::StaticList<Timer, 6>. HandleSlots.h ve StaticList.hpp ile aynı davranış.
+(function () {
+  const CAPACITY = 6;
+  let slots, freeQueue, order, selected, nextId, lastNote;
+  function reset() {
+    slots = []; freeQueue = []; order = []; selected = -1; nextId = 1; lastNote = "hazır";
+    for (let i = 0; i < CAPACITY; ++i) { slots.push({ used: false, generation: 1, expiry: 0, id: 0 }); freeQueue.push(i); }
+  }
+  function tag(index) { return "#" + index + ".g" + slots[index].generation; }
+  function acquire(expiry) {              // HandleSlots::Acquire + kurucu
+    if (freeQueue.length === 0) { return -1; }
+    const index = freeQueue.shift();
+    slots[index].used = true; slots[index].expiry = expiry; slots[index].id = nextId++;
+    return index;
+  }
+  function readExpiry() {
+    const value = Math.trunc(Number(document.getElementById("lExpiry").value));
+    return Number.isFinite(value) && value >= 0 ? value : 0;
+  }
+  function insertSorted() {               // StaticListBase::InsertSortedValue
+    const expiry = readExpiry();
+    if (freeQueue.length === 0) { lastNote = "InsertSorted → NoResources (liste dolu)"; return; }
+    let position = 0;
+    while (position < order.length && !(expiry < slots[order[position]].expiry)) { ++position; }
+    const comparisonCount = position < order.length ? position + 1 : position;
+    const index = acquire(expiry);
+    order.splice(position, 0, index);
+    lastNote = "InsertSorted(" + expiry + ") → " + tag(index) + ", " + comparisonCount + " karşılaştırma";
+  }
+  function pushBack() {
+    const index = acquire(readExpiry());
+    if (index < 0) { lastNote = "PushBack → NoResources (liste dolu)"; return; }
+    order.push(index);
+    lastNote = "PushBack → " + tag(index);
+  }
+  function removeIndex(index, label) {    // Unlink + Release
+    lastNote = label + "(" + tag(index) + ")";
+    order.splice(order.indexOf(index), 1);
+    slots[index].used = false; slots[index].generation += 1; freeQueue.push(index);
+    if (selected === index) { selected = -1; }
+  }
+  function needSelection(name) {
+    if (selected < 0) { lastNote = name + ": önce listeden bir eleman seç"; return false; }
+    return true;
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const chain = document.getElementById("lChain");
+    chain.innerHTML = "";
+    if (order.length === 0) { chain.innerHTML = '<span class="emptylist">boş liste</span>'; }
+    order.forEach(function (index, place) {
+      if (place > 0) { const arrow = document.createElement("span"); arrow.className = "arrow"; arrow.textContent = "⇄"; chain.appendChild(arrow); }
+      const node = document.createElement("button");
+      node.type = "button";
+      node.className = "node" + (index === selected ? " sel" : "");
+      node.innerHTML = "<b></b>";
+      node.querySelector("b").textContent = slots[index].expiry + " ms";
+      node.appendChild(document.createTextNode("id " + slots[index].id + " · " + tag(index)));
+      node.onclick = function () { selected = selected === index ? -1 : index; render(); };
+      chain.appendChild(node);
+    });
+    const box = document.getElementById("lSlots");
+    box.innerHTML = "";
+    slots.forEach(function (s, index) {
+      const cell = document.createElement("div");
+      cell.className = "slot" + (s.used ? " used" : "");
+      const place = order.indexOf(index);
+      const previous = place > 0 ? order[place - 1] : "—", next = place >= 0 && place < order.length - 1 ? order[place + 1] : "—";
+      cell.textContent = "slot " + index + " · nesil " + s.generation + (s.used ? " · " + s.expiry + " ms · önceki " + previous + " · sonraki " + next : " · boş");
+      box.appendChild(cell);
+    });
+    document.getElementById("lOut").innerHTML =
+      row("son işlem", lastNote) +
+      row("size() · GetFreeCount()", order.length + " · " + freeQueue.length) +
+      row("GetFront().Expiry · GetBack().Expiry", order.length ? slots[order[0]].expiry + " ms · " + slots[order[order.length - 1]].expiry + " ms" : "boş liste: RT_ASSERT") +
+      row("boş slot kuyruğu (sıradaki önce)", freeQueue.length ? freeQueue.join(" → ") : "—");
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("lSorted", insertSorted);
+  on("lBack", pushBack);
+  on("lRemove", function () { if (needSelection("Remove")) { removeIndex(selected, "Remove"); } });
+  on("lFront", function () {
+    if (!needSelection("MoveToFront")) { return; }
+    order.splice(order.indexOf(selected), 1); order.unshift(selected); lastNote = "MoveToFront(" + tag(selected) + "): tutamaç ve adres aynı";
+  });
+  on("lToBack", function () {
+    if (!needSelection("MoveToBack")) { return; }
+    order.splice(order.indexOf(selected), 1); order.push(selected); lastNote = "MoveToBack(" + tag(selected) + "): tutamaç ve adres aynı";
+  });
+  on("lPop", function () {
+    if (order.length === 0) { lastNote = "PopFront: boş liste, programcı hatası (RT_ASSERT)"; return; }
+    removeIndex(order[0], "PopFront");
+  });
+  on("lReset", reset);
+  reset();
+  [50, 10, 30].forEach(function (expiry) { document.getElementById("lExpiry").value = expiry; insertSorted(); });
+  document.getElementById("lExpiry").value = 30; lastNote = "üç zamanlayıcı sıralı eklendi"; render();
+})();
+</script>
+</body>
+</html>
