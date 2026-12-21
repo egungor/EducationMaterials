@@ -169,43 +169,49 @@ PrepareScenario();                     // burada ayırma serbest
 <section id="example">
   <div class="eyebrow">07 · ÖRNEK</div>
   <h2>Baştan sona bir örnek</h2>
-  <p class="sub">Aynı toplamı hesaplayan iki işlev var: biri <code>std::vector</code> ile, diğeri <code>rt::StaticVector</code> ile. <code>rt::AllocGuard</code> her birinin kaç kez <code>new</code> çağırdığını sayıyor.</p>
+  <p class="sub">Aynı toplamı hesaplayan iki işlev var: biri her ölçüm için <code>std::make_unique</code> ile heap'ten nesne alıyor, diğeri <code>rt::StaticVector</code> kullanıyor. <code>rt::AllocGuard</code> her birinin kaç kez <code>new</code> çağırdığını sayıyor.</p>
   <div class="codehead"><span>AllocGuardExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
 <pre class="hl">// "Bu döngü heap kullanmıyor" iddiasını ölç: aynı işi yapan iki sürümü karşılaştır.
 #include &lt;rt/container/StaticVector.hpp&gt;
 #include &lt;rt/test/AllocGuard.h&gt;
 
 #include &lt;cstdio&gt;
-#include &lt;vector&gt;
+#include &lt;memory&gt;
 
-// Sürüm 1: her çağrıda büyüyen bir std::vector.
-int SumWithVector(int count)
+struct Reading
 {
-    std::vector&lt;int&gt; values;
+    int Channel;
+    int Value;
+};
+
+// Sürüm 1: her ölçüm heap'ten alınan bir nesnede tutulur. Satır masum görünür.
+int SumWithHeap(int count)
+{
+    rt::StaticVector&lt;std::unique_ptr&lt;Reading&gt;, 64&gt; readings;
     for (int value = 1; value &lt;= count; ++value)
     {
-        values.push_back(value);
+        static_cast&lt;void&gt;(readings.PushBack(std::make_unique&lt;Reading&gt;(Reading{0, value}))); // her turda bir new
     }
     int sum = 0;
-    for (const int value : values)
+    for (const std::unique_ptr&lt;Reading&gt;&amp; reading : readings)
     {
-        sum += value;
+        sum += reading-&gt;Value;
     }
     return sum;
 }
 
-// Sürüm 2: belleği kendi içinde olan rt::StaticVector.
+// Sürüm 2: ölçümler doğrudan rt::StaticVector'ün kendi belleğinde durur.
 int SumWithStaticVector(int count)
 {
-    rt::StaticVector&lt;int, 64&gt; values;
+    rt::StaticVector&lt;Reading, 64&gt; readings;
     for (int value = 1; value &lt;= count; ++value)
     {
-        static_cast&lt;void&gt;(values.PushBack(value));
+        static_cast&lt;void&gt;(readings.PushBack(Reading{0, value}));
     }
     int sum = 0;
-    for (const int value : values)
+    for (const Reading&amp; reading : readings)
     {
-        sum += value;
+        sum += reading.Value;
     }
     return sum;
 }
@@ -214,8 +220,8 @@ int main()
 {
     {
         const rt::AllocGuard guard; // sayaçlar buradan itibaren 0
-        const int sum = SumWithVector(50);
-        std::printf("std::vector      : toplam %d, new %zu kez, %zu byte istendi\n", sum, guard.GetAllocationCount(),
+        const int sum = SumWithHeap(50);
+        std::printf("make_unique      : toplam %d, new %zu kez, %zu byte istendi\n", sum, guard.GetAllocationCount(),
                     guard.GetAllocatedByteCount());
     }
     {
@@ -226,9 +232,9 @@ int main()
     return 0;
 }</pre>
   <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
-<pre>std::vector      : toplam 1275, new 7 kez, 508 byte istendi
+<pre>make_unique      : toplam 1275, new 50 kez, 400 byte istendi
 rt::StaticVector : toplam 1275, new 0 kez</pre>
-  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>std::vector</code> 50 eleman için büyürken 7 kez bellek ayırdı; bu, döngü içinde gözle görülmez. Gerçek bir testte satır <code>EXPECT_EQ(guard.GetAllocationCount(), 0U)</code> olur ve çalışma evresine heap sızdığında test kırılır. Program <code>Rt::TestSupport</code> kitaplığıyla bağlanır; ürüne asla bağlanmaz.</span></div>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Tek satırlık <code>make_unique</code> 50 turda 50 kez bellek ayırdı; kodu okurken gözden kaçar, sayaçtan kaçmaz. Gerçek bir testte satır <code>EXPECT_EQ(guard.GetAllocationCount(), 0U)</code> olur ve çalışma evresine heap sızdığında test kırılır. Program <code>Rt::TestSupport</code> kitaplığıyla bağlanır; ürüne asla bağlanmaz.</span></div>
 </section>
 </main>
 
