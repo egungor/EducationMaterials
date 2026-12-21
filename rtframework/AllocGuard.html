@@ -15,7 +15,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
 <div class="progress"></div>
 <nav><div class="in">
   <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>AllocGuard<small>v0.1</small></a>
-  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
 </div></nav>
 
 <main>
@@ -165,6 +165,70 @@ PrepareScenario();                     // burada ayırma serbest
     <div class="card dec"><span class="plus">+</span><h3>Neden <code>malloc</code> sayılmıyor?</h3><div class="why"><p><code>malloc</code>'un yerine taşınabilir biçimde geçilemez (her platformda başka bir yöntem). C++ kodundaki ayırmaların neredeyse tamamı <code>new</code> üzerinden gider. Üretim derlemesinde çalışma evresi heap bekçisi ayrı bir öneridir (<code>Doc/AI/ActiveObject.md</code>).</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Bellek biterse ne olur?</h3><div class="why"><p>Exception yok; değiştirilen <code>operator new</code> bellek bulamazsa stderr'e bir satır yazar ve programı durdurur. <code>nothrow</code> biçimi <code>nullptr</code> döner.</p></div></div>
   </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Aynı toplamı hesaplayan iki işlev var: biri <code>std::vector</code> ile, diğeri <code>rt::StaticVector</code> ile. <code>rt::AllocGuard</code> her birinin kaç kez <code>new</code> çağırdığını sayıyor.</p>
+  <div class="codehead"><span>AllocGuardExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// "Bu döngü heap kullanmıyor" iddiasını ölç: aynı işi yapan iki sürümü karşılaştır.
+#include &lt;rt/container/StaticVector.hpp&gt;
+#include &lt;rt/test/AllocGuard.h&gt;
+
+#include &lt;cstdio&gt;
+#include &lt;vector&gt;
+
+// Sürüm 1: her çağrıda büyüyen bir std::vector.
+int SumWithVector(int count)
+{
+    std::vector&lt;int&gt; values;
+    for (int value = 1; value &lt;= count; ++value)
+    {
+        values.push_back(value);
+    }
+    int sum = 0;
+    for (const int value : values)
+    {
+        sum += value;
+    }
+    return sum;
+}
+
+// Sürüm 2: belleği kendi içinde olan rt::StaticVector.
+int SumWithStaticVector(int count)
+{
+    rt::StaticVector&lt;int, 64&gt; values;
+    for (int value = 1; value &lt;= count; ++value)
+    {
+        static_cast&lt;void&gt;(values.PushBack(value));
+    }
+    int sum = 0;
+    for (const int value : values)
+    {
+        sum += value;
+    }
+    return sum;
+}
+
+int main()
+{
+    {
+        const rt::AllocGuard guard; // sayaçlar buradan itibaren 0
+        const int sum = SumWithVector(50);
+        std::printf("std::vector      : toplam %d, new %zu kez, %zu byte istendi\n", sum, guard.GetAllocationCount(),
+                    guard.GetAllocatedByteCount());
+    }
+    {
+        const rt::AllocGuard guard;
+        const int sum = SumWithStaticVector(50);
+        std::printf("rt::StaticVector : toplam %d, new %zu kez\n", sum, guard.GetAllocationCount());
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>std::vector      : toplam 1275, new 7 kez, 508 byte istendi
+rt::StaticVector : toplam 1275, new 0 kez</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>std::vector</code> 50 eleman için büyürken 7 kez bellek ayırdı; bu, döngü içinde gözle görülmez. Gerçek bir testte satır <code>EXPECT_EQ(guard.GetAllocationCount(), 0U)</code> olur ve çalışma evresine heap sızdığında test kırılır. Program <code>Rt::TestSupport</code> kitaplığıyla bağlanır; ürüne asla bağlanmaz.</span></div>
 </section>
 </main>
 

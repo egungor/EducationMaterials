@@ -21,7 +21,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
 <div class="progress"></div>
 <nav><div class="in">
   <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>ResourcePool<small>v0.1</small></a>
-  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
 </div></nav>
 
 <main>
@@ -192,6 +192,67 @@ rt::DynamicResourcePool&lt;Frame&gt; later;
     <div class="card dec"><span class="plus">+</span><h3>Temizleme neden işlev, neden sanal değil?</h3><div class="why"><p>Kullanıcı tipleri çerçeveden türemez ve çerçeve kancası taşımaz (ADR 0004). Havuza verilen düz bir işlev, <code>T</code>'ye hiçbir şey dayatmaz.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden tutamaç ve nesil sayacı yok?</h3><div class="why"><p>İlk sürümde sahiplik yeterli. Bayat erişimi yakalayan tutamaç, <code>rt::SlotMap</code> ve <code>rt::StaticList</code> ile birlikte, tek biçimde tasarlanacak.</p></div></div>
   </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Kurulması pahalı iki tampon başlangıçta bir kez kuruluyor. Program tamponu üç kez alıp bırakıyor, sonra ikisini birden tutup üçüncüyü istiyor.</p>
+  <div class="codehead"><span>ResourcePoolExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Kurulması pahalı tamponları başta bir kez kur, çalışırken yalnızca ödünç ver.
+#include &lt;rt/memory/ResourcePool.hpp&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdio&gt;
+
+int constructedCount = 0;
+
+struct Buffer
+{
+    Buffer() { ++constructedCount; } // pahalı kurulum: yalnızca başlangıçta çalışır
+
+    std::array&lt;char, 256&gt; Data{};
+    std::size_t Length{0};
+};
+
+// İsteğe bağlı temizlik: tampon havuza her dönüşte çağrılır.
+void ClearBuffer(Buffer&amp; buffer)
+{
+    buffer.Length = 0;
+}
+
+int main()
+{
+    rt::ResourcePool&lt;Buffer, 2&gt; buffers{&amp;ClearBuffer};
+    std::printf("başlangıçta kurulan tampon: %d\n", constructedCount);
+
+    for (int round = 1; round &lt;= 3; ++round)
+    {
+        auto acquired = buffers.Acquire(); // kurucu çalışmaz: hazır nesne verilir
+        if (!acquired.IsOk())
+        {
+            return 1;
+        }
+        std::printf("tur %d: önceki kullanımdan kalan uzunluk %zu\n", round, (*acquired)-&gt;Length);
+        (*acquired)-&gt;Length = 100U * static_cast&lt;std::size_t&gt;(round);
+    } // tampon havuza döner, ClearBuffer çalışır
+
+    auto first = buffers.Acquire();
+    auto second = buffers.Acquire();
+    const auto third = buffers.Acquire(); // ikisi de dışarıda
+    std::printf("üçüncü istek: %s\n", third.HasFailedWith(rt::ErrKind::NoResources) ? "NoResources" : "alındı");
+
+    std::printf("toplam kurulan tampon: %d, tepe kullanım: %zu, boş dönüş: %u\n", constructedCount,
+                buffers.GetPeakUsedCount(), static_cast&lt;unsigned&gt;(buffers.GetExhaustedCount()));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>başlangıçta kurulan tampon: 2
+tur 1: önceki kullanımdan kalan uzunluk 0
+tur 2: önceki kullanımdan kalan uzunluk 0
+tur 3: önceki kullanımdan kalan uzunluk 0
+üçüncü istek: NoResources
+toplam kurulan tampon: 2, tepe kullanım: 2, boş dönüş: 1</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Kurucu yalnızca iki kez çalıştı; sonraki alma işlemlerinin hiçbiri kurulum bedeli ödemedi. Her turda uzunluğun 0 gelmesi <code>ClearBuffer</code>'ın işidir: temizlik işlevi verilmezse nesne önceki kullanıcının bıraktığı hâliyle gelir.</span></div>
 </section>
 </main>
 

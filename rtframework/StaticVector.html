@@ -20,7 +20,7 @@
 <div class="progress"></div>
 <nav><div class="in">
   <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>StaticVector<small>v0.1</small></a>
-  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
 </div></nav>
 
 <main>
@@ -222,6 +222,60 @@ orders.Insert(orders.size() + 1, order); // RT_ASSERT: index &lt;= count</pre>
     <div class="card dec"><span class="plus">+</span><h3>İki ayrı çıkarma işlevi neden var?</h3><div class="why"><p>Sıra gerekiyorsa O(n) kaydırma kaçınılmaz (<code>RemoveAt</code>). Çoğu çevrim kodunda sıra önemsizdir; <code>RemoveAtUnordered</code> O(1) çıkarır. Adı farkı çağrı yerinde görünür kılar.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Düz veride neden tüm tampon kopyalanır?</h3><div class="why"><p>Vektörün düz veri (trivially copyable) kalması için kopyalama derleyicinin ürettiği olmalı. Böylece vektör düz veri mesajlarına üye olabilir. Bedeli: az dolu büyük bir vektörün kopyası gereğinden pahalıdır.</p></div></div>
   </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir radar taraması beş hedef buluyor, ama iz listesinde dört hedeflik yer var. Program hedefleri toplar, sığmayanı sayar, sonra 10 km'den uzak olanları listeden çıkarır.</p>
+  <div class="codehead"><span>StaticVectorExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir radar taramasında bulunan hedefleri sabit kapasiteli bir listede topla.
+#include &lt;rt/container/StaticVector.hpp&gt;
+
+#include &lt;cstdio&gt;
+
+struct Target
+{
+    int Id;
+    double RangeKm;
+};
+
+int main()
+{
+    rt::StaticVector&lt;Target, 4&gt; targets; // en çok 4 hedef; bellek nesnenin içinde
+
+    const Target detections[] = {{1, 12.5}, {2, 3.2}, {3, 48.0}, {4, 7.7}, {5, 1.1}};
+    int droppedCount = 0;
+    for (const Target&amp; detection : detections)
+    {
+        if (targets.PushBack(detection).HasFailed()) // doluysa hiçbir şey eklenmez
+        {
+            ++droppedCount;
+        }
+    }
+    std::printf("eklenen %zu, sığmayan %d\n", targets.size(), droppedCount);
+
+    // 10 km'den uzak olanları çıkar. Sondan başa yürü: RemoveAtUnordered boşluğu son elemanla doldurur.
+    for (std::size_t index = targets.size(); index &gt; 0; --index)
+    {
+        if (targets[index - 1].RangeKm &gt; 10.0)
+        {
+            targets.RemoveAtUnordered(index - 1);
+        }
+    }
+
+    for (const Target&amp; target : targets)
+    {
+        std::printf("hedef %d: %.1f km\n", target.Id, target.RangeKm);
+    }
+    std::printf("boş yer: %zu / %zu\n", targets.GetFreeCount(), targets.GetCapacity());
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>eklenen 4, sığmayan 1
+hedef 4: 7.7 km
+hedef 2: 3.2 km
+boş yer: 2 / 4</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Beşinci hedef sessizce kaybolmadı: <code>PushBack</code> hata döndü ve sayıldı. <code>RemoveAtUnordered</code> boşluğu son elemanla doldurduğu için kalan hedeflerin sırası değişti (4, 2); sıra önemliyse <code>RemoveAt</code> kullan.</span></div>
 </section>
 </main>
 

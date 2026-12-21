@@ -21,7 +21,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
 <div class="progress"></div>
 <nav><div class="in">
   <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>FixedString<small>v0.1</small></a>
-  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
 </div></nav>
 
 <main>
@@ -188,6 +188,55 @@ rt::FixedString&lt;4&gt;{}.PopBack();         // RT_ASSERT: length &gt; 0</pre><
     <div class="card dec"><span class="plus">+</span><h3>Neden <code>c_str()</code> değil <code>GetCString()</code>?</h3><div class="why"><p>Kılavuz yalnızca standart kütüphanenin ve aralık döngüsünün aradığı adları (<code>size</code>, <code>data</code>, <code>begin</code>…) küçük harfle bırakır; diğer her işlev PascalCase'dir.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden UTF-8 doğrulanmıyor?</h3><div class="why"><p>Doğrulama her eklemede bütün metni taramak demektir. Metin bayt dizisi olarak taşınır; yalnızca kesme noktası karakter sınırına çekilir, çünkü yarım karakter her okuyucuda bozuk görünür.</p></div></div>
   </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">12 karakterlik bir cihaz adı tipi tanımlanıyor. Ad parça parça kuruluyor; sığmayan ad için önce hata veren, sonra bilerek kesen yol gösteriliyor.</p>
+  <div class="codehead"><span>FixedStringExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Heap kullanmadan bir cihaz adı kur; sığmayan metinle ne olacağına sen karar ver.
+#include &lt;rt/text/FixedString.hpp&gt;
+
+#include &lt;cstdio&gt;
+
+using DeviceName = rt::FixedString&lt;12&gt;; // en çok 12 karakter (+ sonlandırıcı)
+
+rt::Result&lt;DeviceName&gt; MakeDeviceName(rt::StringView family, char unit)
+{
+    DeviceName name;
+    RT_TRY(name.Append(family)); // sığmazsa hiçbir şey yazılmaz, hata yukarı döner
+    RT_TRY(name.PushBack('-'));
+    RT_TRY(name.PushBack(unit));
+    return name;
+}
+
+int main()
+{
+    const auto gyro = MakeDeviceName("gyro", 'A');
+    if (gyro.IsOk())
+    {
+        std::printf("ad: %s (%zu karakter, %zu boş)\n", gyro-&gt;GetCString(), gyro-&gt;size(), gyro-&gt;GetFreeCount());
+    }
+
+    const auto tooLong = MakeDeviceName("magnetometer", 'B');
+    std::printf("uzun ad kuruldu mu: %s\n", tooLong.IsOk() ? "evet" : "hayır, sığmadı");
+
+    // Kesilmesi kabul edilebilir bir metin (örneğin ekrandaki etiket): kaç karakter gittiğini söyler.
+    DeviceName label;
+    const std::size_t cutCount = label.AppendTruncated("magnetometer-B");
+    std::printf("etiket: %s (%zu karakter kesildi)\n", label.GetCString(), cutCount);
+
+    // Karşılaştırma: kapasiteler farklı olabilir, metin aynıysa eşittir.
+    const rt::FixedString&lt;32&gt; other{"gyro-A"};
+    std::printf("gyro-A ile aynı mı: %s\n", (gyro.IsOk() &amp;&amp; *gyro == other) ? "evet" : "hayır");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>ad: gyro-A (6 karakter, 6 boş)
+uzun ad kuruldu mu: hayır, sığmadı
+etiket: magnetometer (2 karakter kesildi)
+gyro-A ile aynı mı: evet</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>Append</code> sığmayan metinde hiçbir şey yazmaz ve hatayı döndürür; <code>RT_TRY</code> onu yukarı taşır. Kesilmesi kabul edilebilir metin için <code>AppendTruncated</code> vardır ve kaç karakter kestiğini söyler. Hangisinin olacağına çağıran karar verir.</span></div>
 </section>
 </main>
 

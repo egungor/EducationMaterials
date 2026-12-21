@@ -210,7 +210,7 @@
   <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>error<small>v0.2</small></a>
   <a href="#places">Üç yer</a><a href="#problem">Problem</a><a href="#layers">Katmanlar</a><a href="#types">Domain türleri</a>
   <a href="#recovery">Recovery</a><a href="#journey">Hata yolculuğu</a><a href="#reporter">ErrorReporter</a><a href="#wire">Log formatı</a><a href="#memory">Bellek</a>
-  <a href="#questions">Sorular</a><a href="#domain">Domain tanımlama</a><a href="#rt">RT</a>
+  <a href="#questions">Sorular</a><a href="#domain">Domain tanımlama</a><a href="#rt">RT</a><a href="#example">Örnek</a>
 </div></nav>
 
 <main>
@@ -614,6 +614,112 @@ rt::Result&lt;int&gt; ControlStep(Sensor&amp; sensor)
   </div>
 </section>
 
+<section id="example">
+  <div class="eyebrow">13 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir sıcaklık sensörü sürücüsü kendi hata kodlarını tanımlıyor. Sahte donanım dört denemede sırayla "hazır değil", "sağlama hatası", geçerli değer ve "sensör bozuk" döndürüyor; çağıran her birinde ne yapacağına karar veriyor.</p>
+  <div class="codehead"><span>ErrorSystemExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir sıcaklık sensörü sürücüsü: kendi hata kodları, hatayı yukarı taşıma, ne yapılacağına karar verme.
+#include &lt;rt/error/Result.hpp&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdio&gt;
+
+namespace drv::temp
+{
+
+// 1) Modülün hata kodları: 1'den başlar, boşluksuz.
+enum class Err : std::int32_t
+{
+    NotReady = 1,
+    CrcMismatch,
+    SensorBroken,
+};
+
+// 2) Her kodun adı, mesajı, ortak anlamı (ErrKind) ve gerekirse ne yapılacağı (Recovery).
+class ErrDomain
+{
+public:
+    static constexpr std::array Entries{
+        rt::ErrorEntry{1, "NotReady", "sensor is still converting", rt::ErrKind::Busy},
+        rt::ErrorEntry{2, "CrcMismatch", "checksum of the reading is wrong", rt::ErrKind::IoError, rt::Recovery::Retry},
+        rt::ErrorEntry{3, "SensorBroken", "sensor reports a hardware fault", rt::ErrKind::IoError, rt::Recovery::Fatal},
+    };
+    static constexpr rt::ErrorDomain Domain = rt::MakeDomain("drv.temp", Entries);
+};
+
+// 3) "Bu enum bir hata enum'udur": artık Result / Status'e kendiliğinden dönüşür.
+constexpr const rt::ErrorDomain&amp; GetErrorDomain(Err)
+{
+    return ErrDomain::Domain;
+}
+
+// Örnek için sahte donanım: her çağrıda sıradaki durumu verir.
+rt::Result&lt;int&gt; ReadRaw(int attempt)
+{
+    switch (attempt)
+    {
+    case 0:
+        return Err::NotReady;
+    case 1:
+        return Err::CrcMismatch;
+    case 2:
+        return 2350; // 23.50 °C
+    default:
+        return Err::SensorBroken;
+    }
+}
+
+rt::Result&lt;double&gt; ReadCelsius(int attempt)
+{
+    RT_TRY_ASSIGN(const int raw, ReadRaw(attempt)); // hata varsa olduğu gibi yukarı döner
+    return raw / 100.0;
+}
+
+} // namespace drv::temp
+
+void Print(rt::StringView text) // StringView sonlandırılmış değildir: uzunluğuyla yazdır
+{
+    std::printf("%.*s", static_cast&lt;int&gt;(text.size()), text.data());
+}
+
+int main()
+{
+    for (int attempt = 0; attempt &lt; 4; ++attempt)
+    {
+        const rt::Result&lt;double&gt; reading = drv::temp::ReadCelsius(attempt);
+        if (reading.IsOk())
+        {
+            std::printf("deneme %d: %.2f C\n", attempt, *reading);
+            continue;
+        }
+
+        const rt::ErrCode error = reading.GetError();
+        char message[64];
+        std::printf("deneme %d: hata ", attempt);
+        Print(error.GetDomain().GetName()); // hangi modül
+        std::printf("/%d \"", static_cast&lt;int&gt;(error.GetCode()));
+        Print(error.Format(message)); // okunur mesaj
+        std::printf("\" -&gt; ");
+        Print(rt::GetRecoveryName(error.GetRecovery())); // ne yapmalı
+        std::printf("\n");
+
+        // Çağıran kodun tek tek hata kodlarını bilmesi gerekmez: ortak anlama ya da öneriye bakar.
+        if (reading.HasFailedWith(rt::Recovery::Fatal))
+        {
+            std::printf("           sensör devre dışı bırakılıyor\n");
+        }
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>deneme 0: hata drv.temp/1 "sensor is still converting" -&gt; Retry
+deneme 1: hata drv.temp/2 "checksum of the reading is wrong" -&gt; Retry
+deneme 2: 23.50 C
+deneme 3: hata drv.temp/3 "sensor reports a hardware fault" -&gt; Fatal
+           sensor devre disi birakiliyor</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>main</code> sürücünün hata kodlarını tek tek bilmiyor: mesajı <code>Format</code> ile, ne yapılacağını <code>GetRecovery()</code> ile öğreniyor. <code>NotReady</code> için öneri yazılmadı; <code>ErrKind::Busy</code>'nin varsayılanı (<code>Retry</code>) geldi. <code>RT_TRY_ASSIGN</code> hatayı ara katmandan tek satırda geçirdi.</span></div>
+</section>
 </main>
 
 <footer>RtFramework · Hata sistemi · kod: <code>Src/RtBase/include/rt/error/</code> (<code>ErrKind.h</code>, <code>Recovery.h</code>, <code>ErrorDomain.h</code>, <code>ErrCode.h</code>, <code>Result.hpp</code>), <code>Src/RtBase/include/rt/Macros.h</code> ve <code>Src/RtOs/include/rt/os/</code> (<code>ErrnoError.h</code>, <code>Win32Error.h</code>). Sayfadaki FNV-1a domain id'leri C++ koduyla aynı değerleri üretir; log katmanı (06–08) tasarım önizlemesidir. · <a href="index.html">Tüm bileşenler</a></footer>

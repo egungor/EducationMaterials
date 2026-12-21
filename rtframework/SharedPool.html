@@ -34,7 +34,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
 <div class="progress"></div>
 <nav><div class="in">
   <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>SharedPool<small>v0.1</small></a>
-  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
 </div></nav>
 
 <main>
@@ -221,6 +221,83 @@ rt::Status Camera::StartUp(const Config&amp; config)
     <div class="card dec"><span class="plus">+</span><h3>Neden bekleyerek alma yok?</h3><div class="why"><p>Beklemek işletim sistemi ister. Gerekirse RtOs katmanında, havuz bir semaforla sarılarak yapılır; bu tip hiçbir zaman beklemez.</p></div></div>
   </div>
   <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> birden çok sahipli <code>rt::Shared&lt;T&gt;</code> (yayınla/abone ol ile), kilitsiz 64 bit atomiği olmayan hedefler için kilitli arka uç.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Kamera iş parçacığı havuzdan kare alıp dolduruyor ve sahipliğini kuyruğa koyuyor; ana iş parçacığı kareyi işleyip bırakıyor. 1000 kare, dört karelik bir havuzdan geçiyor.</p>
+  <div class="codehead"><span>SharedPoolExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir iş parçacığı kareyi alır ve doldurur, diğeri işler ve bırakır. Kopya yok, kilit yok.
+#include &lt;rt/container/SpscQueue.hpp&gt;
+#include &lt;rt/memory/SharedPool.hpp&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+#include &lt;utility&gt;
+
+struct Frame
+{
+    int Number{0};
+    std::array&lt;int, 256&gt; Pixels{}; // kuyruğa kopyalamak istemeyeceğin kadar büyük
+};
+
+constexpr int FrameCount = 1000;
+
+rt::SharedPool&lt;Frame, 4&gt; frames;                // iki iş parçacığı paylaşır
+rt::SpscQueue&lt;rt::Owned&lt;Frame&gt;, 4&gt; readyFrames; // yalnızca sahiplik (16 byte) taşınır
+
+void RunCamera()
+{
+    int number = 1;
+    while (number &lt;= FrameCount) // biter: kodlayıcı kareleri bırakıp yer açar
+    {
+        auto acquired = frames.Acquire();
+        if (!acquired.IsOk())
+        {
+            std::this_thread::yield(); // havuz tükendi: kodlayıcı yetişemedi
+            continue;
+        }
+        rt::Owned&lt;Frame&gt; frame{std::move(acquired).GetValue()};
+        frame-&gt;Number = number;
+        frame-&gt;Pixels[255] = number * 2;
+        while (!readyFrames.TryPush(std::move(frame))) // reddedilen push kareye dokunmaz
+        {
+            std::this_thread::yield();
+        }
+        ++number;
+    }
+}
+
+int main()
+{
+    std::thread camera{&amp;RunCamera};
+
+    long long sum = 0;
+    int receivedCount = 0;
+    bool isInOrder = true;
+    while (receivedCount &lt; FrameCount) // biter: kamera her kareyi gönderir
+    {
+        rt::Owned&lt;Frame&gt; frame;
+        if (!readyFrames.TryPop(frame))
+        {
+            std::this_thread::yield();
+            continue;
+        }
+        ++receivedCount;
+        isInOrder = isInOrder &amp;&amp; frame-&gt;Number == receivedCount;
+        sum += frame-&gt;Pixels[255];
+    } // kare bu iş parçacığında havuza döner
+    camera.join();
+
+    std::printf("işlenen kare: %d, sıralı: %s, toplam: %lld\n", receivedCount, isInOrder ? "evet" : "hayır", sum);
+    std::printf("havuzda dışarıda kalan: %zu / %zu\n", frames.GetUsedCount(), frames.GetCapacity());
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>işlenen kare: 1000, sıralı: evet, toplam: 1001000
+havuzda dışarıda kalan: 0 / 4</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> 1 KB'lık kare hiç kopyalanmadı: kuyruktan geçen yalnızca 16 byte'lık sahipliktir. Kare bir iş parçacığında alındı, diğerinde bırakıldı; <code>rt::ObjectPool</code> ile bu hata olurdu. Havuz tükenirse kamera kilitlenip beklemez: <code>Acquire</code> sonucu söyler, kamera yeniden dener.</span></div>
 </section>
 </main>
 
