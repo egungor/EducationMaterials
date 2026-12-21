@@ -28,7 +28,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
 <div class="progress"></div>
 <nav><div class="in">
   <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>RingBuffer<small>v0.1</small></a>
-  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
 </div></nav>
 
 <main>
@@ -195,6 +195,53 @@ rt::Status Recorder::StartUp(const Config&amp; config)
     <div class="card dec"><span class="plus">+</span><h3>Neden yalnızca en eski uçtan alınıyor?</h3><div class="why"><p>Tampon bir geçmiştir: sırayı bozmadan tüketmenin tek yolu en eskiden başlamaktır. En yeniyi geri almak ya da öne eklemek kuyruk işidir; onlar <code>rt::StaticQueue</code>'dadır.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden <code>Clear</code> sayacı sıfırlamıyor?</h3><div class="why"><p>Sayaç "istemeden kaybedilen" elemanları sayar. Tamponu boşaltmak bilinçli bir iştir ve geçmişteki kaybı silmemelidir. İkisi ayrı çağrıdır: <code>Clear()</code> ve <code>ResetCounters()</code>.</p></div></div>
   </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Son dört ölçümün hareketli ortalaması hesaplanıyor. Altı ölçüm geliyor; beşinciden itibaren en eski ölçüm kendiliğinden düşüyor.</p>
+  <div class="codehead"><span>RingBufferExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Son 4 ölçümün ortalaması: eski ölçümler kendiliğinden düşer.
+#include &lt;rt/container/RingBuffer.hpp&gt;
+
+#include &lt;cstdio&gt;
+
+rt::RingBuffer&lt;double, 4&gt; lastSamples;
+
+double GetAverage()
+{
+    double sum = 0.0;
+    for (const double sample : lastSamples) // en eskiden en yeniye
+    {
+        sum += sample;
+    }
+    return lastSamples.empty() ? 0.0 : sum / static_cast&lt;double&gt;(lastSamples.size());
+}
+
+int main()
+{
+    const double measurements[] = {20.0, 21.0, 22.0, 23.0, 30.0, 31.0};
+    for (const double measurement : measurements)
+    {
+        lastSamples.Push(measurement); // asla başarısız olmaz: doluysa en eskinin üzerine yazar
+        std::printf("ölçüm %.1f -&gt; pencere %zu eleman, ortalama %.2f\n", measurement, lastSamples.size(), GetAverage());
+    }
+
+    std::printf("en eski %.1f, en yeni %.1f\n", lastSamples.GetOldest(), lastSamples.GetNewest());
+    std::printf("üzerine yazılan ölçüm sayısı: %llu\n",
+                static_cast&lt;unsigned long long&gt;(lastSamples.GetOverwrittenCount()));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>ölçüm 20.0 -&gt; pencere 1 eleman, ortalama 20.00
+ölçüm 21.0 -&gt; pencere 2 eleman, ortalama 20.50
+ölçüm 22.0 -&gt; pencere 3 eleman, ortalama 21.00
+ölçüm 23.0 -&gt; pencere 4 eleman, ortalama 21.50
+ölçüm 30.0 -&gt; pencere 4 eleman, ortalama 24.00
+ölçüm 31.0 -&gt; pencere 4 eleman, ortalama 26.50
+en eski 22.0, en yeni 31.0
+üzerine yazılan ölçüm sayısı: 2</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>Push</code> hiç başarısız olmadı ve hiçbir yerde "dolu mu?" diye sorulmadı. Pencere dolunca ortalama yalnızca son dört ölçümü yansıttı. Kaç ölçümün ezildiği <code>GetOverwrittenCount()</code>'tan okunur: veri kaybı gizli kalmaz.</span></div>
 </section>
 </main>
 

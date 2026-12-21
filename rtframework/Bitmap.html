@@ -22,7 +22,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
 <div class="progress"></div>
 <nav><div class="in">
   <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>Bitmap<small>v0.1</small></a>
-  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
 </div></nav>
 
 <main>
@@ -200,6 +200,67 @@ bits.FindNextSet(70);    // None (hata DEĞİL)</pre>
     <div class="card dec"><span class="plus">+</span><h3>Neden atomik değil?</h3><div class="why"><p>RtBase işletim sistemi başlığı kullanmaz, ve "bul ve işaretle" tek atomik adım değildir: kilitsiz sürüm ayrı bir tasarımdır (ABA, yeniden deneme). Şimdilik sahibinin kilidi yeterli; kilitsiz slot yönetimi havuzlarla birlikte ele alınacak.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Adlar neden <code>Set</code> / <code>Reset</code>?</h3><div class="why"><p><code>Clear</code> kaplarda "hepsini çıkar" demektir (<code>StaticVector::Clear()</code>). Tek biti sıfırlamaya <code>Reset</code> demek karışıklığı önler; <code>std::bitset</code>'in adlarıyla da aynıdır.</p></div></div>
   </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">12 haberleşme kanalının dolu/boş durumu 12 bitte tutuluyor. Program boş ilk kanalı ayırıyor, bir kanalı bırakıyor ve dolu kanalları geziyor.</p>
+  <div class="codehead"><span>BitmapExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// 12 haberleşme kanalından hangilerinin dolu olduğunu tek tek bitlerle izle.
+#include &lt;rt/container/Bitmap.hpp&gt;
+
+#include &lt;cstdio&gt;
+
+using ChannelMap = rt::Bitmap&lt;12&gt;;
+
+// Boş ilk kanalı ayırır; hepsi doluysa None döner.
+std::size_t AllocateChannel(ChannelMap&amp; busy)
+{
+    const std::size_t channel = busy.FindFirstClear();
+    if (channel != busy.None)
+    {
+        busy.Set(channel);
+    }
+    return channel;
+}
+
+void Print(const ChannelMap&amp; busy)
+{
+    std::printf("dolu kanallar:");
+    for (std::size_t channel = busy.FindFirstSet(); channel != busy.None; channel = busy.FindNextSet(channel + 1))
+    {
+        std::printf(" %zu", channel);
+    }
+    std::printf("  (%zu / %zu)\n", busy.GetSetCount(), busy.GetBitCount());
+}
+
+int main()
+{
+    ChannelMap busy;
+    busy.Set(0);
+    busy.Set(1);
+    busy.Set(5);
+    Print(busy);
+
+    std::printf("ayrılan: %zu\n", AllocateChannel(busy)); // 0 ve 1 dolu: 2
+    std::printf("ayrılan: %zu\n", AllocateChannel(busy)); // 3
+
+    busy.Reset(1);                                        // kanal 1 bırakıldı
+    std::printf("ayrılan: %zu\n", AllocateChannel(busy)); // en küçük boş numara yine 1
+    Print(busy);
+
+    busy.SetAll();
+    std::printf("hepsi doluyken: %s\n", AllocateChannel(busy) == busy.None ? "kanal yok" : "kanal var");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>dolu kanallar: 0 1 5  (3 / 12)
+ayrılan: 2
+ayrılan: 3
+ayrılan: 1
+dolu kanallar: 0 1 2 3 5  (5 / 12)
+hepsi doluyken: kanal yok</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>FindFirstClear</code> en küçük boş numarayı verir; bırakılan kanal 1 bu yüzden hemen yeniden ayrıldı. Hiç boş bit yokken arama <code>None</code> döner: döngüler ve denetimler bu değerle yazılır.</span></div>
 </section>
 </main>
 

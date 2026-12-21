@@ -41,7 +41,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
 <div class="progress"></div>
 <nav><div class="in">
   <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>MessagePool<small>v0.1</small></a>
-  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#block">OwnedBlock</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#block">OwnedBlock</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
 </div></nav>
 
 <main>
@@ -246,6 +246,101 @@ while (mailbox.TryPop(next))
     <div class="card dec"><span class="plus">+</span><h3>Neden <code>OwnedBlock</code> tipi denetlemiyor?</h3><div class="why"><p>RTTI kapalıdır ve bloğa tip bilgisi yazmak her mesaja yer ve iş ekler. Tipi tanıyan zaten zarftır; denetim orada, bir kez yapılır.</p></div></div>
   </div>
   <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> mesaj zarfı ve posta kutusu (RtCore), birden çok sahipli <code>rt::Shared&lt;T&gt;</code> (yayınla/abone ol ile; yan kayıttaki sahip sayısı onun için ayrıldı), boyu çalışma zamanında verilen tipsiz blok alma, bekleyerek alma (RtOs).</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">08 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">İki mesaj tipi var: 8 byte'lık bir komut ve 88 byte'lık bir telemetri paketi. İkisi aynı havuzdan alınıyor, aynı posta kutusundan geçiyor ve alıcıda tip numarasına göre ayrıştırılıyor.</p>
+  <div class="codehead"><span>MessagePoolExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Farklı tip ve boydaki mesajlar tek havuzdan alınır ve tek posta kutusundan geçer.
+#include &lt;rt/container/StaticQueue.hpp&gt;
+#include &lt;rt/memory/MessagePool.hpp&gt;
+#include &lt;rt/memory/OwnedBlock.hpp&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;utility&gt;
+
+// Her mesaj tip numarasıyla başlar; alıcı tipi buradan tanır.
+struct SetSpeed
+{
+    static constexpr std::uint32_t TypeId = 1;
+    std::uint32_t Id{TypeId};
+    int Rpm{0};
+};
+
+struct Telemetry
+{
+    static constexpr std::uint32_t TypeId = 2;
+    std::uint32_t Id{TypeId};
+    std::array&lt;double, 10&gt; Values{};
+};
+
+using Messages = rt::MessagePool&lt;rt::BlockClass&lt;32, 8&gt;, rt::BlockClass&lt;128, 2&gt;&gt;;
+static_assert(Messages::GetClassOf&lt;SetSpeed&gt;() == 0);  // 8 byte: 32'lik sınıf
+static_assert(Messages::GetClassOf&lt;Telemetry&gt;() == 1); // 88 byte: 128'lik sınıf
+
+Messages messages;
+rt::StaticQueue&lt;rt::OwnedBlock, 8&gt; mailbox;
+
+template &lt;typename TMessage&gt;
+rt::Status Post(rt::Owned&lt;TMessage&gt; message)
+{
+    return mailbox.PushBack(rt::OwnedBlock{std::move(message)}); // tip burada unutulur
+}
+
+rt::Status SendAll()
+{
+    RT_TRY_ASSIGN(rt::Owned&lt;SetSpeed&gt; speed, messages.Acquire&lt;SetSpeed&gt;());
+    speed-&gt;Rpm = 1500;
+    RT_TRY(Post(std::move(speed)));
+
+    RT_TRY_ASSIGN(rt::Owned&lt;Telemetry&gt; telemetry, messages.Acquire&lt;Telemetry&gt;());
+    telemetry-&gt;Values[0] = 36.6;
+    RT_TRY(Post(std::move(telemetry)));
+    return rt::Ok();
+}
+
+void Dispatch()
+{
+    rt::OwnedBlock next;
+    while (mailbox.TryPopFront(next))
+    {
+        switch (*static_cast&lt;const std::uint32_t*&gt;(next.Get()))
+        {
+        case SetSpeed::TypeId:
+            std::printf("SetSpeed : %d rpm\n", std::move(next).ToOwned&lt;SetSpeed&gt;()-&gt;Rpm);
+            break;
+        case Telemetry::TypeId:
+            std::printf("Telemetry: ilk değer %.1f\n", std::move(next).ToOwned&lt;Telemetry&gt;()-&gt;Values[0]);
+            break;
+        default:
+            break;
+        }
+        next.Reset(); // işlenmemiş bir mesaj kaldıysa o da havuza döner
+    }
+}
+
+int main()
+{
+    if (SendAll().HasFailed())
+    {
+        return 1;
+    }
+    std::printf("kutuda %zu mesaj; 32'lik sınıfta %zu, 128'lik sınıfta %zu blok dışarıda\n", mailbox.size(),
+                messages.GetUsedCount(0), messages.GetUsedCount(1));
+
+    Dispatch();
+    std::printf("işlendikten sonra dışarıda: %zu ve %zu\n", messages.GetUsedCount(0), messages.GetUsedCount(1));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>kutuda 2 mesaj; 32'lik sınıfta 1, 128'lik sınıfta 1 blok dışarıda
+SetSpeed : 1500 rpm
+Telemetry: ilk değer 36.6
+işlendikten sonra dışarıda: 0 ve 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>static_assert</code> satırları her tipin hangi sınıftan alındığını derlemede sabitler. <code>Post</code> içinde tip unutulur (<code>OwnedBlock</code>), <code>Dispatch</code> içinde verinin başındaki numaradan geri bulunur. İşlenen her mesaj kendi sınıfına döndü: sonda iki sınıfta da dışarıda blok yok.</span></div>
 </section>
 </main>
 

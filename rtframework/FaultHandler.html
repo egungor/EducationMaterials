@@ -22,7 +22,7 @@
 <div class="progress"></div>
 <nav><div class="in">
   <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>FaultHandler<small>v0.1</small></a>
-  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
 </div></nav>
 
 <main>
@@ -208,6 +208,53 @@ TEST(OrderBookDeathTest, GetOrderRejectsAnIndexPastTheEnd)
     <div class="card dec"><span class="plus">+</span><h3>Kanca içinde ikinci hata neden kancayı atlar?</h3><div class="why"><p>Kendisi assert'e düşen bir kanca sonsuz döngüye girerdi. RtBase işletim sistemi başlığı kullanmadığı için "hangi thread" ayırt edilmez: raporlama sürerken gelen her ikinci hata doğrudan <code>std::abort()</code> ile biter.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3><code>BadAccess</code> için neden dosya ve satır yok?</h3><div class="why"><p><code>Result::GetValue()</code> bir işlevdir, makro değil; çağrı yerini bilmez. İmzaları değiştirmemek için şimdilik hatanın kendisi (<code>Error</code>) ve açıklama veriliyor.</p></div></div>
   </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir işlev geçersiz kanal numarasıyla çağrılıyor. Program başta bir hata kancası kuruyor; kanca son durumu yazıyor ve çıkışları güvenli duruma alıyor. Kanca dönünce program sonlandırılır.</p>
+  <div class="codehead"><span>FaultHandlerExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Programcı hatasında son sözü söyle: çıkışları güvenli duruma al, kaydet, sonra program durur.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/fault/FaultHandler.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdio&gt;
+
+std::array&lt;int, 4&gt; channelGains{10, 20, 30, 40};
+
+int GetGain(std::size_t channel)
+{
+    RT_ASSERT(channel &lt; channelGains.size()); // "olamaz" dediğin şey: her derlemede denetlenir
+    return channelGains[channel];
+}
+
+// Kanca: kısa, bekleme yapmayan, heap kullanmayan bir işlev. Dönünce program sonlandırılır.
+void OnFault(const rt::FaultInfo&amp; info)
+{
+    std::printf("HATA YAKALANDI: %s\n", info.Message);
+    std::printf("  yer : satır %u\n", static_cast&lt;unsigned&gt;(info.Line));
+    std::printf("  tür : %s\n", info.Kind == rt::FaultKind::Assert ? "Assert" : "BadAccess");
+    std::printf("  -&gt; motor çıkışları kapatıldı\n");
+    std::fflush(stdout);
+}
+
+int main()
+{
+    static_cast&lt;void&gt;(rt::SetFaultHandler(&amp;OnFault)); // başlangıçta, bir kez
+
+    std::printf("kanal 2 kazancı: %d\n", GetGain(2));
+    std::printf("kanal 7 kazancı: %d\n", GetGain(7)); // programcı hatası
+    std::printf("bu satıra hiç gelinmez\n");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 134 (abort)</span></div>
+<pre>kanal 2 kazancı: 30
+HATA YAKALANDI: channel &lt; channelGains.size()
+  yer : satır 12
+  tür : Assert
+  -&gt; motor çıkışları kapatıldı</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Son <code>printf</code> hiç çalışmadı: <code>RT_ASSERT</code>'ten sonra devam edilmez, program <code>abort</code> ile biter (çıkış kodu 134). Kanca hatayı düzeltmek için değil, son sözü söylemek içindir: kısa tut, bekleme yapma, heap kullanma.</span></div>
 </section>
 </main>
 
