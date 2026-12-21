@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · MessagePool</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0; min-height: 46px }
+.node { border: 1px solid var(--ok-line); background: var(--ok-bg); border-radius: 10px; padding: 7px 10px; font: 500 12px var(--mono); color: var(--dim) }
+.node b { display: block; font: 600 15px var(--mono); color: var(--strong) }
+.arrow { font: 500 14px var(--mono); color: var(--dim) }
+.emptylist { font: 500 13px var(--mono); color: var(--dim) }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; background: var(--bg2); font: 500 11.5px var(--mono); color: var(--dim); min-width: 0 }
+.slot.used { border-color: var(--ok-line) }
+.slot.front { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 4px }
+.side { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0 }
+.side h4 { margin: 0 0 8px; font: 600 13px var(--mono); color: var(--strong) }
+.stack { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 12px; min-height: 46px }
+.toggle { display: flex; align-items: center; gap: 8px; font: 500 13px var(--mono); color: var(--dim); margin: 0 0 10px }
+.node.out { border-color: var(--busy-line); background: var(--bg2) }
+.classes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 12px 0 }
+.klass { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0 }
+.klass h4 { margin: 0 0 8px; font: 600 13px var(--mono); color: var(--strong) }
+.blocks { display: flex; flex-wrap: wrap; gap: 6px; min-height: 40px; margin-bottom: 8px }
+.blk { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; background: var(--bg2); font: 500 11.5px var(--mono); color: var(--dim) }
+.blk.used { border-color: var(--busy-line); color: var(--strong) }
+.kstat { font: 500 12px var(--mono); color: var(--dim) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>MessagePool<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#block">OwnedBlock</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · MESSAGEPOOL</div>
+  <h1>Her boyda mesaj,<br><span class="grad">tek havuzdan</span></h1>
+  <p class="lead"><code>rt::MessagePool</code> birkaç boyut sınıfından oluşan, iş parçacıklarının paylaştığı kilitsiz bir havuzdur. <code>Acquire&lt;T&gt;()</code> tipin sığdığı en küçük sınıfı <b>derleme zamanında</b> seçer ve yine <a href="Owned.html"><code>rt::Owned&lt;T&gt;</code></a> verir. Yanındaki <code>rt::OwnedBlock</code>, farklı tipteki sahiplerin tek bir kuyruktan geçebilmesi için tipini unutmuş bir sahiptir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>çalışma zamanı araması: sınıf derlemede seçilir</span></div>
+    <div class="stat"><b data-count="0">0</b><span>byte: blokta gizli başlık</span></div>
+    <div class="stat"><b data-count="16">0</b><span>byte: <code>OwnedBlock</code> (iki işaretçi)</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma (çalışma evresinde)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/memory/MessagePool.hpp</code> ve <code>OwnedBlock.hpp</code>; çekirdek <a href="SharedPool.html"><code>rt::SharedPool</code></a> ile ortaktır (<code>memory/detail/BlockPool.h</code>). Testler: <code>Src/RtBase/tests/memory/MessagePoolTest.cpp</code>. Karar: ADR 0011. Mesaj zarfı ve posta kutusu RtCore'da <span class="soon">TASARIM</span>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bir iş parçacığına giden mesajlar farklı tiptedir ve boyları çok değişir: 8 byte'lık bir komut, 400 byte'lık bir ölçüm paketi. Her tip için ayrı <code>rt::SharedPool</code> kurmak onlarca havuz demektir; hepsini en büyük boyda tek havuzdan almak belleği boşa harcar. Boyut sınıfları ikisinin ortasıdır: birkaç blok boyu, her tip sığdığı en küçüğünden alır.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Her tipe bir havuz</span><span>çoğalır, ayarlanması zor</span></div>
+<pre class="hl">rt::SharedPool&lt;Started, 16&gt; startedPool;
+rt::SharedPool&lt;Stopped, 16&gt; stoppedPool;
+rt::SharedPool&lt;Reading, 32&gt; readingPool;
+rt::SharedPool&lt;Image, 4&gt;    imagePool;
+// ... her yeni mesaj tipi için bir havuz
+// ve bir kapasite kararı daha</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::MessagePool</span><span>üç sınıf, her tip</span></div>
+<pre class="hl">#include &lt;rt/memory/MessagePool.hpp&gt;
+
+rt::MessagePool&lt;rt::BlockClass&lt;32, 64&gt;,
+                rt::BlockClass&lt;128, 32&gt;,
+                rt::BlockClass&lt;512, 4&gt;&gt; messages;
+
+auto started = messages.Acquire&lt;Started&gt;();  // 32'lik
+auto image   = messages.Acquire&lt;Image&gt;();    // 512'lik</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Tanımla ve al</button><button>Tükenme</button><button>Sayaçlar</button><button>Sayılar başlangıçta</button><button>Derlenmeyenler</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/memory/MessagePool.hpp&gt;
+
+// BlockClass&lt;blok boyu (byte), blok sayısı&gt;; küçük boydan büyüğe yazılır.
+rt::MessagePool&lt;rt::BlockClass&lt;32, 64&gt;, rt::BlockClass&lt;128, 32&gt;, rt::BlockClass&lt;512, 4&gt;&gt; messages;
+
+RT_TRY_ASSIGN(rt::Owned&lt;Started&gt; started, messages.Acquire&lt;Started&gt;());          // değer kurulumlu
+RT_TRY_ASSIGN(rt::Owned&lt;Reading&gt; reading, messages.Acquire&lt;Reading&gt;(sequence));  // kurucu argümanlarıyla
+
+reading-&gt;Values[0] = value;
+// Kapsam bitince nesne kendi tipinin yıkıcısıyla yok edilir ve blok sınıfına döner;
+// hangi iş parçacığında olduğu fark etmez.</pre></div>
+    <div class="tab">
+<pre class="hl">// Bir sınıfın blokları bittiyse Acquire beklemez ve daha büyük sınıftan ödünç ALMAZ.
+auto acquired = messages.Acquire&lt;Started&gt;();
+if (acquired.HasFailedWith(rt::ErrKind::NoResources))
+{
+    // Hiçbir şey kurulmadı. O sınıfın GetExhaustedCount() değeri bir arttı.
+    // 128'lik ve 512'lik bloklar boş olsa bile durum budur: her sınıf kendi yükünü taşır.
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Sayaçlar sınıf başınadır; sınıf numarası 0'dan başlar, en küçük boy 0'dır.
+for (std::size_t index = 0; index &lt; messages.ClassCount; ++index)
+{
+    messages.GetBlockSize(index);        // blok boyu (byte)
+    messages.GetCapacity(index);         // toplam blok
+    messages.GetUsedCount(index);        // dışarıdaki blok
+    messages.GetFreeCount(index);        // alınabilecek blok
+    messages.GetPeakUsedCount(index);    // aynı anda en çok kaç blok dışarıdaydı
+    messages.GetExhaustedCount(index);   // bu sınıf kaç kez boş döndü
+}
+messages.ResetCounters();                // her sınıfta: tepe = şu anki kullanım, tükenme = 0
+
+// Bir tipin hangi sınıftan alınacağı derleme zamanında sorulabilir:
+static_assert(decltype(messages)::GetClassOf&lt;Reading&gt;() == 1);</pre></div>
+    <div class="tab">
+<pre class="hl">// Boylar yine tipin parçasıdır; blok sayıları StartUp()'ta verilir.
+rt::DynamicMessagePool&lt;32, 128, 512&gt; messages;
+
+rt::Status Node::StartUp(const Config&amp; config)
+{
+    RT_TRY(messages.StartUp({config.SmallCount, config.MediumCount, config.LargeCount}));
+    return rt::Ok();
+}
+// Bir sayı 0 ya da MaxBlockCount'tan büyükse: InvalidArgument. Bellek ayrılamazsa: NoResources.
+// Hata dönerse havuz başlamamış kalır (IsStarted() == false); hiçbir sınıf yarım kurulmaz.
+// StartUp() diğer iş parçacıkları başlamadan çağrılır; öncesinde Acquire programcı hatasıdır.</pre></div>
+    <div class="tab">
+<pre class="hl">struct Huge { char Data[2000]; };
+messages.Acquire&lt;Huge&gt;();        // ✗ hiçbir sınıfa sığmıyor: daha büyük bir sınıf ekle ya da tipi küçült
+
+struct alignas(64) Line { ... };
+messages.Acquire&lt;Line&gt;();        // ✗ bloklar alignof(std::max_align_t)'ye hizalıdır; daha sıkısı olmaz
+
+rt::MessagePool&lt;rt::BlockClass&lt;128, 4&gt;, rt::BlockClass&lt;32, 4&gt;&gt; a;   // ✗ boylar küçükten büyüğe değil
+rt::DynamicMessagePool&lt;30, 128&gt; b;   // ✗ boy, alignof(std::max_align_t)'nin katı değil
+rt::MessagePool&lt;int, long&gt; c;        // ✗ argümanlar rt::BlockClass olmalı
+
+// Hepsi static_assert'tir: hata sahada değil derlemede çıkar.</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Tek tip nesne tutacaksan <a href="SharedPool.html"><code>rt::SharedPool&lt;T, N&gt;</code></a> daha yalındır; havuzu tek iş parçacığı kullanıyorsa <a href="ObjectPool.html"><code>rt::ObjectPool</code></a> daha ucuzdur.</span></div>
+</section>
+
+<section id="block">
+  <div class="eyebrow">03 · TİPSİZ SAHİP</div>
+  <h2><code>rt::OwnedBlock</code>: farklı tipler tek kuyrukta</h2>
+  <p class="sub"><code>rt::Owned&lt;Started&gt;</code> ile <code>rt::Owned&lt;Reading&gt;</code> ayrı tiplerdir; aynı kuyruğa giremezler. <code>rt::OwnedBlock</code> aynı sahipliğin tipini unutmuş hâlidir: taşınır, kopyalanmaz, bırakılınca nesne <b>doğru yıkıcıyla</b> havuzuna döner. Tipi geri veren alıcıdır; nesnenin ne olduğunu verinin kendisinden (örneğin başındaki bir tip numarasından) bilir.</p>
+  <div class="grid g2">
+    <div class="card"><div class="codehead"><span>Gönderen</span><span>Owned → OwnedBlock</span></div>
+<pre class="hl">#include &lt;rt/memory/OwnedBlock.hpp&gt;
+
+rt::SpscQueue&lt;rt::OwnedBlock, 16&gt; mailbox;
+
+RT_TRY_ASSIGN(rt::Owned&lt;Reading&gt; reading,
+              messages.Acquire&lt;Reading&gt;());
+reading-&gt;Sequence = next;
+
+rt::OwnedBlock block{std::move(reading)};
+if (!mailbox.TryPush(std::move(block)))
+{
+    // kuyruk dolu: block hâlâ sende;
+    // kapsam bitince mesaj havuza döner
+}</pre></div>
+    <div class="card"><div class="codehead"><span>Alan</span><span>OwnedBlock → Owned</span></div>
+<pre class="hl">rt::OwnedBlock next;
+while (mailbox.TryPop(next))
+{
+    switch (ReadTypeId(next.Get()))   // senin işlevin
+    {
+    case Reading::TypeId:
+        Handle(*std::move(next).ToOwned&lt;Reading&gt;());
+        break;
+    default:
+        break;      // tanınmayan mesaj
+    }
+    next.Reset();   // işlenmediyse de havuza döner
+}</pre></div>
+  </div>
+  <div class="warn"><b>⚠</b><span><code>ToOwned&lt;T&gt;()</code> çağırana güvenir: nesnenin olmadığı bir tipi adlandırmak tanımsız davranıştır ve hiçbir denetim bunu yakalayamaz. Uygulama kodunun bu tipe nadiren ihtiyacı olur; çerçevenin posta kutusu bunun üzerine kurulacak ve tip seçimini senin yerine yapacak.</span></div>
+  <div class="tip"><b>✓</b><span><code>OwnedBlock</code> her havuzla çalışır: <code>MessagePool</code>, <code>SharedPool</code>, <code>ObjectPool</code>, <code>ResourcePool</code>. Hangi iş parçacığında bırakılabileceğini yine havuz belirler (<a href="Owned.html">Owned</a> sayfasındaki kural).</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">04 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Her boyut sınıfı, <a href="SharedPool.html">SharedPool</a>'daki kilitsiz çekirdeğin ayrı bir örneğidir: kendi blokları, kendi boş listesi, kendi sayaçları. <code>Acquire&lt;T&gt;()</code> derlenirken <code>sizeof(T)</code>'nin sığdığı ilk sınıf bulunur; çalışma zamanında yalnızca o sınıftan bir blok alınır. Aşağıdaki model <code>MessagePool&lt;BlockClass&lt;32, 4&gt;, BlockClass&lt;128, 2&gt;, BlockClass&lt;512, 1&gt;&gt;</code> gibi davranır.</p>
+  <div class="card">
+    <div class="controls"><button class="btn pri" id="mSmall">Acquire&lt;Started&gt; · 8 byte</button><button class="btn pri" id="mMedium">Acquire&lt;Reading&gt; · 72 byte</button><button class="btn pri" id="mLarge">Acquire&lt;Image&gt; · 404 byte</button></div>
+    <div class="controls"><button class="btn" id="mRelease">En eski mesajı bırak</button><button class="btn" id="mCounters">ResetCounters</button><button class="btn" id="mReset">Sıfırla</button></div>
+    <div class="classes" id="mClasses"></div>
+    <div class="out" id="mInfo"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Blok tümüyle yüktür</h3>
+      <p class="sub" style="margin:0">Blokta havuza ait gizli bir başlık yoktur: 32 byte'lık bloğa 32 byte'lık tip sığar. Havuzun ihtiyacı olan her şey (boş liste bağı, sahip sayısı, yıkıcı adresi) blokların yanındaki 16 byte'lık yan kayıtlarda durur.</p></div>
+    <div class="card"><h3>Yıkıcı her almada yazılır</h3>
+      <p class="sub" style="margin:0">Aynı blok bir kez <code>Started</code>, sonra <code>Reading</code> olabilir. <code>Acquire&lt;T&gt;()</code> bloğun yan kaydına <code>T</code>'nin yıkıcısının adresini yazar; blok geri gelince o çağrılır. Yıkıcısı boş olan tiplerde adres boştur ve çağrı yapılmaz.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">05 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Sınıfları ölçerek boyutlandır</h3><p class="sub" style="margin:0">Büyük sınıfa taşma olmadığı için her sınıf kendi en yoğun anını karşılamalıdır. Sistemi yük altında çalıştır, <code>GetPeakUsedCount</code> ve <code>GetExhaustedCount</code> değerlerine bak, sayıları ona göre ver.</p></div></div>
+    <div class="step"><div><h3>Bir tipin sınıfı boyuyla değişir</h3><p class="sub" style="margin:0">Bir mesaja alan eklemek onu sessizce bir üst sınıfa taşıyabilir. Önemli tipler için <code>static_assert(Pool::GetClassOf&lt;T&gt;() == ...)</code> yaz.</p></div></div>
+    <div class="step"><div><h3>Kurucu ve yıkıcı çağıranın bağlamında çalışır</h3><p class="sub" style="margin:0">Nesne <code>Acquire</code>'ı çağıran iş parçacığında kurulur, sahibi yok eden iş parçacığında yıkılır. Biri kesmeyse kısa ve bekleme yapmayan tipler kullan.</p></div></div>
+    <div class="step"><div><h3><code>ToOwned&lt;T&gt;()</code> ile doğru tipi adlandır</h3><p class="sub" style="margin:0">Tipi verinin kendisinden oku; tahmin etme. Sahipliği verdiği için yalnızca <code>std::move(block).ToOwned&lt;T&gt;()</code> biçiminde yazılır.</p></div></div>
+    <div class="step"><div><h3>Havuz en son yok edilir</h3><p class="sub" style="margin:0">Dışarıda blok varken (bir kuyrukta bekleyen <code>OwnedBlock</code> dahil) havuzu yok etmek programcı hatasıdır (<code>RT_ASSERT</code>). Havuz kopyalanmaz ve taşınmaz.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Çekirdek SharedPool ile aynı olduğundan aynı sınır geçerlidir: 64 bit <code>std::atomic</code> hedefte kilitsiz değilse kod derlenmez.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">06 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>Acquire&lt;T&gt;</code></td><td class="yes">✓</td><td>Sınıf derlemede seçilir; kilitsiz, heap yok; <code>T</code>'nin kurucusu. Kesmeden çağrılabilir.</td></tr>
+      <tr><td><code>Owned&lt;T&gt;</code> / <code>OwnedBlock</code>'un yok edilmesi, <code>Reset</code></td><td class="yes">✓</td><td>Kilitsiz; <code>T</code>'nin yıkıcısı ve dolaylı çağrılar. Her iş parçacığından.</td></tr>
+      <tr><td><code>OwnedBlock</code> kurma, <code>ToOwned&lt;T&gt;</code>, taşıma</td><td class="yes">✓</td><td>İki işaretçi kopyalanır.</td></tr>
+      <tr><td>Sayaçlar</td><td class="yes">✓</td><td>Atomik okuma; değer yaklaşıktır.</td></tr>
+      <tr><td><code>ResetCounters</code></td><td class="mid">~</td><td>Güvenlidir; o anda olan bir iki sayım kaybolabilir.</td></tr>
+      <tr><td><code>DynamicMessagePool::StartUp</code></td><td class="no">✗</td><td>Bellek ayırır; yalnızca başlangıç evresinde, diğer iş parçacıkları başlamadan.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">07 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0011-shared-pool-and-message-pool.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden büyük sınıfa taşma yok?</h3><div class="why"><p>Taşma, küçük mesaj yağmurunun büyük blokları tüketip asıl büyük mesajı aç bırakmasına yol açar ve yanlış boyutlandırmayı gizler. Taşmasız havuzda her sınıfın sayacı kendi derdini söyler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden sınıf derlemede seçiliyor?</h3><div class="why"><p>Çalışma zamanında arama ve dallanma olmaz; hiçbir sınıfa sığmayan tip sahada değil derlemede hata verir. Bedeli, boyu çalışma zamanında belli olan veri için bir çağrı olmamasıdır; gerekirse eklenir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden blokta başlık yok?</h3><div class="why"><p>Havuz mesaj zarfını bilmez. RtCore zarfı ve yükü tek tip olarak ayıracak; havuzun kendi verisi yan kayıtta durduğundan blok boyu tümüyle kullanıcınındır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>OwnedBlock</code> tipi denetlemiyor?</h3><div class="why"><p>RTTI kapalıdır ve bloğa tip bilgisi yazmak her mesaja yer ve iş ekler. Tipi tanıyan zaten zarftır; denetim orada, bir kez yapılır.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> mesaj zarfı ve posta kutusu (RtCore), birden çok sahipli <code>rt::Shared&lt;T&gt;</code> (yayınla/abone ol ile; yan kayıttaki sahip sayısı onun için ayrıldı), boyu çalışma zamanında verilen tipsiz blok alma, bekleyerek alma (RtOs).</span></div>
+</section>
+</main>
+
+<footer>RtFramework · MessagePool · kod: <code>Src/RtBase/include/rt/memory/MessagePool.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+
+<script>
+"use strict";
+// Model: rt::MessagePool<BlockClass<32, 4>, BlockClass<128, 2>, BlockClass<512, 1>> (memory/MessagePool.hpp).
+(function () {
+  const SIZES = [32, 128, 512], COUNTS = [4, 2, 1];
+  let used, peak, exhausted, order, lastNote;
+  function reset() {
+    used = [[], [], []]; peak = [0, 0, 0]; exhausted = [0, 0, 0]; order = []; lastNote = "hazır: bütün bloklar boş";
+  }
+  function findClass(size) {               // MessagePoolBase::FindClass: sığdığı ilk sınıf
+    for (let index = 0; index < SIZES.length; ++index) { if (size <= SIZES[index]) { return index; } }
+    return SIZES.length;
+  }
+  function acquire(name, size) {
+    const index = findClass(size);
+    if (used[index].length === COUNTS[index]) {      // taşma yok: başka sınıfa bakılmaz
+      ++exhausted[index];
+      lastNote = "Acquire<" + name + "> → NoResources: " + SIZES[index] + "'lik sınıf tükendi; daha büyük sınıfa geçilmez";
+      return;
+    }
+    used[index].push(name); order.push({ index: index, name: name });
+    if (used[index].length > peak[index]) { peak[index] = used[index].length; }
+    lastNote = "Acquire<" + name + "> → " + size + " byte, " + SIZES[index] + "'lik sınıftan";
+  }
+  function release() {
+    if (order.length === 0) { lastNote = "bırakılacak mesaj yok"; return; }
+    const item = order.shift();
+    used[item.index].splice(used[item.index].indexOf(item.name), 1);
+    lastNote = item.name + " bırakıldı: blok " + SIZES[item.index] + "'lik sınıfa döndü";
+  }
+  function resetCounters() {
+    for (let index = 0; index < SIZES.length; ++index) { peak[index] = used[index].length; exhausted[index] = 0; }
+    lastNote = "ResetCounters: tepe = şu anki kullanım, tükenme = 0";
+  }
+  function render() {
+    const box = document.getElementById("mClasses"); box.innerHTML = "";
+    for (let index = 0; index < SIZES.length; ++index) {
+      const klass = document.createElement("div"); klass.className = "klass";
+      const title = document.createElement("h4"); title.textContent = "sınıf " + index + " · " + SIZES[index] + " byte × " + COUNTS[index];
+      const blocks = document.createElement("div"); blocks.className = "blocks";
+      for (let place = 0; place < COUNTS[index]; ++place) {
+        const block = document.createElement("div");
+        const name = used[index][place];
+        block.className = "blk" + (name === undefined ? "" : " used");
+        block.textContent = name === undefined ? "boş" : name;
+        blocks.appendChild(block);
+      }
+      const stat = document.createElement("div"); stat.className = "kstat";
+      stat.textContent = "kullanılan " + used[index].length + " · tepe " + peak[index] + " · tükenme " + exhausted[index];
+      klass.appendChild(title); klass.appendChild(blocks); klass.appendChild(stat); box.appendChild(klass);
+    }
+    document.getElementById("mInfo").innerHTML = '<div class="orow"><span>son işlem</span><b></b></div>';
+    document.querySelector("#mInfo b").textContent = lastNote;
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("mSmall", function () { acquire("Started", 8); });
+  on("mMedium", function () { acquire("Reading", 72); });
+  on("mLarge", function () { acquire("Image", 404); });
+  on("mRelease", release); on("mCounters", resetCounters); on("mReset", reset);
+  reset(); render();
+})();
+</script>
+</body>
+</html>

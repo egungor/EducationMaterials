@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · SharedPool</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0; min-height: 46px }
+.node { border: 1px solid var(--ok-line); background: var(--ok-bg); border-radius: 10px; padding: 7px 10px; font: 500 12px var(--mono); color: var(--dim) }
+.node b { display: block; font: 600 15px var(--mono); color: var(--strong) }
+.arrow { font: 500 14px var(--mono); color: var(--dim) }
+.emptylist { font: 500 13px var(--mono); color: var(--dim) }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; background: var(--bg2); font: 500 11.5px var(--mono); color: var(--dim); min-width: 0 }
+.slot.used { border-color: var(--ok-line) }
+.slot.front { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 4px }
+.side { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0 }
+.side h4 { margin: 0 0 8px; font: 600 13px var(--mono); color: var(--strong) }
+.stack { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 12px; min-height: 46px }
+.toggle { display: flex; align-items: center; gap: 8px; font: 500 13px var(--mono); color: var(--dim); margin: 0 0 10px }
+.node.out { border-color: var(--busy-line); background: var(--bg2) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>SharedPool<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · SHAREDPOOL</div>
+  <h1>Bir iş parçacığı alır,<br><span class="grad">başka biri bırakır</span></h1>
+  <p class="lead"><code>rt::SharedPool&lt;T, N&gt;</code> iş parçacıklarının paylaştığı nesne havuzudur: herhangi bir iş parçacığı nesne alır, herhangi biri geri verir. Kilit yoktur, bekleme yoktur, heap yoktur. Bir iş parçacığının doldurduğu veriyi başka bir iş parçacığına kopyalamadan vermek içindir. Arayüzü <a href="ObjectPool.html"><code>rt::ObjectPool</code></a> ile aynıdır.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>kilit: alma ve bırakma kilitsiz</span></div>
+    <div class="stat"><b data-count="64">0</b><span>bit: yığının başı (blok + sayaç)</span></div>
+    <div class="stat"><b data-count="16">0</b><span>byte: slot başına yan kayıt</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma (çalışma evresinde)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/memory/SharedPool.hpp</code> ve çekirdeği <code>memory/detail/BlockPool.h</code>, testler: <code>Src/RtBase/tests/memory/SharedPoolTest.cpp</code> (dört iş parçacıklı yük testi dahil). Karar: ADR 0011. Aynı çekirdeğin üzerindeki boyut sınıflı havuz: <a href="MessagePool.html"><code>rt::MessagePool</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub"><code>rt::ObjectPool</code> tek iş parçacığı içindir: nesneyi alan ve bırakan aynı iş parçacığı olmalıdır. Oysa sık görülen akış şudur: bir iş parçacığı veriyi üretir, bir başkası işler ve işi bitince bırakır. Büyük veriyi kuyruğa kopyalamak pahalıdır; havuzu kilitle korumak da kesmede kullanılamaz ve öncelik tersinmesine açıktır.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ ObjectPool, iki iş parçacığı</span><span>havuz bozulur</span></div>
+<pre class="hl">rt::ObjectPool&lt;Frame, 8&gt; frames;
+
+// İş parçacığı 1
+auto frame = frames.Acquire();
+queue.TryPush(std::move(frame).GetValue());
+
+// İş parçacığı 2
+rt::Owned&lt;Frame&gt; received;
+queue.TryPop(received);
+// received burada bırakılır: iki iş parçacığı
+// aynı serbest listeyi kilitsiz değiştirir</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::SharedPool</span><span>aynı kod, güvenli</span></div>
+<pre class="hl">#include &lt;rt/memory/SharedPool.hpp&gt;
+
+rt::SharedPool&lt;Frame, 8&gt; frames;
+
+// İş parçacığı 1: al, doldur, ver
+// İş parçacığı 2: işle, bırak
+
+// Owned&lt;Frame&gt; hangi iş parçacığında
+// yok edilirse edilsin nesne havuza
+// doğru biçimde döner.</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Al ve bırak</button><button>İş parçacıkları arası devir</button><button>Tükenme</button><button>Sayaçlar</button><button>Kapasite başlangıçta</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/memory/SharedPool.hpp&gt;
+
+rt::SharedPool&lt;Frame, 8&gt; frames;
+
+RT_TRY_ASSIGN(rt::Owned&lt;Frame&gt; frame, frames.Acquire());       // değer kurulumlu Frame
+RT_TRY_ASSIGN(rt::Owned&lt;Frame&gt; other, frames.Acquire(width, height));  // kurucu argümanlarıyla
+
+frame-&gt;Timestamp = now;
+// Kapsam bitince ya da frame.Reset() ile nesne yok edilir ve slot havuza döner.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/container/SpscQueue.hpp&gt;
+#include &lt;rt/memory/SharedPool.hpp&gt;
+
+rt::SharedPool&lt;Frame, 8&gt; frames;
+rt::SpscQueue&lt;rt::Owned&lt;Frame&gt;, 8&gt; ready;
+
+void Camera::Step()                                    // iş parçacığı 1
+{
+    auto acquired = frames.Acquire();
+    if (!acquired.IsOk())
+    {
+        return;                                        // havuz tükendi: bu kare atlanır, sayılır
+    }
+    rt::Owned&lt;Frame&gt; frame{std::move(acquired).GetValue()};
+    Capture(*frame);
+    static_cast&lt;void&gt;(ready.TryPush(std::move(frame)));   // kuyruk doluysa kare burada havuza döner
+}
+
+void Encoder::Step()                                   // iş parçacığı 2
+{
+    rt::Owned&lt;Frame&gt; frame;
+    while (ready.TryPop(frame))
+    {
+        Encode(*frame);
+    }                                                  // kare bu iş parçacığından havuza döner
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Bütün nesneler dışarıdaysa Acquire beklemez: NoResources döner.
+auto acquired = frames.Acquire();
+if (acquired.HasFailedWith(rt::ErrKind::NoResources))
+{
+    // Hiçbir şey kurulmadı, argümanlara dokunulmadı; GetExhaustedCount() bir arttı.
+    // Ne yapılacağı sana kalmış: atla, sonra yeniden dene, yukarı bildir.
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Her iş parçacığından okunabilir. Yaklaşıktır: okurken başka iş parçacığı değiştirmiş olabilir.
+frames.GetCapacity();        // toplam slot
+frames.GetUsedCount();       // dışarıdaki nesne
+frames.GetFreeCount();       // alınabilecek nesne
+frames.GetPeakUsedCount();   // aynı anda en çok kaç nesne dışarıdaydı: havuzu buna göre boyutlandır
+frames.GetExhaustedCount();  // Acquire kaç kez boş döndü
+
+frames.ResetCounters();      // tepe = şu anki kullanım, tükenme = 0</pre></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicSharedPool&lt;Frame&gt; frames;
+
+rt::Status Camera::StartUp(const Config&amp; config)
+{
+    RT_TRY(frames.StartUp(config.FrameCount));   // ayırma yalnızca burada; hiçbir nesne kurulmaz
+    return rt::Ok();
+}
+// StartUp() diğer iş parçacıklarına karşı korumalı değildir: onlar başlamadan çağır.
+// StartUp()'tan önce Acquire programcı hatasıdır (RT_ASSERT).</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Havuzu yalnızca bir iş parçacığı kullanıyorsa <a href="ObjectPool.html"><code>rt::ObjectPool</code></a> daha ucuzdur: atomik işlem yapmaz.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Boş slotlar bir yığındır. Yığının <b>başı</b> tek bir 64 bit atomik sayıdır: en üstteki slotun numarası ve her alma ile bırakmada artan bir <b>sayaç</b>. Alma şöyle çalışır: başı oku, yeni başı hesapla, "baş hâlâ okuduğum değerse değiştir" de (compare-and-exchange). Araya başkası girdiyse değişim başarısız olur ve adım yinelenir.</p>
+  <p class="sub">Sayaç neden var? Aşağıda dene: bir iş parçacığı başı okuyup beklerken diğerleri A ve B'yi alır, sonra A'yı geri verir. En üstteki slot yine A'dır, ama altındaki artık B değildir. Sayaç olmasa bekleyen iş parçacığının değişimi başarılı olur ve dışarıdaki B'yi yeniden boş sayardı ("ABA" hatası). Davranış C++ koduyla aynıdır.</p>
+  <div class="card">
+    <label class="toggle"><input type="checkbox" id="pCounter" checked> başta sayaç var (gerçek kod böyle)</label>
+    <div class="sides">
+      <div class="side"><h4>Bekleyen iş parçacığı (Acquire'ın ortasında)</h4>
+        <div class="controls"><button class="btn pri" id="pRead">1 · Başı oku</button><button class="btn" id="pSwap">3 · Değiştirmeyi dene</button></div></div>
+      <div class="side"><h4>Diğer iş parçacıkları</h4>
+        <div class="controls"><button class="btn pri" id="pAcquire">Acquire</button><button class="btn" id="pRelease">İlk alınanı bırak</button><button class="btn" id="pScenario">2 · A al, B al, A bırak</button></div></div>
+    </div>
+    <div class="cap">Boş slot yığını (üstteki solda)</div>
+    <div class="stack" id="pStack"></div>
+    <div class="cap">Dışarıdaki nesneler</div>
+    <div class="stack" id="pOut"></div>
+    <div class="out" id="pInfo"></div>
+    <div class="controls"><button class="btn" id="pReset">Sıfırla</button></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Yan kayıt</h3>
+      <p class="sub" style="margin:0">Her slotun, nesnenin yanında duran 16 byte'lık bir kaydı vardır: yığında altındaki slotun numarası, sahip sayısı ve yıkıcının adresi. Sahip sayısı bugün 0 ya da 1'dir; iki kez geri vermeyi yakalar. Birden çok sahip (<code>rt::Shared&lt;T&gt;</code>) geldiğinde aynı alan kullanılacak.</p></div>
+    <div class="card"><h3>Kilitsiz, ama sabit adımlı değil</h3>
+      <p class="sub" style="margin:0">Hiçbir çağrı beklemez ve kilit tutan biri yüzünden takılmaz. Ama araya başka iş parçacığı girdiyse adım yinelenir: tur sayısının kesin üst sınırı yoktur. Her başarısız tur, başka birinin işini bitirdiği anlamına gelir; pratikte bir iki turdur.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Havuz paylaşılır, nesne paylaşılmaz</h3><p class="sub" style="margin:0">Kilitsiz olan havuzun kendisidir. Alınan nesneyi koruyan şey tek sahipliktir: <code>rt::Owned&lt;T&gt;</code> taşınır, kopyalanmaz. Nesneyi verdikten sonra ona dokunma.</p></div></div>
+    <div class="step"><div><h3>İş parçacıkları arasında geçecek nesne bu havuzdan gelmeli</h3><p class="sub" style="margin:0"><code>Owned&lt;T&gt;</code> hangi havuzdan geldiğini tipinde taşımaz. <code>rt::ObjectPool</code>'dan alınmış bir nesneyi başka iş parçacığına vermek hâlâ hatadır ve derleyici yakalamaz.</p></div></div>
+    <div class="step"><div><h3>Kurucu ve yıkıcı çağıranın bağlamında çalışır</h3><p class="sub" style="margin:0">Nesne <code>Acquire</code>'ı çağıran iş parçacığında kurulur, <code>Owned</code>'ı yok eden iş parçacığında yıkılır. Biri kesmeyse kısa ve bekleme yapmayan tipler kullan.</p></div></div>
+    <div class="step"><div><h3>Sayaçlara göre karar verme</h3><p class="sub" style="margin:0"><code>GetFreeCount() &gt; 0</code> ise <code>Acquire</code> başarılı olur diye bir güvence yoktur: arada başkası almış olabilir. Sonucu <code>Acquire</code> söyler.</p></div></div>
+    <div class="step"><div><h3>Havuz en son yok edilir</h3><p class="sub" style="margin:0">Dışarıda nesne varken havuzu yok etmek programcı hatasıdır (<code>RT_ASSERT</code>). Havuz kopyalanmaz ve taşınmaz.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>64 bit <code>std::atomic</code> hedefte kilitsiz değilse kod derlenmez (<code>static_assert</code>); sessizce kilide düşmez. Bazı 32 bit hedeflerde durum budur; onlar için kilitli bir arka uç ayrıca yazılacak.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>Acquire</code></td><td class="yes">✓</td><td>Kilitsiz, heap yok; <code>T</code>'nin kurucusu. Yarışmada adım yinelenir. Kesmeden çağrılabilir.</td></tr>
+      <tr><td><code>Owned&lt;T&gt;</code>'nin yok edilmesi, <code>Reset</code></td><td class="yes">✓</td><td>Kilitsiz; <code>T</code>'nin yıkıcısı ve bir dolaylı çağrı. Her iş parçacığından.</td></tr>
+      <tr><td>Sayaçlar</td><td class="yes">✓</td><td>Atomik okuma; değer yaklaşıktır.</td></tr>
+      <tr><td><code>ResetCounters</code></td><td class="mid">~</td><td>Güvenlidir; o anda olan bir iki sayım kaybolabilir.</td></tr>
+      <tr><td><code>DynamicSharedPool::StartUp</code></td><td class="no">✗</td><td>Bellek ayırır; yalnızca başlangıç evresinde, diğer iş parçacıkları başlamadan.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0011-shared-pool-and-message-pool.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden kilit değil?</h3><div class="why"><p>RtBase'de işletim sistemi başlığı yoktur, yani kilit tipi yoktur. Kilit tipini şablon parametresi yapmak onu her kullanım yerine yayardı. Kilitsiz liste kesmeden de çalışır ve öncelik tersinmesine yol açmaz.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden ayrı bir sahiplik tipi yok?</h3><div class="why"><p><code>rt::Owned&lt;T&gt;</code> havuzunu küçük bir arayüz üzerinden tanır; bu havuz o arayüzü kilitsiz uygular. İkinci bir tip, iki sahiplik arasında dönüşüm ve aynı işi yapan iki kod demekti.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>ObjectPool</code> da kilitsiz yapılmadı?</h3><div class="why"><p>Tek iş parçacığında atomik işlemin bedeli boşa ödenir. İki tip, kullanımı adında söyler: <code>ObjectPool</code> tek iş parçacığının, <code>SharedPool</code> paylaşılanın havuzudur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden bekleyerek alma yok?</h3><div class="why"><p>Beklemek işletim sistemi ister. Gerekirse RtOs katmanında, havuz bir semaforla sarılarak yapılır; bu tip hiçbir zaman beklemez.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> birden çok sahipli <code>rt::Shared&lt;T&gt;</code> (yayınla/abone ol ile), kilitsiz 64 bit atomiği olmayan hedefler için kilitli arka uç.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · SharedPool · kod: <code>Src/RtBase/include/rt/memory/SharedPool.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+
+<script>
+"use strict";
+// Model: rt::SharedPool<T, 4> çekirdeği (memory/detail/BlockPool.h): baş = sayaç + üstteki slot, Next bağları.
+(function () {
+  const NAMES = ["A", "B", "C", "D"], NONE = -1;
+  let next, head, counter, out, stale, lastNote, broken;
+  function reset() {
+    next = [1, 2, 3, NONE]; head = 0; counter = 0; out = []; stale = null; broken = false; lastNote = "hazır: dört slot da boş";
+  }
+  function useCounter() { return document.getElementById("pCounter").checked; }
+  function name(slot) { return slot === NONE ? "yok" : NAMES[slot]; }
+  function freeList() { const list = []; let slot = head, guard = 0; while (slot !== NONE && guard++ < 8) { list.push(slot); slot = next[slot]; } return list; }
+  function acquire() {                    // BlockPool::AcquireBlock, araya giren olmadan
+    if (head === NONE) { lastNote = "Acquire → NoResources (havuz tükendi)"; return; }
+    const slot = head; head = next[slot]; ++counter; out.push(slot);
+    lastNote = "Acquire → " + name(slot);
+  }
+  function release() {                    // BlockPool::ReturnToPool
+    if (out.length === 0) { lastNote = "bırakılacak nesne yok"; return; }
+    const slot = out.shift(); next[slot] = head; head = slot; ++counter;
+    lastNote = name(slot) + " bırakıldı";
+  }
+  function read() {
+    if (head === NONE) { lastNote = "bekleyen: baş boş, NoResources dönerdi"; stale = null; return; }
+    stale = { slot: head, counter: counter, next: next[head] };
+    lastNote = "bekleyen okudu: üstte " + name(stale.slot) + ", altında " + name(stale.next) + ", sayaç " + stale.counter;
+  }
+  function swap() {
+    if (stale === null) { lastNote = "önce \"Başı oku\""; return; }
+    const same = head === stale.slot && (!useCounter() || counter === stale.counter);
+    if (!same) {
+      lastNote = "değişim BAŞARISIZ: baş artık okunan değer değil (üstte " + name(head) + ", sayaç " + counter + "). Adım baştan yinelenir.";
+      stale = null; return;
+    }
+    const wrong = counter !== stale.counter;
+    const slot = stale.slot; head = stale.next; ++counter; out.push(slot);
+    if (wrong && out.indexOf(head) >= 0) { broken = true; }
+    lastNote = wrong ? "değişim başarılı oldu, OLMAMALIYDI: yeni baş " + name(head) + (broken ? ", o slot dışarıda. Havuz bozuldu." : "") : "değişim başarılı: " + name(slot) + " alındı";
+    stale = null;
+  }
+  function scenario() {
+    if (stale === null) { lastNote = "önce \"Başı oku\""; return; }
+    const first = head; acquire(); acquire();
+    const index = out.indexOf(first); out.splice(index, 1); next[first] = head; head = first; ++counter;
+    lastNote = "diğerleri: A alındı, B alındı, A bırakıldı. Üstte yine " + name(head) + ", ama altında " + name(next[head]);
+  }
+  function chip(slot, cls, text) { const node = document.createElement("div"); node.className = "node " + cls; node.innerHTML = "<b></b>"; node.querySelector("b").textContent = name(slot); node.appendChild(document.createTextNode(text)); return node; }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const stack = document.getElementById("pStack"); stack.innerHTML = "";
+    const list = freeList();
+    if (list.length === 0) { stack.innerHTML = '<span class="emptylist">boş slot yok</span>'; }
+    list.forEach(function (slot, place) {
+      if (place > 0) { const arrow = document.createElement("span"); arrow.className = "arrow"; arrow.textContent = "→"; stack.appendChild(arrow); }
+      stack.appendChild(chip(slot, "", place === 0 ? "üstte" : "boş"));
+    });
+    const box = document.getElementById("pOut"); box.innerHTML = "";
+    if (out.length === 0) { box.innerHTML = '<span class="emptylist">dışarıda nesne yok</span>'; }
+    out.forEach(function (slot) { box.appendChild(chip(slot, "out", list.indexOf(slot) >= 0 ? "dışarıda VE boş listede" : "dışarıda")); });
+    document.getElementById("pInfo").innerHTML =
+      row("son işlem", lastNote) +
+      row("baş (sayaç · üstteki slot)", (useCounter() ? counter : "yok") + " · " + name(head)) +
+      row("bekleyenin okuduğu", stale === null ? "—" : (useCounter() ? stale.counter : "yok") + " · " + name(stale.slot) + " (altında " + name(stale.next) + ")") +
+      row("durum", broken ? "BOZUK: aynı slot iki sahibe verilebilir" : "tutarlı");
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("pAcquire", acquire); on("pRelease", release); on("pRead", read); on("pSwap", swap); on("pScenario", scenario); on("pReset", reset);
+  document.getElementById("pCounter").onchange = function () { reset(); render(); };
+  reset(); render();
+})();
+</script>
+</body>
+</html>
