@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · ThisTask</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.lane { margin: 10px 0 4px }
+.lane .cap { font: 500 12px var(--mono); color: var(--dim); margin-bottom: 4px }
+.track { display: flex; height: 26px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg2) }
+.seg-work { background: var(--busy-bg); border-right: 1px solid var(--busy-line); height: 100% }
+.seg-sleep { background: var(--ok-bg); border-right: 1px solid var(--ok-line); height: 100% }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>ThisTask<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · THISTASK</div>
+  <h1>Çağıran iş parçacığı<br><span class="grad">uyur, bekler, sırasını bırakır</span></h1>
+  <p class="lead"><code>rt::os::ThisTask</code>, bir iş parçacığının kendisi için yaptığı üç işi toplar: bir süre uyumak (<code>SleepFor</code>), belli bir ana kadar uyumak (<code>SleepUntil</code>) ve işlemciyi başkasına bırakmak (<code>YieldNow</code>). Uyku asla istenenden kısa sürmez.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="3">0</b><span>işlev</span></div>
+    <div class="stat"><b data-count="0">0</b><span>kurulacak nesne</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma</span></div>
+    <div class="stat"><b data-count="2">0</b><span>arka uç: POSIX ve Windows</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/ThisTask.h</code>, arka uçlar: <code>Src/RtOs/src/posix/ThisTask.cpp</code> ve <code>src/windows/ThisTask.cpp</code>, testler: <code>Src/RtOs/tests/ThisTaskTest.cpp</code>. Karar: ADR 0015. İş parçacığını kuran tip: <a href="Task.html"><code>rt::os::Task</code></a>. Anlar için: <a href="MonotonicClock.html"><code>rt::os::MonotonicClock</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Her 10 ms'de bir çalışması gereken bir döngü, işini yaptıktan sonra "10 ms uyu" derse periyodu tutturamaz: işin kendi süresi her çevrimde periyoda eklenir ve kayma birikir. Doğrusu, bir sonraki son tarihe kadar uyumaktır. Ayrıca her işletim sisteminin uyku çağrısı farklıdır ve bazıları erken dönebilir; burada tek ad ve tek kural vardır.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Göreli uyku</span><span>periyot = 10 ms + işin süresi</span></div>
+<pre class="hl">while (isRunning)
+{
+    DoCycle();        // 3 ms sürdüyse
+    usleep(10'000);   // çevrim 13 ms olur;
+}                     // 100 çevrimde 300 ms kayar</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::ThisTask::SleepUntil</span><span>periyot = 10 ms</span></div>
+<pre class="hl">rt::TimePoint next{rt::os::MonotonicClock::Now()};
+while (isRunning)
+{
+    next += 10_ms;    // önceki son tarih + periyot
+    DoCycle();
+    rt::os::ThisTask::SleepUntil(next);
+}</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Periyodik döngü</button><button>Gecikme</button><button>Sırayı bırak</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/os/ThisTask.h&gt;
+
+using namespace rt::literals;
+
+rt::TimePoint next{rt::os::MonotonicClock::Now()};
+while (isRunning)                          // biter: Stop() isRunning'i false yapar
+{
+    next += 10_ms;
+    DoCycle();
+    rt::os::ThisTask::SleepUntil(next);    // son tarih geçtiyse hemen döner
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Donanım açıldıktan sonra kararlı hâle gelmesi için bekleme (başlangıç evresi).
+device.PowerOn();
+rt::os::ThisTask::SleepFor(50_ms);         // en az 50 ms; daha kısa olmaz
+device.Configure();
+
+// Sıfır ya da eksi süre: hemen döner.
+// rt::Duration::Infinite(): programcı hatası (RT_ASSERT).</pre></div>
+    <div class="tab">
+<pre class="hl">// Düşük öncelikli, uzun süren bir hesaplama: aynı öncelikteki diğer işlere arada yer açar.
+for (std::size_t index = 0; index &lt; blocks.size(); ++index)
+{
+    Compress(blocks[index]);
+    rt::os::ThisTask::YieldNow();          // hazır başka iş yoksa hemen döner
+}</pre></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Döngü bir olayı da bekliyorsa (komut, veri) uyuma: uyuyan iş parçacığını olay uyandıramaz. Süreli bekleme kullan: <a href="Semaphore.html"><code>Semaphore::TryTakeUntil(next)</code></a>.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Aşağıda aynı döngünün iki yazımı karşılaştırılıyor. Yeşil uyku, sarı iştir. İşin süresini değiştir: göreli uykuda çevrim uzar, mutlak uykuda çevrim periyotta kalır. İş periyottan uzun sürerse mutlak uyku hiç uyumaz ve döngü gecikmeyi kapatmaya çalışır.</p>
+  <div class="card">
+    <div class="fields">
+      <label>periyot (ms)<input id="tPeriod" type="number" min="1" max="100" value="10"></label>
+      <label>işin süresi (ms)<input id="tWork" type="number" min="0" max="100" value="3"></label>
+    </div>
+    <div class="lane"><div class="cap">SleepFor(periyot): 5 çevrim</div><div class="track" id="tRel"></div></div>
+    <div class="lane"><div class="cap">SleepUntil(next): 5 çevrim</div><div class="track" id="tAbs"></div></div>
+    <div class="out" id="tInfo"></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th></th><th>POSIX (Linux, özel işletim sistemi)</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td>Uyku</td><td><code>clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME)</code>: tek, mutlak bekleme. C kütüphanesinde yoksa monoton saatle ölçülen <code>nanosleep</code> döngüsü</td><td>Yüksek çözünürlüklü bekleme zamanlayıcısı, monoton saatle ölçülür; kurulamazsa <code>Sleep()</code></td></tr>
+      <tr><td>Araya giren sinyal</td><td>Aynı son tarihle bekleme sürer</td><td>Yok</td></tr>
+      <tr><td>Sırayı bırakma</td><td><code>sched_yield</code></td><td><code>SwitchToThread</code></td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:14px"><code>SleepFor(süre)</code>, <code>SleepUntil(şimdi + süre)</code> olarak çalışır. İkisi de <a href="MonotonicClock.html"><code>rt::os::MonotonicClock</code></a> ile aynı saati kullanır: sistemin tarihi ya da saati ayarlansa da uyku değişmez.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Periyot için <code>SleepUntil</code>, gecikme için <code>SleepFor</code></h3><p class="sub" style="margin:0">Periyodik işte sonraki son tarih "önceki son tarih + periyot"tur, "şimdi + periyot" değil.</p></div></div>
+    <div class="step"><div><h3>Uyku en az istenen kadardır, tam o kadar değil</h3><p class="sub" style="margin:0">Uyanma, saatin adımı ve zamanlayıcının iş parçacığını yeniden çalıştırması kadar gecikebilir. Özel işletim sisteminde saat 500 µs'lik adımlarla ilerler. Gecikmeyi ölçmek istersen uyanınca saati oku.</p></div></div>
+    <div class="step"><div><h3>Olay bekleyen döngü uyumaz</h3><p class="sub" style="margin:0">Uyku yarıda kesilemez. Kapanış isteği ya da komut bekleyen bir döngü süreli bir <code>Semaphore</code> ya da kuyruk beklemesi kullanır.</p></div></div>
+    <div class="step"><div><h3>Kilit tutarken uyuma</h3><p class="sub" style="margin:0"><a href="Mutex.html"><code>Mutex</code></a> tutan bir iş parçacığı uyursa o kilidi bekleyen herkes de uyur.</p></div></div>
+    <div class="step"><div><h3><code>YieldNow</code> bir bekleme yöntemi değildir</h3><p class="sub" style="margin:0">Döngüde <code>YieldNow</code> çağırarak bir koşulu beklemek işlemciyi yakar. Gerçek zamanlı öncelikte yalnızca aynı öncelikteki işlere yer açar; düşük öncelikliler yine çalışamaz.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>SleepUntil</code></td><td class="mid">~</td><td>Verilen ana kadar bekler: periyodik bir döngünün bekleme noktası olarak uygundur. Heap kullanmaz.</td></tr>
+      <tr><td><code>SleepFor</code></td><td class="mid">~</td><td>Verilen süre kadar bekler. Çevrimin içinde gecikme olarak kullanma: çevrim süresini uzatır.</td></tr>
+      <tr><td><code>YieldNow</code></td><td class="yes">✓</td><td>Beklemez; hazır başka iş yoksa hemen döner.</td></tr>
+      <tr><td>Kesme işleyiciden herhangi biri</td><td class="no">✗</td><td>Kesme uyuyamaz ve sırasını bırakamaz.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Çağrılar <code>rt::Status</code> döndürmez. Sonsuz uyku (<code>Duration::Infinite()</code>, <code>TimePoint::Max()</code>) programcı hatasıdır ve <code>RT_ASSERT</code> ile durur: o iş parçacığını hiçbir şey uyandıramazdı.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0015-rtos-task-and-this-task.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Task</code>'ın üyesi değil?</h3><div class="why"><p><code>task.SleepFor(5_ms)</code> "o iş parçacığını uyut" diye okunurdu; oysa uyuyan, çağıran iş parçacığıdır. Ayrı ad bu yanlış okumayı önler. İşlevler bir <code>Task</code> ile kurulmamış iş parçacığında da (<code>main</code>, testler) çalışır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Yield</code> değil <code>YieldNow</code>?</h3><div class="why"><p>Windows başlıkları <code>Yield</code> adında bir makro tanımlar. O başlığı içeren bir dosyada <code>ThisTask::Yield()</code> derlenmezdi.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden sonsuz uyku hata?</h3><div class="why"><p>Semaforda sınırsız bekleme anlamlıdır: bir <code>Give()</code> onu bitirir. Uykuyu bitirecek bir şey yoktur; sonsuz uyku, hiç dönmeyen bir çağrıdır ve büyük olasılıkla yanlış hesaplanmış bir süredir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden Windows'ta <code>Sleep()</code> değil?</h3><div class="why"><p><code>Sleep()</code> zamanlayıcı adımlarıyla sayar (olağan ayarda 15,6 ms): 1 ms'lik uyku 15 ms sürebilir. Yüksek çözünürlüklü bekleme zamanlayıcısı çok daha ince adımlarla uyanır. Windows'ta yine de katı gerçek zaman güvencesi verilmez.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> "ben hangi iş parçacığıyım" sorguları (iş parçacığı bağlamı; <code>ActiveObject</code> ile birlikte). Özel işletim sisteminin C kütüphanesinde <code>clock_nanosleep</code> olup olmadığı henüz doğrulanmadı; yoksa uyku yine kısa sürmez, yalnızca birkaç ayrı beklemeden oluşur.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">10 ms periyotlu beş çevrim; her çevrimin işi farklı sürüyor (1 ile 5 ms arası). Çıktı her çalıştırmada aynı olsun diye ölçülen süreler değil, planlanan süre ve karşılaştırmaların sonuçları yazdırılıyor.</p>
+  <div class="codehead"><span>ThisTaskExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// 10 ms periyotlu bir döngü: her çevrim işini yapar, sonra bir sonraki son tarihe kadar uyur.
+#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/os/ThisTask.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+constexpr int CycleCount = 5;
+constexpr rt::Duration Period{10_ms};
+
+// Çevrimin işi: süresi her çevrimde değişir (1, 2, 3, 4, 5 ms).
+void DoCycle(int cycle)
+{
+    rt::os::ThisTask::SleepFor(rt::Duration::FromMilliseconds(cycle + 1));
+}
+
+int main()
+{
+    const rt::TimePoint start{rt::os::MonotonicClock::Now()};
+
+    rt::TimePoint next{start};
+    int earlyCount = 0;
+    for (int cycle = 0; cycle &lt; CycleCount; ++cycle)
+    {
+        next += Period; // önceki son tarih + periyot: işin süresi periyoda eklenmez
+        DoCycle(cycle);
+        rt::os::ThisTask::SleepUntil(next);
+        if (rt::os::MonotonicClock::Now() &lt; next)
+        {
+            ++earlyCount; // uyku son tarihten önce bitti: olmamalı
+        }
+    }
+
+    const rt::Duration planned{next - start};
+    std::printf("çevrim sayısı: %d\n", CycleCount);
+    std::printf("planlanan toplam süre: %lld ms\n", static_cast&lt;long long&gt;(planned.GetMilliseconds()));
+    std::printf("son tarihten önce uyanma: %d\n", earlyCount);
+    std::printf("geçen süre planlanandan kısa mı: %s\n",
+                (rt::os::MonotonicClock::Now() - start) &lt; planned ? "evet" : "hayır");
+
+    // Geçmiş bir an ve sıfır süre: beklemeden döner.
+    rt::os::ThisTask::SleepUntil(start);
+    rt::os::ThisTask::SleepFor(rt::Duration::Zero());
+    rt::os::ThisTask::YieldNow(); // hazır başka iş parçacığı varsa işlemciyi ona bırakır
+    std::printf("bitti\n");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>çevrim sayısı: 5
+planlanan toplam süre: 50 ms
+son tarihten önce uyanma: 0
+geçen süre planlanandan kısa mı: hayır
+bitti</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> İşin süresi çevrimden çevrime değiştiği hâlde son tarihler tam 10 ms aralıklıdır: planlanan toplam 50 ms'dir, işlerin toplam 15 ms'si buna eklenmez. Uyku hiçbir çevrimde son tarihten önce bitmez. Örnekte iş yerine <code>SleepFor</code> kullanıldı; gerçek kodda orada hesaplama olur.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · ThisTask · kod: <code>Src/RtOs/include/rt/os/ThisTask.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// İki döngünün zaman çizgisi: göreli uyku (iş + periyot) ve mutlak uyku (son tarihe kadar).
+(function () {
+  const CYCLES = 5;
+  function read(id, low, high, fallback) {
+    const value = parseInt(document.getElementById(id).value, 10);
+    return Math.min(high, Math.max(low, isNaN(value) ? fallback : value));
+  }
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  function draw(id, segments, total) {
+    const track = document.getElementById(id); track.innerHTML = "";
+    segments.forEach(function (segment) {
+      if (segment[1] <= 0) { return; }
+      const box = document.createElement("div");
+      box.className = segment[0] === "work" ? "seg-work" : "seg-sleep";
+      box.style.width = (100 * segment[1] / total) + "%";
+      track.appendChild(box);
+    });
+  }
+  function render() {
+    const period = read("tPeriod", 1, 100, 10), work = read("tWork", 0, 100, 3);
+    const relative = [], absolute = [];
+    let now = 0, next = 0;
+    for (let cycle = 0; cycle < CYCLES; cycle += 1) { relative.push(["work", work], ["sleep", period]); }
+    for (let cycle = 0; cycle < CYCLES; cycle += 1) {
+      next += period; now += work; absolute.push(["work", work]);
+      const sleep = Math.max(0, next - now); absolute.push(["sleep", sleep]); now += sleep;
+    }
+    const relativeTotal = CYCLES * (work + period), scale = Math.max(relativeTotal, now);
+    draw("tRel", relative, scale); draw("tAbs", absolute, scale);
+    const late = now - CYCLES * period;
+    document.getElementById("tInfo").innerHTML =
+      row("SleepFor: 5 çevrimin süresi", relativeTotal + " ms (çevrim " + (work + period) + " ms)") +
+      row("SleepUntil: 5 çevrimin süresi", now + " ms (çevrim " + (late > 0 ? "periyodu aşıyor" : period + " ms") + ")") +
+      row("göreli uykuda biriken kayma", (relativeTotal - CYCLES * period) + " ms") +
+      (late > 0 ? row("uyarı", "iş periyottan uzun: mutlak uyku hiç uyumuyor, " + late + " ms gecikme var") : "");
+  }
+  document.getElementById("tPeriod").oninput = render;
+  document.getElementById("tWork").oninput = render;
+  render();
+})();
+</script>
+</body>
+</html>
