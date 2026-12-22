@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · MessageQueue</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.tokens { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; min-height: 40px; align-items: center }
+.token { min-width: 34px; height: 34px; padding: 0 8px; display: flex; align-items: center; justify-content: center; font: 500 12px var(--mono); color: var(--ink); border-radius: 9px; border: 1px dashed var(--line); background: var(--bg2) }
+.token.on { border: 1px solid var(--ok-line); background: var(--ok-bg) }
+.waiters { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 12px; min-height: 34px; align-items: center }
+.waiter { border: 1px solid var(--busy-line); border-radius: 9px; padding: 5px 10px; font: 500 12px var(--mono); color: var(--dim); background: var(--bg2) }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+.none { font: 500 13px var(--mono); color: var(--dim) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>MessageQueue<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · MESSAGEQUEUE</div>
+  <h1>İş parçacıkları veri paylaşmaz,<br><span class="grad">mesaj gönderir</span></h1>
+  <p class="lead"><code>rt::os::MessageQueue&lt;T, N&gt;</code> iş parçacıkları arasında, sabit kapasiteli bir mesaj kuyruğudur: her iş parçacığı gönderebilir, alan iş parçacığı mesaj gelene kadar uyur. İlk giren ilk çıkar. Dolu kuyruk yeni mesajı reddeder ve bunu söyler; bekleyen hiçbir mesaj kaybolmaz. Kapasitesi başlangıçta verilen biçimi <code>rt::os::DynamicMessageQueue&lt;T&gt;</code>'dir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="4">0</b><span>gönderme ve alma biçimi: sınırsız, beklemeden, süreli, ana kadar</span></div>
+    <div class="stat"><b data-count="2">0</b><span>kapasite biçimi: derleme zamanı ve başlangıç</span></div>
+    <div class="stat"><b data-count="0">0</b><span>çalışma evresinde heap ayırma</span></div>
+    <div class="stat"><b data-count="0">0</b><span>platforma özel kod satırı</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/MessageQueue.hpp</code> (yalnızca başlık), testler: <code>Src/RtOs/tests/MessageQueueTest.cpp</code> (gerçek iş parçacıklarıyla). Karar: ADR 0016. Yapı taşları: <a href="StaticQueue.html"><code>rt::StaticQueue</code></a>, <a href="Mutex.html"><code>rt::os::Mutex</code></a>, <a href="Semaphore.html"><code>rt::os::Semaphore</code></a>. Süreçler arası iletişim bu tipin işi değildir; ayrı bir tasarım olarak ele alınacak.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Birkaç iş parçacığı bir başkasına iş ya da veri iletecek. Ortak bir kuyruk, bir kilit ve bir semaforla bu elle yapılabilir; ama her seferinde aynı üç parça yeniden birleştirilir ve aynı hatalar yeniden yapılır: kilidi unutmak, semaforun sınırını kuyruğun kapasitesinden farklı vermek, dolu kuyrukta mesajı sessizce kaybetmek.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Elle birleştirme</span><span>üç parça, her yerde yeniden</span></div>
+<pre class="hl">rt::StaticQueue&lt;Command, 32&gt; commands;
+rt::os::Mutex commandLock;
+rt::os::Semaphore commandReady;   // sınırı 32 mi?
+
+// gönderen
+{
+    const rt::os::MutexLock guard{commandLock};
+    static_cast&lt;void&gt;(commands.PushBack(command));
+}                                  // doluysa kayboldu
+commandReady.Give();
+
+// alan
+commandReady.Take();
+{
+    const rt::os::MutexLock guard{commandLock};
+    static_cast&lt;void&gt;(commands.TryPopFront(command));
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::MessageQueue</span><span>tek nesne, tek kural</span></div>
+<pre class="hl">rt::os::MessageQueue&lt;Command, 32&gt; commands;
+
+// gönderen (herhangi bir iş parçacığı)
+if (!commands.TrySend(command))
+{
+    ++droppedCommandCount;   // dolu: karar bende
+}
+
+// alan
+Command command;
+commands.Receive(command);   // mesaj gelene kadar uyur
+Handle(command);</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Kur</button><button>Gönder</button><button>Al</button><button>Periyodik iş</button><button>Sahiplik gönder</button><button>Durdur</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/MessageQueue.hpp&gt;
+
+rt::os::MessageQueue&lt;Command, 32&gt; commands;        // kapasite derleme zamanında, bellek nesnenin içinde
+rt::os::DynamicMessageQueue&lt;Sample&gt; samples;       // kapasite başlangıçta
+
+rt::Status Controller::StartUp(const Config&amp; config)
+{
+    RT_TRY(commands.StartUp());                    // kilidi ve semaforları kurar
+    RT_TRY(samples.StartUp(config.SampleCount));   // belleği de bir kez ayırır
+    return rt::Ok();
+}
+// Kapasite 0 ya da MaxCapacity'den büyükse: ErrKind::InvalidArgument. Bellek yoksa: ErrKind::NoResources.
+// İşletim sistemi kilidi ya da semaforu reddederse onun hata kodu döner; kuyruk "kurulmamış" kalır.</pre></div>
+    <div class="tab">
+<pre class="hl">using namespace rt::literals;
+
+if (!commands.TrySend(command)) { ... }             // hiç beklemez; false: kuyruk dolu
+commands.Send(command);                             // yer açılana kadar sınırsız bekler
+if (!commands.TrySendFor(command, 5_ms)) { ... }    // en çok 5 ms bekler
+if (!commands.TrySendUntil(command, next)) { ... }  // o ana kadar bekler
+
+// false dönen her gönderim sayılır:
+const std::size_t lostCount = commands.GetRejectedCount();
+// Kaybın kabul edildiği yerde (log, istatistik) sonuç bilerek yok sayılır:
+static_cast&lt;void&gt;(statistics.TrySend(sample));</pre></div>
+    <div class="tab">
+<pre class="hl">Command command;                                     // alınan mesaj buraya taşınır
+
+commands.Receive(command);                           // mesaj gelene kadar sınırsız bekler
+if (commands.TryReceive(command)) { ... }            // hiç beklemez; false: kuyruk boş
+if (commands.TryReceiveFor(command, 10_ms)) { ... }  // en çok 10 ms bekler
+if (commands.TryReceiveUntil(command, next)) { ... } // o ana kadar bekler
+
+// false dönünce command'a dokunulmaz.
+// Sıfır ya da eksi süre ve geçmiş bir an: bir kez dener.
+// rt::Duration::Infinite() ve rt::TimePoint::Max(): sınırsız bekler. Bekleme asla erken bitmez.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/MonotonicClock.h&gt;
+
+// Her 10 ms'de bir çalışır; arada gelen komutları hemen işler.
+rt::TimePoint next{rt::os::MonotonicClock::Now()};
+while (isRunning)                                    // biter: "dur" komutu isRunning'i false yapar
+{
+    next += 10_ms;                                   // "önceki an + periyot": kayma birikmez
+    Command command;
+    while (commands.TryReceiveUntil(command, next))  // biter: son tarih gelince
+    {
+        Handle(command);
+    }
+    DoCycle();
+}</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/memory/SharedPool.hpp&gt;
+
+rt::SharedPool&lt;Frame, 8&gt; frames;                     // birkaç iş parçacığının kullandığı havuz
+rt::os::MessageQueue&lt;rt::Owned&lt;Frame&gt;, 8&gt; readyFrames;
+
+// Üreten: çerçeveyi havuzdan alır, doldurur, sahipliğini gönderir. Çerçeve kopyalanmaz.
+RT_TRY_ASSIGN(rt::Owned&lt;Frame&gt; frame, frames.Acquire());
+Fill(*frame);
+if (!readyFrames.TrySend(std::move(frame)))
+{
+    // Dolu: frame hâlâ burada, boşalmadı. Yeniden denenebilir ya da bırakılır (havuza döner).
+}
+
+// İşleyen: sahipliği alır; işi bitince çerçeve havuza döner.
+rt::Owned&lt;Frame&gt; received;
+readyFrames.Receive(received);
+Process(*received);</pre></div>
+    <div class="tab">
+<pre class="hl">// Close() yoktur: bekleyen alıcı, "dur" diyen bir mesajla durdurulur.
+struct Command
+{
+    CommandKind Kind{CommandKind::None};
+    int Argument{0};
+};
+
+void Controller::Run()
+{
+    Command command;
+    // Biter: Stop mesajı gelince; ondan önce gönderilenlerin hepsi işlenmiş olur.
+    for (commands.Receive(command); command.Kind != CommandKind::Stop; commands.Receive(command))
+    {
+        Handle(command);
+    }
+}
+
+void Controller::ShutDown()
+{
+    commands.Send(Command{.Kind = CommandKind::Stop});
+    task.Join();
+}</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Mesaj kuyruğa taşınırken ve çıkarken içerideki kilit tutulur. Küçük değerleri doğrudan gönder; büyük veriyi bir havuzdan al ve sahipliğini (<a href="Owned.html"><code>rt::Owned&lt;T&gt;</code></a>) gönder.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">İçeride dört parça var: mesajları tutan bir kuyruk, onu koruyan bir kilit ve iki semafor. Biri bekleyen mesajları sayar (alan onun üzerinde uyur), diğeri boş yerleri sayar (bekleyen gönderen onun üzerinde uyur). Aşağıda dene: kuyruğu doldur, boşalt, iki tarafı da beklet. Bu model kuralları gösterir; birkaç bekleyen varken hangisinin önce uyanacağını işletim sistemi belirler.</p>
+  <div class="card">
+    <div class="fields">
+      <label>kapasite<input id="qCap" type="number" min="1" max="6" value="3"></label>
+    </div>
+    <div class="controls"><button class="btn pri" id="qTrySend">TrySend()</button><button class="btn" id="qSend">Send() çağıran bir iş parçacığı</button><button class="btn pri" id="qTryRecv">TryReceive()</button><button class="btn" id="qRecv">Receive() çağıran bir iş parçacığı</button><button class="btn" id="qReset">Sıfırla</button></div>
+    <div class="cap">Kuyruk (soldaki ilk çıkar)</div>
+    <div class="tokens" id="qSlots"></div>
+    <div class="cap">Send() içinde yer bekleyenler</div>
+    <div class="waiters" id="qSenders"></div>
+    <div class="cap">Receive() içinde mesaj bekleyenler</div>
+    <div class="waiters" id="qReceivers"></div>
+    <div class="out" id="qInfo"></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th>Çağrı</th><th>Adımlar</th></tr></thead>
+    <tbody>
+      <tr><td>Gönderme</td><td>Boş yer semaforundan bir yer al (bekleme buradadır) → kilitle → mesajı kuyruğa taşı → kilidi bırak → mesaj semaforunu ver</td></tr>
+      <tr><td>Alma</td><td>Mesaj semaforundan bir mesaj al (bekleme buradadır) → kilitle → en eski mesajı dışarı taşı → kilidi bırak → boş yer semaforunu ver</td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:14px">Bekleme her zaman kilidin dışındadır: kilit yalnızca bir mesajın taşınması süresince tutulur. Platforma özel kod yoktur; kuyruk tümüyle <code>Mutex</code>, <code>Semaphore</code> ve <code>StaticQueue</code> üzerine kuruludur ve Linux, özel işletim sistemi ve Windows'ta aynı davranır.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Gönderimin sonucuna bak</h3><p class="sub" style="margin:0">Dolu kuyruk mesajı almaz ve <code>false</code> döner. Mesaj kaybedilebilirse sonucu bilerek yok say (<code>static_cast&lt;void&gt;</code>); kaybedilemezse yeniden dene, bekleyen biçimi kullan ya da hatayı yukarı bildir. <code>GetRejectedCount()</code> kaç gönderimin giremediğini söyler.</p></div></div>
+    <div class="step"><div><h3>Yüksek öncelikli iş parçacığı sınırsız beklemez</h3><p class="sub" style="margin:0"><code>Send()</code>, tüketici geride kaldığı sürece bekler; tüketici takılırsa gönderen de takılır. Yüksek öncelikli bir iş parçacığı <code>TrySend()</code> ya da süreli biçimi kullanır. Sınırsız <code>Receive()</code> yalnızca işi "mesaj gelince çalışmak" olan iş parçacığı içindir.</p></div></div>
+    <div class="step"><div><h3>Büyük veriyi değerle gönderme</h3><p class="sub" style="margin:0">Mesaj kilit altında taşınır. Birkaç yüz baytlık bir yapıyı değerle göndermek kilidi o kadar uzun tutar. Veriyi bir havuzdan al ve <code>rt::Owned&lt;T&gt;</code> olarak gönder: taşınan yalnızca iki işaretçidir.</p></div></div>
+    <div class="step"><div><h3>Tüketici en son durur</h3><p class="sub" style="margin:0"><code>Close()</code> yoktur. Tüketici çıktıktan sonra dolu kuyruğa <code>Send()</code> çağıran iş parçacığı sonsuza kadar bekler. Kapanışta önce gönderenleri durdur, sonra tüketiciye "dur" mesajını gönder; ya da gönderenler süreli biçimi kullansın.</p></div></div>
+    <div class="step"><div><h3>Kesme ve sinyal işleyiciden çağırma</h3><p class="sub" style="margin:0">Kuyruk kilit alır. Kesmeden iş parçacığına veri <a href="SpscQueue.html"><code>rt::SpscQueue</code></a> ile taşınır, iş parçacığı <code>Semaphore::GiveFromInterrupt()</code> ile uyandırılır.</p></div></div>
+    <div class="step"><div><h3>Başlangıçta kur, bekleyen varken yok etme</h3><p class="sub" style="margin:0"><code>StartUp()</code>'tan önce kullanmak, kurulmuş kuyrukta <code>StartUp()</code>'ı yeniden çağırmak ve üzerinde bekleyen iş parçacığı varken kuyruğu yok etmek programcı hatasıdır (<code>RT_ASSERT</code>). İçinde mesaj varken yok etmek serbesttir: mesajlar yok edilir. Kuyruk kopyalanmaz ve taşınmaz.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span><code>IsEmpty()</code> ve <code>IsFull()</code> bilerek yoktur: sonuç, kullanıldığı anda eskimiş olur. <code>GetSize()</code> yalnızca izleme içindir; karar <code>TrySend()</code> ve <code>TryReceive()</code>'in sonucuna göre verilir.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp</code></td><td class="no">✗</td><td>Kilidi ve semaforları kurar; <code>DynamicMessageQueue</code> belleği de ayırır. Yalnızca başlangıç evresinde.</td></tr>
+      <tr><td><code>TrySend</code>, <code>TryReceive</code></td><td class="yes">✓</td><td>Beklemez. Kilit bir mesajın taşınması kadar tutulur ve öncelik kalıtımlıdır (Windows'ta kalıtım yoktur).</td></tr>
+      <tr><td><code>TrySendFor</code>, <code>TrySendUntil</code>, <code>TryReceiveFor</code>, <code>TryReceiveUntil</code></td><td class="mid">~</td><td>En çok verilen süre ya da ana kadar bekler; asla daha kısa değil. Bir çevrimin bekleme noktası olarak uygundur.</td></tr>
+      <tr><td><code>Send</code>, <code>Receive</code></td><td class="mid">~</td><td>Sınırsız bekler: yalnızca beklemesi sorun olmayan iş parçacığında.</td></tr>
+      <tr><td><code>GetSize</code>, <code>GetHighWaterMark</code>, <code>GetRejectedCount</code>, <code>GetCapacity</code></td><td class="yes">✓</td><td>Yalnızca bir sayı okur; kilit almaz.</td></tr>
+      <tr><td>Kesme ya da sinyal işleyiciden her çağrı</td><td class="no">✗</td><td>Kilit alır.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Çalışma evresindeki çağrılar <code>rt::Status</code> döndürmez: olağan sonuçlar <code>bool</code>'dur (girdi / giremedi, alındı / alınamadı). Dolu ve boş kuyruk hata değildir.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0016-rtos-message-queue.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden POSIX mesaj kuyruğu değil?</h3><div class="why"><p>İşletim sisteminin kuyruğu yalnızca bayt kopyalar: sahiplik (<code>rt::Owned&lt;T&gt;</code>) taşıyamaz. Ad ve sistem sınırları ister, süreli beklemesi duvar saatini izler ve Windows'ta yoktur. Süreç içinde tipli bir kuyruk daha basit ve her platformda aynıdır. Süreçler arası iletişim ayrı bir tip olarak tasarlanacak.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden dolu kuyruk reddediyor?</h3><div class="why"><p>En eskiyi ezmek bir "dur" komutunu sessizce silebilir. Reddedilen mesaj gönderende kalır ve karar onun kodunda görünür. Eski "dolunca at" kuyruğu ayrı bir tip değildir: çağıran <code>false</code> sonucunu yok sayar, sayaç kaybı söyler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden kilitli, kilitsiz değil?</h3><div class="why"><p>Kilit yalnızca bir mesajın taşınması kadar tutulur ve öncelik kalıtımlıdır: bekleme süresi sınırlıdır. Kilitsiz çok üreticili bir kuyruk daha hızlıdır ama yarışan üreticiler birbirini yeniden denemeye zorlar, doğruluğu daha zor sınanır ve bekleyeni uyandırmak için yine bir semafor ister. Ölçüm gerektirirse içi değişir, arayüz kalır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden mesaj çıkış parametresine alınıyor?</h3><div class="why"><p>Boş kuyruk hata değildir ve zaman aşımı her çevrimde olağan olabilir; her seferinde bir sonuç nesnesi kurup açmak gereksizdir. Biçim <code>SpscQueue::TryPop(out)</code> ile aynıdır. Bedeli: alan taraf mesajı koyacağı nesneyi önceden kurar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden yerinde kurma (<code>TryEmplace</code>) yok?</h3><div class="why"><p>Mesajın kurucusu kilit altında çalışırdı ve ne kadar süreceğini kuyruk bilemez. Çağıran nesneyi kendisi kurar, sonra taşır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden mesaj önceliği yok?</h3><div class="why"><p>Öncelikli işleme birkaç kuyrukla yapılır: Active Object'in posta kutusu komut, veri ve olay şeritlerini ayrı tutar ve komut şeridini önce boşaltır. Tek kuyruğun içine öncelik karıştırmak sırayı ve süreyi öngörülemez yapar.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> <code>Close()</code>, kesmeden gönderme, öne ekleme, almadan bakma, birkaç kuyrukta birden bekleme (posta kutusunun işi) ve süreçler arası taşıma (ayrı tasarım; adaylar POSIX mesaj kuyruğu ve paylaşılan bellek).</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">İki sensör iş parçacığı 500'er ölçümü 8 mesajlık bir kuyruğa gönderiyor; kaydedici iş parçacığı bekleyerek alıyor ve sensör başına topluyor. Sonra kaydedici yokken dolu ve boş kuyruğun davranışı deneniyor.</p>
+  <div class="codehead"><span>MessageQueueExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// İki sensör iş parçacığı ölçümlerini tek bir kuyruğa gönderir; kaydedici mesaj gelene kadar uyur.
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/MessageQueue.hpp&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+
+using namespace rt::literals;
+
+constexpr int SensorCount = 2;
+constexpr int ReadingCountPerSensor = 500;
+
+struct Reading
+{
+    int Sensor{0}; // 1 ve 2: ölçüm; 0: "dur" mesajı
+    int Value{0};
+};
+
+rt::os::MessageQueue&lt;Reading, 8&gt; readings; // en çok 8 ölçüm bekler
+
+void RunSensor(int sensor)
+{
+    for (int value = 1; value &lt;= ReadingCountPerSensor; ++value)
+    {
+        readings.Send(Reading{.Sensor = sensor, .Value = value}); // kuyruk doluysa kaydediciyi bekler
+    }
+}
+
+void RunRecorder()
+{
+    std::array&lt;int, SensorCount + 1&gt; counts{};
+    std::array&lt;long long, SensorCount + 1&gt; sums{};
+    Reading reading;
+    // Biter: "dur" mesajı gelince. Mesaj yokken iş parçacığı uyur, yoklama yapmaz.
+    for (readings.Receive(reading); reading.Sensor != 0; readings.Receive(reading))
+    {
+        const auto sensor = static_cast&lt;std::size_t&gt;(reading.Sensor);
+        ++counts.at(sensor);
+        sums.at(sensor) += reading.Value;
+    }
+    for (std::size_t sensor = 1; sensor &lt;= SensorCount; ++sensor)
+    {
+        std::printf("sensör %zu: %d ölçüm, toplam %lld\n", sensor, counts.at(sensor), sums.at(sensor));
+    }
+}
+
+int main()
+{
+    if (!readings.StartUp().IsOk())
+    {
+        std::printf("kuyruk kurulamadı\n");
+        return 1;
+    }
+
+    std::thread recorder{&amp;RunRecorder};
+    std::thread firstSensor{&amp;RunSensor, 1};
+    std::thread secondSensor{&amp;RunSensor, 2};
+    firstSensor.join();
+    secondSensor.join();
+    readings.Send(Reading{}); // "dur": kaydedici önce kuyrukta bekleyen ölçümleri işler
+    recorder.join();
+    std::printf("en yüksek doluluk kapasiteyi aştı mı: %s\n",
+                readings.GetHighWaterMark() &gt; readings.GetCapacity() ? "evet" : "hayır");
+
+    // Artık alan yok. Beklemeyen gönderme dolu kuyrukta reddedilir; bekleyen mesajlar kaybolmaz.
+    int acceptedCount = 0;
+    for (int value = 1; value &lt;= 10; ++value)
+    {
+        if (readings.TrySend(Reading{.Sensor = 1, .Value = value}))
+        {
+            ++acceptedCount;
+        }
+    }
+    std::printf("10 gönderimden kabul edilen: %d, reddedilen: %zu\n", acceptedCount, readings.GetRejectedCount());
+    std::printf("dolu kuyruğa 20 ms'lik gönderme: %s\n",
+                readings.TrySendFor(Reading{.Sensor = 1, .Value = 11}, 20_ms) ? "girdi" : "zaman aşımı");
+
+    // İlk giren ilk çıkar.
+    Reading reading;
+    int receivedCount = 0;
+    int firstValue = 0;
+    while (readings.TryReceive(reading)) // biter: kuyruk boşalır
+    {
+        if (receivedCount == 0)
+        {
+            firstValue = reading.Value;
+        }
+        ++receivedCount;
+    }
+    std::printf("alınan: %d, ilki: %d, sonuncusu: %d\n", receivedCount, firstValue, reading.Value);
+    std::printf("boş kuyruktan 20 ms'lik alma: %s\n",
+                readings.TryReceiveFor(reading, 20_ms) ? "alındı" : "zaman aşımı");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>sensör 1: 500 ölçüm, toplam 125250
+sensör 2: 500 ölçüm, toplam 125250
+en yüksek doluluk kapasiteyi aştı mı: hayır
+10 gönderimden kabul edilen: 8, reddedilen: 2
+dolu kuyruğa 20 ms'lik gönderme: zaman aşımı
+alınan: 8, ilki: 1, sonuncusu: 8
+boş kuyruktan 20 ms'lik alma: zaman aşımı</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Kuyruk yalnızca 8 mesaj tutuyor ama 1000 ölçümün hiçbiri kaybolmuyor: sensörler <code>Send()</code> ile gönderdiği için kuyruk dolunca kaydediciyi bekliyorlar. Kaydedici hiç yoklama yapmıyor ve "dur" mesajı sıraya girdiği için ondan önceki bütün ölçümleri işliyor. Alan yokken <code>TrySend()</code> sekizinci mesajdan sonra reddediyor; bekleyen mesajlar yerinde kalıyor ve gönderildikleri sırayla çıkıyor.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · MessageQueue · kod: <code>Src/RtOs/include/rt/os/MessageQueue.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// Kuyruğun kuralları: C++ koduyla aynı (dolu kuyruk TrySend'i reddeder, Send bekler; boş kuyrukta
+// TryReceive false döner, Receive bekler). Bekleyenlerin uyanma sırası burada "ilk bekleyen"dir;
+// gerçekte işletim sistemi belirler.
+(function () {
+  let queue = [], senders = [], receivers = 0, next = 1, rejected = 0, high = 0, note = "Boş kuyruk.";
+  function cap() {
+    const value = parseInt(document.getElementById("qCap").value, 10);
+    return Math.min(6, Math.max(1, isNaN(value) ? 1 : value));
+  }
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  function put(message) { queue.push(message); high = Math.max(high, queue.length); }
+  // Kuyruğa giren mesajı bekleyen bir alıcı varsa o alır; alınan yerin sırası bekleyen gönderene geçer.
+  function settle() {
+    let text = "";
+    while (receivers > 0 && queue.length > 0) { receivers -= 1; text += " Bekleyen bir alıcı uyandı ve m" + queue.shift() + " mesajını aldı."; }
+    while (senders.length > 0 && queue.length < cap()) { const message = senders.shift(); put(message); text += " Bekleyen gönderenin m" + message + " mesajı kuyruğa girdi."; }
+    while (receivers > 0 && queue.length > 0) { receivers -= 1; text += " Bekleyen bir alıcı uyandı ve m" + queue.shift() + " mesajını aldı."; }
+    return text;
+  }
+  function render() {
+    const slots = document.getElementById("qSlots"); slots.innerHTML = "";
+    for (let slot = 0; slot < cap(); slot += 1) {
+      const box = document.createElement("div"); box.className = "token" + (slot < queue.length ? " on" : "");
+      box.textContent = slot < queue.length ? "m" + queue[slot] : ""; slots.appendChild(box);
+    }
+    const sendList = document.getElementById("qSenders"); sendList.innerHTML = "";
+    if (senders.length === 0) { sendList.innerHTML = '<span class="none">bekleyen yok</span>'; }
+    senders.forEach(function (message) {
+      const chip = document.createElement("span"); chip.className = "waiter"; chip.textContent = "m" + message + " ile bekliyor"; sendList.appendChild(chip);
+    });
+    const recvList = document.getElementById("qReceivers"); recvList.innerHTML = "";
+    if (receivers === 0) { recvList.innerHTML = '<span class="none">bekleyen yok</span>'; }
+    for (let index = 0; index < receivers; index += 1) {
+      const chip = document.createElement("span"); chip.className = "waiter"; chip.textContent = "alıcı " + (index + 1); recvList.appendChild(chip);
+    }
+    document.getElementById("qInfo").innerHTML =
+      row("son işlem", note) + row("GetSize() / GetCapacity()", queue.length + " / " + cap()) +
+      row("GetHighWaterMark()", high) + row("GetRejectedCount()", rejected);
+  }
+  document.getElementById("qTrySend").onclick = function () {
+    if (queue.length >= cap()) { rejected += 1; note = "TrySend(): false. Kuyruk dolu; mesaj gönderende kaldı, bekleyen mesajlar yerinde."; }
+    else { const message = next; next += 1; put(message); note = "TrySend(): true, m" + message + " kuyruğa girdi." + settle(); }
+    render();
+  };
+  document.getElementById("qSend").onclick = function () {
+    const message = next; next += 1;
+    if (queue.length >= cap()) { senders.push(message); note = "Send(): kuyruk dolu, iş parçacığı m" + message + " ile yer bekliyor."; }
+    else { put(message); note = "Send(): m" + message + " kuyruğa girdi." + settle(); }
+    render();
+  };
+  document.getElementById("qTryRecv").onclick = function () {
+    if (queue.length === 0) { note = "TryReceive(): false. Kuyruk boş; beklemeden döndü."; }
+    else { note = "TryReceive(): true, m" + queue.shift() + " alındı (en eski)." + settle(); }
+    render();
+  };
+  document.getElementById("qRecv").onclick = function () {
+    if (queue.length === 0) { receivers += 1; note = "Receive(): kuyruk boş, iş parçacığı mesaj bekliyor."; }
+    else { note = "Receive(): m" + queue.shift() + " alındı (en eski)." + settle(); }
+    render();
+  };
+  document.getElementById("qReset").onclick = function () { queue = []; senders = []; receivers = 0; next = 1; rejected = 0; high = 0; note = "Boş kuyruk."; render(); };
+  document.getElementById("qCap").oninput = function () {
+    queue = queue.slice(0, cap()); const text = settle(); note = "Kapasite değişti." + text; render();
+  };
+  render();
+})();
+</script>
+</body>
+</html>
