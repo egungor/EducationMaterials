@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · MonotonicClock</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>MonotonicClock<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · MONOTONICCLOCK</div>
+  <h1>"Şimdi" ne zaman?<br><span class="grad">Geri gitmeyen saat</span></h1>
+  <p class="lead"><code>rt::os::MonotonicClock::Now()</code> o anı bir <a href="Duration.html"><code>rt::TimePoint</code></a> olarak verir. Süre ölçmek ve son tarih hesaplamak içindir. Saat hiç geri gitmez ve sistemin tarihi ya da saati değiştirildiğinde sıçramaz.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>işlev: Now()</span></div>
+    <div class="stat"><b data-count="0">0</b><span>kurulacak nesne</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma</span></div>
+    <div class="stat"><b data-count="2">0</b><span>arka uç: POSIX ve Windows</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/MonotonicClock.h</code>, arka uçlar: <code>Src/RtOs/src/posix/MonotonicClock.cpp</code> ve <code>src/windows/MonotonicClock.cpp</code>, testler: <code>Src/RtOs/tests/MonotonicClockTest.cpp</code>. Karar: ADR 0014. Değer tipleri (<code>rt::Duration</code>, <code>rt::TimePoint</code>) RtBase'dedir: <a href="Duration.html">Duration sayfası</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bir zaman aşımını ya da geçen süreyi duvar saatiyle (tarih ve saat) hesaplarsan, biri saati ayarladığında ya da ağdan eşitleme geldiğinde hesap bozulur: 5 ms'lik bekleme bir saat sürebilir ya da hemen bitebilir. Monoton saat yalnızca ileri gider. Ayrıca her işletim sisteminin saati başka bir API'dir; burada tek çağrıdır ve sonucu tipli bir andır, çıplak bir sayı değil.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Duvar saatiyle süre</span><span>saat ayarlanınca bozulur</span></div>
+<pre class="hl">const std::time_t start = std::time(nullptr);
+DoWork();
+// Arada sistem saati 1 saat geri alındıysa
+// sonuç eksi çıkar.
+const double seconds =
+    std::difftime(std::time(nullptr), start);</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::MonotonicClock</span><span>yalnızca ileri gider</span></div>
+<pre class="hl">#include &lt;rt/os/MonotonicClock.h&gt;
+
+const rt::TimePoint start{rt::os::MonotonicClock::Now()};
+DoWork();
+const rt::Duration elapsed{
+    rt::os::MonotonicClock::Now() - start};
+// elapsed hiçbir zaman eksi olmaz</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Süre ölç</button><button>Son tarih</button><button>Periyodik iş</button><button>Loga yaz</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/MonotonicClock.h&gt;
+
+const rt::TimePoint start{rt::os::MonotonicClock::Now()};
+Process(frame);
+const rt::Duration elapsed{rt::os::MonotonicClock::Now() - start};   // an - an = süre
+
+if (elapsed &gt; 2_ms)
+{
+    ++overrunCount;
+}</pre></div>
+    <div class="tab">
+<pre class="hl">using namespace rt::literals;
+
+// Birkaç adımlı bir iş için tek son tarih: her adım kalan süre kadar bekler.
+const rt::TimePoint deadline{rt::os::MonotonicClock::Now() + 50_ms};   // an + süre = an
+
+const rt::os::MutexTryLock guard{lock, deadline - rt::os::MonotonicClock::Now()};
+if (!guard.IsLocked())
+{
+    return rt::ErrKind::Timeout;
+}
+const rt::Duration remaining{deadline - rt::os::MonotonicClock::Now()};   // eksi: son tarih geçti</pre></div>
+    <div class="tab">
+<pre class="hl">// Sonraki uyanma anını "şimdi + periyot" değil "önceki an + periyot" diye hesapla:
+// işin süresi periyoda eklenmez, kayma birikmez.
+rt::TimePoint next{rt::os::MonotonicClock::Now()};
+while (isRunning)   // biter: Stop() isRunning'i false yapar
+{
+    next += 10_ms;
+    DoCycle();
+    WaitUntil(next);   // senin bekleme işlevin; an alan bir çağrı: Semaphore::TryTakeUntil
+}</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/text/TextBuilder.h&gt;
+
+std::array&lt;char, 64&gt; buffer{};
+rt::TextBuilder text{buffer};
+text &lt;&lt; rt::os::MonotonicClock::Now() &lt;&lt; " motor hazır";
+// "12.345678s motor hazır": saatin sıfırından beri geçen saniye, altı basamak</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span><code>rt::TimePoint</code> ile <code>rt::Duration</code> aritmetiği tiplidir ve doyar (taşmaz): ayrıntısı <a href="Duration.html">Duration sayfasında</a>.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Saat işletim sisteminindir; <code>Now()</code> her çağrıda onu okur. Kurulacak bir saat nesnesi, başlatma adımı ya da saklanan durum yoktur. <code>MonotonicClock.h</code> işletim sistemi başlığı içermez.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>POSIX (Linux, özel işletim sistemi)</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td>Kaynak</td><td><code>clock_gettime(CLOCK_MONOTONIC)</code></td><td>Başarım sayacı (<code>QueryPerformanceCounter</code>)</td></tr>
+      <tr><td>Adım</td><td>Linux: nanosaniyeler. Özel işletim sistemi: 500 µs'lik tik</td><td>Genellikle 100 ns</td></tr>
+      <tr><td>Sıfır</td><td colspan="2">Belirtilmez; pratikte sistemin açılışı. Yalnızca farklar ve karşılaştırmalar anlamlıdır.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Günün saati değildir</h3><p class="sub" style="margin:0">Bu saatten tarih ya da saat çıkmaz. Tarih gereken yerde (kayıt başlığı, kullanıcıya gösterim) duvar saati gerekir; o ayrı bir tiptir ve henüz yazılmadı.</p></div></div>
+    <div class="step"><div><h3>Anı saklama, başkasına gönderme</h3><p class="sub" style="margin:0">Bir <code>TimePoint</code> yeniden başlatmadan sonra ya da başka bir süreçte anlamsızdır: sıfırı farklıdır. Dosyaya ya da ağa süre (<code>Duration</code>) ya da duvar saati yazılır.</p></div></div>
+    <div class="step"><div><h3>Adımdan ince ölçüm bekleme</h3><p class="sub" style="margin:0">Özel işletim sisteminde saat 500 µs'lik adımlarla ilerler: art arda iki okuma aynı anı verebilir ve 100 µs'lik bir iş "0" ölçülebilir.</p></div></div>
+    <div class="step"><div><h3>Beklemek için döngüde okuma</h3><p class="sub" style="margin:0">Saati bir döngüde okuyarak beklemek işlemciyi boşa yakar ve düşük öncelikli işleri aç bırakır. Beklemek için süre ya da an alan bekleyen çağrılar kullanılır.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>MonotonicClock::Now()</code></td><td class="yes">✓</td><td>Beklemez, kilit almaz, heap kullanmaz. Her iş parçacığından çağrılabilir.</td></tr>
+      <tr><td><code>TimePoint</code> / <code>Duration</code> aritmetiği</td><td class="yes">✓</td><td>Yalnızca tamsayı işlemi; taşma yerine doyar.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>İşletim sistemi saati okuyamazsa bu bir programcı hatası ya da bozuk sistemdir ve <code>RT_ASSERT</code> ile durur; <code>Now()</code> hata döndürmez.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0014-monotonic-clock.md</code> ve değer tipleri için ADR 0008.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden statik bir işlev?</h3><div class="why"><p>Saat tektir ve işletim sistemine aittir. Bir saat nesnesi ya da arayüzü, onu kullanan her sınıfa taşınması gereken bir parametre olurdu. <code>Now()</code> her yerden aynı biçimde çağrılır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>std::chrono::steady_clock</code> değil?</h3><div class="why"><p>Arayüzlerde tek somut tip gerekir: <code>rt::TimePoint</code>. Saat de aynı tipi doğrudan verir ve hangi işletim sistemi saatinin okunduğu kodda açıkça görülür. Gerekirse dönüşüm vardır (<code>rt/time/Chrono.hpp</code>).</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden yalnızca monoton?</h3><div class="why"><p>Zaman aşımı ve süre ölçümü geri gitmeyen bir saat ister. Tarih ve saat başka bir ihtiyaçtır ve başka kuralları vardır (saat dilimi, ayarlanma, açılışta geçersiz olma); ona ihtiyaç duyan ilk bileşenle tasarlanacak.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden testlerde sahte saat yok?</h3><div class="why"><p>Yalnızca <code>Now()</code>'ı değiştiren bir sahte saat, işletim sisteminin beklemelerini değiştirmez ve yanıltır. Testler gerçek saatle çalışır ve yalnızca "bekleme istenenden kısa sürmez" tarafını denetler. Sahte saat, ona gerçekten ihtiyaç duyan ilk bileşenle gelecek.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> testler için sahte saat, duvar saati tipi, uyuma ve "şu ana kadar bekle" çağrıları (<code>Task</code> ile).</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir işin süresi ölçülüyor, sonra bir saniyelik son tarihin geçip geçmediğine bakılıyor. Çıktı her çalıştırmada aynı olsun diye süreler değil, karşılaştırmaların sonuçları yazdırılıyor.</p>
+  <div class="codehead"><span>MonotonicClockExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir işin ne kadar sürdüğünü ölçer ve bir son tarihin geçip geçmediğine bakar.
+#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+// Ölçülecek iş: saat en az 2 ms ilerleyene kadar döner (gerçek bir hesaplamanın yerine).
+long long Work()
+{
+    const rt::TimePoint end{rt::os::MonotonicClock::Now() + 2_ms};
+    long long roundCount = 0;
+    while (rt::os::MonotonicClock::Now() &lt; end) // biter: saat ilerler
+    {
+        ++roundCount;
+    }
+    return roundCount;
+}
+
+int main()
+{
+    const rt::TimePoint start{rt::os::MonotonicClock::Now()};
+    const long long roundCount = Work();
+    const rt::Duration elapsed{rt::os::MonotonicClock::Now() - start};
+
+    std::printf("iş döndü: %s\n", roundCount &gt; 0 ? "evet" : "hayır");
+    std::printf("süre en az 2 ms: %s\n", elapsed &gt;= 2_ms ? "evet" : "hayır");
+
+    // Son tarih: bir an ile bir sürenin toplamı. Kalan süre, iki anın farkıdır.
+    const rt::TimePoint deadline{start + 1_s};
+    const rt::Duration remaining{deadline - rt::os::MonotonicClock::Now()};
+    std::printf("1 saniyelik son tarih geçti mi: %s\n", remaining &lt; rt::Duration::Zero() ? "evet" : "hayır");
+
+    // Saat geri gitmez: art arda iki okuma.
+    const rt::TimePoint first{rt::os::MonotonicClock::Now()};
+    const rt::TimePoint second{rt::os::MonotonicClock::Now()};
+    std::printf("ikinci okuma birinciden önce mi: %s\n", second &lt; first ? "evet" : "hayır");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>iş döndü: evet
+süre en az 2 ms: evet
+1 saniyelik son tarih geçti mi: hayır
+ikinci okuma birinciden önce mi: hayır</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> İki anın farkı bir süredir, bir an ile bir sürenin toplamı yine bir andır; derleyici başka birleşimi kabul etmez. Kalan süre eksiye düştüğünde son tarih geçmiştir. Örnekteki <code>Work()</code> saati döngüde okuyarak bekliyor: bu yalnızca örnek kısa kalsın diyedir, gerçek kodda bekleyen bir çağrı kullanılır.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · MonotonicClock · kod: <code>Src/RtOs/include/rt/os/MonotonicClock.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+</body>
+</html>

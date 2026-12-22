@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Semaphore</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.tokens { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; min-height: 40px; align-items: center }
+.token { width: 34px; height: 34px; border-radius: 9px; border: 1px dashed var(--line); background: var(--bg2) }
+.token.on { border: 1px solid var(--ok-line); background: var(--ok-bg) }
+.waiters { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 12px; min-height: 34px; align-items: center }
+.waiter { border: 1px solid var(--busy-line); border-radius: 9px; padding: 5px 10px; font: 500 12px var(--mono); color: var(--dim); background: var(--bg2) }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+.none { font: 500 13px var(--mono); color: var(--dim) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>Semaphore<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · SEMAPHORE</div>
+  <h1>Bir iş parçacığı haber verir,<br><span class="grad">diğeri uyanır</span></h1>
+  <p class="lead"><code>rt::os::Semaphore</code> iş parçacıklarının üzerinde beklediği bir sayaçtır: <code>Give()</code> sayacı bir artırır ve bekleyen birini uyandırır, <code>Take()</code> sayaç sıfırdan büyük olana kadar bekler ve bir azaltır. İş parçacıkları arasında işaret vermek ve "hazır olan kaç şey var" saymak içindir. Sahibi yoktur; kilit değildir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="4">0</b><span>alma biçimi: sınırsız, beklemeden, süreli, ana kadar</span></div>
+    <div class="stat"><b data-count="1">0</b><span>üst sınır: ikili semafor</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma</span></div>
+    <div class="stat"><b data-count="2">0</b><span>arka uç: POSIX ve Windows</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/Semaphore.h</code>, arka uçlar: <code>Src/RtOs/src/posix/Semaphore.cpp</code> ve <code>src/windows/Semaphore.cpp</code>, testler: <code>Src/RtOs/tests/SemaphoreTest.cpp</code> (gerçek iş parçacıklarıyla). Karar: ADR 0012. Veriyi korumak için: <a href="Mutex.html"><code>rt::os::Mutex</code></a>. Son tarihler için: <a href="MonotonicClock.html"><code>rt::os::MonotonicClock</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bir iş parçacığı veri üretir, bir başkası onu işler. İşleyen iş parçacığı verinin geldiğini nasıl öğrenir? Sürekli bakarsa (yoklama) işlemciyi boşa harcar; arada uyursa veriyi geç görür. Semafor üçüncü yoldur: işleyen iş parçacığı uyur ve tam veri geldiğinde uyandırılır.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Yoklama</span><span>ya işlemci yanar ya gecikir</span></div>
+<pre class="hl">while (isRunning)
+{
+    Sample sample;
+    if (samples.TryPop(sample))
+    {
+        Process(sample);
+    }
+    else
+    {
+        Sleep(1_ms);   // 1 ms'ye kadar gecikme,
+    }                  // boşken bile saniyede 1000 uyanma
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::Semaphore</span><span>veri gelince uyanır</span></div>
+<pre class="hl">// Üreten taraf
+static_cast&lt;void&gt;(samples.TryPush(sample));
+sampleReady.Give();
+
+// İşleyen taraf
+while (isRunning)
+{
+    sampleReady.Take();   // veri gelene kadar uyur
+    Sample sample;
+    static_cast&lt;void&gt;(samples.TryPop(sample));
+    Process(sample);
+}</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Kur</button><button>İşaret ver ve bekle</button><button>Süreli bekle</button><button>Periyodik iş</button><button>Kesmeden ver</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/Semaphore.h&gt;
+
+rt::os::Semaphore sampleReady;
+
+rt::Status Recorder::StartUp()
+{
+    // (başlangıç sayısı, üst sınır)
+    RT_TRY(sampleReady.StartUp(0, 64));   // boş başlar; en çok 64 bekleyen işaret
+    return rt::Ok();
+}
+// StartUp(0, 1): ikili semafor ("bir şey oldu").  StartUp(1, 1): ilk Take() hemen geçer.
+// Üst sınır 0 ise, MaxCountLimit'ten büyükse ya da başlangıç sayısı sınırı aşıyorsa: ErrKind::InvalidArgument.
+// İşletim sistemi reddederse onun hata kodu döner; semafor "kurulmamış" kalır.</pre></div>
+    <div class="tab">
+<pre class="hl">void Sensor::OnSample(const Sample&amp; sample)   // iş parçacığı 1
+{
+    static_cast&lt;void&gt;(samples.TryPush(sample));
+    sampleReady.Give();                       // sayaç +1, bekleyen varsa uyanır; hiç beklemez
+}
+
+void Recorder::Run()                          // iş parçacığı 2
+{
+    while (isRunning)                         // biter: Stop() isRunning'i false yapıp Give() çağırır
+    {
+        sampleReady.Take();                   // sayaç 0 ise bekler; sonra sayaç -1
+        Sample sample;
+        if (samples.TryPop(sample))
+        {
+            Write(sample);
+        }
+    }
+}</pre></div>
+    <div class="tab">
+<pre class="hl">using namespace rt::literals;
+
+if (!replyReady.TryTakeFor(50_ms))            // en çok 50 ms bekler
+{
+    return rt::ErrKind::Timeout;              // yanıt gelmedi
+}
+
+if (commandReady.TryTake())                   // hiç beklemez
+{
+    HandleCommand();
+}
+// Sıfır ya da eksi süre: bir kez dener. rt::Duration::Infinite(): sınırsız bekler.
+// Bekleme asla istenenden kısa sürmez.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/MonotonicClock.h&gt;
+
+// Her 10 ms'de bir çalışır, arada bir komut gelirse hemen uyanır.
+rt::TimePoint next{rt::os::MonotonicClock::Now()};
+while (isRunning)                             // biter: Stop() isRunning'i false yapar
+{
+    next += 10_ms;                            // "önceki an + periyot": kayma birikmez
+    if (commandReady.TryTakeUntil(next))      // o ana kadar bekler
+    {
+        HandleCommand();
+        continue;                             // aynı son tarihle beklemeye dön
+    }
+    DoCycle();
+}
+// Geçmiş bir an: bir kez dener. rt::TimePoint::Max(): sınırsız bekler.</pre></div>
+    <div class="tab">
+<pre class="hl">// Kesme ya da sinyal işleyici: yalnızca haber verir, iş parçacığını uyandırır.
+void OnTimerInterrupt()
+{
+    tick.GiveFromInterrupt();
+}
+
+void Controller::Run()
+{
+    while (isRunning)                         // biter: Stop() isRunning'i false yapar
+    {
+        tick.Take();
+        DoCycle();
+    }
+}
+// Desteklenen platformlarda GiveFromInterrupt(), Give() ile aynı işi yapar;
+// ayrı ad, çağrının nereden yapıldığını kodda gösterir.</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Semafor yalnızca haber taşır; veriyi taşımaz. Veri için yanına bir kuyruk koy (<a href="SpscQueue.html"><code>rt::SpscQueue</code></a>, <a href="StaticQueue.html"><code>rt::StaticQueue</code></a> ve bir kilit).</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Semafor bir sayaç ve bir bekleyenler sırasıdır. Aşağıda dene: üst sınırı değiştir, ver ve al. Sayaç sıfırken alan bekler; sınırdayken verilen işaret sayılmaz. Bu model sayacın kurallarını gösterir; hangi bekleyenin önce uyanacağını işletim sistemi belirler.</p>
+  <div class="card">
+    <div class="fields">
+      <label>üst sınır (maxCount)<input id="sMax" type="number" min="1" max="8" value="3"></label>
+    </div>
+    <div class="controls"><button class="btn pri" id="sGive">Give()</button><button class="btn" id="sTake">Take() çağıran bir iş parçacığı</button><button class="btn" id="sTry">TryTake()</button><button class="btn" id="sReset">Sıfırla</button></div>
+    <div class="cap">Sayaç</div>
+    <div class="tokens" id="sTokens"></div>
+    <div class="cap">Take() içinde bekleyen iş parçacıkları</div>
+    <div class="waiters" id="sWaiters"></div>
+    <div class="out" id="sInfo"></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th></th><th>POSIX (Linux, özel işletim sistemi)</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td>Alttaki nesne</td><td><code>sem_t</code> ve yanında kilitsiz bir sayaç</td><td>Win32 semafor nesnesi</td></tr>
+      <tr><td>Üst sınır</td><td>Sayaç tutar: <code>Give()</code> önce sayacı artırır, sınırdaysa <code>sem_post</code> çağırmaz</td><td>İşletim sistemi tutar</td></tr>
+      <tr><td>Süreli bekleme</td><td>Monoton saatle (<code>sem_clockwait</code>); C kütüphanesinde yoksa duvar saatiyle</td><td>Monoton saatle ölçülen bekleme döngüsü</td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:14px">İşletim sistemi nesnesi <code>Semaphore</code>'un içindeki hizalanmış bir bayt dizisine kurulur (<a href="Mutex.html#how"><code>Mutex</code></a> ile aynı kalıp): heap yok, açık başlıkta işletim sistemi başlığı yok.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Kilit olarak kullanma</h3><p class="sub" style="margin:0">Semaforun sahibi yoktur, bu yüzden öncelik kalıtımı da yoktur: düşük öncelikli bir iş parçacığı "kilidi" tutarken yüksek öncelikli olan sınırsız bekleyebilir. Paylaşılan veri <a href="Mutex.html"><code>rt::os::Mutex</code></a> ile korunur.</p></div></div>
+    <div class="step"><div><h3>Üst sınırı bilerek seç</h3><p class="sub" style="margin:0">Sınırdayken verilen işaret kaybolur ve hata sayılmaz. Her işaret bir veriye karşılık geliyorsa sınır, verinin durduğu kuyruğun kapasitesi kadar olmalıdır. "Bir şey oldu" demek yetiyorsa sınır 1'dir.</p></div></div>
+    <div class="step"><div><h3>Uyanınca durumu yeniden denetle</h3><p class="sub" style="margin:0">Alınan bir işaret "en az bir kez verildi" demektir; ikili semaforda birkaç olay tek işarete sığmış olabilir. Uyanan iş parçacığı kuyruğu boşalana kadar işlemeli ya da durumu kendisi okumalıdır.</p></div></div>
+    <div class="step"><div><h3>Sınırsız beklemeyi durdurmanın yolunu hazırla</h3><p class="sub" style="margin:0"><code>Take()</code> içindeki iş parçacığını yalnızca bir <code>Give()</code> uyandırır. Kapanışta bayrağı değiştirip semaforu ver ya da süreli biçimi kullan.</p></div></div>
+    <div class="step"><div><h3>Başlangıçta kur, bekleyen varken yok etme</h3><p class="sub" style="margin:0"><code>StartUp()</code>'tan önce kullanmak, <code>StartUp()</code>'ı ikinci kez çağırmak ve üzerinde bekleyen iş parçacığı varken semaforu yok etmek programcı hatasıdır (<code>RT_ASSERT</code>). Semafor kopyalanmaz ve taşınmaz.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Sayacı okuyan bir işlev bilerek yoktur: okunan değer, okunduğu anda eskimiş olur. Karar <code>TryTake()</code>'in sonucuna göre verilir.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp</code></td><td class="no">✗</td><td>İşletim sistemi nesnesi kurar; yalnızca başlangıç evresinde. Heap kullanmaz.</td></tr>
+      <tr><td><code>Give</code>, <code>GiveFromInterrupt</code></td><td class="yes">✓</td><td>Hiç beklemez; bekleyen varsa işletim sistemi onu uyandırır. Kesme ve sinyal işleyiciden de çağrılabilir.</td></tr>
+      <tr><td><code>TryTake</code></td><td class="yes">✓</td><td>Hiç beklemez.</td></tr>
+      <tr><td><code>TryTakeFor</code>, <code>TryTakeUntil</code></td><td class="mid">~</td><td>En çok verilen süre ya da ana kadar bekler; asla daha kısa değil. Bir çevrimin bekleme noktası olarak uygundur.</td></tr>
+      <tr><td><code>Take</code></td><td class="mid">~</td><td>Sınırsız bekler: yalnızca işi "işaret gelince çalışmak" olan iş parçacığında.</td></tr>
+      <tr><td>Kesmeden <code>Take</code> ve türevleri</td><td class="no">✗</td><td>Kesme bekleyemez.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Çalışma evresindeki çağrılar <code>rt::Status</code> döndürmez: olağan sonuçlar <code>bool</code>'dur (alındı / alınamadı). Araya giren bir sinyal (<code>EINTR</code>) içeride yeniden denenir; işletim sisteminin başka her hatası <code>RT_ASSERT</code> ile durur.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0012-rtos-mutex-and-semaphore.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden tek tip, iki değil?</h3><div class="why"><p>İkili semafor, üst sınırı 1 olan sayan semafordur. Ayrı bir tip aynı arayüzü ikinci kez yazmak olurdu. Sınır <code>StartUp()</code>'ta verilir ve her platformda kesindir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden sınırdaki <code>Give()</code> hata değil?</h3><div class="why"><p>İkili semaforda bu olağan durumdur: olay yeniden oldu ve zaten bekleyen bir işaret var. Hata dönseydi her çağıran onu yok saymak zorunda kalırdı. <code>Give()</code> bu yüzden bir şey döndürmez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden ayrı bir <code>GiveFromInterrupt()</code>?</h3><div class="why"><p>Bazı işletim sistemlerinde kesmeden verme ayrı bir çağrıdır. Bugün desteklenen platformlarda ikisi aynı işi yapar; ayrı ad, kodu okuyan için çağrının bağlamını belgeler ve ileride davranışı ayırmayı kolaylaştırır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden hem süre hem an?</h3><div class="why"><p>"En çok 5 ms bekle" bir süredir. Periyodik işte ise her bekleme aynı son tarihe kadar sürmelidir; süreyle yazılırsa her uyanışta kalan süreyi yeniden hesaplamak gerekir ve hata birikir. <code>TryTakeUntil</code> anı doğrudan alır.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> sınırda kaybolan işaretleri sayan bir sayaç, koşul değişkeni. Özel işletim sisteminin C kütüphanesinde <code>sem_clockwait</code> olup olmadığı henüz doğrulanmadı; yoksa süreli beklemeler duvar saatini izler ve derleme bunu uyarıyla bildirir.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Üretici iş parçacığı 1000 ölçümü bir kuyruğa koyuyor ve her biri için semaforu veriyor; ana iş parçacığı semaforu bekleyip ölçümü işliyor. Sonra boş semaforda bekleme ve bir ikili semafor deneniyor.</p>
+  <div class="codehead"><span>SemaphoreExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Üretici her ölçüm için semaforu verir; tüketici semaforu bekler ve ölçümü işler. Yoklama yok.
+#include &lt;rt/container/SpscQueue.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+
+using namespace rt::literals;
+
+constexpr int SampleCount = 1000;
+
+rt::SpscQueue&lt;int, 64&gt; samples; // veriyi kuyruk taşır
+rt::os::Semaphore sampleReady;  // "kuyrukta kaç ölçüm var" sayacı: tüketici bununla uyanır
+
+void RunProducer()
+{
+    int value = 1;
+    while (value &lt;= SampleCount) // biter: tüketici kuyruğu boşaltır
+    {
+        if (!samples.TryPush(value))
+        {
+            std::this_thread::yield(); // kuyruk dolu: tüketici yetişsin
+            continue;
+        }
+        sampleReady.Give(); // bir ölçüm hazır
+        ++value;
+    }
+}
+
+int main()
+{
+    // Sayaç 0'dan başlar; kuyruk 64 ölçüm tuttuğu için üst sınır da 64.
+    if (!sampleReady.StartUp(0, 64).IsOk())
+    {
+        std::printf("semafor kurulamadı\n");
+        return 1;
+    }
+
+    std::thread producer{&amp;RunProducer};
+    long long sum = 0;
+    for (int received = 0; received &lt; SampleCount; ++received)
+    {
+        sampleReady.Take(); // ölçüm gelene kadar uyur
+        int value = 0;
+        static_cast&lt;void&gt;(samples.TryPop(value)); // semafor alındıysa kuyrukta en az bir ölçüm vardır
+        sum += value;
+    }
+    producer.join();
+    std::printf("işlenen ölçüm: %d, toplam: %lld\n", SampleCount, sum);
+
+    // Artık veren yok: süreli bekleme zaman aşımına uğrar, beklemeyen deneme hemen döner.
+    std::printf("20 ms bekleyince: %s\n", sampleReady.TryTakeFor(20_ms) ? "alındı" : "zaman aşımı");
+    std::printf("beklemeden: %s\n", sampleReady.TryTake() ? "alındı" : "boş");
+
+    // İkili semafor: üst sınır 1. Üç kez verilse de bekleyen tek bir işaret olur.
+    rt::os::Semaphore event;
+    if (!event.StartUp(0, 1).IsOk())
+    {
+        return 1;
+    }
+    event.Give();
+    event.Give();
+    event.Give();
+    int signalCount = 0;
+    while (event.TryTake()) // biter: semafor boşalır
+    {
+        ++signalCount;
+    }
+    std::printf("üç kez verilen ikili semafordan alınan: %d\n", signalCount);
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>işlenen ölçüm: 1000, toplam: 500500
+20 ms bekleyince: zaman aşımı
+beklemeden: boş
+üç kez verilen ikili semafordan alınan: 1</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Tüketici hiç yoklama yapmıyor: ölçüm yokken uyuyor. Semaforun üst sınırı kuyruğun kapasitesiyle aynı (64), bu yüzden hiçbir işaret kaybolmuyor ve her <code>Take()</code>'ten sonra kuyrukta bir ölçüm bulunuyor. İkili semaforda üç <code>Give()</code> tek işarete sığıyor: "kaç kez oldu" değil "oldu" bilgisini taşır.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Semaphore · kod: <code>Src/RtOs/include/rt/os/Semaphore.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// Semaforun sayaç kuralları: C++ koduyla aynı (sınırda Give sayılmaz, sıfırda Take bekler).
+// Bekleyenlerin uyanma sırası burada "ilk bekleyen"dir; gerçekte işletim sistemi belirler.
+(function () {
+  let count = 0, waiters = 0, dropped = 0, note = "Boş semafor.";
+  function max() {
+    const value = parseInt(document.getElementById("sMax").value, 10);
+    return Math.min(8, Math.max(1, isNaN(value) ? 1 : value));
+  }
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  function render() {
+    const tokens = document.getElementById("sTokens"); tokens.innerHTML = "";
+    for (let slot = 0; slot < max(); slot += 1) {
+      const box = document.createElement("div"); box.className = "token" + (slot < count ? " on" : ""); tokens.appendChild(box);
+    }
+    const list = document.getElementById("sWaiters"); list.innerHTML = "";
+    if (waiters === 0) { list.innerHTML = '<span class="none">bekleyen yok</span>'; }
+    for (let index = 0; index < waiters; index += 1) {
+      const chip = document.createElement("span"); chip.className = "waiter"; chip.textContent = "iş parçacığı " + (index + 1); list.appendChild(chip);
+    }
+    document.getElementById("sInfo").innerHTML =
+      row("son işlem", note) + row("sayaç / üst sınır", count + " / " + max()) + row("sınırda sayılmayan Give()", dropped);
+  }
+  document.getElementById("sGive").onclick = function () {
+    if (waiters > 0) { waiters -= 1; note = "Give(): bekleyen bir iş parçacığı uyandı ve işareti aldı."; }
+    else if (count >= max()) { dropped += 1; note = "Give(): sayaç sınırda, değişmedi. Hata değil."; }
+    else { count += 1; note = "Give(): sayaç bir arttı."; }
+    render();
+  };
+  document.getElementById("sTake").onclick = function () {
+    if (count > 0) { count -= 1; note = "Take(): sayaç sıfırdan büyüktü, beklemeden aldı."; }
+    else { waiters += 1; note = "Take(): sayaç sıfır, iş parçacığı bekliyor."; }
+    render();
+  };
+  document.getElementById("sTry").onclick = function () {
+    if (count > 0) { count -= 1; note = "TryTake(): true, sayaç bir azaldı."; }
+    else { note = "TryTake(): false, beklemeden döndü."; }
+    render();
+  };
+  document.getElementById("sReset").onclick = function () { count = 0; waiters = 0; dropped = 0; note = "Boş semafor."; render(); };
+  document.getElementById("sMax").oninput = function () { count = Math.min(count, max()); render(); };
+  render();
+})();
+</script>
+</body>
+</html>
