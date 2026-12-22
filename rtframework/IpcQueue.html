@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · IpcQueue</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tokens { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; min-height: 40px; align-items: center }
+.token { min-width: 34px; height: 34px; padding: 0 8px; display: flex; align-items: center; justify-content: center; font: 500 12px var(--mono); color: var(--ink); border-radius: 9px; border: 1px dashed var(--line); background: var(--bg2) }
+.token.on { border: 1px solid var(--ok-line); background: var(--ok-bg) }
+.procs { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 12px }
+.proc { border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: var(--bg2); min-width: 0 }
+.proc h4 { margin: 0 0 4px; font: 600 14px var(--mono); color: var(--ink) }
+.proc .state { font: 500 12px var(--mono); color: var(--dim); margin-bottom: 10px }
+.proc.down { border-style: dashed; opacity: .75 }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+.none { font: 500 13px var(--mono); color: var(--dim) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>IpcQueue<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · IPCQUEUE</div>
+  <h1>Process'ler arasında,<br><span class="grad">process'lerden uzun yaşayan queue</span></h1>
+  <p class="lead"><code>rt::os::IpcQueue&lt;T&gt;</code> process'ler arasında, sabit boyutlu mesajlar taşıyan bir queue'dur. Queue işletim sisteminde bir adla durur: o adı veren her process ona gönderir ya da ondan alır. Bir process kapanınca ya da crash olunca queue ve içindeki mesajlar yerinde kalır; yeniden başlatılan process aynı <code>StartUp()</code> çağrısıyla devam eder.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="4">0</b><span>gönderme ve alma biçimi: sınırsız, beklemeden, süreli, ana kadar</span></div>
+    <div class="stat"><b data-count="1">0</b><span>çağrı hem açar hem oluşturur: başlama sırası önemsiz</span></div>
+    <div class="stat"><b data-count="0">0</b><span>crash'te kaybolan mesaj</span></div>
+    <div class="stat"><b data-count="31">0</b><span>karaktere kadar queue adı</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/IpcQueue.hpp</code>, POSIX back end: <code>Src/RtOs/src/posix/IpcQueue.cpp</code> (POSIX message queue), testler: <code>Src/RtOs/tests/IpcQueueTest.cpp</code> (gerçek process'lerle). Karar: ADR 0018. Windows'ta henüz back end yok: tip derlenir, <code>StartUp()</code> <code>NotSupported</code> döner. Aynı process'in thread'leri arasında <a href="MessageQueue.html"><code>rt::os::MessageQueue</code></a> kullanılır. Büyük data için shared memory tipleri (<code>SharedMemory</code>, <code>IpcPool</code>) ayrıca gelecek.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bazı sistemler birkaç thread yerine birkaç process olarak kurulur: bir process'in crash'i ya da bellek bozması diğerlerine yayılmaz ve o process tek başına yeniden başlatılabilir. Bunun bedeli, process'lerin ortak belleği olmamasıdır: <code>rt::os::MessageQueue</code> process sınırını geçemez. POSIX message queue bu işi yapar, ama ham API'si tipsizdir, timeout'u wall clock ile ölçer ve her kullanıcı aynı ayrıntıları yeniden yazar.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Ham POSIX API</span><span>tipsiz, her yerde yeniden</span></div>
+<pre class="hl">mq_attr attributes{};
+attributes.mq_maxmsg = 8;
+attributes.mq_msgsize = sizeof(Command);
+mqd_t queue = mq_open("/motor-commands",
+                      O_RDWR | O_CREAT, 0600, &amp;attributes);
+// Queue zaten varsa attributes yok sayılır:
+// boyutu farklı mı, kimse bakmıyor.
+
+timespec deadline{};
+clock_gettime(CLOCK_REALTIME, &amp;deadline);   // wall clock
+deadline.tv_nsec += 5'000'000;               // taşma?
+if (mq_timedsend(queue, (const char*)&amp;command,
+                 sizeof(command), 0, &amp;deadline) != 0)
+{
+    // EINTR mı, ETIMEDOUT mu?
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::IpcQueue</span><span>tipli, MessageQueue ile aynı çağrılar</span></div>
+<pre class="hl">rt::os::IpcQueue&lt;Command&gt; commands;
+RT_TRY(commands.StartUp("motor-commands", 8));
+// Var olan queue'nun capacity'si ya da
+// mesaj boyutu farklıysa: AlreadyExists.
+
+if (!commands.TrySendFor(command, 5_ms))
+{
+    ++droppedCommandCount;   // dolu kaldı: karar bende
+}
+
+// diğer process
+Command command;
+if (commands.TryReceiveFor(command, 10_ms))
+{
+    Handle(command);
+}</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Mesaj tipi</button><button>Aç</button><button>Gönder</button><button>Al</button><button>Sil</button><button>Restart</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/IpcQueue.hpp&gt;
+
+// Mesaj byte olarak başka bir address space'e kopyalanır.
+struct Command
+{
+    std::uint32_t Kind{0};      // farklı mesaj türleri için bir kind alanı
+    std::int32_t Value{0};
+};
+// Olur: sayılar, enum'lar, sabit boyutlu diziler, bunlardan oluşan struct'lar.
+// Olmaz: pointer, referans, rt::Owned&lt;T&gt;, std::string, virtual function'lı tip.
+// Trivially copyable olmayan tip derlenmez. Pointer içeren bir struct derlenir ama yanlıştır:
+// adres diğer process'te bir şey ifade etmez.
+
+// İki process aynı struct tanımını kullanır (ortak bir header).</pre></div>
+    <div class="tab">
+<pre class="hl">rt::os::IpcQueue&lt;Command&gt; commands;
+
+rt::Status Controller::StartUp()
+{
+    // Queue yoksa oluşturur, varsa açar. Gönderen de alan da aynı satırı yazar;
+    // hangisinin önce başladığı önemli değildir.
+    RT_TRY(commands.StartUp("motor-commands", 8));
+    return rt::Ok();
+}
+// Ad: 1-31 karakter; harf, rakam, '_' ve '-'. Aksi halde ErrKind::InvalidArgument.
+// Capacity 0: ErrKind::InvalidArgument.
+// Aynı adla, başka capacity ya da mesaj boyutuyla bir queue varsa: ErrKind::AlreadyExists.
+// İşletim sistemi reddederse (capacity sistem limitinin üstünde, izin yok) onun hata kodu döner.
+// Linux'ta limit, sistem ayarlanmadıysa queue başına 10 mesajdır.</pre></div>
+    <div class="tab">
+<pre class="hl">using namespace rt::literals;
+
+if (!commands.TrySend(command)) { ... }             // hiç beklemez; false: queue dolu
+if (!commands.TrySendFor(command, 5_ms)) { ... }    // en çok 5 ms bekler
+if (!commands.TrySendUntil(command, next)) { ... }  // o ana kadar bekler
+commands.Send(command);                             // yer açılana kadar sınırsız bekler
+
+// Process'ler arasında limitli bir biçim kullan: alıcı process yoksa ve queue doluysa
+// Send() sonsuza kadar bekler.
+
+// Bu nesne üzerinden false dönen her gönderim sayılır:
+const std::size_t lostCount = commands.GetRejectedCount();</pre></div>
+    <div class="tab">
+<pre class="hl">Command command;                                     // alınan mesaj buraya kopyalanır
+
+if (commands.TryReceive(command)) { ... }            // hiç beklemez; false: queue boş
+if (commands.TryReceiveFor(command, 10_ms)) { ... }  // en çok 10 ms bekler
+if (commands.TryReceiveUntil(command, next)) { ... } // o ana kadar bekler
+commands.Receive(command);                           // mesaj gelene kadar sınırsız bekler
+
+// false dönünce command'a dokunulmaz. İlk giren ilk çıkar.
+// Sıfır ya da eksi süre ve geçmiş bir an: bir kez dener.
+// rt::Duration::Infinite() ve rt::TimePoint::Max(): sınırsız bekler. Bekleme asla erken bitmez.</pre></div>
+    <div class="tab">
+<pre class="hl">// Nesne yok olunca yalnızca bu process'in bağlantısı kapanır; queue ve mesajlar kalır.
+// Queue'yu silmek ayrı bir çağrıdır:
+RT_TRY(rt::os::IpcQueue&lt;Command&gt;::Remove("motor-commands"));
+
+// Queue yoksa da Ok döner: "bu ad artık boş".
+// Queue'yu açık tutan process'ler adsız kalan queue'yu kapatana kadar kullanmaya devam eder;
+// sonraki StartUp() yeni ve boş bir queue oluşturur.
+
+// Sistemi baştan başlatan taraf, önceki çalışmadan kalan queue'ları önce siler;
+// yoksa ilk alıcı eski mesajları okur.</pre></div>
+    <div class="tab">
+<pre class="hl">// Alıcı process crash oldu ve yeniden başlatıldı. Kodu aynıdır:
+RT_TRY(commands.StartUp("motor-commands", 8));       // queue yerinde: açar
+
+// Kapalıyken gelen mesajlar queue'da bekliyor. Eskimiş olabilirler;
+// atıp atmamak alıcının kararıdır:
+Command stale;
+while (commands.TryReceive(stale))                   // biter: queue boşalır
+{
+}
+
+// Gönderen taraf bu arada TrySend / TrySendFor ile çalıştığı için takılmadı;
+// queue dolduysa reddedilenleri GetRejectedCount() ile görür.</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Her mesaj, her yönde bir system call'dur. Saniyede binlerce küçük kaydı tek tek gönderme; block'larda topla ve shared memory üzerinden ver. Queue komut, durum ve "şu block hazır" bilgisi içindir.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Queue process'lerin belleğinde değil, işletim sisteminin kernel'inde durur. Process'ler ona bir adla bağlanır. Aşağıda dene: mesaj gönder, alıcıyı crash ettir, yeniden başlat; queue'nun ve mesajların yerinde kaldığını gör.</p>
+  <div class="card">
+    <div class="procs">
+      <div class="proc" id="pA"><h4>Process A (gönderen)</h4><div class="state" id="pAState"></div>
+        <div class="controls"><button class="btn pri" id="aSend">TrySend()</button><button class="btn" id="aToggle"></button></div></div>
+      <div class="proc" id="pB"><h4>Process B (alıcı)</h4><div class="state" id="pBState"></div>
+        <div class="controls"><button class="btn pri" id="bRecv">TryReceive()</button><button class="btn" id="bToggle"></button></div></div>
+    </div>
+    <div class="controls"><button class="btn" id="qRemove">Remove("commands")</button><button class="btn" id="qReset">Sıfırla</button></div>
+    <div class="cap">Kernel'deki queue "commands", capacity 4 (soldaki ilk çıkar)</div>
+    <div class="tokens" id="qSlots"></div>
+    <div class="out" id="qInfo"></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th>Çağrı</th><th>POSIX back end'de karşılığı</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp(name, capacity)</code></td><td><code>mq_open("/name", O_RDWR | O_CREAT, 0600)</code>, sonra var olan queue'nun capacity ve mesaj boyutu <code>mq_getattr</code> ile karşılaştırılır</td></tr>
+      <tr><td><code>Send</code>, <code>Receive</code></td><td><code>mq_send</code>, <code>mq_receive</code>; bir signal araya girerse (<code>EINTR</code>) çağrı yinelenir</td></tr>
+      <tr><td><code>TrySend</code>, <code>TryReceive</code></td><td>Deadline'ı geçmiş bir <code>mq_timedsend</code> / <code>mq_timedreceive</code>: iş hemen yapılabiliyorsa yapılır, yoksa beklemeden döner</td></tr>
+      <tr><td><code>...For</code>, <code>...Until</code></td><td>Kalan süre wall clock'a çevrilir; kernel "timeout" derse monotonic clock'a bakılır, süre dolmadıysa yeniden beklenir</td></tr>
+      <tr><td>Destructor</td><td><code>mq_close</code></td></tr>
+      <tr><td><code>Remove(name)</code></td><td><code>mq_unlink</code></td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:14px">Platform kodu template olmayan bir core'dadır; <code>IpcQueue&lt;T&gt;</code> onun üstünde ince bir header'dır ve mesajı <code>sizeof(T)</code> byte olarak verir.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Mesajda pointer olmaz</h3><p class="sub" style="margin:0">Mesaj tipi trivially copyable olmalıdır; bunu compiler denetler. İçinde pointer ya da referans olmamasını denetleyemez: adres diğer process'te geçersizdir. Büyük data'yı mesajın içine koyma; shared memory'de tut ve mesajda yerini (index ya da offset) gönder.</p></div></div>
+    <div class="step"><div><h3>İki process aynı tipi ve capacity'yi kullanır</h3><p class="sub" style="margin:0">Mesaj struct'ı ortak bir header'da durur. Boyut ya da capacity uyuşmazsa <code>StartUp()</code> <code>AlreadyExists</code> döner. Aynı boyutta ama alan sırası farklı iki struct'ı kod yakalayamaz: iki process'i aynı kaynaktan derle.</p></div></div>
+    <div class="step"><div><h3>Process'ler arası gönderim limitlidir</h3><p class="sub" style="margin:0">Alıcı process ölmüşse ve queue doluysa <code>Send()</code> sonsuza kadar bekler. <code>TrySend()</code> ya da süreli biçimi kullan ve sonucuna bak. Queue "karşı taraf öldü" bilgisini vermez; bu, process'leri izleyen tarafın işidir.</p></div></div>
+    <div class="step"><div><h3>Bir queue, bir yön, bir alıcı</h3><p class="sub" style="margin:0">Tip iki yöne de izin verir, ama bir queue'yu tek yönde ve tek alıcıyla kullan: birden çok alıcı varsa mesajı hangisinin alacağı belli değildir. İki yönlü konuşma için iki queue aç.</p></div></div>
+    <div class="step"><div><h3>Eski mesajları hesaba kat</h3><p class="sub" style="margin:0">Queue process'lerden uzun yaşar. Sistem baştan başlarken önceki çalışmanın queue'larını <code>Remove()</code> ile sil. Tek başına yeniden başlayan bir alıcı, kapalıyken birikmiş mesajları işleyip işlemeyeceğine kendi karar verir.</p></div></div>
+    <div class="step"><div><h3>Çalışırken wall clock'u adım adım değiştirme</h3><p class="sub" style="margin:0">İşletim sistemi bu queue'nun süreli beklemelerini wall clock ile ölçer. Bekleme asla erken bitmez; ama bekleme sırasında saat geri alınırsa o kadar uzar. Saati çalışma evresinde yalnızca yavaşça kaydır (slew), sıçratma.</p></div></div>
+    <div class="step"><div><h3>Interrupt ve signal handler'dan çağırma</h3><p class="sub" style="margin:0">Çağrılar system call'dur ve bekleyebilir. <code>StartUp()</code>'tan önce kullanmak ve <code>StartUp()</code>'ı ikinci kez çağırmak programcı hatasıdır (<code>RT_ASSERT</code>). Nesne kopyalanmaz ve taşınmaz.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Aynı process'in thread'leri arasında bu tipi kullanma: <a href="MessageQueue.html"><code>rt::os::MessageQueue</code></a> daha ucuzdur (çoğu zaman system call yok), her taşınabilir tipi ve sahipliği (<code>rt::Owned&lt;T&gt;</code>) taşır.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp</code>, <code>Remove</code></td><td class="no">✗</td><td>Kernel nesnesi oluşturur ya da siler. Yalnızca başlangıç evresinde.</td></tr>
+      <tr><td><code>TrySend</code>, <code>TryReceive</code></td><td class="mid">~</td><td>Beklemez, heap kullanmaz; ama her biri bir system call'dur ve mesaj kernel'e (ya da kernel'den) kopyalanır. Süresi mesaj boyutuyla artar.</td></tr>
+      <tr><td><code>TrySendFor</code>, <code>TrySendUntil</code>, <code>TryReceiveFor</code>, <code>TryReceiveUntil</code></td><td class="mid">~</td><td>En çok verilen süre ya da ana kadar bekler; asla daha kısa değil. Wall clock geri alınırsa uzar.</td></tr>
+      <tr><td><code>Send</code>, <code>Receive</code></td><td class="mid">~</td><td>Sınırsız bekler: yalnızca beklemesi sorun olmayan thread'de; <code>Send</code> process'ler arasında önerilmez.</td></tr>
+      <tr><td><code>GetCapacity</code>, <code>GetRejectedCount</code></td><td class="yes">✓</td><td>Yalnızca bir sayı okur.</td></tr>
+      <tr><td><code>GetSize</code></td><td class="mid">~</td><td>Kernel'e sorar (system call). İzleme içindir.</td></tr>
+      <tr><td>Interrupt ya da signal handler'dan her çağrı</td><td class="no">✗</td><td>System call; bekleyebilir.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Çalışma evresindeki çağrılar <code>rt::Status</code> döndürmez: olağan sonuçlar <code>bool</code>'dur. Alıcıyı uyandırmak bir process switch'tir; aynı process içindeki thread switch'ten pahalıdır. Gerçek süreleri hedef sistemde ölç.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0018-inter-process-communication.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden kernel queue, shared memory'de kendi queue'muz değil?</h3><div class="why"><p>Shared memory'deki bir queue'nun lock'unu tutarken crash olan process ortak durumu yarım bırakır; bunu onarmak robust mutex ve bir kurtarma protokolü ister. Kernel queue'da böyle bir an yoktur: crash olan process hiçbir şeyi bozmaz, mesajlar bekler. Bedeli mesaj başına system call'dur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden tipli, ham byte değil?</h3><div class="why"><p>Ham byte API'sinde her kullanıcı dönüşümü kendisi yazar ve iki process tip konusunda sessizce anlaşamayabilir. Tipli queue'da mesaj boyutu açılışta denetlenir. Değişken uzunlukta mesaj gerekirse sonradan eklenebilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden herkes "aç ya da oluştur" çağırıyor?</h3><div class="why"><p>Yalnızca bir process oluştursaydı başlama sırası önem kazanırdı ve yeniden başlatılan process özel bir yol isterdi. Tek çağrıyla sıra önemsizdir; uyuşmazlık (başka capacity, başka mesaj boyutu) yine yakalanır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden destructor queue'yu silmiyor?</h3><div class="why"><p>Silseydi bir process'in kapanması diğerlerinin queue'sunu ve bekleyen mesajları yok ederdi. Silmek bilinçli ve ayrı bir karardır: <code>Remove()</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden mesaj priority'si yok?</h3><div class="why"><p>POSIX queue destekliyor; ama <code>rt::os::MessageQueue</code>'da yok ve bir Windows back end'inde olmayabilir. İki queue aynı kurallarla çalışsın diye FIFO. Gerekirse bir overload ile eklenir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden süreli biçimler wall clock'a rağmen var?</h3><div class="why"><p>Olmasalardı yüksek öncelikli bir thread "her beklemenin timeout'u olur" kuralını bu queue'da uygulayamazdı. Erken bitmeme garanti edilir; saatin geri alınması durumu bir kullanım kuralıyla kapatılır.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> Windows back end'i, değişken uzunlukta mesaj, mesaj priority'si, monotonic clock ile süreli bekleme (işletim sisteminin sunduğu yerde), socket ile process'ler arası iletişim. Custom OS'ta doğrulanmadı: <code>mq_*</code> çağrıları ve limitleri.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Program iki process başlatır, art arda. Gönderen process queue'yu oluşturur, üç hız komutu ve bir "dur" mesajı gönderir, dolu queue'nun reddettiğini görür ve kapanır. Alıcı process ondan sonra başlar ve mesajları queue'da bulur.</p>
+  <div class="codehead"><span>IpcQueueExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir process komutları gönderip kapanır; ondan sonra başlayan başka bir process komutları queue'dan alır.
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/IpcQueue.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;sys/wait.h&gt;
+#include &lt;unistd.h&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+constexpr rt::StringView QueueName{"rt-example-commands"};
+constexpr std::size_t QueueCapacity = 4;
+
+// Process'ler arasında byte olarak kopyalanır: pointer ya da sahiplik taşıyan alan içermez.
+struct Command
+{
+    std::uint32_t Kind{0}; // 1: hız ayarla; 0: "dur"
+    std::int32_t Value{0};
+};
+
+int RunSender()
+{
+    rt::os::IpcQueue&lt;Command&gt; commands;
+    if (!commands.StartUp(QueueName, QueueCapacity).IsOk()) // queue henüz yok: bu çağrı oluşturur
+    {
+        return 1;
+    }
+    for (std::int32_t speed = 100; speed &lt;= 300; speed += 100)
+    {
+        if (!commands.TrySendFor(Command{.Kind = 1, .Value = speed}, 1_s))
+        {
+            return 2;
+        }
+    }
+    commands.Send(Command{}); // "dur"
+    std::printf("gönderen: queue'da bekleyen mesaj: %zu / %zu\n", commands.GetSize(), commands.GetCapacity());
+
+    // Queue dolu ve alıcı henüz yok: beklemeyen gönderme reddedilir, bekleyen mesajlar kaybolmaz.
+    const bool isSent = commands.TrySend(Command{.Kind = 1, .Value = 400});
+    std::printf("gönderen: dolu queue'ya TrySend: %s, reddedilen: %zu\n", isSent ? "girdi" : "reddedildi",
+                commands.GetRejectedCount());
+    return 0;
+} // nesne yok olur, process kapanır; queue ve mesajlar işletim sisteminde kalır
+
+int RunReceiver()
+{
+    rt::os::IpcQueue&lt;Command&gt; commands;
+    if (!commands.StartUp(QueueName, QueueCapacity).IsOk()) // aynı çağrı: queue var, açar
+    {
+        return 1;
+    }
+    Command command;
+    // Biter: "dur" mesajı gelince, ya da 1 saniye boyunca hiç mesaj gelmezse.
+    while (commands.TryReceiveFor(command, 1_s) &amp;&amp; command.Kind != 0)
+    {
+        std::printf("alıcı: hız = %d\n", command.Value);
+    }
+    std::printf("alıcı: dur mesajı geldi\n");
+    std::printf("alıcı: boş queue'dan 20 ms'lik alma: %s\n",
+                commands.TryReceiveFor(command, 20_ms) ? "alındı" : "timeout");
+    return 0;
+}
+
+// `body` işlevini ayrı bir process'te çalıştırır ve çıkış kodunu döndürür.
+int RunInNewProcess(int (*body)())
+{
+    std::fflush(stdout);
+    const pid_t child = fork();
+    if (child == 0)
+    {
+        const int exitCode = body();
+        std::fflush(stdout);
+        _exit(exitCode);
+    }
+    int state = 0;
+    static_cast&lt;void&gt;(waitpid(child, &amp;state, 0));
+    return WIFEXITED(state) ? WEXITSTATUS(state) : -1;
+}
+
+int main()
+{
+    // Önceki bir çalışmadan kalan queue varsa eski mesajlarıyla birlikte silinir.
+    if (!rt::os::IpcQueue&lt;Command&gt;::Remove(QueueName).IsOk())
+    {
+        std::printf("queue silinemedi\n");
+        return 1;
+    }
+
+    const int senderExitCode = RunInNewProcess(&amp;RunSender);
+    std::printf("gönderen process bitti, çıkış kodu %d\n", senderExitCode);
+
+    const int receiverExitCode = RunInNewProcess(&amp;RunReceiver);
+    std::printf("alıcı process bitti, çıkış kodu %d\n", receiverExitCode);
+
+    const bool isRemoved = rt::os::IpcQueue&lt;Command&gt;::Remove(QueueName).IsOk();
+    std::printf("queue silindi: %s\n", isRemoved ? "evet" : "hayır");
+    return (senderExitCode == 0 &amp;&amp; receiverExitCode == 0 &amp;&amp; isRemoved) ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>gönderen: queue'da bekleyen mesaj: 4 / 4
+gönderen: dolu queue'ya TrySend: reddedildi, reddedilen: 1
+gönderen process bitti, çıkış kodu 0
+alıcı: hız = 100
+alıcı: hız = 200
+alıcı: hız = 300
+alıcı: dur mesajı geldi
+alıcı: boş queue'dan 20 ms'lik alma: timeout
+alıcı process bitti, çıkış kodu 0
+queue silindi: evet</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> İki process hiçbir anda birlikte çalışmıyor: gönderen kapandıktan sonra başlayan alıcı dört mesajı da gönderildikleri sırayla alıyor, çünkü queue işletim sisteminde duruyor. İki process aynı <code>StartUp()</code> satırını yazıyor; ilki oluşturuyor, ikincisi açıyor. Beşinci mesaj reddediliyor ve bekleyen dördüne dokunulmuyor. Program başta ve sonda <code>Remove()</code> çağırıyor: önceki bir çalışmadan mesaj kalmasın ve geride queue bırakılmasın diye.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · IpcQueue · kod: <code>Src/RtOs/include/rt/os/IpcQueue.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// Kurallar C++ koduyla aynı: queue kernel'dedir; bir process kapanınca ya da crash olunca queue ve
+// mesajlar kalır; dolu queue TrySend'i reddeder; Remove() queue'yu mesajlarıyla siler ve sonraki
+// StartUp() yenisini oluşturur.
+(function () {
+  const Capacity = 4;
+  let queue, exists, aUp, bUp, next, rejected, note;
+  function reset() { queue = []; exists = true; aUp = true; bUp = true; next = 1; rejected = 0; note = "İki process de queue'yu açtı. Queue boş."; }
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  // Çalışan bir process StartUp() çağırmıştır: queue yoksa o çağrı oluşturur.
+  function open(who) {
+    if (!exists) { exists = true; queue = []; return " " + who + " StartUp() çağırdı: queue yoktu, yeni ve boş bir queue oluşturuldu."; }
+    return " " + who + " StartUp() çağırdı: queue vardı, açıldı (" + queue.length + " mesaj bekliyor).";
+  }
+  function render() {
+    const slots = document.getElementById("qSlots"); slots.innerHTML = "";
+    if (!exists) { slots.innerHTML = '<span class="none">queue yok (silindi)</span>'; }
+    else {
+      for (let slot = 0; slot < Capacity; slot += 1) {
+        const box = document.createElement("div"); box.className = "token" + (slot < queue.length ? " on" : "");
+        box.textContent = slot < queue.length ? "m" + queue[slot] : ""; slots.appendChild(box);
+      }
+    }
+    document.getElementById("pA").className = "proc" + (aUp ? "" : " down");
+    document.getElementById("pB").className = "proc" + (bUp ? "" : " down");
+    document.getElementById("pAState").textContent = aUp ? "çalışıyor" : "kapalı";
+    document.getElementById("pBState").textContent = bUp ? "çalışıyor" : "kapalı (crash)";
+    document.getElementById("aToggle").textContent = aUp ? "Kapat" : "Başlat";
+    document.getElementById("bToggle").textContent = bUp ? "Crash ettir" : "Yeniden başlat";
+    document.getElementById("aSend").disabled = !aUp || !exists;
+    document.getElementById("bRecv").disabled = !bUp || !exists;
+    document.getElementById("qInfo").innerHTML =
+      row("son işlem", note) + row("GetSize() / GetCapacity()", exists ? queue.length + " / " + Capacity : "-") +
+      row("A'nın GetRejectedCount() değeri", rejected);
+  }
+  document.getElementById("aSend").onclick = function () {
+    if (queue.length >= Capacity) { rejected += 1; note = "A: TrySend() false. Queue dolu; bekleyen mesajlar yerinde." + (bUp ? "" : " B kapalı olduğu için kimse almıyor; A takılmadı."); }
+    else { const message = next; next += 1; queue.push(message); note = "A: TrySend() true, m" + message + " kernel'deki queue'ya girdi." + (bUp ? "" : " B kapalı; mesaj bekliyor."); }
+    render();
+  };
+  document.getElementById("bRecv").onclick = function () {
+    if (queue.length === 0) { note = "B: TryReceive() false. Queue boş; beklemeden döndü."; }
+    else { note = "B: TryReceive() true, m" + queue.shift() + " alındı (en eski)."; }
+    render();
+  };
+  document.getElementById("aToggle").onclick = function () {
+    if (aUp) { aUp = false; note = "A kapandı. Nesnesi yalnızca kendi bağlantısını kapattı; queue ve " + (exists ? queue.length : 0) + " mesaj yerinde."; }
+    else { aUp = true; rejected = 0; note = "A başladı." + open("A") + " Sayaç her nesnenin kendisinindir: sıfırdan başlar."; }
+    render();
+  };
+  document.getElementById("bToggle").onclick = function () {
+    if (bUp) { bUp = false; note = "B crash oldu, hiçbir şeyi kapatamadan. Queue kernel'de olduğu için bozulmadı; " + (exists ? queue.length : 0) + " mesaj bekliyor."; }
+    else { bUp = true; note = "B yeniden başlatıldı." + open("B"); }
+    render();
+  };
+  document.getElementById("qRemove").onclick = function () {
+    exists = false; queue = [];
+    note = "Remove(): queue mesajlarıyla birlikte silindi. Bir process yeniden StartUp() çağırınca (Başlat) yeni bir queue oluşur.";
+    aUp = false; bUp = false;
+    note += " Modelde iki process de kapatıldı.";
+    render();
+  };
+  document.getElementById("qReset").onclick = function () { reset(); render(); };
+  reset(); render();
+})();
+</script>
+</body>
+</html>
