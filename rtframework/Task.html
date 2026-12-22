@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Task</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input, .fields select { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.flow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 14px }
+.state { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font: 500 13px var(--mono); background: var(--bg2); color: var(--dim) }
+.state.on { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ink) }
+.arrow { color: var(--dim); font: 500 13px var(--mono) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>Task<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · TASK</div>
+  <h1>Adı, önceliği ve yığını belli<br><span class="grad">bir iş parçacığı</span></h1>
+  <p class="lead"><code>rt::os::Task</code> işletim sisteminin iş parçacığını sarar: onu bir ad, bir öncelik, bir yığın boyutu ve isteğe bağlı bir çekirdek kümesiyle kurar ve bitmesini bekler. Başka bir şey yapmaz: döngü, mesaj kuyruğu ve durdurma, ona sahip olan bileşenin işidir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="32">0</b><span>gerçek zamanlı öncelik seviyesi</span></div>
+    <div class="stat"><b data-count="15">0</b><span>karakter: en uzun ad</span></div>
+    <div class="stat"><b data-count="64">0</b><span>KB: varsayılan yığın</span></div>
+    <div class="stat"><b data-count="2">0</b><span>arka uç: POSIX ve Windows</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/Task.h</code>, <code>TaskPriority.h</code>, <code>CpuSet.h</code>; ortak kısım <code>Src/RtOs/src/common/Task.cpp</code>, arka uçlar <code>src/posix/Task.cpp</code> ve <code>src/windows/Task.cpp</code>; testler <code>Src/RtOs/tests/TaskTest.cpp</code> (gerçek iş parçacıklarıyla). Karar: ADR 0015. Çağıran iş parçacığının uyuması için: <a href="ThisTask.html"><code>rt::os::ThisTask</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Gerçek zamanlı bir sistemde bir iş parçacığının önceliği, yığın boyutu ve hangi çekirdekte çalışacağı tasarım kararıdır; varsayılana bırakılamaz. <code>std::thread</code> bunların hiçbirini ayarlayamaz ve hatayı exception ile bildirir. İşletim sisteminin kendi çağrıları ise her platformda farklıdır ve bir ayarı unutmak ya da sonucunu denetlememek kolaydır.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ std::thread</span><span>öncelik, yığın, ad yok</span></div>
+<pre class="hl">// Öncelik: yaratanınki. Yığın: sistemin varsayılanı
+// (Linux'ta 8 MB). Ad yok. Hata: exception.
+std::thread worker{[this] { Run(); }};
+
+// Yıkıcıda join edilmemişse std::terminate.</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::Task</span><span>hepsi açık, hata Status</span></div>
+<pre class="hl">const rt::os::TaskSettings settings{
+    .Name = "control",
+    .Priority = rt::os::TaskPriority::RealTime(20),
+    .StackSize = 128 * 1024,
+    .Cpus = rt::os::CpuSet{2},
+};
+RT_TRY(task.StartUp(settings, &amp;Control::RunEntry, this));</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Kur</button><button>Öncelik seç</button><button>Durdur ve bekle</button><button>Çekirdeğe sabitle</button><button>Yetki yoksa</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/Task.h&gt;
+
+class Recorder
+{
+public:
+    rt::Status StartUp()
+    {
+        const rt::os::TaskSettings settings{.Name = "recorder",
+                                            .Priority = rt::os::TaskPriority::Normal()};
+        return task.StartUp(settings, &amp;Recorder::RunEntry, this);   // iş parçacığı hemen çalışır
+    }
+
+private:
+    // Task bir işlev işaretçisi ve bir bağlam alır; bu köprü bağlamı nesneye çevirir.
+    static void RunEntry(void* context) { static_cast&lt;Recorder*&gt;(context)-&gt;Run(); }
+    void Run();   // dönünce iş parçacığı biter
+
+    rt::os::Task task;
+};
+// Ad ve öncelik zorunludur: önceliksiz bir TaskSettings derlenmez.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/TaskPriority.h&gt;
+
+rt::os::TaskPriority::RealTime(20)   // gerçek zamanlı; seviye 1..32, büyük sayı daha öncelikli
+rt::os::TaskPriority::Normal()       // gerçek zamanlı değil: logger yazıcısı, kayıt, araçlar
+rt::os::TaskPriority::Background()   // gerçek zamanlı değil, Normal'in altında
+
+// Sıralanabilir:
+// Background() &lt; Normal() &lt; RealTime(1) &lt; ... &lt; RealTime(32)
+
+// Aralık dışı seviye (0, 33) programcı hatasıdır (RT_ASSERT).</pre></div>
+    <div class="tab">
+<pre class="hl">void Recorder::ShutDown()
+{
+    isRunning.store(false);          // 1. iş parçacığına "dön" de
+    wakeUp.Give();                   // 2. beklediği yerden uyandır
+    if (!task.TryJoinFor(2_s))       // 3. bitmesini bekle
+    {
+        ReportStuckTask(task.GetName());   // takıldı: Task hâlâ "kurulu" sayılır
+        task.Join();                       // sınırsız bekle (ya da üst katmana bildir)
+    }
+}
+// Task iş parçacığını durdurmaz ve zorla sonlandırmaz.
+// Join edilmeden yok edilen Task programcı hatasıdır (RT_ASSERT).</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/CpuSet.h&gt;
+
+rt::os::TaskSettings settings{.Name = "control", .Priority = rt::os::TaskPriority::RealTime(20)};
+settings.Cpus = rt::os::CpuSet{2, 3};      // yalnızca 2 ve 3 numaralı çekirdeklerde çalışır
+
+const rt::Status status{task.StartUp(settings, &amp;Control::RunEntry, this)};
+// Makinede olmayan çekirdek: ErrKind::InvalidArgument.
+// Sabitlemeyi desteklemeyen platform: ErrKind::NotSupported (sessizce yok sayılmaz).
+// Boş küme (varsayılan): sınır yok.</pre></div>
+    <div class="tab">
+<pre class="hl">// Linux'ta gerçek zamanlı öncelik yetki ister. Yetki yoksa StartUp() hata döner:
+const rt::Status status{task.StartUp(settings, &amp;Control::RunEntry, this)};
+if (status.HasFailedWith(rt::ErrKind::PermissionDenied)) { ... }
+
+// Testler ve geliştirme çalıştırmaları için, sürecin başında bir kez:
+rt::os::Task::AllowPriorityFallback();
+
+// Artık yetki yoksa iş parçacığı olağan öncelikle kurulur ve bunu söyler:
+if (!task.HasRequestedPriority())
+{
+    ReportDegradedPriority(task.GetName());   // senin işlevin: logla, operatöre göster
+}
+// Sahadaki ürün AllowPriorityFallback() çağırmaz.</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Uygulamadaki iş parçacıkları <code>ActiveObject</code> (RtCore) olacak; o da içinde bir <code>Task</code> tutar. <code>Task</code>'ı doğrudan kullanmak testler, araçlar ve çerçevenin kendisi içindir.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Bir <code>Task</code> üç durumdan birindedir. Düğmelerle dolaş: hangi çağrının hangi durumda geçerli olduğunu gösterir.</p>
+  <div class="card">
+    <div class="flow"><span class="state" id="lNone">kurulmamış</span><span class="arrow">StartUp() →</span><span class="state" id="lRun">çalışıyor</span><span class="arrow">giriş işlevi döner →</span><span class="state" id="lDone">bitti, join bekliyor</span><span class="arrow">Join() → kurulmamış</span></div>
+    <div class="controls"><button class="btn pri" id="lStart">StartUp()</button><button class="btn" id="lReturn">giriş işlevi dönsün</button><button class="btn" id="lTry">TryJoinFor(10_ms)</button><button class="btn" id="lJoin">Join()</button><button class="btn" id="lDestroy">yok et</button></div>
+    <div class="out" id="lInfo"></div>
+  </div>
+
+  <h3 style="margin-top:28px">Öncelik eşlemesi</h3>
+  <p class="sub">Öncelikler çerçevenin kendi seviyeleridir; her platform kendi sayılarına çevirir. Bir öncelik seç:</p>
+  <div class="card">
+    <div class="fields">
+      <label>öncelik<select id="pKind"><option value="rt">RealTime(seviye)</option><option value="normal">Normal()</option><option value="bg">Background()</option></select></label>
+      <label>seviye (1..32)<input id="pLevel" type="number" min="1" max="32" value="20"></label>
+    </div>
+    <div class="out" id="pInfo"></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th></th><th>POSIX (Linux, özel işletim sistemi)</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td>İş parçacığı</td><td><code>pthread</code>; ayarlar iş parçacığı özniteliği olarak verilir</td><td><code>CreateThread</code>, askıda kurulur, ayarlardan sonra başlatılır</td></tr>
+      <tr><td>Ayarlar ne zaman geçerli</td><td colspan="2">Giriş işlevi çalışmadan önce. Bir ayar reddedilirse geride iş parçacığı kalmaz.</td></tr>
+      <tr><td>Yığın</td><td>Sayfa boyutuna yukarı yuvarlanır; işletim sisteminin alt sınırından küçükse <code>InvalidArgument</code></td><td>Ayrılan (reserve) boyut olarak verilir; 0 ise <code>InvalidArgument</code></td></tr>
+      <tr><td>Çekirdek kümesi</td><td><code>pthread_attr_setaffinity_np</code>; C kütüphanesinde yoksa <code>NotSupported</code></td><td><code>SetThreadAffinityMask</code></td></tr>
+      <tr><td>Ad</td><td><code>pthread_setname_np</code>, iş parçacığının ilk işi olarak</td><td><code>SetThreadDescription</code></td></tr>
+      <tr><td>Bitişin beklenmesi</td><td colspan="2">İş parçacığı giriş işlevi dönünce bir iç <a href="Semaphore.html"><code>Semaphore</code></a> verir; <code>Join()</code> ve <code>TryJoinFor()</code> onu bekler, sonra işletim sisteminin <code>join</code>'ini çağırır.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Başlangıç evresinde kur</h3><p class="sub" style="margin:0">İş parçacığı kurmak yavaş ve süresi belirsiz bir işletim sistemi çağrısıdır. <code>StartUp()</code> yalnızca başlangıç evresinde çağrılır; çalışma evresinde iş parçacığı kurulmaz.</p></div></div>
+    <div class="step"><div><h3>Durdurmak sahibin işidir</h3><p class="sub" style="margin:0"><code>Task</code>'ta durdurma bayrağı, zorla sonlandırma ya da askıya alma yoktur. Sahip, iş parçacığına dönmesini söyler, onu beklediği yerden uyandırır, sonra <code>Join()</code> çağırır.</p></div></div>
+    <div class="step"><div><h3>Yok etmeden önce join et</h3><p class="sub" style="margin:0">Kurulmuş ve join edilmemiş bir <code>Task</code>'ı yok etmek programcı hatasıdır (<code>RT_ASSERT</code>). Yıkıcı kendiliğinden beklemez: gizli ve sınırsız bir bekleme olurdu.</p></div></div>
+    <div class="step"><div><h3>Bağlam, join bitene kadar yaşamalı</h3><p class="sub" style="margin:0"><code>StartUp()</code>'a verilen <code>context</code> işaretçisi iş parçacığı bitene kadar geçerli kalmalıdır. En kolayı: <code>Task</code> ile bağlam aynı nesnenin üyeleridir ve o nesnenin kapanışı join eder.</p></div></div>
+    <div class="step"><div><h3>Yığın boyutunu hesapla</h3><p class="sub" style="margin:0">Varsayılan 64 KB'dir; kılavuz bir işlevin çerçevesini 1 KB ile sınırlar. Derin çağrı zinciri ya da büyük yerel tampon gerekiyorsa <code>StackSize</code>'ı açıkça büyüt. Taşan yığın sessizce başka belleği bozabilir.</p></div></div>
+    <div class="step"><div><h3>Önceliği gerekçesiyle seç</h3><p class="sub" style="margin:0">Gerçek zamanlı bir iş parçacığı beklemediği sürece daha düşük önceliklilerin hepsini durdurur. Süre sınırı olmayan iş (dosya, ağ, loglama) <code>Normal()</code> ya da <code>Background()</code> ile çalışır.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Programcı hataları (<code>RT_ASSERT</code>): boş giriş işlevi, kurulmuş <code>Task</code>'ta ikinci <code>StartUp()</code>, <code>StartUp()</code>'tan önce <code>Join()</code>, iş parçacığının kendi <code>Task</code>'ını join etmesi, join edilmeden yok etme.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp</code></td><td class="no">✗</td><td>İş parçacığı ve yığın kurar; yalnızca başlangıç evresinde. İşletim sistemi yığın için bellek ayırır.</td></tr>
+      <tr><td><code>Join</code>, <code>TryJoinFor</code></td><td class="no">✗</td><td>Başka bir iş parçacığının bitmesini bekler; kapanış evresinin işidir.</td></tr>
+      <tr><td><code>IsStarted</code>, <code>HasFinished</code>, <code>GetName</code>, <code>HasRequestedPriority</code></td><td class="yes">✓</td><td>Yalnızca bir alan okur. <code>HasFinished</code> her iş parçacığından sorulabilir; diğerleri <code>Task</code>'ın sahibinden.</td></tr>
+      <tr><td><code>TaskPriority</code>, <code>CpuSet</code> işlemleri</td><td class="yes">✓</td><td>Değer tipleri: tamsayı işlemi, <code>constexpr</code>.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Windows'ta gerçek zamanlı seviyeler yalnızca üç iş parçacığı önceliğine dağılır ve katı gerçek zaman güvencesi verilmez; <code>Task::HasDistinctRealTimeLevels</code> orada <code>false</code>'tur.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0015-rtos-task-and-this-task.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden yalın bir sarmalayıcı?</h3><div class="why"><p>Döngü, periyot, mesaj kuyruğu ve durum makinesi <code>ActiveObject</code>'in işidir. Aynı işi <code>Task</code> da yapsaydı iki yerde iki ayrı yaşam döngüsü olurdu. <code>Task</code> yalnızca işletim sistemi farkını kapatır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden işlev işaretçisi ve bağlam?</h3><div class="why"><p>Sanal çağrı, heap ve şablon gerektirmez; işletim sisteminin kendi biçimiyle aynıdır. Bedeli bir satırlık köprü işlevdir ve onu pratikte yalnızca <code>ActiveObject</code> yazar. Tipli bir üye işlev biçimi ileride bunun üzerine eklenebilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden önceliğin varsayılanı yok?</h3><div class="why"><p>Varsayılan öncelik, düşünülmeden bırakılmış öncelik demektir. Önceliksiz bir <code>TaskSettings</code> derlenmez. Gerçek zamanlı olan ile olmayan ayrı adlarla yazılır, çünkü fark bir sayı değil, başka bir zamanlama politikasıdır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden öncelik sessizce düşürülmez?</h3><div class="why"><p>Yetkisi eksik kurulmuş bir sistem, gerçek zamanlı olmadan da çoğu zaman çalışır ve sorun ancak yük altında görünür. Bu yüzden <code>StartUp()</code> hata döner. Testler için açık bir izin vardır ve o durumda bile <code>HasRequestedPriority()</code> gerçeği söyler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden durdurma ve zorla sonlandırma yok?</h3><div class="why"><p>Bir iş parçacığını durdurmak için onu beklediği yerden uyandırmak gerekir; nerede beklediğini yalnızca sahibi bilir. Zorla sonlandırılan iş parçacığı ise tuttuğu kilitleri ve kaynakları yarım bırakır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden yıkıcı join etmiyor?</h3><div class="why"><p>Kendiliğinden bekleyen bir yıkıcı, iş parçacığı dönmüyorsa programı sessizce kilitler. Ayrık (detached) bırakmak da çözüm değildir: iş parçacığı yok edilmiş nesnelere dokunmaya devam eder. Açık <code>Join()</code> ve süreli <code>TryJoinFor()</code> sorunu görünür kılar.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> iş parçacığı bağlamı ("ben hangi bileşenim"), belleği kilitleme ve yığını önceden dokundurma (sürecin işi), çalışırken öncelik değiştirme. <b>Özel işletim sisteminde doğrulanmadı:</b> öncelik aralığı ve yetki kuralı, 64 KB'lik yığının yeterliliği, çekirdek sabitleme ve ad verme çağrılarının varlığı. Linux'taki "10 + seviye" eşlemesi bir başlangıç değeridir.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Kendi iş parçacığı olan küçük bir bileşen: kurulur, üç kez tetiklenir, sonra durdurulup join edilir.</p>
+  <div class="codehead"><span>TaskExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Kendi iş parçacığı olan bir bileşen: Task'ı kurar, işaretle uyandırır, kapanışta durdurup bekler.
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/Task.h&gt;
+#include &lt;rt/os/TaskPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;atomic&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+class Counter
+{
+public:
+    rt::Status StartUp()
+    {
+        RT_TRY(wakeUp.StartUp(0, 1));
+        RT_TRY(handled.StartUp(0, 1));
+        // Ad ve öncelik zorunlu; yığın boyutu ve çekirdek kümesi varsayılanda bırakıldı.
+        const rt::os::TaskSettings settings{.Name = "counter", .Priority = rt::os::TaskPriority::Normal()};
+        return task.StartUp(settings, &amp;Counter::RunEntry, this);
+    }
+
+    // Başka iş parçacıklarından çağrılır: sayacı bir artırması için iş parçacığını uyandırır.
+    void Trigger() { wakeUp.Give(); }
+
+    // İş parçacığı bir tetiklemeyi işleyene kadar bekler.
+    void WaitUntilHandled() { handled.Take(); }
+
+    // Durdurma sahibin işidir: bayrağı indir, iş parçacığını beklediği yerden uyandır, bitmesini bekle.
+    bool ShutDown()
+    {
+        isRunning.store(false);
+        wakeUp.Give();
+        return task.TryJoinFor(5_s); // takılmış bir iş parçacığı burada fark edilir
+    }
+
+    int GetCount() const { return count.load(); }
+    rt::StringView GetTaskName() const { return task.GetName(); }
+    bool IsTaskStarted() const { return task.IsStarted(); }
+
+private:
+    // Task bir işlev işaretçisi ve bir bağlam alır; bu köprü bağlamı nesneye çevirir.
+    static void RunEntry(void* context) { static_cast&lt;Counter*&gt;(context)-&gt;Run(); }
+
+    void Run()
+    {
+        while (true) // biter: ShutDown() isRunning'i false yapar ve semaforu verir
+        {
+            wakeUp.Take();
+            if (!isRunning.load())
+            {
+                return; // giriş işlevi dönünce iş parçacığı biter
+            }
+            count.fetch_add(1);
+            handled.Give();
+        }
+    }
+
+    rt::os::Task task;
+    rt::os::Semaphore wakeUp;  // "iş var" ya da "dur" işareti
+    rt::os::Semaphore handled; // işlenen her tetikleme için verilir
+    std::atomic&lt;bool&gt; isRunning{true};
+    std::atomic&lt;int&gt; count{0};
+};
+
+int main()
+{
+    Counter counter;
+    if (!counter.StartUp().IsOk())
+    {
+        std::printf("kurulamadı\n");
+        return 1;
+    }
+    const rt::StringView name{counter.GetTaskName()};
+    std::printf("iş parçacığı: %.*s, çalışıyor: %s\n", static_cast&lt;int&gt;(name.size()), name.data(),
+                counter.IsTaskStarted() ? "evet" : "hayır");
+
+    for (int round = 0; round &lt; 3; ++round)
+    {
+        counter.Trigger();
+        counter.WaitUntilHandled();
+    }
+    std::printf("işlenen tetikleme: %d\n", counter.GetCount());
+
+    const bool isJoined{counter.ShutDown()};
+    std::printf("kapanışta bitti: %s, çalışıyor: %s\n", isJoined ? "evet" : "hayır",
+                counter.IsTaskStarted() ? "evet" : "hayır");
+    return isJoined ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>iş parçacığı: counter, çalışıyor: evet
+işlenen tetikleme: 3
+kapanışta bitti: evet, çalışıyor: hayır</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>Task</code>, bağlamı (<code>this</code>) ve iş parçacığının kullandığı her şey aynı nesnenin üyeleridir; nesne, iş parçacığı join edilmeden yok edilmez. Durdurma üç adımdır: bayrak, uyandırma, bekleme. İş parçacığı yoklama yapmaz, semaforda uyur. Kapanışta süreli bekleme kullanıldığı için takılmış bir iş parçacığı programı kilitlemez, <code>false</code> olarak geri döner.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Task · kod: <code>Src/RtOs/include/rt/os/Task.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// Task'ın yaşam döngüsü: C++ koduyla aynı kurallar (hangi çağrı hangi durumda geçerli).
+(function () {
+  let state = "none", note = "Task nesnesi kuruldu; iş parçacığı yok.";
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  function render() {
+    document.getElementById("lNone").className = "state" + (state === "none" ? " on" : "");
+    document.getElementById("lRun").className = "state" + (state === "run" ? " on" : "");
+    document.getElementById("lDone").className = "state" + (state === "done" ? " on" : "");
+    document.getElementById("lInfo").innerHTML = row("son işlem", note) +
+      row("IsStarted()", state === "none" ? "false" : "true") + row("HasFinished()", state === "done" ? "true" : "false");
+  }
+  document.getElementById("lStart").onclick = function () {
+    if (state === "none") { state = "run"; note = "StartUp(): iş parçacığı kuruldu ve giriş işlevini çalıştırıyor."; }
+    else { note = "StartUp(): programcı hatası (RT_ASSERT). Task zaten kurulu; önce Join() gerekir."; }
+    render();
+  };
+  document.getElementById("lReturn").onclick = function () {
+    if (state === "run") { state = "done"; note = "Giriş işlevi döndü: iş parçacığı bitti. Task hâlâ kurulu sayılır."; }
+    else { note = "Çalışan bir iş parçacığı yok."; }
+    render();
+  };
+  document.getElementById("lTry").onclick = function () {
+    if (state === "none") { note = "TryJoinFor(): programcı hatası (RT_ASSERT). Task kurulmamış."; }
+    else if (state === "run") { note = "TryJoinFor(10_ms): false. Süre doldu, iş parçacığı hâlâ çalışıyor; Task kurulu kalır."; }
+    else { state = "none"; note = "TryJoinFor(10_ms): true. İş parçacığı bitmişti; Task yeniden kurulabilir."; }
+    render();
+  };
+  document.getElementById("lJoin").onclick = function () {
+    if (state === "none") { note = "Join(): programcı hatası (RT_ASSERT). Task kurulmamış."; }
+    else if (state === "run") { note = "Join(): bekliyor. Giriş işlevi dönene kadar dönmez (önce \"giriş işlevi dönsün\")."; }
+    else { state = "none"; note = "Join(): döndü. Task yeniden kurulabilir."; }
+    render();
+  };
+  document.getElementById("lDestroy").onclick = function () {
+    if (state === "none") { note = "Yok etme: sorun yok. Kurulmamış ya da join edilmiş Task yok edilebilir."; }
+    else { note = "Yok etme: programcı hatası (RT_ASSERT). Kurulmuş Task önce join edilmeli."; }
+    render();
+  };
+  render();
+})();
+// Öncelik eşlemesi: src/posix/Task.cpp ve src/windows/Task.cpp ile aynı.
+(function () {
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  function render() {
+    const kind = document.getElementById("pKind").value;
+    const input = document.getElementById("pLevel");
+    input.disabled = kind !== "rt";
+    const raw = parseInt(input.value, 10);
+    const level = Math.min(32, Math.max(1, isNaN(raw) ? 1 : raw));
+    let linux, custom, windows;
+    if (kind === "rt") {
+      linux = "SCHED_FIFO, öncelik " + (10 + level) + " (10 + seviye)";
+      custom = "SCHED_FIFO, sistemin en düşük FIFO önceliği + " + (level - 1) + "; aralık 32 seviyeyi taşımıyorsa NotSupported";
+      windows = level <= 10 ? "THREAD_PRIORITY_ABOVE_NORMAL (seviye 1..10)" : (level <= 21 ? "THREAD_PRIORITY_HIGHEST (seviye 11..21)" : "THREAD_PRIORITY_TIME_CRITICAL (seviye 22..32)");
+    } else if (kind === "normal") {
+      linux = "SCHED_OTHER, nice değişmez"; custom = "olağan politika, en yüksek önceliği"; windows = "THREAD_PRIORITY_NORMAL";
+    } else {
+      linux = "SCHED_OTHER, nice 10"; custom = "olağan politika, en düşük önceliği"; windows = "THREAD_PRIORITY_BELOW_NORMAL";
+    }
+    document.getElementById("pInfo").innerHTML = row("Linux", linux) + row("Özel işletim sistemi", custom) + row("Windows", windows) +
+      (kind === "rt" ? row("yetki", "Linux'ta gerçek zamanlı öncelik yetki ister; yoksa StartUp() PermissionDenied döner") : "");
+  }
+  document.getElementById("pKind").onchange = render;
+  document.getElementById("pLevel").oninput = render;
+  render();
+})();
+</script>
+</body>
+</html>
