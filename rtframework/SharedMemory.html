@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · SharedMemory</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tokens { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; min-height: 40px; align-items: center }
+.token { min-width: 40px; height: 34px; padding: 0 6px; display: flex; align-items: center; justify-content: center; font: 500 12px var(--mono); color: var(--ink); border-radius: 9px; border: 1px dashed var(--line); background: var(--bg2); cursor: pointer }
+.token.on { border: 1px solid var(--ok-line); background: var(--ok-bg) }
+.token.sel { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.procs { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 12px }
+.proc { border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: var(--bg2); min-width: 0 }
+.proc h4 { margin: 0 0 4px; font: 600 14px var(--mono); color: var(--ink) }
+.proc .state { font: 500 12px var(--mono); color: var(--dim); margin-bottom: 10px; overflow-wrap: anywhere }
+.proc.down { border-style: dashed; opacity: .75 }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+.none { font: 500 13px var(--mono); color: var(--dim) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>SharedMemory<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · SHAREDMEMORY</div>
+  <h1>Aynı byte'lar,<br><span class="grad">birden çok process'te</span></h1>
+  <p class="lead"><code>rt::os::SharedMemory</code> birden çok process'in gördüğü bir bellek region'ıdır. Region işletim sisteminde bir adla durur; o adı veren her process aynı byte'ları kendi adres alanında görür. Bir process'in yazdığını diğeri kopyasız ve system call'sız okur: büyük data'yı process'ler arasında taşımanın yolu budur.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>kopya: yazılan byte'lar doğrudan görünür</span></div>
+    <div class="stat"><b data-count="0">0</b><span>system call, okurken ve yazarken</span></div>
+    <div class="stat"><b data-count="1">0</b><span>çağrı hem açar hem oluşturur</span></div>
+    <div class="stat"><b data-count="0">0</b><span>lock: sıralamayı kullanan kurar</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/SharedMemory.h</code>, POSIX back end: <code>Src/RtOs/src/posix/SharedMemory.cpp</code> (<code>shm_open</code> ve <code>mmap</code>), testler: <code>Src/RtOs/tests/SharedMemoryTest.cpp</code> (gerçek process'lerle). Karar: ADR 0018. Windows'ta henüz back end yok: tip derlenir, <code>StartUp()</code> <code>NotSupported</code> döner. Küçük mesajlar için <a href="IpcQueue.html"><code>rt::os::IpcQueue</code></a> kullanılır. Region'ı sabit boyutlu block'lara bölen ve sahipliği yöneten <code>rt::os::IpcPool</code> ayrıca gelecek.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Process'lerin belleği ayrıdır. Bir kamera frame'ini ya da bir kayıt block'unu queue'dan göndermek onu iki kez kopyalar (kernel'e ve geri) ve queue'nun mesaj boyutu limiti küçüktür. Shared memory'de data yerinde kalır; process'ler arasında yalnızca "nerede olduğu" dolaşır.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Büyük data'yı queue'dan göndermek</span><span>iki kopya, küçük limit</span></div>
+<pre class="hl">struct Frame
+{
+    std::uint32_t Number;
+    std::array&lt;std::uint8_t, 1'000'000&gt; Pixels;
+};
+
+rt::os::IpcQueue&lt;Frame&gt; frames;
+// StartUp() reddeder: mesaj boyutu sistem
+// limitinin (Linux'ta 8 KB) çok üstünde.
+
+// Limit yükseltilse bile her frame
+// gönderirken kernel'e, alırken kernel'den
+// kopyalanır: frame başına 2 MB kopya.</pre></div>
+    <div class="good"><div class="codehead"><span>✓ Data shared memory'de, yeri queue'da</span><span>kopya yok</span></div>
+<pre class="hl">rt::os::SharedMemory region;
+RT_TRY(region.StartUp("camera-frames", RegionSize));
+
+struct FrameReady          // küçük mesaj
+{
+    std::uint32_t Number;
+    std::uint32_t Offset;  // region içindeki yeri
+};
+rt::os::IpcQueue&lt;FrameReady&gt; ready;
+
+// Yazan: frame'i region'a yazar, yerini gönderir.
+// Okuyan: mesajı alır, frame'i yerinde okur.</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Aç</button><button>Yaz ve oku</button><button>Offset, pointer değil</button><button>Atomic</button><button>Sil</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/SharedMemory.h&gt;
+
+rt::os::SharedMemory region;
+
+rt::Status Recorder::StartUp()
+{
+    // Region yoksa oluşturur (sıfırlarla dolu), varsa açar; sonra bu process'e map eder.
+    // Her process aynı satırı yazar; hangisinin önce başladığı önemli değildir.
+    RT_TRY(region.StartUp("camera-frames", 4 * 1024 * 1024));
+    return rt::Ok();
+}
+// Ad: 1-31 karakter; harf, rakam, '_' ve '-'. Aksi halde ErrKind::InvalidArgument.
+// Boyut 0: ErrKind::InvalidArgument.
+// Aynı adla, başka boyutta bir region varsa: ErrKind::AlreadyExists.
+// İşletim sistemi reddederse (bellek yok, izin yok) onun hata kodu döner.
+// Region ve IpcQueue adları ayrıdır: ikisi aynı adı taşıyabilir.</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Span&lt;std::byte&gt; bytes = region.GetData();   // region'ın bu process'teki byte'ları
+
+// Yazan process: trivially copyable bir nesneyi region'daki yerine kopyalar.
+Header header{.Version = 1, .SampleCount = 500};
+std::memcpy(bytes.GetSubspan(HeaderOffset, sizeof(Header)).data(), &amp;header, sizeof(Header));
+
+// Okuyan process: aynı yerden okur.
+Header received;
+std::memcpy(&amp;received, bytes.GetSubspan(HeaderOffset, sizeof(Header)).data(), sizeof(Header));
+
+// GetSubspan() sınırı denetler: region'ın dışına taşan bir istek programcı hatasıdır.
+// GetData()'nın verdiği Span, nesne yok olana kadar geçerlidir.</pre></div>
+    <div class="tab">
+<pre class="hl">// Her process region'ı başka bir adreste görür. Region'a yazılan bir pointer,
+// diğer process'te rastgele bir adrestir.
+
+struct Node
+{
+    std::uint32_t NextOffset{0};   // ✓ region'ın başından uzaklık; 0: "yok"
+    std::int32_t Value{0};
+    // Node* Next;                 // ✗ yalnızca yazan process'te anlamlıdır
+};
+
+// Offset'ten adrese: bu process'in başlangıç adresi + offset.
+std::byte* const address = region.GetData().GetSubspan(node.NextOffset, sizeof(Node)).data();</pre></div>
+    <div class="tab">
+<pre class="hl">// Lock-free bir atomic region'ın içinde durabilir ve process'ler arasında çalışır:
+// sayaç, bayrak, "son yazılan index".
+static_assert(std::atomic&lt;std::uint32_t&gt;::is_always_lock_free);
+
+// Sıfırlar, değeri 0 olan geçerli bir atomic'tir; yerinde kurulur.
+auto* writeIndex = ::new (region.GetData().data()) std::atomic&lt;std::uint32_t&gt;{0};
+
+writeIndex-&gt;fetch_add(1, std::memory_order_release);   // yazan process
+
+// rt::os::Mutex ve rt::os::Semaphore region'a konmaz: process'ler arasında çalışmazlar.
+// Sabit boyutlu block'ların sahipliğini yönetmek için rt::os::IpcPool kullanılır.</pre></div>
+    <div class="tab">
+<pre class="hl">// Nesne yok olunca region yalnızca bu process'in belleğinden çıkar; region ve byte'ları kalır.
+// Region'ı silmek ayrı bir çağrıdır:
+RT_TRY(rt::os::SharedMemory::Remove("camera-frames"));
+
+// Region yoksa da Ok döner: "bu ad artık boş".
+// Region'ı map etmiş process'ler adsız kalan belleği bırakana kadar kullanmaya devam eder;
+// sonraki StartUp() sıfırlarla dolu yeni bir region oluşturur.
+
+// Sistemi baştan başlatan taraf, önceki çalışmadan kalan region'ları önce siler;
+// yoksa process'ler eski byte'ları görür.</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Region'ı ham haliyle kullanmak, kimin nereye yazacağını senin belirlemen demektir. Sabit boyutlu block'lar ve "bu block kimin" sorusu için <code>rt::os::IpcPool</code>'u bekle; ham region tablo, header ve tek yazıcılı buffer gibi basit yerleşimler içindir.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Region işletim sisteminde durur; her process onu kendi adres alanına map eder. Aşağıda bir hücre seç ve bir process'ten yaz: aynı byte iki process'te farklı adreste, ama aynı offset'te görünür. B'yi crash ettirip yeniden başlat: byte'lar yerinde, B'nin adresi başka.</p>
+  <div class="card">
+    <div class="procs">
+      <div class="proc" id="pA"><h4>Process A</h4><div class="state" id="pAState"></div>
+        <div class="controls"><button class="btn pri" id="aWrite">Seçili offset'e yaz</button></div></div>
+      <div class="proc" id="pB"><h4>Process B</h4><div class="state" id="pBState"></div>
+        <div class="controls"><button class="btn pri" id="bWrite">Seçili offset'e yaz</button><button class="btn" id="bToggle"></button></div></div>
+    </div>
+    <div class="controls"><button class="btn" id="mRemove">Remove("frames")</button><button class="btn" id="mReset">Sıfırla</button></div>
+    <div class="cap">İşletim sistemindeki region "frames", 12 byte (hücreye tıkla: offset seç)</div>
+    <div class="tokens" id="mCells"></div>
+    <div class="out" id="mInfo"></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th>Çağrı</th><th>POSIX back end'de karşılığı</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp(name, size)</code></td><td><code>shm_open("/name", O_RDWR | O_CREAT, 0600)</code>; nesnenin boyutu 0 ise <code>ftruncate</code> ile verilir (sıfırlarla dolar), değilse istenen boyutla karşılaştırılır; sonra <code>mmap(MAP_SHARED)</code></td></tr>
+      <tr><td><code>GetData()</code></td><td>Map edilen adres ve boyut; system call yok</td></tr>
+      <tr><td>Destructor</td><td><code>munmap</code></td></tr>
+      <tr><td><code>Remove(name)</code></td><td><code>shm_unlink</code></td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:14px">Okuma ve yazma sıradan bellek erişimidir. Bir sayfaya ilk erişim page fault üretir ve bu her process'te ayrı ayrı olur; gerçek zamanlı bir process region'ı başlangıç evresinde bir kez dolaşmalıdır (belleği kilitlemek ayrı bir component'in işi olacak).</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Region'a pointer yazma</h3><p class="sub" style="margin:0">Her process region'ı başka bir adreste görür. Region'ın içindeki yerleri offset ya da index olarak sakla. Aynı nedenle içinde pointer taşıyan tipler (<code>std::string</code>, <code>std::vector</code>, <code>rt::Owned&lt;T&gt;</code>, virtual function'lı tipler) region'a konmaz.</p></div></div>
+    <div class="step"><div><h3>Sıralamayı sen kurarsın</h3><p class="sub" style="margin:0">Region'da lock yoktur. Aynı byte'lara aynı anda yazan iki process onları bozar. Her parçaya bir anda tek yazıcı ver: sahipliği bir <code>IpcQueue</code> mesajıyla devret ya da lock-free atomic kullan. <code>rt::os::Mutex</code> process'ler arasında çalışmaz.</p></div></div>
+    <div class="step"><div><h3>Yarım yazılmış veriyi hesaba kat</h3><p class="sub" style="margin:0">Yazarken crash olan process byte'ları o anki haliyle bırakır. Okuyan, bir kaydın tamamlandığını yazandan gelen bir işaretten anlamalıdır: önce data yazılır, sonra "hazır" mesajı gönderilir ya da bir atomic index ilerletilir.</p></div></div>
+    <div class="step"><div><h3>İki process aynı boyutu ve aynı yerleşimi kullanır</h3><p class="sub" style="margin:0">Boyut uyuşmazsa <code>StartUp()</code> <code>AlreadyExists</code> döner. Region'ın içinin nasıl bölündüğünü (hangi offset'te ne var) kod denetleyemez: yerleşimi ortak bir header'da tanımla ve iki process'i aynı kaynaktan derle.</p></div></div>
+    <div class="step"><div><h3>Eski byte'ları hesaba kat</h3><p class="sub" style="margin:0">Region process'lerden uzun yaşar. Sistem baştan başlarken önceki çalışmanın region'larını <code>Remove()</code> ile sil; yeni region sıfırlarla başlar.</p></div></div>
+    <div class="step"><div><h3>Başlangıçta aç</h3><p class="sub" style="margin:0"><code>StartUp()</code> system call yapar ve belleği map eder: yalnızca başlangıç evresinde. İkinci <code>StartUp()</code> programcı hatasıdır (<code>RT_ASSERT</code>). Nesne yok olunca <code>GetData()</code>'nın verdiği byte'lar geçersizdir. Nesne kopyalanmaz ve taşınmaz.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Aynı process'in thread'leri zaten aynı belleği görür: orada bu tipe gerek yoktur.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp</code>, <code>Remove</code>, destructor</td><td class="no">✗</td><td>Kernel nesnesi oluşturur, map eder ya da bırakır. Yalnızca başlangıç ve kapanış evresinde.</td></tr>
+      <tr><td><code>GetData</code>, <code>GetSize</code>, <code>IsStarted</code></td><td class="yes">✓</td><td>Yalnızca iki alan okur.</td></tr>
+      <tr><td>Region'daki byte'ları okumak ve yazmak</td><td class="mid">~</td><td>Sıradan bellek erişimi. Bir sayfaya ilk erişim page fault üretir: başlangıçta region'ı bir kez dolaş.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Process'ler arası yolun maliyeti region'da değil, "hazır" bilgisini taşıyan mesajdadır: her <code>IpcQueue</code> mesajı bir system call'dur ve alıcıyı uyandırmak bir process switch'tir. Data'nın kendisi iki yapıda da kopyasızdır.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0018-inter-process-communication.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden iki ayrı yol: queue ve shared memory?</h3><div class="why"><p>Küçük komutlar için kernel queue crash'e dayanıklıdır ama kopyalar ve mesaj boyutu limitlidir. Büyük data için shared memory kopyasızdır ama sıralamayı kendisi sağlamaz. İkisi birlikte: data region'da, "hazır" bilgisi queue'da.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden region'ın içinde lock yok?</h3><div class="why"><p>Lock'u tutarken crash olan process, ortak durumu yarım ve lock'u kilitli bırakır. Onarmak robust mutex ve bir kurtarma protokolü ister. Bunun yerine sahiplik tek bir atomic adımla değişir (<code>IpcPool</code>) ya da bir mesajla devredilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden herkes "aç ya da oluştur" çağırıyor?</h3><div class="why"><p><code>IpcQueue</code> ile aynı kural: başlama sırası önemsizdir ve yeniden başlatılan process aynı çağrıyla geri katılır. Boyut uyuşmazlığı yine yakalanır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden destructor region'ı silmiyor?</h3><div class="why"><p>Silseydi bir process'in kapanması diğerlerinin verisini adsız bırakırdı ve yeniden başlayan process boş bir region bulurdu. Silmek bilinçli ve ayrı bir karardır: <code>Remove()</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden yalnızca byte veriyor, tipli erişim yok?</h3><div class="why"><p>Region'ın nasıl bölüneceği kullanıma göre değişir. Bu tip yalnızca belleği sağlar; tipli ve sahipliği belli erişim, üstüne kurulan <code>IpcPool&lt;T&gt;</code>'nin işidir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden kimin oluşturduğunu söylemiyor?</h3><div class="why"><p>Yeni region sıfırlarla doludur ve sıfırlar "henüz bir şey yazılmadı" anlamına gelecek biçimde yerleşim tasarlanır. Böylece "ilk gelen kurar" diye ayrı bir yol ve onun yarış durumu olmaz.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> Windows back end'i, salt okunur map etme, belleği kilitleme (<code>mlock</code>) ve ön erişim, birden çok okuyuculu "son değer" buffer'ı. Custom OS'ta doğrulanmadı: <code>shm_open</code>, <code>mmap</code> ve process'ler arası lock-free atomic'ler.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Program iki process başlatır, art arda. Yazan process region'ı oluşturur, 100 ölçümlük bir frame'i belli bir offset'e yazar ve kapanır. Okuyan process ondan sonra başlar, aynı region'ı açar ve frame'i aynı offset'te bulur.</p>
+  <div class="codehead"><span>SharedMemoryExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir process ölçümleri shared memory'ye yazıp kapanır; ondan sonra başlayan başka bir process onları okur.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/SharedMemory.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+
+#include &lt;sys/wait.h&gt;
+#include &lt;unistd.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstring&gt;
+
+constexpr rt::StringView RegionName{"rt-example-frames"};
+constexpr std::size_t RegionSize = 65536;
+constexpr std::size_t FrameOffset = 4096; // frame'in region içindeki yeri: adres değil, baştan uzaklık
+
+// Region'a byte olarak yazılır: pointer içermez.
+struct Frame
+{
+    std::uint32_t Number{0};
+    std::uint32_t SampleCount{0};
+    std::array&lt;std::int32_t, 100&gt; Samples{};
+};
+
+int RunWriter()
+{
+    rt::os::SharedMemory region;
+    if (!region.StartUp(RegionName, RegionSize).IsOk()) // region henüz yok: bu çağrı oluşturur
+    {
+        return 1;
+    }
+    Frame frame;
+    frame.Number = 7;
+    frame.SampleCount = 100;
+    for (std::size_t index = 0; index &lt; frame.Samples.size(); ++index)
+    {
+        frame.Samples.at(index) = static_cast&lt;std::int32_t&gt;(index) * 3;
+    }
+    const rt::Span&lt;std::byte&gt; bytes = region.GetData();
+    std::memcpy(bytes.GetSubspan(FrameOffset, sizeof(Frame)).data(), &amp;frame, sizeof(Frame));
+    std::printf("yazan: frame %u, %zu byte, offset %zu\n", frame.Number, sizeof(Frame), FrameOffset);
+    return 0;
+} // nesne yok olur, process kapanır; region ve içindeki byte'lar işletim sisteminde kalır
+
+int RunReader()
+{
+    rt::os::SharedMemory region;
+    if (!region.StartUp(RegionName, RegionSize).IsOk()) // aynı çağrı: region var, açar
+    {
+        return 1;
+    }
+    Frame frame;
+    std::memcpy(&amp;frame, region.GetData().GetSubspan(FrameOffset, sizeof(Frame)).data(), sizeof(Frame));
+    std::int64_t sum = 0;
+    for (std::size_t index = 0; index &lt; frame.SampleCount; ++index)
+    {
+        sum += frame.Samples.at(index);
+    }
+    std::printf("okuyan: frame %u, %u ölçüm, toplam %lld\n", frame.Number, frame.SampleCount,
+                static_cast&lt;long long&gt;(sum));
+    std::printf("okuyan: yazılmamış yer sıfır mı: %s\n", region.GetData()[0] == std::byte{0} ? "evet" : "hayır");
+
+    // Başka boyutla açmak reddedilir: iki process aynı boyutu vermelidir.
+    rt::os::SharedMemory wrongSize;
+    std::printf("okuyan: başka boyutla StartUp: %s\n",
+                wrongSize.StartUp(RegionName, RegionSize * 2).IsOk() ? "açıldı" : "reddedildi");
+    return 0;
+}
+
+// `body` işlevini ayrı bir process'te çalıştırır ve çıkış kodunu döndürür.
+int RunInNewProcess(int (*body)())
+{
+    std::fflush(stdout);
+    const pid_t child = fork();
+    if (child == 0)
+    {
+        const int exitCode = body();
+        std::fflush(stdout);
+        _exit(exitCode);
+    }
+    int state = 0;
+    static_cast&lt;void&gt;(waitpid(child, &amp;state, 0));
+    return WIFEXITED(state) ? WEXITSTATUS(state) : -1;
+}
+
+int main()
+{
+    // Önceki bir çalışmadan kalan region varsa silinir: yenisi sıfırlarla başlar.
+    if (!rt::os::SharedMemory::Remove(RegionName).IsOk())
+    {
+        std::printf("region silinemedi\n");
+        return 1;
+    }
+
+    const int writerExitCode = RunInNewProcess(&amp;RunWriter);
+    std::printf("yazan process bitti, çıkış kodu %d\n", writerExitCode);
+
+    const int readerExitCode = RunInNewProcess(&amp;RunReader);
+    std::printf("okuyan process bitti, çıkış kodu %d\n", readerExitCode);
+
+    const bool isRemoved = rt::os::SharedMemory::Remove(RegionName).IsOk();
+    std::printf("region silindi: %s\n", isRemoved ? "evet" : "hayır");
+    return (writerExitCode == 0 &amp;&amp; readerExitCode == 0 &amp;&amp; isRemoved) ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>yazan: frame 7, 408 byte, offset 4096
+yazan process bitti, çıkış kodu 0
+okuyan: frame 7, 100 ölçüm, toplam 14850
+okuyan: yazılmamış yer sıfır mı: evet
+okuyan: başka boyutla StartUp: reddedildi
+okuyan process bitti, çıkış kodu 0
+region silindi: evet</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> İki process hiçbir anda birlikte çalışmıyor, yine de okuyan frame'i buluyor: region işletim sisteminde duruyor. İki process frame'in yerini adres olarak değil offset olarak biliyor. Yazılmamış yerler sıfır. Başka boyutla açma isteği reddediliyor. Örnek frame'i kendi belleğine kopyalayarak okuyor; kopyasız ve tipli erişim <code>IpcPool</code> ile gelecek.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · SharedMemory · kod: <code>Src/RtOs/include/rt/os/SharedMemory.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// Kurallar C++ koduyla aynı: region işletim sistemindedir; her process onu kendi adresine map eder;
+// bir process crash olunca byte'lar kalır; Remove() region'ı siler ve sonraki StartUp() sıfırlarla
+// dolu yenisini oluşturur. Adresler örnek değerlerdir.
+(function () {
+  const Size = 12, BaseA = 0x7f1000000000, Bases = [0x7fa420000000, 0x7f5c88000000, 0x7fe031000000];
+  let cells, selected, bUp, bLife, exists, next, note;
+  function reset() { cells = new Array(Size).fill(0); selected = 3; bUp = true; bLife = 0; exists = true; next = 1; note = "İki process de region'ı açtı. Bütün byte'lar sıfır."; }
+  function hex(value) { return "0x" + value.toString(16); }
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  function ensure(who) {
+    if (exists) { return ""; }
+    exists = true; cells = new Array(Size).fill(0);
+    return " " + who + " StartUp() çağırdı: region yoktu, sıfırlarla dolu yenisi oluşturuldu.";
+  }
+  function render() {
+    const box = document.getElementById("mCells"); box.innerHTML = "";
+    if (!exists) { box.innerHTML = '<span class="none">region yok (silindi)</span>'; }
+    else {
+      cells.forEach(function (value, index) {
+        const cell = document.createElement("div");
+        cell.className = "token" + (value !== 0 ? " on" : "") + (index === selected ? " sel" : "");
+        cell.textContent = value; cell.title = "offset " + index;
+        cell.onclick = function () { selected = index; note = "Offset " + index + " seçildi."; render(); };
+        box.appendChild(cell);
+      });
+    }
+    document.getElementById("pAState").textContent = "region'ın adresi: " + hex(BaseA);
+    document.getElementById("pB").className = "proc" + (bUp ? "" : " down");
+    document.getElementById("pBState").textContent = bUp ? "region'ın adresi: " + hex(Bases[bLife % Bases.length]) : "kapalı (crash)";
+    document.getElementById("bToggle").textContent = bUp ? "Crash ettir" : "Yeniden başlat";
+    document.getElementById("bWrite").disabled = !bUp;
+    document.getElementById("mInfo").innerHTML =
+      row("son işlem", note) + row("seçili offset", selected) +
+      row("A'daki adresi", hex(BaseA + selected)) +
+      row("B'deki adresi", bUp ? hex(Bases[bLife % Bases.length] + selected) : "- (B kapalı)");
+  }
+  function write(who) {
+    const text = ensure(who); const value = next; next += 1; cells[selected] = value;
+    note = who + " offset " + selected + "'e " + value + " yazdı. Diğer process aynı byte'ı kendi adresinde, kopyasız görür." + text;
+    render();
+  }
+  document.getElementById("aWrite").onclick = function () { write("A"); };
+  document.getElementById("bWrite").onclick = function () { write("B"); };
+  document.getElementById("bToggle").onclick = function () {
+    if (bUp) { bUp = false; note = "B crash oldu. Region işletim sisteminde olduğu için byte'lar olduğu gibi kaldı."; }
+    else { bUp = true; bLife += 1; note = "B yeniden başlatıldı ve region'ı yeniden map etti: byte'lar aynı, adres başka. Region'a yazılmış bir pointer artık yanlış yeri gösterirdi; offset'ler doğru." + ensure("B"); }
+    render();
+  };
+  document.getElementById("mRemove").onclick = function () {
+    exists = false;
+    note = "Remove(): region'ın adı silindi. Modelde bir sonraki yazma, StartUp()'ı yeniden çağıran process gibi davranır: sıfırlarla dolu yeni bir region oluşur.";
+    render();
+  };
+  document.getElementById("mReset").onclick = function () { reset(); render(); };
+  reset(); render();
+})();
+</script>
+</body>
+</html>
