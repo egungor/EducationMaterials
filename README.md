@@ -1,10 +1,14 @@
 # EducationMaterials
 
-Etkileşimli eğitim sayfaları. Hepsi tek başına çalışan statik HTML'dir; derleme adımı yoktur.
+Oyunlar, etkileşimli eğitim sayfaları ve yazılım dokümanları. Hepsi statik HTML'dir; derleme adımı yoktur.
 
 | Yol | İçerik |
 |---|---|
-| `index.html` | Ana sayfa: depodaki bütün sayfalara bağlantı verir |
+| `index.html` | Ana sayfa: Oyun, Eğitim ve Dokümantasyon düğmeleri |
+| `oyun/` | Oyun sayfası; `poyraz/` (Poyraz Mahjong) ve `nerd-meltdown/` oyunları, ikisi de telefona kurulabilen PWA |
+| `egitim/` | Eğitim sayfası: `ew-lab-pwa/` içindeki sayfalara bağlantı verir |
+| `dokuman/` | Dokümantasyon sayfası: `rtframework/` bağlantısını verir |
+| `ortak/` | Bu sayfaların ortak biçimi (`site.css`) ve açık / koyu tema düğmesi (`tema.js`) |
 | `ew-lab-pwa/` | EW Lab: Elektronik Harp Akademisi (telefona kurulabilen PWA) ve `PDW.html` eğitim sayfası |
 | `rtframework/` | RtFramework C++ bileşen dokümanları (`index.html` hepsini listeler) |
 | `sw.js` | Eski kök service worker kaydını kaldırır (aşağıya bakın) |
@@ -13,16 +17,25 @@ Etkileşimli eğitim sayfaları. Hepsi tek başına çalışan statik HTML'dir; 
 ## Yeni sayfa eklemek
 
 1. Sayfayı kendi klasörüne koy (yeni bir konuysa yeni klasör aç).
-2. `index.html` içine bir kart ekle.
-3. Yeni bir klasör açtıysan `.github/workflows/pages.yml` içindeki kopyalama satırına klasörü ekle.
+2. Kartını konusuna göre `oyun/index.html`, `egitim/index.html` ya da `dokuman/index.html` içine ekle. Kökteki `index.html` değişmez.
+3. Sayfayı açık ve koyu temalı yap: `<head>` içine `ortak/tema.js` betiğini koy, renkleri `[data-theme="light"]` ile ayır,
+   düğme için `<button type="button" data-tema></button>` ekle. Seçim `rt-doc-theme` anahtarıyla bütün sayfalarda ortaktır.
+4. Kökte yeni bir klasör açtıysan `.github/workflows/pages.yml` içindeki `paths` ve kopyalama satırlarına klasörü ekle.
+
+## Oyunlar
+
+Her oyun kendi klasöründe, kendi `sw.js` dosyasıyla çevrimdışı çalışır. Bir oyunun dosyası değişince o klasördeki
+`sw.js` içinde sürümü (`v1`) artır; yoksa telefonlar eski sürümü açmaya devam eder. `planck.min.js` MIT lisanslıdır,
+baştaki lisans metni yerinde kalmalıdır. Yazı tipleri ve taş yazıları SIL OFL 1.1 lisanslıdır.
 
 ## rtframework/ klasörü
 
 RtFramework deposundaki `Doc/Components/` klasörünün kopyasıdır (`_Template.html` ve `README.md`
 hariç). Güncellemek için sayfaları ve `Assets/` klasörünü yeniden kopyala. Buradaki `index.html`
-kaynaktan iki yerde ayrılır: üst çubukta ana sayfaya dönüş bağlantısı vardır ve alt bilgi farklıdır.
-Yeni bir bileşen sayfası gelince kartını hem `rtframework/index.html` hem de kökteki `index.html`
-içine ekle.
+kaynaktan ayrılır: üst çubukta Dokümantasyon sayfasına dönüş bağlantısı vardır, bağlantılar API ve
+Bileşen başlıklarına ayrılmıştır, bileşenler konularına göre gruplanmıştır ve alt bilgi farklıdır. Bu dosyanın
+üstüne kaynaktaki index.html'i kopyalama. Yeni bir bileşen sayfası gelince kartını `rtframework/index.html`
+içinde uyan gruba ekle; kökteki `index.html` artık bileşen listelemez.
 
 ## Yayın
 
