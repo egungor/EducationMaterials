@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · File</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+#how .tbl td:first-child code { white-space: nowrap }
+.fm { display: grid; gap: 12px }
+.fm .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.fm .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px }
+.fm .box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.fm .box small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px }
+.fm .box b { font-family: var(--mono); font-size: 14px; overflow-wrap: anywhere; white-space: pre-wrap }
+.fm .box.on { border-color: var(--ok-line); background: var(--ok-bg) }
+.fm .box.on b { color: var(--ok-ink) }
+.fm .box.off { border-color: var(--err-line); background: var(--err-bg) }
+.fm .box.off b { color: var(--err-ink) }
+.fm .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 108px; overflow-wrap: anywhere; white-space: pre-wrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>File<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · FILE</div>
+  <h1>Açık bir dosya:<br><span class="grad">byte'lar, position, Sync()</span></h1>
+  <p class="lead"><code>rt::os::File</code> açık bir dosyadır: 64-bit bir position'dan byte okur ve yazar, araya buffer koymaz ve her çağrının sonucunu <code>rt::Status</code> ya da <code>rt::Result</code> ile bildirir. Yazılanın diske ne zaman indiğine çağıran karar verir: <code>Sync()</code>.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="64">0</b><span>bit position ve boyut</span></div>
+    <div class="stat"><b data-count="255">0</b><span>karakter: en uzun path</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma, buffer</span></div>
+    <div class="stat"><b data-count="2">0</b><span>yeni ErrKind: EndOfFile, NoSpace</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/File.h</code> ve <code>Src/RtOs/src/common/File.cpp</code>, platform backend'i: <code>Src/RtOs/src/posix/FileNative.cpp</code> ve <code>Src/RtOs/src/windows/FileNative.cpp</code>, testler: <code>Src/RtOs/tests/FileTest.cpp</code>. Karar: ADR 0020. Windows backend'i derlendi ama bu satır yazılırken henüz bir Windows makinesinde çalıştırılmadı. Dosya sistemi işleri (silme, rename, dizin) <code>rt::os::FileSystem</code>'in, dizin listeleme <code>rt::os::DirectoryReader</code>'ın işi olacak: ikisi de <span class="soon">TASARIM</span> aşamasında (kararlar alındı, kod yazılmadı).</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Log dosyası, binary record, konfigürasyon: hepsi dosya ister. Standart araçların her biri bu projede bir kurala takılır.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th><code>std::fstream</code></th><th><code>FILE*</code></th><th><code>rt::os::File</code></th></tr></thead>
+    <tbody>
+      <tr><td>Hata bildirimi</td><td>State bit'leri ya da exception</td><td><code>errno</code>, unutulabilir</td><td><code>rt::Status</code> / <code>rt::Result</code>: <code>[[nodiscard]]</code></td></tr>
+      <tr><td>Heap</td><td>Buffer ve locale için kullanır</td><td>Buffer için kullanır</td><td>Yok</td></tr>
+      <tr><td>Buffer</td><td>Var: veri ne zaman OS'a gitti belli değil</td><td>Var</td><td>Yok: <code>Write()</code> dönünce veri OS'ta</td></tr>
+      <tr><td>Diske indirme</td><td>Yok (<code>flush</code> yalnızca OS'a verir)</td><td>Yok</td><td><code>Sync()</code></td></tr>
+      <tr><td>4 GB üstü dosya</td><td>Platforma bağlı</td><td><code>long</code> offset: Windows'ta 32 bit</td><td>Her yerde 64 bit</td></tr>
+      <tr><td>Disk dolu</td><td>Genel "fail"</td><td><code>ENOSPC</code></td><td><code>ErrKind::NoSpace</code></td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>Buffer neden yok?</b> Buffer'ın boyutu, ne zaman boşaltılacağı ve hangi thread'in yazacağı kullanıma göre değişir: log için başka, yüksek hızlı kayıt için başka. Bu kararlar <code>File</code>'ın üstüne kurulan bileşenlerindir (Logger'ın file adapter'ı, RecordManager'ın writer'ı). <code>File</code> yalnızca OS çağrılarını güvenli ve taşınabilir yapar.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Aç</button><button>Yaz ve Sync</button><button>Oku</button><button>Position</button><button>Log (append)</button><button>Hatalar</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/File.h&gt;
+
+rt::os::File file;   // constructor bir şey yapmaz
+
+// Path, Access ve Creation her zaman yazılır: default yok.
+RT_TRY(file.StartUp({.Path = "/data/run-0042.rec",
+                     .Access = rt::os::FileAccess::Write,
+                     .Creation = rt::os::FileCreation::CreateNew}));   // varsa: AlreadyExists
+
+// Access:   Read · Write · ReadWrite · Append
+// Creation: OpenExisting     yoksa NotFound
+//           CreateNew        varsa AlreadyExists
+//           OpenOrCreate     varsa açar, içeriğe dokunmaz
+//           CreateOrTruncate varsa içeriğini siler
+// Read yalnızca OpenExisting ile açılır; diğerleri InvalidArgument.
+
+RT_TRY(file.Close());   // nesne başlamamış duruma döner; yeniden StartUp() edilebilir</pre></div>
+    <div class="tab">
+<pre class="hl">// Hepsini yazar ya da hata döner. Dönünce veri işletim sistemindedir.
+RT_TRY(file.Write(record));
+
+// Güç kesilmesine karşı: diske indir ve sonucuna bak.
+RT_TRY(file.Sync());
+
+// Close() sync etmez; OS'un close'ta bildirdiği hatayı döner.
+RT_TRY(file.Close());</pre></div>
+    <div class="tab">
+<pre class="hl">// Olanı okur: en çok buffer kadar. Dosya sonunda 0 döner; bu hata değildir.
+std::array&lt;std::byte, 4096&gt; buffer{};
+while (true)
+{
+    const rt::Result&lt;std::size_t&gt; count{file.Read(buffer)};
+    RT_TRY(count);
+    if (count.GetValue() == 0) { break; }   // dosya bitti
+    Use(rt::Span&lt;const std::byte&gt;{buffer}.GetFirst(count.GetValue()));
+}
+
+// Tam bu kadar byte: header, sabit boylu record.
+std::array&lt;std::byte, 16&gt; header{};
+const rt::Status status{file.ReadExactly(header)};
+if (status.HasFailedWith(rt::ErrKind::EndOfFile)) { /* dosya yarım: header bile yok */ }</pre></div>
+    <div class="tab">
+<pre class="hl">// Position nesnededir ve 64 bittir; Seek() yalnızca o sayıyı değiştirir.
+file.Seek(0);                                   // baştan itibaren, mutlak
+const std::uint64_t where{file.GetPosition()};
+const rt::Result&lt;std::uint64_t&gt; end{file.SeekToEnd()};   // sona gider, boyutu döner
+const rt::Result&lt;std::uint64_t&gt; size{file.GetSize()};
+
+// Yer belirterek: position'a dokunmaz.
+RT_TRY(file.WriteAt(0, header));                // header'ı sonradan doldur
+RT_TRY(file.ReadExactlyAt(offset, record));     // index'ten bulunan record'u al
+
+// Crash'ten sonra yarım kalmış son record'u at.
+RT_TRY(file.Truncate(lastGoodEnd));</pre></div>
+    <div class="tab">
+<pre class="hl">rt::os::File log;
+RT_TRY(log.StartUp({.Path = "/var/log/myapp/app.log",
+                    .Access = rt::os::FileAccess::Append,
+                    .Creation = rt::os::FileCreation::OpenOrCreate}));
+
+// Her Write() dosyanın sonuna gider; bunu işletim sistemi tek adımda yapar.
+RT_TRY(log.Write(line));
+
+// Rotation: boyuta bak, kapat, yeni dosyayı aynı nesneyle aç.
+const rt::Result&lt;std::uint64_t&gt; size{log.GetSize()};
+if (size.IsOk() &amp;&amp; size.GetValue() &gt; MaxLogSize)
+{
+    RT_TRY(log.Sync());
+    RT_TRY(log.Close());
+    RT_TRY(log.StartUp({.Path = nextPath, .Access = rt::os::FileAccess::Append,
+                        .Creation = rt::os::FileCreation::CreateNew}));
+}
+
+// Append dosyasının position'ı yoktur: Seek(), GetPosition(), WriteAt(), Truncate() ve okuma RT_ASSERT'tir.</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Status status{file.Write(record)};
+
+if (status.HasFailedWith(rt::ErrKind::NoSpace))
+{
+    // Disk dolu. Bir kısmı yazılmış olabilir. Yer aç (eski kayıtları sil) ya da kaydı durdur;
+    // döngüde yeniden deneme.
+}
+else if (!status.IsOk())
+{
+    // I/O hatası vb. Dosyanın içeriği artık bilinmiyor: kapat, yeni dosyada devam et.
+    static_cast&lt;void&gt;(file.Close());
+}
+
+// StartUp() hataları: NotFound · AlreadyExists · PermissionDenied · InvalidArgument (path, ayarlar)</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Yazılan bir byte üç yerde bulunabilir: process'in belleğinde, işletim sisteminin cache'inde ve diskte. <code>File</code> process tarafında hiçbir şey tutmaz; cache'ten diske geçişi <code>Sync()</code> zorlar. Aşağıdaki model bunu gösterir: yaz, sync et, sonra process'i ya da gücü kes.</p>
+  <div class="card fm">
+    <div class="boxes">
+      <div class="box" id="fc"><small>işletim sisteminde (cache)</small><b></b></div>
+      <div class="box" id="fd"><small>diskte</small><b></b></div>
+      <div class="box" id="fp"><small>position</small><b></b></div>
+    </div>
+    <div class="row">
+      <button class="btn pri" data-a="write">Write("AB")</button>
+      <button class="btn" data-a="seek">Seek(0)</button>
+      <button class="btn" data-a="writeat">WriteAt(0, "hd")</button>
+      <button class="btn pri" data-a="sync">Sync()</button>
+      <button class="btn" data-a="crash">Process crash</button>
+      <button class="btn" data-a="power">Güç kesilir</button>
+      <button class="btn" data-a="reset">Sıfırla</button>
+    </div>
+    <div class="log" id="fl"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Konu</th><th>Ne olur?</th></tr></thead>
+    <tbody>
+      <tr><td>Position</td><td>Nesnedeki bir sayıdır. Her okuma ve yazma, yerini işletim sistemine açıkça söyler (<code>pread</code> / <code>pwrite</code>; Windows'ta <code>OVERLAPPED</code> offset). OS'un kendi dosya position'ı hiç kullanılmaz: bu yüzden <code>Seek()</code> system call değildir ve hata dönemez, <code>ReadAt()</code> / <code>WriteAt()</code> de position'ı bozamaz.</td></tr>
+      <tr><td><code>Write()</code></td><td>İşletim sistemi bir çağrıda verinin bir kısmını alabilir; <code>File</code> kalanı için yeniden çağırır. Bir signal'in kestiği çağrı içeride tekrarlanır.</td></tr>
+      <tr><td><code>Append</code></td><td>POSIX'te <code>O_APPEND</code>, Windows'ta yalnızca "sona ekleme" hakkı olan bir handle. Yerini işletim sistemi belirler: iki process aynı log'a yazsa da biri diğerinin üzerine yazmaz.</td></tr>
+      <tr><td><code>Sync()</code></td><td><code>fsync</code> / <code>FlushFileBuffers</code>: veri ve boyut diske inene kadar bekler. Süresi diske bağlıdır.</td></tr>
+      <tr><td>Paylaşım</td><td>Lock alınmaz. Başka bir process dosyayı aynı anda okuyabilir (çalışırken log'a bakmak için); Windows'ta dosya bunun için paylaşımlı açılır.</td></tr>
+      <tr><td>Path</td><td>UTF-8 text, en çok 255 karakter, <code>/</code> her platformda çalışır (Windows <code>\</code> de alır). Windows'ta stack'teki bir buffer'da UTF-16'ya çevrilir.</td></tr>
+      <tr><td>Yeni dosya</td><td>POSIX'te yalnızca sahibine açık (0600); Windows'ta dizininin izinlerini alır. Child process'lere geçmez.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Real-time thread dosyaya dokunmaz</h3><p class="sub" style="margin:0">Her dosya çağrısı disk için bekleyebilir ve bu sürenin üst sınırı yoktur. Dosya startup phase'de ya da bir I/O thread'inde kullanılır; real-time thread verisini bir queue ile writer thread'e verir.</p></div></div>
+    <div class="step"><div><h3>Kaybolmaması gerekenden sonra <code>Sync()</code></h3><p class="sub" style="margin:0"><code>Write()</code> dönünce veri process crash'ine dayanır; güç kesilmesine ancak <code>Sync()</code> Ok döndükten sonra dayanır. "Kaydedildi" demeden önce sync et ve sonucuna bak.</p></div></div>
+    <div class="step"><div><h3>Hatadan sonra dosyaya güvenme</h3><p class="sub" style="margin:0">Başarısız bir <code>Write()</code> ya da <code>Sync()</code>'ten sonra dosyanın içeriği bilinmez; sonraki bir <code>Sync()</code> başarılı görünse bile veri kaybolmuş olabilir. Dosyayı kapat ve yeni bir dosyada devam et.</p></div></div>
+    <div class="step"><div><h3>Format yarım yazmaya dayanmalı</h3><p class="sub" style="margin:0">Yarıda kalan bir yazma dosyanın sonunda yarım bir record bırakabilir. Her record'a uzunluk ve checksum koy, ya da header'ı en son tamamla; okurken yarım olanı at (<code>Truncate()</code>).</p></div></div>
+    <div class="step"><div><h3>Bir dosyaya bir writer</h3><p class="sub" style="margin:0"><code>File</code> lock almaz. Aynı dosyaya iki yerden position ile yazmak sistem tasarımının hatasıdır; yalnızca <code>Append</code> birden çok yazara dayanır.</p></div></div>
+    <div class="step"><div><h3>Bir nesne, bir thread</h3><p class="sub" style="margin:0">İçeride lock yoktur. <code>ReadAt()</code> / <code>WriteAt()</code> de bu kurala dahildir.</p></div></div>
+  </div>
+  <div class="warn"><b>!</b><span><b>Programcı hataları (<code>RT_ASSERT</code>):</b> başlamış bir dosyada <code>StartUp()</code>; başlamamış bir dosyada <code>Close()</code> ve <code>IsStarted()</code> dışında herhangi bir çağrı; dosyanın açılmadığı yönde çağrı (read-only dosyaya <code>Write()</code>, write-only dosyadan <code>Read()</code>, append dosyasında <code>Seek()</code>, read-only dosyada <code>Sync()</code>); boş buffer'a okuma.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp()</code>, <code>Close()</code></td><td class="no">✗</td><td>Dosya sistemi: dizin araması, metadata, disk.</td></tr>
+      <tr><td><code>Write()</code>, <code>WriteAt()</code>, <code>Truncate()</code></td><td class="no">✗</td><td>Çoğu zaman yalnızca cache'e kopyalar; ama cache doluysa ya da dosya sistemi yer ayırıyorsa disk için bekler. Üst sınır yok.</td></tr>
+      <tr><td><code>Read()</code>, <code>ReadExactly()</code>, <code>ReadAt()</code></td><td class="no">✗</td><td>Veri cache'te değilse diskten okunur.</td></tr>
+      <tr><td><code>Sync()</code></td><td class="no">✗</td><td>Disk yazana kadar bekler: milisaniyeler, kötü durumda saniyeler.</td></tr>
+      <tr><td><code>GetSize()</code>, <code>SeekToEnd()</code></td><td class="no">✗</td><td>System call; çoğu zaman hızlı, ama garanti yok.</td></tr>
+      <tr><td><code>Seek()</code>, <code>GetPosition()</code>, <code>IsStarted()</code></td><td class="yes">✓</td><td>Nesnedeki bir alanı okur ya da yazar. (Dosyanın geri kalanı RT thread'de kullanılmadığı için pratikte önemi yok.)</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0020-files.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Flush()</code> yok?</h3><div class="why"><p>Flush edilecek bir şey yok: <code>File</code> buffer tutmaz. Standart kütüphanelerdeki flush "buffer'ı OS'a ver" demektir ve çoğu zaman "diske yaz" sanılır. Burada tek bir ad ve tek bir anlam var: <code>Sync()</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden position nesnede?</h3><div class="why"><p>Windows'ta yer belirterek yapılan bir okuma OS'un dosya position'ını da kaydırır; POSIX'te kaydırmaz. Position'ı nesnede tutup her çağrıda yerini söylemek iki platformu aynı yapar ve <code>Seek()</code>'i hata dönemeyen bir atamaya indirir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Creation</code>'ın default'u yok?</h3><div class="why"><p>"Varsa ne olsun?" sorusunun yanlış cevabı bir kaydın üzerine yazmaktır. Dört seçenek de meşru; hangisinin istendiği kodda görünmeli. Doldurulmamış ayarlar <code>InvalidArgument</code> döner.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>ErrKind::NoSpace</code>?</h3><div class="why"><p>Disk dolunca yapılacak iş bellidir: eski kayıtları sil ya da kaydı durdur. Bu, "bellek ya da handle kalmadı"dan (<code>NoResources</code>) farklı bir tepkidir; çağıran ikisini platform koduna bakmadan ayırabilmeli.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden dosya sonu <code>Read()</code>'te hata değil?</h3><div class="why"><p>Bir dosyayı baştan sona okumanın doğal bitişidir: 0 byte. Hata olması gereken yerde <code>ReadExactly()</code> kullanılır; o, eksik veriyi <code>EndOfFile</code> ile bildirir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden relative seek yok?</h3><div class="why"><p>"Buradan 16 geri" yerine <code>Seek(GetPosition() - 16)</code> yazılır: iki satır, ama hangi konumun kastedildiği açık. Yer belirterek çalışan <code>ReadAt()</code> / <code>WriteAt()</code> çoğu seek ihtiyacını zaten kaldırır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden reader ve writer ayrı tipler değil?</h3><div class="why"><p>Tip sayısı ikiye katlanırdı ve header'ı sonradan güncelleyen record dosyası üçüncü bir tip isterdi. Yanlış yönde çağrı bir programcı hatasıdır ve <code>RT_ASSERT</code> ile yakalanır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden path limiti her yerde 255?</h3><div class="why"><p>Linux 4095'e izin verir, Windows varsayılan olarak 260'a. Tek bir limit, Linux'ta çalışan bir konfigürasyonun Windows'ta sürpriz yapmamasını sağlar ve path'in heap'siz, stack'teki bir buffer'da çevrilebilmesine yeter.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> file locking, <code>O_DIRECT</code> / unbuffered I/O, memory-mapped file, preallocation, yalnızca veriyi sync etme (<code>fdatasync</code>), temporary file, path yardımcıları. İlk ikisi RecordManager'ın ölçümleriyle gelebilir. Custom OS'ta <code>pread</code> / <code>pwrite</code>, <code>fsync</code> ve 64-bit <code>off_t</code> henüz doğrulanmadı (Q11).</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir kayıt dosyası: önce yer tutan bir header, sonra beş record yazılır; record'lar diske indikten sonra header doldurulur. Dosya yeniden açılır, header okunur, dördüncü record sırayla okumadan yerinden alınır ve olmayan altıncı record istenir.</p>
+  <div class="codehead"><span>FileExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir kayıt dosyası yazılır: önce yer tutan bir header, sonra record'lar, en sonda header doldurulur.
+// Dosya kapatılıp yeniden açılır; header okunur ve istenen record sırayla okumadan, yerinden alınır.
+// Dosya çağrıları disk için bekleyebilir: bu kod bir I/O thread'inde ya da startup phase'de çalışır.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/File.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstring&gt;
+
+constexpr rt::StringView RecordPath{"rt-example-olcum.rec"};
+
+// Dosyaya byte olarak yazılır: pointer içermez, boyutu sabittir.
+struct Header
+{
+    std::uint32_t Magic{0x52454331}; // "REC1"
+    std::uint32_t RecordCount{0};    // dosya tamamlanınca yazılır; 0: yarım kalmış dosya
+};
+
+struct Record
+{
+    std::uint32_t Number{0};
+    std::int32_t Value{0};
+};
+
+// Trivially copyable bir nesneyi File'ın aldığı byte'lara çevirip yazar; position'dan ya da verilen yerden.
+template &lt;typename T&gt;
+rt::Status WriteObject(rt::os::File&amp; file, const T&amp; object)
+{
+    std::array&lt;std::byte, sizeof(T)&gt; bytes{};
+    std::memcpy(bytes.data(), &amp;object, sizeof(T));
+    return file.Write(bytes);
+}
+
+template &lt;typename T&gt;
+rt::Status ReadObjectAt(rt::os::File&amp; file, std::uint64_t offset, T&amp; object)
+{
+    std::array&lt;std::byte, sizeof(T)&gt; bytes{};
+    RT_TRY(file.ReadExactlyAt(offset, bytes)); // dosya yetmezse ErrKind::EndOfFile
+    std::memcpy(&amp;object, bytes.data(), sizeof(T));
+    return {};
+}
+
+rt::Status WriteRecords()
+{
+    rt::os::File file;
+    RT_TRY(file.StartUp(
+        {.Path = RecordPath, .Access = rt::os::FileAccess::Write, .Creation = rt::os::FileCreation::CreateOrTruncate}));
+    Header header;
+    RT_TRY(WriteObject(file, header)); // RecordCount henüz 0
+    for (std::uint32_t number = 1; number &lt;= 5; ++number)
+    {
+        RT_TRY(WriteObject(file, Record{.Number = number, .Value = static_cast&lt;std::int32_t&gt;(number) * 100}));
+    }
+    std::printf("yazildi: 5 record, position %ju\n", static_cast&lt;std::uintmax_t&gt;(file.GetPosition()));
+
+    RT_TRY(file.Sync()); // önce record'lar diske insin, sonra header "tamam" desin
+    header.RecordCount = 5;
+    file.Seek(0);
+    RT_TRY(WriteObject(file, header));
+    RT_TRY(file.Sync());
+    return file.Close();
+}
+
+rt::Status ReadRecords()
+{
+    rt::os::File file;
+    RT_TRY(file.StartUp(
+        {.Path = RecordPath, .Access = rt::os::FileAccess::Read, .Creation = rt::os::FileCreation::OpenExisting}));
+    Header header;
+    RT_TRY(ReadObjectAt(file, 0, header));
+    RT_TRY_ASSIGN(const std::uint64_t size, file.GetSize());
+    std::printf("okundu: %u record, dosya %ju byte\n", header.RecordCount, static_cast&lt;std::uintmax_t&gt;(size));
+
+    // 4. record: yeri hesaplanır, aradakiler okunmaz.
+    Record record;
+    RT_TRY(ReadObjectAt(file, sizeof(Header) + 3 * sizeof(Record), record));
+    std::printf("record %u: value %d\n", record.Number, record.Value);
+
+    // Olmayan 6. record: dosya biter, hata türü EndOfFile.
+    const rt::Status beyond{ReadObjectAt(file, sizeof(Header) + 5 * sizeof(Record), record)};
+    std::printf("6. record: %s\n", beyond.HasFailedWith(rt::ErrKind::EndOfFile) ? "EndOfFile" : "beklenmedik sonuc");
+    return file.Close();
+}
+
+int main()
+{
+    const bool isOk{WriteRecords().IsOk() &amp;&amp; ReadRecords().IsOk()};
+    static_cast&lt;void&gt;(std::remove(RecordPath.data())); // dosya sistemi işleri rt::os::FileSystem'in işi olacak
+    std::printf("%s\n", isOk ? "bitti" : "HATA");
+    return isOk ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>yazildi: 5 record, position 48
+okundu: 5 record, dosya 48 byte
+record 4: value 400
+6. record: EndOfFile
+bitti</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Header iki kez yazıldı: önce <code>RecordCount</code> 0 ile, record'lar <code>Sync()</code> edildikten sonra 5 ile. Arada güç kesilseydi dosyada "0 record" yazardı ve okuyan taraf dosyanın yarım olduğunu anlardı: format yarım yazmaya dayanıyor. Dosya 8 byte header ve beş tane 8 byte record ile 48 byte. Dördüncü record'un yeri hesaplandı (<code>8 + 3 × 8</code>) ve <code>ReadExactlyAt()</code> ile alındı. Olmayan record <code>EndOfFile</code> ile bildirildi: sıradan bir sonuç, exception değil. Dosyayı silmek için şimdilik <code>std::remove</code> kullanıldı; bu iş <code>rt::os::FileSystem</code> yazılınca ona geçecek.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · File · kod: <code>Src/RtOs/include/rt/os/File.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// The page's own model of where written bytes are. It follows the class text of rt/os/File.h: after
+// Write() the data is with the operating system (survives a crash of the process), after Sync() it is
+// on the disk (survives a power cut).
+(function () {
+  let cache = "", disk = "", position = 0, open = true, lines = [];
+  const fc = document.getElementById("fc"), fd = document.getElementById("fd"), fp = document.getElementById("fp"), fl = document.getElementById("fl");
+  function log(text) { lines.push(text); if (lines.length > 5) lines.shift(); }
+  function show(text) { return text === "" ? "(boş)" : text; }
+  function put(at, text) {
+    let content = cache;
+    while (content.length < at) content += "·";
+    return content.slice(0, at) + text + content.slice(at + text.length);
+  }
+  function draw() {
+    fc.querySelector("b").textContent = show(cache);
+    fd.querySelector("b").textContent = show(disk);
+    fp.querySelector("b").textContent = open ? String(position) : "dosya kapalı";
+    fc.className = "box" + (cache !== disk ? " off" : cache !== "" ? " on" : "");
+    fd.className = "box" + (disk !== "" ? " on" : "");
+    fl.textContent = lines.join("\n");
+  }
+  function needOpen() { if (!open) { open = true; position = 0; log("StartUp(OpenExisting) → Ok: yeniden açıldı, position 0"); } }
+  function act(a) {
+    if (a === "reset") { cache = ""; disk = ""; position = 0; open = true; lines = []; }
+    else if (a === "write") {
+      needOpen();
+      if (cache.length >= 12 && position >= 12) log("model burada duruyor: sıfırla");
+      else { cache = put(position, "AB"); position += 2; log("Write(\"AB\") → Ok: veri OS'ta, position " + position); }
+    }
+    else if (a === "seek") { needOpen(); position = 0; log("Seek(0): yalnızca nesnedeki sayı değişti"); }
+    else if (a === "writeat") {
+      needOpen();
+      cache = put(0, "hd"); log("WriteAt(0, \"hd\") → Ok: position hâlâ " + position);
+    }
+    else if (a === "sync") {
+      needOpen();
+      disk = cache; log("Sync() → Ok: OS'taki her şey diskte");
+    }
+    else if (a === "crash") {
+      open = false; log("process öldü: OS'taki veri duruyor, sonra diske iner");
+    }
+    else if (a === "power") {
+      const lost = cache !== disk;
+      cache = disk; open = false;
+      log(lost ? "güç kesildi: Sync() edilmemiş veri kayboldu" : "güç kesildi: kaybolan bir şey yok");
+    }
+    draw();
+  }
+  document.querySelectorAll(".fm button").forEach(function (b) { b.addEventListener("click", function () { act(b.dataset.a); }); });
+  draw();
+})();
+</script>
+</body>
+</html>
