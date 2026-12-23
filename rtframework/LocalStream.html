@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · LocalStream</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.life { display: grid; gap: 12px }
+.life .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.life .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px }
+.life .box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.life .box small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px }
+.life .box b { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere }
+.life .box.on { border-color: var(--ok-line); background: var(--ok-bg) }
+.life .box.on b { color: var(--ok-ink) }
+.life .box.off { border-color: var(--err-line); background: var(--err-bg) }
+.life .box.off b { color: var(--err-ink) }
+.life .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 108px; overflow-wrap: anywhere; white-space: pre-wrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>LocalStream<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · LOCALSTREAM · LOCALLISTENER</div>
+  <h1>Aynı makinedeki iki process arasında<br><span class="grad">bir connection</span></h1>
+  <p class="lead"><code>rt::os::LocalStream</code> bir Unix domain stream socket'idir: adresi IP ve port değil, bir dosya yoludur. Server tarafı <code>rt::os::LocalListener</code> ile dinler. Interface <a href="TcpStream.html">TcpStream</a> ile aynıdır; mesajların boyu serbesttir ve karşı process ölünce bu fark edilir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="107">0</b><span>karakter: en uzun path</span></div>
+    <div class="stat"><b data-count="4">0</b><span>bekleme formu</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma</span></div>
+    <div class="stat"><b>0600</b><span>socket dosyasının izni</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/LocalStream.h</code> ve <code>LocalListener.h</code>, backend: <code>Src/RtOs/src/posix/LocalStream.cpp</code> (gönderme ve alma <code>StreamSupport.cpp</code>'de, TCP ile ortak), testler: <code>Src/RtOs/tests/LocalStreamTest.cpp</code>. Karar: ADR 0019. Windows'ta ve Unix domain socket'i olmayan bir POSIX sisteminde tipler derlenir ama <code>IsSupported</code> false'tur ve <code>StartUp()</code> <code>NotSupported</code> döner. Custom OS'ta bulunup bulunmadığı henüz doğrulanmadı.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Process'ler arasında üç yol var ve her biri başka bir iş içindir. <code>LocalStream</code>, diğer ikisinin yapamadığını yapar: boyu önceden bilinmeyen mesajlar ve karşı tarafın gittiğini fark etmek.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th><a href="IpcQueue.html">IpcQueue</a></th><th><a href="IpcPool.html">IpcPool</a></th><th>LocalStream</th></tr></thead>
+    <tbody>
+      <tr><td>Ne taşır?</td><td>Sabit boylu küçük mesaj</td><td>Büyük data block'u (handle ile)</td><td>Byte stream: her boyda mesaj</td></tr>
+      <tr><td>Karşı process öldü</td><td>Fark edilmez; mesajlar queue'da bekler</td><td>Block'ları restart'ta geri alınır</td><td><code>ConnectionClosed</code></td></tr>
+      <tr><td>Kimler konuşur?</td><td>Adı bilen herkes</td><td>Adı bilen herkes</td><td>Tam iki uç: bir connection</td></tr>
+      <tr><td>Mesaj sınırı</td><td>Var</td><td>Var</td><td>Yok: protokol belirler</td></tr>
+      <tr><td>Tipik kullanım</td><td>Real-time komut ve durum</td><td>Görüntü, büyük ölçüm</td><td>Konfigürasyon, log, sorgu/yanıt</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>Neden loopback TCP değil?</b> O da çalışır; ama local socket makineden hiç çıkmaz, TCP'nin protokol işlerinden (checksum, congestion control, port tablosu) geçmez ve port numarası yerine dosya izinleriyle korunur.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Server</button><button>Client</button><button>Gönder / al</button><button>Kapanış ve restart</button><button>Desteklenmeyen platform</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/LocalListener.h&gt;
+
+rt::os::LocalListener listener;   // constructor bir şey yapmaz
+
+// Startup phase: socket dosyasını oluşturur (0600) ve dinler.
+// Crash etmiş eski server'ın bıraktığı socket dosyası varsa önce onu siler.
+RT_TRY(listener.StartUp({.Path = "/run/myapp/control.sock"}));
+
+rt::os::LocalStream client;                          // başlamamış: Accept() doldurur
+const rt::Status accepted{listener.TryAcceptFor(client, 1_s)};
+
+// Listener yok edilince dosya silinir.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/LocalStream.h&gt;
+
+rt::os::LocalStream link;
+const rt::Status connected{link.StartUp({.Path = "/run/myapp/control.sock"})};
+
+if (connected.HasFailedWith(rt::ErrKind::NotFound)) { /* dosya yok: server hiç başlamadı */ }
+if (connected.HasFailedWith(rt::ErrKind::IoError))  { /* dosya var ama dinleyen yok: server öldü */ }
+if (connected.HasFailedWith(rt::ErrKind::Timeout))  { /* listener'ın queue'su ConnectTimeout boyunca dolu kaldı */ }</pre></div>
+    <div class="tab">
+<pre class="hl">// Interface TcpStream ile aynıdır.
+RT_TRY(link.Send(bytes));                          // hepsi ya da hata; limitsiz bekler
+RT_TRY(link.TrySendUntil(bytes, cycleEnd));        // deadline'a kadar
+RT_TRY(link.TrySend(bytes));                       // hiç beklemez: WouldBlock
+
+const rt::Result&lt;std::size_t&gt; count{link.TryReceiveFor(buffer, 5_ms)};   // gelmiş olan, en az 1 byte
+
+// Değişken boylu mesaj: önce uzunluk, sonra o kadar byte.
+std::array&lt;std::byte, 2&gt; length{};
+RT_TRY(link.ReceiveExactly(length));
+RT_TRY(link.TryReceiveExactlyFor(rt::Span&lt;std::byte&gt;{body}.GetFirst(size), 100_ms));</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Result&lt;std::size_t&gt; received{link.TryReceive(buffer)};
+if (received.HasFailedWith(rt::ErrKind::ConnectionClosed))
+{
+    // Karşı process kapattı ya da öldü (SIGKILL dahil).
+    link.Close();                     // nesne başlamamış duruma döner
+}
+
+// Server tarafı: aynı stream nesnesi restart edilen client'ı yeniden kabul eder.
+RT_TRY(listener.TryAcceptFor(link, 1_s));
+
+// Client tarafı: restart edilen server aynı path'te yeniden dinler; client yeniden bağlanır.
+RT_TRY(link.StartUp({.Path = "/run/myapp/control.sock"}));</pre></div>
+    <div class="tab">
+<pre class="hl">// Derleme zamanında bilinir:
+if constexpr (rt::os::LocalStream::IsSupported)
+{
+    // Unix domain socket var.
+}
+
+// Çalışma zamanında: desteklenmeyen platformda StartUp() NotSupported döner.
+const rt::Status status{listener.StartUp({.Path = path})};
+if (status.HasFailedWith(rt::ErrKind::NotSupported)) { /* başka bir transport kullan */ }
+
+// POSIX'te build ayarı: sys/un.h yoksa kendiliğinden kapalıdır; elle kapatmak için
+//   cmake -DRT_OS_HAS_LOCAL_SOCKETS=OFF</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Adres bir dosyadır ve dosya, onu oluşturan process ölünce kendiliğinden silinmez. Aşağıdaki model socket dosyasının yaşamını gösterir: server'ı başlat, crash ettir, client ile bağlanmayı dene.</p>
+  <div class="card life">
+    <div class="boxes">
+      <div class="box" id="lf"><small>path'teki dosya</small><b></b></div>
+      <div class="box" id="ls"><small>dinleyen server</small><b></b></div>
+    </div>
+    <div class="row">
+      <button class="btn pri" data-a="start">Server: StartUp()</button>
+      <button class="btn" data-a="stop">Server düzgün kapanır</button>
+      <button class="btn" data-a="crash">Server crash (SIGKILL)</button>
+      <button class="btn pri" data-a="connect">Client: StartUp()</button>
+      <button class="btn" data-a="file">Path'e normal dosya koy</button>
+      <button class="btn" data-a="reset">Sıfırla</button>
+    </div>
+    <div class="log" id="ll"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Adım</th><th>Ne olur?</th></tr></thead>
+    <tbody>
+      <tr><td><code>LocalListener::StartUp()</code></td><td>Path'te socket dosyası varsa siler; socket olmayan bir şey varsa dokunmaz ve <code>AlreadyExists</code> döner. Sonra <code>bind</code> dosyayı oluşturur, izin 0600 yapılır, <code>listen</code> başlar. Bir adım başarısız olursa oluşturulan dosya geri silinir.</td></tr>
+      <tr><td><code>LocalStream::StartUp()</code></td><td>Local connect beklemez: listener varsa hemen bağlanır. Listener'ın queue'su doluysa <code>ConnectTimeout</code> dolana kadar 1 ms arayla yeniden dener.</td></tr>
+      <tr><td>Gönderme ve alma</td><td>TCP ile aynı kod (<code>StreamSupport</code>): non-blocking socket, <code>poll</code> ile monotonic clock'ta bekleme, signal'siz send.</td></tr>
+      <tr><td>Karşı process ölür</td><td>Kernel onun socket'ini kapatır: bu taraftaki receive, bekleyen byte'lar okunduktan sonra <code>ConnectionClosed</code> döner; send de aynısını döner.</td></tr>
+      <tr><td><code>~LocalListener()</code></td><td>Dinlemeyi bırakır ve dosyayı siler. Kabul edilmiş connection'lar yaşamaya devam eder.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Bir path bir server'ındır</h3><p class="sub" style="margin:0">Aynı path ile başlayan ikinci server, çalışan birincinin dosyasını siler ve yerine geçer: birincisi eski connection'larını korur ama yenisini alamaz. Kod "crash etmiş" ile "çalışıyor"u ayıramaz. Path'ler sistem tasarımında, port numaraları gibi, bir kez dağıtılır.</p></div></div>
+    <div class="step"><div><h3>Path'in directory'si önceden vardır</h3><p class="sub" style="margin:0"><code>StartUp()</code> directory oluşturmaz (<code>NotFound</code>). Erişimi directory'nin ve dosyanın izinleri belirler: dosya yalnızca aynı kullanıcıya açıktır.</p></div></div>
+    <div class="step"><div><h3>Mesaj sınırını protokol belirler</h3><p class="sub" style="margin:0">TCP'deki gibi: bir <code>Receive()</code> bir <code>Send()</code>'e denk gelmez. Uzunluk prefix'i ve <code>ReceiveExactly()</code> kullan.</p></div></div>
+    <div class="step"><div><h3>Intact olmayan stream'i kapat</h3><p class="sub" style="margin:0">Yarıda kalan bir send ya da <code>ReceiveExactly()</code>'den sonra <code>IsIntact()</code> false olur ve her çağrı <code>InvalidState</code> döner. Tek yol <code>Close()</code> ve yeni connection'dır.</p></div></div>
+    <div class="step"><div><h3>Real-time data için değil</h3><p class="sub" style="margin:0">Sabit boylu, deadline'ı olan komutlar <a href="IpcQueue.html">IpcQueue</a> ile gider. <code>LocalStream</code> boyu değişen ve gecikmesi kritik olmayan trafik içindir.</p></div></div>
+  </div>
+  <div class="warn"><b>!</b><span><b>Programcı hataları (<code>RT_ASSERT</code>):</b> başlamış bir stream'de <code>StartUp()</code>; başlamamış bir stream'de send ya da receive; boş buffer'a receive; başlamış bir stream'e <code>Accept()</code>; listener'da ikinci <code>StartUp()</code>.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>TrySend()</code>, <code>TryReceive()</code></td><td class="mid">◐</td><td>Beklemez, heap kullanmaz. System call'dur ve kernel içinde buffer kopyalar: süresi sınırlı ama sabit değil; hedefte ölçülmeli.</td></tr>
+      <tr><td><code>Try…Until()</code> formları</td><td class="mid">◐</td><td>En çok deadline'a kadar bekler. Cycle'ın deadline'ı ile kullanılır.</td></tr>
+      <tr><td><code>Send()</code>, <code>Receive()</code>, <code>ReceiveExactly()</code></td><td class="no">✗</td><td>Limitsiz bekler.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Accept()</code> formları, <code>Close()</code></td><td class="no">✗</td><td>Dosya sistemi ve kernel kaynakları: startup phase ya da I/O thread.</td></tr>
+      <tr><td><code>IsStarted()</code>, <code>IsIntact()</code>, <code>GetPath()</code></td><td class="yes">✓</td><td>Nesnedeki bir alanı okur.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0019-sockets.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden TCP tiplerine ikinci bir adres ailesi değil?</h3><div class="why"><p>Adresi dosya yolu olan bir socket'in port'u, no-delay'i, keep-alive'ı yoktur; dosyası, izni ve silinmesi vardır. Ayrı tipler yalnızca anlamlı ayarları gösterir. Interface aynı tutuldu: RtCore'un framing'i ikisinde de çalışacak.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden "Local", "Unix" değil?</h3><div class="why"><p>Ad işi söyler: aynı makine. Mekanizma platforma göre değişebilir; ad değişmez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden eski socket dosyası silinir?</h3><div class="why"><p>Crash eden server dosyasını bırakır ve <code>bind</code> o dosya varken başarısız olur. Silinmezse restart edilen server başlayamaz ve biri dosyayı elle silmek zorunda kalır. Bedeli, yukarıdaki "bir path bir server'ındır" kuralıdır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden yalnızca stream?</h3><div class="why"><p>Datagram ve seqpacket formları da var; ama sabit boylu mesajlar için zaten IpcQueue var. İhtiyaç çıkarsa eklenir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>IsSupported</code>?</h3><div class="why"><p>Her POSIX sisteminde Unix domain socket olmayabilir. Tipler her yerde derlenir; olmayan yerde <code>StartUp()</code> açıkça <code>NotSupported</code> döner ve kod bunu derleme zamanında da sorabilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden path nesnede saklanır?</h3><div class="why"><p>Destructor dosyayı silmek için path'e ihtiyaç duyar ve çağıranın verdiği metin o zamana kadar yaşamayabilir. 107 karakterlik sabit bir alan: heap yok.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> datagram / seqpacket formları, Linux abstract namespace, descriptor geçirme, karşı process'in kimliğini sorma (peer credentials), Windows backend'i. Custom OS'ta Unix domain socket olup olmadığı açık sorudur (Q11).</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">İki process: server bir socket dosyasında dinliyor; client üç farklı boyda mesaj gönderiyor, server her birini uzunluk byte'ına göre okuyor, kaç mesaj aldığını yanıtlıyor ve client process'inin bittiğini görüyor.</p>
+  <div class="codehead"><span>LocalStreamExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// İki process: server bir socket dosyasında dinler, client değişken uzunlukta mesajlar gönderir.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/LocalListener.h&gt;
+#include &lt;rt/os/LocalStream.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;sys/wait.h&gt;
+#include &lt;unistd.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstring&gt;
+
+using namespace rt::literals;
+
+// Protokol: her mesaj 1 byte uzunluk + o kadar byte metin. Stream mesaj sınırı taşımaz; sınırı
+// uzunluk byte'ı verir. (rt::os::IpcQueue'nun yapamadığı: mesajların boyu farklı olabilir.)
+constexpr std::size_t MaxTextSize = 255;
+
+// Client process'i: bağlanır, üç mesaj gönderir, server'ın yanıtını okur.
+int RunClient(rt::StringView path)
+{
+    rt::os::LocalStream link;
+    if (!link.StartUp({.Path = path, .ConnectTimeout = 2_s}).IsOk())
+    {
+        return 1;
+    }
+    const std::array&lt;const char*, 3&gt; texts{"pompa açık", "basınç 4.2 bar", "tamam"};
+    for (const char* text : texts)
+    {
+        const std::size_t size = std::strlen(text);
+        const std::array&lt;std::byte, 1&gt; length{static_cast&lt;std::byte&gt;(size)};
+        std::array&lt;std::byte, MaxTextSize&gt; body{};
+        std::memcpy(body.data(), text, size);
+        if (!link.Send(length).IsOk() || !link.Send(rt::Span&lt;const std::byte&gt;{body.data(), size}).IsOk())
+        {
+            return 2;
+        }
+    }
+    std::array&lt;std::byte, 1&gt; count{};
+    if (!link.TryReceiveExactlyFor(count, 2_s).IsOk())
+    {
+        return 3;
+    }
+    return std::to_integer&lt;int&gt;(count[0]) == 3 ? 0 : 4; // server üç mesaj saydı mı
+} // link burada kapanır: server stream'in sonunu görür
+
+int main()
+{
+    // Socket dosyasının yolu. Gerçek sistemde konfigürasyondan gelen sabit bir yoldur.
+    std::array&lt;char, 64&gt; pathText{};
+    std::snprintf(pathText.data(), pathText.size(), "/tmp/rt_local_example_%d.sock", static_cast&lt;int&gt;(getpid()));
+    const rt::StringView path{pathText.data(), std::strlen(pathText.data())};
+
+    // Startup: server dinlemeye başlar. Dosya artık vardır; client ondan sonra başlatılır.
+    rt::os::LocalListener listener;
+    if (!listener.StartUp({.Path = path}).IsOk())
+    {
+        return 1;
+    }
+    const pid_t clientProcess = fork();
+    if (clientProcess == 0)
+    {
+        _exit(RunClient(path));
+    }
+
+    rt::os::LocalStream client; // başlamamış bir stream: Accept() onu doldurur
+    if (!listener.TryAcceptFor(client, 5_s).IsOk())
+    {
+        return 2;
+    }
+    std::printf("client bağlandı\n");
+
+    // Mesajları okur: önce uzunluk, sonra tam o kadar byte. Stream bitince döngü biter.
+    std::uint8_t messageCount = 0;
+    std::array&lt;std::byte, 1&gt; length{};
+    std::array&lt;std::byte, MaxTextSize&gt; body{};
+    std::array&lt;char, MaxTextSize + 1&gt; text{};
+    while (messageCount &lt; 3 &amp;&amp; client.TryReceiveExactlyFor(length, 5_s).IsOk())
+    {
+        const std::size_t size = std::to_integer&lt;std::size_t&gt;(length[0]);
+        if (size == 0 || !client.TryReceiveExactlyFor(rt::Span&lt;std::byte&gt;{body.data(), size}, 5_s).IsOk())
+        {
+            break;
+        }
+        std::memcpy(text.data(), body.data(), size);
+        text.at(size) = '\0';
+        ++messageCount;
+        std::printf("mesaj %u (%zu byte): %s\n", static_cast&lt;unsigned&gt;(messageCount), size, text.data());
+    }
+
+    // Yanıt: kaç mesaj alındı.
+    const std::array&lt;std::byte, 1&gt; answer{std::byte{messageCount}};
+    std::printf("yanıt gönderildi: %s\n", client.Send(answer).IsOk() ? "evet" : "hayır");
+
+    // Client process'i biter; server bunu connection'ın kapanması olarak görür.
+    const rt::Result&lt;std::size_t&gt; end = client.TryReceiveFor(length, 5_s);
+    std::printf("client gitti: %s\n", end.HasFailedWith(rt::ErrKind::ConnectionClosed) ? "ConnectionClosed" : "hayır");
+    int state = 0;
+    waitpid(clientProcess, &amp;state, 0);
+    std::printf("client'ın çıkış kodu: %d\n", WIFEXITED(state) ? WEXITSTATUS(state) : -1);
+    return 0;
+} // listener burada socket dosyasını siler</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>client bağlandı
+mesaj 1 (12 byte): pompa açık
+mesaj 2 (16 byte): basınç 4.2 bar
+mesaj 3 (5 byte): tamam
+yanıt gönderildi: evet
+client gitti: ConnectionClosed
+client'ın çıkış kodu: 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Mesajların boyu farklı (12, 16 ve 5 byte) ve server boyu önceden bilmiyor: önce 1 byte uzunluk, sonra tam o kadar byte okuyor. Listener, client process'i başlatılmadan önce dinliyordu; bu yüzden client ilk denemede bağlandı. Client process'i bitince server bunu sıradan bir sonuç (<code>ConnectionClosed</code>) olarak gördü. Program biterken listener socket dosyasını sildi.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · LocalStream · kod: <code>Src/RtOs/include/rt/os/LocalStream.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// The page's own model of the life of a socket file. It follows LocalListener::StartUp() and
+// LocalStream::StartUp() in src/posix/LocalStream.cpp.
+(function () {
+  let file = "none", listening = false, lines = [];
+  const lf = document.getElementById("lf"), ls = document.getElementById("ls"), ll = document.getElementById("ll");
+  function log(text) { lines.push(text); if (lines.length > 5) lines.shift(); }
+  function draw() {
+    lf.querySelector("b").textContent = file === "none" ? "yok" : file === "socket" ? "socket dosyası" : "normal dosya";
+    lf.className = "box" + (file === "socket" ? " on" : file === "regular" ? " off" : "");
+    ls.querySelector("b").textContent = listening ? "var" : "yok";
+    ls.className = "box" + (listening ? " on" : "");
+    ll.textContent = lines.join("\n");
+  }
+  function act(a) {
+    if (a === "reset") { file = "none"; listening = false; lines = []; }
+    else if (a === "start") {
+      if (file === "regular") log("Server StartUp() → ErrKind::AlreadyExists (dosyaya dokunulmadı)");
+      else if (listening) log("Server StartUp() → Ok: ikinci server path'i devraldı; ilki yeni connection alamaz");
+      else if (file === "socket") { listening = true; log("Server StartUp() → Ok: eski socket dosyası silindi, yenisi oluşturuldu"); }
+      else { file = "socket"; listening = true; log("Server StartUp() → Ok: socket dosyası oluşturuldu (0600)"); }
+    }
+    else if (a === "stop") {
+      if (!listening) log("çalışan server yok");
+      else { listening = false; file = "none"; log("server kapandı: destructor dosyayı sildi"); }
+    }
+    else if (a === "crash") {
+      if (!listening) log("çalışan server yok");
+      else { listening = false; log("server öldü: dosya yerinde kaldı"); }
+    }
+    else if (a === "file") {
+      if (file !== "none") log("path dolu: önce sıfırla");
+      else { file = "regular"; log("path'e normal bir dosya kondu"); }
+    }
+    else if (a === "connect") {
+      if (file === "none") log("Client StartUp() → ErrKind::NotFound (dosya yok)");
+      else if (file === "regular") log("Client StartUp() → ErrKind::IoError (ECONNREFUSED: socket değil)");
+      else if (!listening) log("Client StartUp() → ErrKind::IoError (ECONNREFUSED: dinleyen yok)");
+      else log("Client StartUp() → Ok: bağlandı");
+    }
+    draw();
+  }
+  document.querySelectorAll(".life button").forEach(function (b) { b.addEventListener("click", function () { act(b.dataset.a); }); });
+  draw();
+})();
+</script>
+</body>
+</html>
