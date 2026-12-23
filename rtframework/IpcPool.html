@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · IpcPool</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.blocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 10px 0 12px }
+.block { border: 1px dashed var(--line); border-radius: 10px; padding: 8px 10px; background: var(--bg2); font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.block b { display: block; color: var(--ink); font-weight: 600; margin-bottom: 2px }
+.block.own1 { border: 1px solid var(--ok-line); background: var(--ok-bg) }
+.block.own2 { border: 1px solid var(--busy-line); background: var(--busy-bg) }
+.block.transit { border: 2px dotted var(--busy-line) }
+.procs { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-bottom: 12px }
+.proc { border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: var(--bg2); min-width: 0 }
+.proc h4 { margin: 0 0 4px; font: 600 14px var(--mono); color: var(--ink) }
+.proc .state { font: 500 12px var(--mono); color: var(--dim); margin-bottom: 10px; overflow-wrap: anywhere }
+.proc.down { border-style: dashed; opacity: .75 }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>IpcPool<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · IPCPOOL</div>
+  <h1>Büyük data'yı<br><span class="grad">kopyalamadan devret</span></h1>
+  <p class="lead"><code>rt::os::IpcPool&lt;T&gt;</code> process'ler arasında paylaşılan sabit boyutlu block'lardan oluşan bir pool'dur. Bir process bir block alır ve doldurur, block'un küçük handle'ını bir <a href="IpcQueue.html"><code>IpcQueue</code></a> mesajıyla gönderir, diğer process block'u devralır, yerinde okur ve serbest bırakır. Data hiç kopyalanmaz; her block'un her an tek bir sahibi vardır.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>kopya: data block'ta kalır</span></div>
+    <div class="stat"><b data-count="8">0</b><span>byte: queue'dan giden handle</span></div>
+    <div class="stat"><b data-count="1">0</b><span>atomic adım: her sahiplik değişimi</span></div>
+    <div class="stat"><b data-count="0">0</b><span>lock ve system call, çalışma evresinde</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/IpcPool.hpp</code> ve <code>Src/RtOs/src/common/IpcPool.cpp</code>, testler: <code>Src/RtOs/tests/IpcPoolTest.cpp</code> (gerçek process'lerle), ölçüm programı: <code>Src/RtOs/benchmarks/IpcBenchmark.cpp</code>. Karar: ADR 0018. Bellek bir <a href="SharedMemory.html"><code>rt::os::SharedMemory</code></a> region'ıdır; Windows'ta onun back end'i olmadığı için <code>StartUp()</code> <code>NotSupported</code> döner. Aynı process'in thread'leri arasında bu tipe gerek yoktur: <a href="ObjectPool.html"><code>rt::ObjectPool</code></a> ve <a href="MessageQueue.html"><code>rt::os::MessageQueue</code></a> kullanılır.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Ham <code>SharedMemory</code> yalnızca byte verir: hangi parçanın boş olduğunu, kimin yazdığını ve crash olan process'in elindekilerin ne olacağını her proje kendisi çözmek zorunda kalır. Bu en zor kısımdır ve <code>IpcPool</code> onu bir kez çözer.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Ham region'da elle yönetim</span><span>sahiplik belirsiz</span></div>
+<pre class="hl">// "Kullanımda" bayrağı region'da durur.
+if (!slot.IsUsed)        // iki process aynı anda
+{                        // "boş" görebilir
+    slot.IsUsed = true;
+    Fill(slot.Data);
+}
+
+// Process burada crash olursa slot sonsuza
+// kadar "kullanımda" kalır.
+// Okuyan, yazan bitirmeden okuyabilir.
+// Eski bir offset, yeniden kullanılan slot'u
+// gösterebilir.</pre></div>
+    <div class="good"><div class="codehead"><span>✓ IpcPool</span><span>her an tek sahip</span></div>
+<pre class="hl">const rt::os::IpcHandle&lt;Frame&gt; block{frames.Acquire()};
+if (!block.IsValid()) { /* pool boş */ }
+
+Fill(frames.Get(block));     // yalnızca sahibi erişir
+frames.Detach(block);        // yolda
+ready.TrySend(FrameReady{block});
+
+// Karşı process:
+if (frames.Attach(message.Block))   // artık onun
+{
+    Process(frames.Get(message.Block));
+    frames.Release(message.Block);  // yeniden boş
+}</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Aç</button><button>Gönder</button><button>Al</button><button>Mesaj gitmezse</button><button>Crash ve restart</button><button>İzle</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/IpcPool.hpp&gt;
+
+struct Frame                       // block'un tipi: trivially copyable, pointer içermez
+{
+    std::uint32_t Number{0};
+    std::array&lt;std::uint8_t, 65536&gt; Pixels{};
+};
+
+rt::os::IpcPool&lt;Frame&gt; frames;
+
+rt::Status Camera::StartUp()
+{
+    // Pool yoksa oluşturur (bütün block'lar boş), varsa açar.
+    // Son parametre bu process'in pool'daki kimliği: 1-255, her başlatılışında aynı,
+    // aynı anda çalışan başka hiçbir process'te kullanılmaz.
+    RT_TRY(frames.StartUp("camera-frames", 8, CameraParticipantId));
+    return rt::Ok();
+}
+// Kötü ad, block sayısı 0 ya da 65535'ten büyük, kimlik 0 ya da 255'ten büyük: ErrKind::InvalidArgument.
+// Aynı adla, başka block sayısı ya da başka block boyutuyla bir pool varsa: ErrKind::AlreadyExists.</pre></div>
+    <div class="tab">
+<pre class="hl">struct FrameReady                  // queue'dan giden küçük mesaj
+{
+    rt::os::IpcHandle&lt;Frame&gt; Block;
+};
+rt::os::IpcQueue&lt;FrameReady&gt; ready;
+
+const rt::os::IpcHandle&lt;Frame&gt; block{frames.Acquire()};   // beklemez
+if (!block.IsValid())
+{
+    return;                        // pool boş: alıcı yetişemiyor; GetExhaustedCount() sayar
+}
+Frame&amp; frame{frames.Get(block)};   // block bu process'in: yerinde doldurulur
+frame.Number = number;
+ReadSensor(frame.Pixels);
+
+frames.Detach(block);              // ÖNCE bırak: block artık "yolda", kimsenin değil
+static_cast&lt;void&gt;(ready.TrySend(FrameReady{block}));   // sonra handle'ı gönder (bkz. "Mesaj gitmezse")
+// Detach()'ten sonra frame referansı kullanılmaz.</pre></div>
+    <div class="tab">
+<pre class="hl">FrameReady message;
+ready.Receive(message);
+
+if (!frames.Attach(message.Block))     // block'u devral
+{
+    // Handle yolda olan bir block'u göstermiyor (bozuk mesaj, pool silinip yeniden kurulmuş).
+    // Programcı hatası değildir: handle başka bir process'ten gelir. Sayılır ve geçilir.
+    return;
+}
+const Frame&amp; frame{frames.Get(message.Block)};   // kopya yok: aynı byte'lar
+Process(frame);
+frames.Release(message.Block);         // block bütün process'ler için yeniden boş
+
+// Block'u başka bir process'e iletmek de mümkündür: Release() yerine Detach() ve yeni bir mesaj.</pre></div>
+    <div class="tab">
+<pre class="hl">frames.Detach(block);
+if (!ready.TrySend(FrameReady{block}))
+{
+    // Queue dolu: mesaj gitmedi, block "yolda" kaldı ve onu kimse almayacak.
+    // Gönderen geri alır; yoksa block sistem baştan başlayana kadar kayıptır.
+    const bool isMine{frames.Attach(block)};
+    RT_ASSERT(isMine);                 // handle'ı başka kimse görmedi
+    frames.Release(block);             // ya da sakla ve sonra yeniden dene
+    ++droppedFrameCount;
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Bir process crash olduğunda elindeki block'lar pool'da "onun" olarak işaretli kalır.
+// Aynı kimlikle yeniden başlatıldığında StartUp() onları serbest bırakır:
+
+RT_TRY(frames.StartUp("camera-frames", 8, CameraParticipantId));
+if (frames.GetReclaimedCount() != 0)
+{
+    // Önceki çalışma block bırakmış: büyük olasılıkla bir crash. Loglanabilir.
+}
+
+// Crash'ten önce Detach() edilip gönderilmiş block'lar geri alınmaz: onlar alıcının,
+// mesajları queue'da durur ve alıcı onları normal biçimde işler.
+
+// Sistem baştan başlarken, process'leri başlatan taraf önce pool'u siler:
+RT_TRY(rt::os::IpcPool&lt;Frame&gt;::Remove("camera-frames"));</pre></div>
+    <div class="tab">
+<pre class="hl">frames.GetBlockCount();       // block sayısı
+frames.GetFreeCount();        // şu an boş olan block sayısı (bütün block'lara bakar; izleme içindir)
+frames.GetExhaustedCount();   // bu nesnede Acquire() kaç kez boş block bulamadı
+frames.GetReclaimedCount();   // StartUp() bu kimliğin önceki çalışmasından kaç block'u serbest bıraktı
+frames.GetParticipantId();    // StartUp()'a verilen kimlik
+
+block.GetIndex();             // block'un pool'daki numarası (log için)</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Block sayısını şöyle seç: aynı anda doldurulmakta olan + queue'da bekleyen + alıcının işlemekte olduğu block'lar. Pool boş kalıyorsa (<code>GetExhaustedCount()</code> artıyorsa) alıcı yetişemiyor demektir; ne yapılacağı (frame'i atmak, hızı düşürmek) gönderenin kararıdır.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Her block'un shared memory'de bir state word'ü vardır: sahibi (boş, bir participant id ya da "yolda") ve generation'ı. Her işlem bu word üzerinde tek bir compare-and-swap'tir. Aşağıda A üretir, B tüketir. B'ye block gönder, sonra B'yi crash ettirip yeniden başlat: B'nin elindekiler geri gelir, yoldaki block'a dokunulmaz.</p>
+  <div class="card">
+    <div class="procs">
+      <div class="proc" id="pA"><h4>Process A (id 1)</h4><div class="state" id="pAState"></div>
+        <div class="controls"><button class="btn pri" id="aAcquire">Acquire()</button><button class="btn pri" id="aSend">Detach() + gönder</button></div></div>
+      <div class="proc" id="pB"><h4>Process B (id 2)</h4><div class="state" id="pBState"></div>
+        <div class="controls"><button class="btn pri" id="bAttach">Al + Attach()</button><button class="btn pri" id="bRelease">Release()</button><button class="btn" id="bToggle"></button></div></div>
+    </div>
+    <div class="controls"><button class="btn" id="mReset">Sıfırla</button></div>
+    <div class="cap">Pool "frames": 4 block (shared memory'de)</div>
+    <div class="blocks" id="mBlocks"></div>
+    <div class="out" id="mInfo"></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>State word'deki değişim</th><th>Koşul sağlanmazsa</th></tr></thead>
+    <tbody>
+      <tr><td><code>Acquire()</code></td><td>Boş → benim; generation bir artar</td><td>Boş block yoksa geçersiz handle</td></tr>
+      <tr><td><code>Detach(handle)</code></td><td>Benim → yolda</td><td><code>RT_ASSERT</code></td></tr>
+      <tr><td><code>Attach(handle)</code></td><td>Yolda → benim</td><td><code>false</code></td></tr>
+      <tr><td><code>Release(handle)</code></td><td>Benim → boş</td><td><code>RT_ASSERT</code></td></tr>
+      <tr><td><code>Get(handle)</code></td><td>Değişmez; "benim" olduğu denetlenir</td><td><code>RT_ASSERT</code></td></tr>
+      <tr><td><code>StartUp(…, id)</code></td><td>Sahibi <code>id</code> olan her block → boş</td><td></td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:14px">Generation, block'un her alınışında değişir: eski bir kullanımdan kalan handle aynı block'u göstermesine rağmen onu açmaz. Bir process bir işlemin ortasında crash olursa compare-and-swap ya yapılmıştır ya yapılmamıştır: pool yarım değişmiş kalamaz.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Her process'e kendi participant id'si</h3><p class="sub" style="margin:0">Kimlikleri sistem tasarımında bir kez dağıt (ortak bir header'da) ve bir process'e her başlatılışında aynı kimliği ver. Aynı anda çalışan iki process aynı kimliği kullanırsa ikinci başlayan, birincinin elindeki block'ları serbest bırakır: bunu kod yakalayamaz.</p></div></div>
+    <div class="step"><div><h3>Önce Detach, sonra gönder</h3><p class="sub" style="margin:0">Alıcı mesajı senin <code>Detach()</code>'inden önce işlerse <code>Attach()</code> başarısız olur. <code>Detach()</code>'ten sonra block'a dokunma: artık senin değil.</p></div></div>
+    <div class="step"><div><h3>Gitmeyen mesajın block'unu geri al</h3><p class="sub" style="margin:0">"Yolda" olan bir block'u kimse geri toplamaz: hangi process'in alacağı bilinmez. Mesaj reddedildiyse gönderen <code>Attach()</code> ile geri alır.</p></div></div>
+    <div class="step"><div><h3>Block'ta pointer yok</h3><p class="sub" style="margin:0"><code>T</code> trivially copyable olmalıdır (derleyici denetler) ve içinde pointer ya da referans bulunmamalıdır (bunu sen sağlarsın): her process block'u başka adreste görür.</p></div></div>
+    <div class="step"><div><h3>Alınan block temiz değildir</h3><p class="sub" style="margin:0">Block kurulmaz ve temizlenmez: önceki sahibinin bıraktığını (ilk seferde sıfırları) içerir. Kullanacağın alanları yaz.</p></div></div>
+    <div class="step"><div><h3>Başlangıçta aç</h3><p class="sub" style="margin:0"><code>StartUp()</code> ve <code>Remove()</code> system call yapar: yalnızca başlangıç ve kapanış evresinde. Nesne yok olunca <code>Get()</code>'in verdiği referanslar geçersizdir; elindeki block'lar pool'da senin olarak kalır (önce <code>Release()</code> et ya da bir sonraki <code>StartUp()</code>'a bırak).</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Handle bir isimdir, sahiplik değildir: kopyalamak block'u kopyalamaz ve handle yok olunca block serbest kalmaz. <code>Release()</code> çağırmayı unutan process, crash olup yeniden başlayana kadar o block'u tutar.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp</code>, <code>Remove</code>, destructor</td><td class="no">✗</td><td>Shared memory'yi açar, map eder ya da bırakır. Başlangıç ve kapanış evresinde.</td></tr>
+      <tr><td><code>Detach</code>, <code>Attach</code>, <code>Release</code>, <code>Get</code></td><td class="yes">✓</td><td>Tek bir atomic işlem. System call, lock ve bekleme yok.</td></tr>
+      <tr><td><code>Acquire</code></td><td class="yes">✓</td><td>Lock-free; boş block arar: en çok block sayısı kadar adım (sınırlı). Aramaya son bulduğu yerden başlar.</td></tr>
+      <tr><td><code>GetFreeCount</code></td><td class="mid">~</td><td>Bütün block'lara bakar: izleme içindir.</td></tr>
+      <tr><td><code>GetBlockCount</code>, <code>GetExhaustedCount</code>, <code>GetReclaimedCount</code></td><td class="yes">✓</td><td>Yalnızca bir alan okur.</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">Thread'li yapıya göre maliyet</h3>
+  <p class="sub">Ölçüm programı (<code>RtOsIpcBenchmark</code>) 4 KB'lık bir payload'ı karşı tarafa verip geri alır; üç yolu ölçer. Aşağıdaki sayılar bu sayfa yazılırken 4 çekirdekli bir Linux sanal makinesinde, Release build ile, normal (real-time olmayan) scheduling'de alındı; 50 000 gidiş-dönüşün mikrosaniye olarak süreleridir.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Yol</th><th>Ortalama</th><th>Median</th><th>p99</th></tr></thead>
+    <tbody>
+      <tr><td>Thread'ler: pointer, <code>MessageQueue</code> ile</td><td>33.7</td><td>31.6</td><td>72.4</td></tr>
+      <tr><td>Process'ler: <code>IpcPool</code> handle'ı, <code>IpcQueue</code> ile</td><td>32.2</td><td>31.3</td><td>71.3</td></tr>
+      <tr><td>Process'ler: payload'ın kendisi, <code>IpcQueue</code> ile (kopya)</td><td>37.3</td><td>35.8</td><td>78.2</td></tr>
+    </tbody></table></div>
+  <div class="note" style="margin-top:14px"><b>ℹ</b><span><b>Nasıl okunmalı?</b> Bu makinede üç yol birbirine çok yakın çıktı ve art arda çalıştırmalar arasındaki fark (yaklaşık %10) yollar arasındaki farktan büyüktü: süreyi karşı tarafı uyandırmak (her gidiş-dönüşte iki kez) belirliyor, o da thread ve process için aynı kernel işi. Pool'un kendi işlemleri ve 4 KB'lık kopya bunun yanında ölçülemeyecek kadar küçük. Fark payload büyüdükçe açılır: kopyalı yolun maliyeti boyutla artar ve queue'nun mesaj boyutu limitinde (Linux'ta varsayılan 8 KB) durur; pool'un maliyeti boyuttan bağımsızdır. Sayılar makineye, yüke ve scheduling policy'ye bağlıdır: kendi hedefinde ölç.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0018-inter-process-communication.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden reference count yok?</h3><div class="why"><p>Sayaç artırıp crash olan process sayacı sonsuza kadar yüksek bırakır ve kimin bıraktığı bilinmez. Tek sahip ve sahibin kimliği, "bu block kimde kaldı" sorusunu her an yanıtlanabilir tutar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden PID değil, participant id?</h3><div class="why"><p>Yeniden başlatılan process'in PID'i değişir ve eski PID başka bir process'e verilebilir. Sabit kimlik sayesinde process kendi eski block'larını kendi <code>StartUp()</code>'ında, başka kimseye sormadan toplar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden "yolda" diye ayrı bir durum?</h3><div class="why"><p>Gönderen crash olsa bile queue'daki mesaj geçerlidir: block gönderenin olarak kalsaydı, yeniden başlayan gönderen onu alıcının elinden geri alırdı.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden free list değil, tarama?</h3><div class="why"><p>Lock-free free list iki adımda değişir ve arada crash olan process listeyi bozuk bırakabilir. Tarama yalnızca tek word'lük adımlar kullanır; block sayısı küçük ve sabit olduğu için maliyeti sınırlıdır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden başkasının block'u RT_ASSERT, ama Attach bool?</h3><div class="why"><p><code>Get/Detach/Release</code>'e verilen handle bu process'in kendi kodundan gelir: yanlışsa bug'dır. <code>Attach</code>'e verilen handle başka bir process'ten gelir: dış girdidir ve reddedilebilir olmalıdır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden block'lar kurulmuyor?</h3><div class="why"><p>Block'u birden çok process byte olarak görür; constructor ve destructor'ın hangi process'te çalışacağı belirsiz olurdu. Trivially copyable tip bu soruyu ortadan kaldırır.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> Windows back end'i (<code>SharedMemory</code> ile birlikte), değişken boyutlu block'lar, bir block'u birden çok okuyucuya aynı anda vermek, çalışan iki process'in aynı kimliği kullandığını yakalamak. Custom OS'ta doğrulanmadı: process'ler arası lock-free 64 bit atomic'ler.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Program iki process başlatır, art arda. Producer üç frame'i pool'daki block'lara yazar, handle'larını queue ile gönderir ve kapanır. Consumer ondan sonra başlar, block'ları devralır, yerinde okur ve serbest bırakır.</p>
+  <div class="codehead"><span>IpcPoolExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir process frame'leri pool'daki block'lara yazar ve handle'larını queue ile gönderir; diğeri onları
+// kopyalamadan okur ve block'ları serbest bırakır.
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/IpcPool.hpp&gt;
+#include &lt;rt/os/IpcQueue.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;sys/wait.h&gt;
+#include &lt;unistd.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+// Block'un tipi: byte olarak paylaşılır, pointer içermez.
+struct Frame
+{
+    std::uint32_t Number{0};
+    std::array&lt;std::int32_t, 1000&gt; Samples{};
+};
+
+// Queue'dan giden küçük mesaj: frame'in kendisi değil, block'unun handle'ı.
+struct FrameReady
+{
+    rt::os::IpcHandle&lt;Frame&gt; Block;
+};
+
+constexpr rt::StringView Name{"rt-example-frames"};
+constexpr std::size_t BlockCount = 4;
+constexpr std::uint32_t ProducerId = 1; // her process'in pool'daki kimliği: her başlatılışında aynı
+constexpr std::uint32_t ConsumerId = 2;
+
+// İki process'in ortak nesneleri: ikisi de aynı adlarla açar.
+struct Channel
+{
+    rt::os::IpcPool&lt;Frame&gt; Frames;
+    rt::os::IpcQueue&lt;FrameReady&gt; Ready;
+
+    rt::Status StartUp(std::uint32_t participantId)
+    {
+        RT_TRY(Frames.StartUp(Name, BlockCount, participantId));
+        RT_TRY(Ready.StartUp(Name, BlockCount));
+        return rt::Ok();
+    }
+};
+
+int RunProducer()
+{
+    Channel channel;
+    if (!channel.StartUp(ProducerId).IsOk())
+    {
+        return 1;
+    }
+    for (std::uint32_t number = 1; number &lt;= 3; ++number)
+    {
+        const rt::os::IpcHandle&lt;Frame&gt; block = channel.Frames.Acquire();
+        if (!block.IsValid()) // pool boş: bu örnekte olmaz
+        {
+            return 2;
+        }
+        Frame&amp; frame = channel.Frames.Get(block); // block'a yerinde yazılır
+        frame.Number = number;
+        frame.Samples.fill(static_cast&lt;std::int32_t&gt;(number));
+
+        channel.Frames.Detach(block); // artık benim değil: yolda
+        if (!channel.Ready.TrySend(FrameReady{block}))
+        {
+            // Mesaj gitmedi: block'u geri alıp serbest bırakmak gönderene düşer.
+            static_cast&lt;void&gt;(channel.Frames.Attach(block));
+            channel.Frames.Release(block);
+            return 3;
+        }
+        std::printf("producer: frame %u block %u içinde gönderildi\n", number, block.GetIndex());
+    }
+    std::printf("producer: boş block sayısı %zu\n", channel.Frames.GetFreeCount());
+    return 0;
+}
+
+int RunConsumer()
+{
+    Channel channel;
+    if (!channel.StartUp(ConsumerId).IsOk())
+    {
+        return 1;
+    }
+    FrameReady message;
+    while (channel.Ready.TryReceiveFor(message, 100_ms))
+    {
+        if (!channel.Frames.Attach(message.Block)) // block artık benim; false: handle geçersiz
+        {
+            return 2;
+        }
+        const Frame&amp; frame = channel.Frames.Get(message.Block); // kopya yok: block yerinde okunur
+        std::int64_t sum = 0;
+        for (const std::int32_t sample : frame.Samples)
+        {
+            sum += sample;
+        }
+        std::printf("consumer: frame %u, toplam %lld\n", frame.Number, static_cast&lt;long long&gt;(sum));
+        channel.Frames.Release(message.Block); // block herkes için yeniden boş
+    }
+    std::printf("consumer: boş block sayısı %zu\n", channel.Frames.GetFreeCount());
+    return 0;
+}
+
+// `body` işlevini ayrı bir process'te çalıştırır ve çıkış kodunu döndürür.
+int RunInNewProcess(int (*body)())
+{
+    std::fflush(stdout);
+    const pid_t child = fork();
+    if (child == 0)
+    {
+        const int exitCode = body();
+        std::fflush(stdout);
+        _exit(exitCode);
+    }
+    int state = 0;
+    static_cast&lt;void&gt;(waitpid(child, &amp;state, 0));
+    return WIFEXITED(state) ? WEXITSTATUS(state) : -1;
+}
+
+int main()
+{
+    // Önceki bir çalışmadan kalan pool ve queue varsa silinir.
+    if (!rt::os::IpcPool&lt;Frame&gt;::Remove(Name).IsOk() || !rt::os::IpcQueue&lt;FrameReady&gt;::Remove(Name).IsOk())
+    {
+        std::printf("eski nesneler silinemedi\n");
+        return 1;
+    }
+
+    const int producerExitCode = RunInNewProcess(&amp;RunProducer);
+    std::printf("producer process bitti, çıkış kodu %d\n", producerExitCode);
+
+    const int consumerExitCode = RunInNewProcess(&amp;RunConsumer);
+    std::printf("consumer process bitti, çıkış kodu %d\n", consumerExitCode);
+
+    const bool isRemoved =
+        rt::os::IpcPool&lt;Frame&gt;::Remove(Name).IsOk() &amp;&amp; rt::os::IpcQueue&lt;FrameReady&gt;::Remove(Name).IsOk();
+    std::printf("pool ve queue silindi: %s\n", isRemoved ? "evet" : "hayır");
+    return (producerExitCode == 0 &amp;&amp; consumerExitCode == 0 &amp;&amp; isRemoved) ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>producer: frame 1 block 0 içinde gönderildi
+producer: frame 2 block 1 içinde gönderildi
+producer: frame 3 block 2 içinde gönderildi
+producer: boş block sayısı 1
+producer process bitti, çıkış kodu 0
+consumer: frame 1, toplam 1000
+consumer: frame 2, toplam 2000
+consumer: frame 3, toplam 3000
+consumer: boş block sayısı 4
+consumer process bitti, çıkış kodu 0
+pool ve queue silindi: evet</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Queue'dan giden mesaj 8 byte; 4 KB'lık frame hiç kopyalanmıyor. Producer kapandığında boş block sayısı 1: üç block "yolda" ve producer'ın yok olması onları geri almıyor. Consumer hepsini işledikten sonra sayı yeniden 4. Pool ve queue aynı adı taşıyabiliyor, çünkü adları ayrı yerlerde duruyor.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · IpcPool · kod: <code>Src/RtOs/include/rt/os/IpcPool.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// Kurallar C++ koduyla aynı: Acquire boş bir block'u alır ve generation'ı artırır; Detach "benim"i
+// "yolda" yapar; Attach "yolda"yı "benim" yapar; Release boşaltır; aynı kimlikle StartUp, o kimliğin
+// block'larını boşaltır ve yoldakilere dokunmaz. Queue modelde sıralı bir handle listesidir.
+(function () {
+  const Count = 4, Free = 0, Transit = -1;
+  let owner, generation, queue, aHeld, bHeld, bUp, note, reclaimed;
+  function reset() {
+    owner = new Array(Count).fill(Free); generation = new Array(Count).fill(0);
+    queue = []; aHeld = []; bHeld = []; bUp = true; reclaimed = 0;
+    note = "İki process de StartUp() çağırdı. Bütün block'lar boş.";
+  }
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  function name(handle) { return "block " + handle.index + " (gen " + handle.generation + ")"; }
+  function render() {
+    const box = document.getElementById("mBlocks"); box.innerHTML = "";
+    owner.forEach(function (who, index) {
+      const cell = document.createElement("div");
+      cell.className = "block" + (who === 1 ? " own1" : who === 2 ? " own2" : who === Transit ? " transit" : "");
+      cell.innerHTML = "<b>block " + index + "</b>" +
+        (who === Free ? "boş" : who === Transit ? "yolda" : "sahibi: " + (who === 1 ? "A" : "B")) + "<br>gen " + generation[index];
+      box.appendChild(cell);
+    });
+    document.getElementById("pAState").textContent = "elinde: " + (aHeld.length ? aHeld.map(name).join(", ") : "yok");
+    document.getElementById("pB").className = "proc" + (bUp ? "" : " down");
+    document.getElementById("pBState").textContent = bUp ? "elinde: " + (bHeld.length ? bHeld.map(name).join(", ") : "yok") : "kapalı (crash)";
+    document.getElementById("bToggle").textContent = bUp ? "Crash ettir" : "Yeniden başlat";
+    document.getElementById("aSend").disabled = aHeld.length === 0;
+    document.getElementById("bAttach").disabled = !bUp || queue.length === 0;
+    document.getElementById("bRelease").disabled = !bUp || bHeld.length === 0;
+    const free = owner.filter(function (who) { return who === Free; }).length;
+    document.getElementById("mInfo").innerHTML =
+      row("son işlem", note) + row("queue'daki handle'lar", queue.length ? queue.map(name).join(", ") : "yok") +
+      row("GetFreeCount()", free) + row("B: GetReclaimedCount()", reclaimed);
+  }
+  document.getElementById("aAcquire").onclick = function () {
+    const index = owner.indexOf(Free);
+    if (index < 0) { note = "A: Acquire() geçersiz handle döndü: boş block yok."; render(); return; }
+    owner[index] = 1; generation[index] += 1;
+    const handle = { index: index, generation: generation[index] }; aHeld.push(handle);
+    note = "A: Acquire() " + name(handle) + " verdi. Block A'nın: yalnızca A yazabilir.";
+    render();
+  };
+  document.getElementById("aSend").onclick = function () {
+    const handle = aHeld.shift(); owner[handle.index] = Transit; queue.push(handle);
+    note = "A: Detach() ile " + name(handle) + " yolda; 8 byte'lık handle queue'ya kondu. A crash olsa da bu block alıcıya ulaşır.";
+    render();
+  };
+  document.getElementById("bAttach").onclick = function () {
+    const handle = queue.shift();
+    if (owner[handle.index] === Transit && generation[handle.index] === handle.generation) {
+      owner[handle.index] = 2; bHeld.push(handle);
+      note = "B: mesajı aldı, Attach() true döndü. " + name(handle) + " artık B'nin; data kopyalanmadı.";
+    } else { note = "B: Attach() false döndü: handle yolda olan bir block'u göstermiyor."; }
+    render();
+  };
+  document.getElementById("bRelease").onclick = function () {
+    const handle = bHeld.shift(); owner[handle.index] = Free;
+    note = "B: Release() ile " + name(handle) + " bütün process'ler için yeniden boş.";
+    render();
+  };
+  document.getElementById("bToggle").onclick = function () {
+    if (bUp) {
+      bUp = false; const count = bHeld.length; bHeld = [];
+      note = "B crash oldu. Elindeki " + count + " block pool'da hâlâ \"sahibi: B\" olarak işaretli: kimse kullanamaz. Queue'daki mesajlar yerinde.";
+    } else {
+      bUp = true; reclaimed = 0;
+      owner.forEach(function (who, index) { if (who === 2) { owner[index] = Free; reclaimed += 1; } });
+      note = "B aynı kimlikle (2) yeniden başladı: StartUp() " + reclaimed + " block'u serbest bıraktı. Yoldaki block'lara dokunulmadı.";
+    }
+    render();
+  };
+  document.getElementById("mReset").onclick = function () { reset(); render(); };
+  reset(); render();
+})();
+</script>
+</body>
+</html>
