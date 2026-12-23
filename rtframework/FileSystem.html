@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · FileSystem</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.ar { display: grid; gap: 12px }
+.ar .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.ar .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px }
+.ar .box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.ar .box small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px }
+.ar .box b { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; white-space: pre-wrap }
+.ar .box.on { border-color: var(--ok-line); background: var(--ok-bg) }
+.ar .box.on b { color: var(--ok-ink) }
+.ar .box.off { border-color: var(--err-line); background: var(--err-bg) }
+.ar .box.off b { color: var(--err-ink) }
+.ar .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 108px; overflow-wrap: anywhere; white-space: pre-wrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>FileSystem<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · FILESYSTEM</div>
+  <h1>Path'ler üzerinde işlemler:<br><span class="grad">sor, sil, rename, dizin, boş yer</span></h1>
+  <p class="lead"><code>rt::os::FileSystem</code> yalnızca static function'lardan oluşur: bir path'te ne olduğunu sorar, dosya ve boş dizin siler, tek adımda rename eder, dizin oluşturur, boş yeri söyler. Her çağrı sonucunu <code>rt::Status</code> ya da <code>rt::Result</code> ile bildirir; exception ve heap yoktur.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="10">0</b><span>static function</span></div>
+    <div class="stat"><b data-count="255">0</b><span>karakter: en uzun path</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma</span></div>
+    <div class="stat"><b data-count="0">0</b><span>recursive silme</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/FileSystem.h</code> ve <code>Src/RtOs/src/common/FileSystem.cpp</code>, platform backend'i: <code>Src/RtOs/src/posix/FileSystemNative.cpp</code> ve <code>Src/RtOs/src/windows/FileSystemNative.cpp</code>, testler: <code>Src/RtOs/tests/FileSystemTest.cpp</code>. Karar: ADR 0020. Windows backend'i derlendi ama bu satır yazılırken henüz bir Windows makinesinde çalıştırılmadı. Dosyanın içeriği <a href="File.html">File</a>'ın işidir. Dizin listeleme <code>rt::os::DirectoryReader</code>'ın işi olacak: <span class="soon">TASARIM</span> aşamasında (kararlar alındı, kod yazılmadı).</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Kayıt dizinini hazırlamak, eski kayıtları silmek, ayar dosyasını güvenle değiştirmek, diskte yer kalıp kalmadığına bakmak: bunlar dosyanın içeriğiyle değil adıyla ilgili işlerdir. <code>std::filesystem</code> bu projede kullanılamaz.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th><code>std::filesystem</code></th><th><code>rt::os::FileSystem</code></th></tr></thead>
+    <tbody>
+      <tr><td>Path tipi</td><td><code>std::filesystem::path</code>: heap'te string</td><td><code>rt::StringView</code>: kopyalanmaz, heap yok</td></tr>
+      <tr><td>Hata</td><td>Exception, ya da her çağrıya <code>std::error_code</code></td><td><code>rt::Status</code> / <code>rt::Result</code>, türü <code>ErrKind</code> ile sorulur</td></tr>
+      <tr><td>Rename'in kalıcılığı</td><td>Yok</td><td><code>SyncDirectory()</code></td></tr>
+      <tr><td>Recursive silme</td><td><code>remove_all</code>: yanlış path ile her şeyi siler</td><td>Yok: yalnızca dosya ve boş dizin</td></tr>
+      <tr><td>Path uzunluğu</td><td>Platforma göre değişir</td><td>Her yerde en çok 255 karakter</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Sor</button><button>Dizin oluştur</button><button>Sil</button><button>Atomic replace</button><button>Boş yer</button><button>Hatalar</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/FileSystem.h&gt;
+
+using rt::os::FileSystem;
+
+// Ne var, ne kadar, en son ne zaman değişti?
+const rt::Result&lt;rt::os::FileInfo&gt; info{FileSystem::GetInfo("/data/run-0042.rec")};
+if (info.IsOk())
+{
+    info.GetValue().Kind;        // FileKind::File · Directory · Other
+    info.GetValue().Size;        // byte; dosya değilse 0
+    info.GetValue().ModifiedAt;  // 1970'ten beri saniye (UTC)
+}
+else if (info.HasFailedWith(rt::ErrKind::NotFound)) { /* orada bir şey yok */ }
+
+// Kısa formlar.
+if (FileSystem::Exists("/data/calibration.bin")) { /* ... */ }
+const rt::Result&lt;std::uint64_t&gt; size{FileSystem::GetSize("/data/run-0042.rec")};</pre></div>
+    <div class="tab">
+<pre class="hl">// Tek seviye: üstündeki dizin orada olmalı.
+RT_TRY(FileSystem::MakeDirectory("/data/records"));          // varsa: AlreadyExists
+
+// Aradaki eksik dizinlerle birlikte; hepsi zaten varsa da Ok.
+// Startup phase'de kayıt dizinini hazırlamanın yolu budur.
+RT_TRY(FileSystem::MakeDirectories("/data/records/2026/12"));
+
+// POSIX'te yeni dizin yalnızca sahibine açıktır (0700).</pre></div>
+    <div class="tab">
+<pre class="hl">RT_TRY(FileSystem::Remove("/data/records/run-0001.rec"));    // dosya; dizini reddeder
+
+// Dizin yalnızca boşsa silinir.
+const rt::Status status{FileSystem::RemoveEmptyDirectory("/data/records/2025")};
+if (status.HasFailedWith(rt::ErrKind::InvalidState)) { /* içinde hâlâ bir şey var */ }
+
+// İçeriğiyle birlikte silen bir çağrı yoktur: ne oluşturduysan onu, adıyla sil.</pre></div>
+    <div class="tab">
+<pre class="hl">// Yarım yazılmış hali hiç görülmemesi gereken dosya (ayar, index) üzerine yazılmaz, değiştirilir.
+rt::os::File file;
+RT_TRY(file.StartUp({.Path = "/etc/myapp/settings.tmp",          // aynı dizinde geçici ad
+                     .Access = rt::os::FileAccess::Write,
+                     .Creation = rt::os::FileCreation::CreateOrTruncate}));
+RT_TRY(file.Write(content));
+RT_TRY(file.Sync());                                             // içerik diskte
+RT_TRY(file.Close());
+
+RT_TRY(FileSystem::Rename("/etc/myapp/settings.tmp", "/etc/myapp/settings"));   // tek adım
+RT_TRY(FileSystem::SyncDirectory("/etc/myapp"));                                // ad da diskte</pre></div>
+    <div class="tab">
+<pre class="hl">// path: sorulan file system'deki bir dizin.
+const rt::Result&lt;rt::os::SpaceInfo&gt; space{FileSystem::GetSpace("/data")};
+RT_TRY(space);
+
+space.GetValue().Capacity;    // file system'in boyutu, byte
+space.GetValue().Available;   // bu process'in hâlâ yazabileceği byte
+
+if (space.GetValue().Available &lt; NeededForOneRun)
+{
+    // Kayda başlamadan önce eski kayıtları sil ya da operatöre bildir.
+}
+
+// Soru ile yazma arasında yer başkası tarafından doldurulabilir: Write() yine de NoSpace dönebilir.</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Status status{FileSystem::Rename(from, to)};
+
+status.HasFailedWith(rt::ErrKind::NotFound);          // from yok, ya da to'nun dizini yok
+status.HasFailedWith(rt::ErrKind::NotSupported);      // iki path ayrı file system'lerde: kopyalama yapılmaz
+status.HasFailedWith(rt::ErrKind::PermissionDenied);  // izin yok, ya da read-only file system
+status.HasFailedWith(rt::ErrKind::InvalidArgument);   // boş, 255'ten uzun ya da NUL içeren path
+
+// Diğer çağrılar:
+//   MakeDirectory()          AlreadyExists · NotFound (üst dizin yok)
+//   RemoveEmptyDirectory()   InvalidState (boş değil) · InvalidArgument (dizin değil)
+//   GetSize()                InvalidArgument (dosya değil)
+//   her çağrı                NoSpace, IoError, ... : işletim sisteminin kendi kodu</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Çağrıların çoğu tek bir system call'dur. Üzerinde durmaya değer olan, birkaçının birlikte kullanıldığı "atomic replace"tir. Aşağıdaki model adımları sırayla yürütür; her adımdan sonra gücü kesip diskte ne kaldığına bakabilirsin.</p>
+  <div class="card ar">
+    <div class="boxes">
+      <div class="box" id="as"><small>settings (diskte)</small><b></b></div>
+      <div class="box" id="at"><small>settings.tmp (diskte)</small><b></b></div>
+      <div class="box" id="an"><small>sıradaki adım</small><b></b></div>
+    </div>
+    <div class="row">
+      <button class="btn pri" data-a="step">Sıradaki adımı yürüt</button>
+      <button class="btn" data-a="power">Güç kesilir</button>
+      <button class="btn" data-a="naive">Üzerine yaz (yanlış yol)</button>
+      <button class="btn" data-a="reset">Sıfırla</button>
+    </div>
+    <div class="log" id="al"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Çağrı</th><th>POSIX</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td><code>GetInfo()</code></td><td><code>stat</code>: link izlenir</td><td><code>GetFileAttributesExW</code>; zaman 1601'den 1970'e çevrilir</td></tr>
+      <tr><td><code>Remove()</code></td><td><code>unlink</code></td><td><code>DeleteFileW</code></td></tr>
+      <tr><td><code>RemoveEmptyDirectory()</code></td><td><code>rmdir</code></td><td><code>RemoveDirectoryW</code></td></tr>
+      <tr><td><code>Rename()</code></td><td><code>rename</code></td><td><code>MoveFileExW</code>: replace + write-through (disk için kendisi bekler)</td></tr>
+      <tr><td><code>MakeDirectory()</code></td><td><code>mkdir</code>, mode 0700</td><td><code>CreateDirectoryW</code>: üst dizinin izinleri</td></tr>
+      <tr><td><code>GetSpace()</code></td><td><code>statvfs</code>: <code>f_blocks</code>, <code>f_bavail</code></td><td><code>GetDiskFreeSpaceExW</code></td></tr>
+      <tr><td><code>SyncDirectory()</code></td><td>Dizini açar, <code>fsync</code>, kapatır</td><td>Yapacak iş yok: yalnızca path'in dizin olduğuna bakar</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b><code>MakeDirectories()</code> iki yönde yürür.</b> Önce yukarı: path'in var olan en uzun parçasını bulur (dizin olmalı; değilse <code>AlreadyExists</code>). Sonra aşağı: eksik dizinleri sırayla oluşturur. Böylece root'u ya da bir drive'ı oluşturmayı hiç denemez; bu sırada başka bir process aynı dizini oluşturduysa bunu hata saymaz. Path en çok 255 karakter olduğu için iki yürüyüş de sınırlıdır.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Real-time thread'de çağrılmaz</h3><p class="sub" style="margin:0">Buradaki her çağrı disk için bekleyebilir. Dizinler startup phase'de hazırlanır; temizlik ve rename bir I/O thread'inin işidir.</p></div></div>
+    <div class="step"><div><h3>Geçici dosya aynı dizinde olur</h3><p class="sub" style="margin:0"><code>Rename()</code> yalnızca aynı file system içinde tek adımdır; başka bir file system'e <code>NotSupported</code> döner ve kopyalamaz. Geçici dosyayı hedefin yanına koy.</p></div></div>
+    <div class="step"><div><h3>Rename'den sonra <code>SyncDirectory()</code></h3><p class="sub" style="margin:0">Dosyanın içeriğini <code>File::Sync()</code>, adını <code>SyncDirectory()</code> kalıcı yapar. Yeni oluşturulan bir dosya için de aynısı geçerlidir: dizini sync edilmemiş bir dosya, güç kesilince adıyla birlikte kaybolabilir.</p></div></div>
+    <div class="step"><div><h3>"Var mı?" sorusuna güvenip iş yapma</h3><p class="sub" style="margin:0"><code>Exists()</code> ile sonraki çağrı arasında durum değişebilir. Soru sormak yerine işi yap ve sonucuna bak: <code>FileCreation::CreateNew</code> "yoksa oluştur"u tek adımda yapar, <code>Remove()</code> olmayan dosyayı <code>NotFound</code> ile bildirir.</p></div></div>
+    <div class="step"><div><h3><code>GetSpace()</code> bir tahmindir</h3><p class="sub" style="margin:0">Yer, soru ile yazma arasında dolabilir. Önceden bak, ama <code>ErrKind::NoSpace</code>'i yine de ele al.</p></div></div>
+    <div class="step"><div><h3>Path'ler konfigürasyondan, mutlak ve <code>/</code> ile</h3><p class="sub" style="margin:0">Relative path process'in çalışma dizinine göre çözülür ve o dizin programın nasıl başlatıldığına bağlıdır. <code>/</code> her platformda çalışır.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>GetInfo()</code>, <code>Exists()</code>, <code>GetSize()</code>, <code>GetSpace()</code></td><td class="no">✗</td><td>Dizin araması: metadata cache'te değilse diskten okunur.</td></tr>
+      <tr><td><code>Remove()</code>, <code>RemoveEmptyDirectory()</code>, <code>Rename()</code></td><td class="no">✗</td><td>File system'in journal'ına yazar; büyük bir dosyayı silmek uzun sürebilir.</td></tr>
+      <tr><td><code>MakeDirectory()</code>, <code>MakeDirectories()</code></td><td class="no">✗</td><td>Yer ayırır ve metadata yazar.</td></tr>
+      <tr><td><code>SyncDirectory()</code></td><td class="no">✗</td><td>Disk yazana kadar bekler.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Hiçbiri heap kullanmaz ve hepsi birden çok thread'den çağrılabilir; ama süreleri diske bağlıdır ve üst sınırı yoktur. Bu tablonun tamamı ✗'dir: dosya sistemi real-time loop'un dışında kalır.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0020-files.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>MakeDirectory</code>, <code>CreateDirectory</code> değil?</h3><div class="why"><p><code>CreateDirectory</code> ve <code>RemoveDirectory</code>, <code>&lt;windows.h&gt;</code> içinde macro'dur (<code>CreateDirectoryW</code>, <code>RemoveDirectoryW</code> olurlar). O header'ı include eden bir program bu adlardaki function'ları çağıramazdı. <code>RemoveEmptyDirectory</code> ayrıca ne istediğini de söyler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden recursive silme yok?</h3><div class="why"><p>Yanlış bir path ile çağrılan "hepsini sil" geri alınamaz ve süresi tahmin edilemez. Kayıt temizliği yapan kod, neyi sildiğini adıyla bilmelidir: dizini listeler, dosyaları tek tek siler, sonra boş dizini siler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden static function'lar?</h3><div class="why"><p>Tutulacak bir durum yok: her çağrı bir path alır ve işini yapar. <code>rt::os::MonotonicClock</code> ile aynı kalıp. Durum gerektiren tek iş, dizin listeleme, ayrı bir tiptir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Rename()</code> kopyalamaz?</h3><div class="why"><p>Başka bir file system'e taşımak kopyalayıp silmek demektir: tek adım değildir, yarıda kalabilir ve süresi dosyanın boyutuna bağlıdır. Bunu sessizce yapmak, "tek adım" sözünü bozardı. İsteyen kod kopyalamayı açıkça yazar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Exists()</code> bool döner?</h3><div class="why"><p>En sık sorulan soru için en kısa form. Bedeli: "yok" ile "öğrenilemedi" ayrılmaz. Ayırmak gereken yerde <code>GetInfo()</code> kullanılır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden zaman düz bir sayı?</h3><div class="why"><p>Framework'te henüz wall-clock zaman tipi yok (<a href="MonotonicClock.html">MonotonicClock</a> bilerek yalnızca monotonic). O tip tasarlanınca <code>ModifiedAt</code> ona geçecek; şimdilik 1970'ten beri saniye, her platformda aynı.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> dosya kopyalama, izinleri değiştirme, link oluşturma, dizin izleme (watch), wildcard, temporary file adı üretme, path birleştirme yardımcıları. Custom OS'ta <code>statvfs</code>, dizinde <code>fsync</code> ve <code>rename</code>'in tek adım olduğu henüz doğrulanmadı (Q11).</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir ayar dosyası iki kez "atomic replace" ile kaydedilir: geçici ada yaz, sync et, rename et, dizini sync et. Sonra dosya sorulur, boş yere bakılır ve oluşturulan her şey adıyla silinir.</p>
+  <div class="codehead"><span>FileSystemExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir ayar dosyası "atomic replace" ile güncellenir: yeni içerik geçici bir adla yazılır, diske indirilir
+// ve tek adımda eski dosyanın yerine geçirilir. Güç ne zaman kesilirse kesilsin dosya ya eski ya da
+// yeni haliyle bütündür; yarım yazılmış bir ayar dosyası oluşmaz.
+// Dosya sistemi çağrıları disk için bekleyebilir: bu kod bir I/O thread'inde ya da startup phase'de çalışır.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/File.h&gt;
+#include &lt;rt/os/FileSystem.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstring&gt;
+
+using rt::os::FileSystem;
+
+constexpr rt::StringView RootDirectory{"rt-example-fs"};
+constexpr rt::StringView ConfigDirectory{"rt-example-fs/config"};
+constexpr rt::StringView SettingsPath{"rt-example-fs/config/settings.txt"};
+constexpr rt::StringView TemporaryPath{"rt-example-fs/config/settings.txt.tmp"};
+
+// Kısa bir text'i File'ın aldığı byte'lar olarak yazar.
+rt::Status WriteText(rt::os::File&amp; file, rt::StringView text)
+{
+    std::array&lt;std::byte, 64&gt; bytes{};
+    if (text.size() &gt; bytes.size())
+    {
+        return rt::ErrKind::OutOfRange;
+    }
+    std::memcpy(bytes.data(), text.data(), text.size());
+    return file.Write(rt::Span&lt;const std::byte&gt;{bytes.data(), text.size()});
+}
+
+rt::Status SaveSettings(rt::StringView text)
+{
+    // 1. Yeni içerik geçici dosyaya yazılır ve diske indirilir.
+    rt::os::File file;
+    RT_TRY(file.StartUp({.Path = TemporaryPath,
+                         .Access = rt::os::FileAccess::Write,
+                         .Creation = rt::os::FileCreation::CreateOrTruncate}));
+    RT_TRY(WriteText(file, text));
+    RT_TRY(file.Sync());
+    RT_TRY(file.Close());
+
+    // 2. Tek adımda asıl adın yerine geçer: okuyan biri ya eskiyi ya yeniyi görür.
+    RT_TRY(FileSystem::Rename(TemporaryPath, SettingsPath));
+
+    // 3. Ad değişikliği de diske iner.
+    return FileSystem::SyncDirectory(ConfigDirectory);
+}
+
+rt::Status Run()
+{
+    // Aradaki eksik dizinlerle birlikte; zaten varsa da Ok.
+    RT_TRY(FileSystem::MakeDirectories(ConfigDirectory));
+
+    RT_TRY(SaveSettings("rate=100\n"));
+    RT_TRY(SaveSettings("rate=250\nmode=fast\n"));
+
+    RT_TRY_ASSIGN(const rt::os::FileInfo info, FileSystem::GetInfo(SettingsPath));
+    std::printf("settings.txt: %s, %ju byte\n", info.Kind == rt::os::FileKind::File ? "file" : "baska bir sey",
+                static_cast&lt;std::uintmax_t&gt;(info.Size));
+    std::printf("gecici dosya kaldi mi: %s\n", FileSystem::Exists(TemporaryPath) ? "evet" : "hayir");
+
+    // Kayıt başlatmadan önce: yer var mı?
+    RT_TRY_ASSIGN(const rt::os::SpaceInfo space, FileSystem::GetSpace(ConfigDirectory));
+    std::printf("bos yer soruldu: %s\n", space.Available &lt;= space.Capacity ? "tamam" : "tutarsiz");
+
+    // Dolu bir dizin silinmez: önce içindekiler.
+    const rt::Status tooEarly{FileSystem::RemoveEmptyDirectory(ConfigDirectory)};
+    std::printf("dolu dizini silme: %s\n", tooEarly.HasFailedWith(rt::ErrKind::InvalidState) ? "InvalidState" : "?");
+
+    RT_TRY(FileSystem::Remove(SettingsPath));
+    RT_TRY(FileSystem::RemoveEmptyDirectory(ConfigDirectory));
+    RT_TRY(FileSystem::RemoveEmptyDirectory(RootDirectory));
+    std::printf("temizlendi: %s\n", FileSystem::Exists(RootDirectory) ? "hayir" : "evet");
+    return {};
+}
+
+int main()
+{
+    const bool isOk{Run().IsOk()};
+    std::printf("%s\n", isOk ? "bitti" : "HATA");
+    return isOk ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>settings.txt: file, 19 byte
+gecici dosya kaldi mi: hayir
+bos yer soruldu: tamam
+dolu dizini silme: InvalidState
+temizlendi: evet
+bitti</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> İkinci kayıt birincinin yerine geçti: dosya 19 byte (<code>rate=250</code> ve <code>mode=fast</code> satırları) ve geçici dosya ortada kalmadı, çünkü rename onu taşıdı. Kayıt sırasında <code>settings.txt</code> hiçbir an yarım değildi. Dolu dizini silme isteği <code>InvalidState</code> ile reddedildi; program önce dosyayı, sonra içten dışa iki dizini sildi. Boş yer için sayı basılmadı, çünkü her makinede farklıdır: örnek yalnızca sorunun cevaplandığını gösterir.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · FileSystem · kod: <code>Src/RtOs/include/rt/os/FileSystem.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// The page's own model of replacing a file in one step. It follows the rule in
+// Doc/Guides/CppRealtime.md (write a temporary file, Sync, Rename, SyncDirectory) and what each step
+// leaves on the disk if the power is cut after it.
+(function () {
+  const steps = [
+    { name: 'Write(settings.tmp, "v2")', run: function () { return "veri OS'ta; diskte henüz bir şey yok"; } },
+    { name: "Sync(settings.tmp)", run: function () { tmpDisk = "v2"; tmpNameDisk = true; return "yeni içerik diskte, geçici adla"; } },
+    { name: "Rename(settings.tmp → settings)", run: function () { renamed = true; return "çalışan programlar artık v2'yi görür; ad değişikliği henüz OS'ta"; } },
+    { name: "SyncDirectory()", run: function () { renameDisk = true; return "ad değişikliği de diskte: iş tamam"; } }
+  ];
+  let next, tmpDisk, tmpNameDisk, renamed, renameDisk, broken, lines;
+  const as = document.getElementById("as"), at = document.getElementById("at"), an = document.getElementById("an"), al = document.getElementById("al");
+  function init() { next = 0; tmpDisk = ""; tmpNameDisk = false; renamed = false; renameDisk = false; broken = false; lines = []; }
+  function log(text) { lines.push(text); if (lines.length > 5) lines.shift(); }
+  function draw() {
+    const settings = broken ? "v2 (yarım!)" : renameDisk ? "v2" : "v1";
+    const tmp = renameDisk ? "(yok)" : tmpNameDisk ? tmpDisk : "(yok)";
+    as.querySelector("b").textContent = settings;
+    as.className = "box" + (broken ? " off" : " on");
+    at.querySelector("b").textContent = tmp;
+    at.className = "box";
+    an.querySelector("b").textContent = next < steps.length ? steps[next].name : "(bitti)";
+    al.textContent = lines.join("\n");
+  }
+  function act(a) {
+    if (a === "reset") { init(); }
+    else if (a === "step") {
+      if (broken) log("önce sıfırla");
+      else if (next >= steps.length) log("bütün adımlar yürütüldü: sıfırla");
+      else { const step = steps[next]; next += 1; log(step.name + " → Ok: " + step.run()); }
+    }
+    else if (a === "power") {
+      if (broken) log("güç kesildi: settings yarım yazılmış halde kaldı");
+      else if (renameDisk) log("güç kesildi: settings = v2, bütün");
+      else if (renamed) log("güç kesildi: settings v1 ya da v2 olabilir, ikisi de bütün (model v1'i gösterir)");
+      else if (tmpNameDisk) log("güç kesildi: settings = v1, bütün; settings.tmp geride kaldı (startup'ta silinir)");
+      else log("güç kesildi: settings = v1, bütün");
+      const keepBroken = broken, keepDone = renameDisk, keepTmp = tmpNameDisk && !renameDisk, keepTmpDisk = tmpDisk;
+      const keepLines = lines; init(); lines = keepLines;
+      broken = keepBroken; renameDisk = keepDone; if (keepDone) next = steps.length;
+      if (keepTmp) { tmpNameDisk = true; tmpDisk = keepTmpDisk; }
+    }
+    else if (a === "naive") {
+      if (next > 0 || broken) log("önce sıfırla");
+      else { broken = true; log("settings doğrudan açılıp üzerine yazılıyor: yazma sürerken dosya yarım"); }
+    }
+    draw();
+  }
+  document.querySelectorAll(".ar button").forEach(function (b) { b.addEventListener("click", function () { act(b.dataset.a); }); });
+  init(); draw();
+})();
+</script>
+</body>
+</html>
