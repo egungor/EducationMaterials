@@ -71,7 +71,10 @@
       holder.className = "ico";
       holder.setAttribute("aria-hidden", "true");
       holder.style.color = "var(--" + icon[0] + ")";
-      holder.innerHTML = '<svg viewBox="0 0 24 24" focusable="false">' + icon[1] + "</svg>";
+      // Size and stroke are attributes here, not only rules of RtDoc.css: with an older RtDoc.css from
+      // the browser's cache the drawing would otherwise fill the card, in solid black.
+      holder.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" ' +
+        'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false">' + icon[1] + "</svg>";
       card.insertBefore(holder, card.firstChild);
       card.classList.add("has-ico");
     }
