@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · TcpStream</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.pipe { display: grid; gap: 12px }
+.pipe .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.pipe .bytes { display: flex; flex-wrap: wrap; gap: 4px; min-height: 38px; padding: 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset) }
+.pipe .bytes span { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; border: 1px solid var(--ok-line); background: var(--ok-bg); color: var(--ok-ink); font-family: var(--mono); font-size: 13px }
+.pipe .bytes em { color: var(--muted); font-style: normal; align-self: center; padding: 0 6px }
+.pipe .bytes b { align-self: center; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--err-line); background: var(--err-bg); color: var(--err-ink); font-family: var(--mono); font-size: 12px }
+.pipe .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 108px; overflow-wrap: anywhere; white-space: pre-wrap }
+.pipe .state { font-family: var(--mono); font-size: 13px; color: var(--muted) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>TcpStream<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · TCPSTREAM · TCPLISTENER</div>
+  <h1>Bir connection, iki yönde byte.<br><span class="grad">Timeout'u ve sonu belli TCP</span></h1>
+  <p class="lead"><code>rt::os::TcpStream</code> bir TCP connection'ıdır: client tarafı <code>StartUp()</code> ile bağlanır, server tarafı stream'lerini <code>rt::os::TcpListener::Accept()</code>'ten alır. <code>Send()</code> ya hepsini gönderir ya hata döner; karşı tarafın kapatması kendi <code>ErrKind</code>'ıdır.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="2">0</b><span>tip: stream ve listener</span></div>
+    <div class="stat"><b data-count="4">0</b><span>bekleme formu</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma</span></div>
+    <div class="stat"><b data-count="0">0</b><span>SIGPIPE</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/TcpStream.h</code> ve <code>TcpListener.h</code>, backend: <code>Src/RtOs/src/posix/TcpStream.cpp</code>, <code>TcpListener.cpp</code>, <code>StreamSupport.cpp</code>, testler: <code>Src/RtOs/tests/TcpStreamTest.cpp</code>. Karar: ADR 0019. Adres tipleri: <a href="Ipv4Address.html">Ipv4Address sayfası</a>; datagram'lar için: <a href="UdpSocket.html">UdpSocket sayfası</a>. Windows'ta tipler derlenir ama <code>IsSupported</code> false'tur: Winsock backend'i <span class="soon">TASARIM</span> aşamasında. Mesaj framing'i ve reconnect RtCore'un işidir ve henüz yazılmadı.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Çıplak BSD socket'inde TCP'nin dört tuzağı vardır: <code>send</code> istenenden azını gönderip dönebilir; <code>recv</code>'in 0 dönmesi "karşı taraf kapattı" demektir ve kolay unutulur; kapanmış bir connection'a yazmak <code>SIGPIPE</code> ile programı öldürür; <code>connect</code> dakikalarca bekleyebilir.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Çıplak BSD socket</span><span>dört tuzak</span></div>
+<pre class="hl">connect(fd, ...);            // dakikalarca bekleyebilir
+
+send(fd, message, size, 0);  // yarısı gitmiş olabilir;
+                             // karşı taraf kapattıysa
+                             // SIGPIPE: program ölür
+
+ssize_t n = recv(fd, buffer, size, 0);
+Process(buffer, n);          // n == 0: kapandı!
+                             // n &lt; size: mesajın yarısı</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::TcpStream</span><span>hepsi ya da hata</span></div>
+<pre class="hl">RT_TRY(link.StartUp({.RemoteEndpoint = server,
+                     .ConnectTimeout = 2_s}));
+
+RT_TRY(link.Send(message));          // hepsi ya da hata
+
+RT_TRY(link.ReceiveExactly(header)); // tam header.size()
+// Karşı taraf kapattıysa:
+//   ErrKind::ConnectionClosed
+// Signal yok.</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Client</button><button>Server</button><button>Gönder / al</button><button>Kapanış</button><button>Seçenekler</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/TcpStream.h&gt;
+
+rt::os::TcpStream link;   // constructor bir şey yapmaz
+
+rt::os::TcpStreamSettings settings;
+settings.RemoteEndpoint = rt::os::Ipv4Endpoint{rt::os::Ipv4Address{192, 168, 1, 10}, 5000};
+settings.ConnectTimeout = 2_s;        // varsayılan 5 s
+
+// Bağlanır ve en çok ConnectTimeout kadar bekler: I/O thread'inde çağrılır.
+const rt::Status connected{link.StartUp(settings)};
+if (connected.HasFailedWith(rt::ErrKind::Timeout))  { /* yanıt yok */ }
+if (connected.HasFailedWith(rt::ErrKind::IoError))  { /* reddedildi ya da ulaşılamıyor */ }</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/TcpListener.h&gt;
+
+rt::os::TcpListener listener;
+RT_TRY(listener.StartUp({.LocalEndpoint{rt::os::Ipv4Address::Any(), 5000}}));   // startup phase
+
+// N client için N stream baştan durur: run phase'de nesne oluşturulmaz.
+std::array&lt;rt::os::TcpStream, 4&gt; clients;
+
+// Accept() başlamamış bir stream'i doldurur. Dört formu vardır.
+const rt::Status accepted{listener.TryAcceptFor(clients[0], 1_s)};
+if (accepted.IsOk())
+{
+    const rt::os::Ipv4Endpoint who{clients[0].GetRemoteEndpoint()};   // kim bağlandı
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Send: hepsini gönderir ya da hata döner.
+RT_TRY(link.Send(bytes));                          // limitsiz bekler (I/O thread)
+RT_TRY(link.TrySendUntil(bytes, cycleEnd));        // deadline'a kadar
+RT_TRY(link.TrySend(bytes));                       // hiç beklemez: WouldBlock
+
+// Receive: gelmiş olanı verir (en az 1 byte, çoğu zaman buffer'dan az).
+const rt::Result&lt;std::size_t&gt; count{link.TryReceiveFor(buffer, 5_ms)};
+
+// ReceiveExactly: buffer'ı tam doldurur. Sabit boylu header ve body için.
+std::array&lt;std::byte, 4&gt; header{};
+RT_TRY(link.ReceiveExactly(header));
+RT_TRY(link.TryReceiveExactlyFor(body, 100_ms));</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Result&lt;std::size_t&gt; received{link.TryReceive(buffer)};
+if (received.HasFailedWith(rt::ErrKind::ConnectionClosed))
+{
+    // Karşı taraf kapattı (gönderdiklerinin hepsi okunduktan sonra) ya da connection koptu.
+    link.Close();                        // nesne başlamamış duruma döner
+    RT_TRY(link.StartUp(settings));      // aynı nesne yeniden bağlanır
+}
+
+// Yarıda kalan bir Send ya da ReceiveExactly'den sonra stream intact değildir:
+if (!link.IsIntact())
+{
+    link.Close();   // tek yol: kapat ve yeniden bağlan
+}</pre></div>
+    <div class="tab">
+<pre class="hl">rt::os::TcpOptions options;
+options.IsNoDelay = true;               // varsayılan: her Send() hemen yola çıkar
+options.IsKeepAliveEnabled = true;      // varsayılan kapalı
+options.KeepAliveIdle = 10_s;           // sessizlikten sonra ilk probe
+options.KeepAliveInterval = 2_s;        // probe'lar arası
+options.KeepAliveProbeCount = 3;        // yanıtsız kaç probe connection'ı bitirir
+
+settings.Options = options;                  // bağlanan stream için
+listenerSettings.StreamOptions = options;    // kabul edilen her stream için</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">TCP byte taşır, mesaj değil: bir <code>Send()</code>'in verdiği byte'lar parça parça ya da bir sonrakine yapışık gelebilir. Aşağıdaki model bir yönü gösterir. Modelde <code>Receive()</code> o an bekleyen byte'lardan buffer'a sığanı verir; gerçekte daha azını da verebilir.</p>
+  <div class="card pipe">
+    <div class="row">
+      <button class="btn" data-a="s5">Send("HELLO")</button>
+      <button class="btn" data-a="s2">Send("OK")</button>
+      <button class="btn" data-a="close">karşı taraf Close()</button>
+      <button class="btn" data-a="reset">Sıfırla</button>
+    </div>
+    <div class="bytes" id="pb" aria-label="Yoldaki byte'lar"></div>
+    <div class="row">
+      <button class="btn pri" data-a="r4">TryReceive(4 byte)</button>
+      <button class="btn pri" data-a="x6">TryReceiveExactlyFor(6 byte)</button>
+    </div>
+    <div class="state" id="ps"></div>
+    <div class="log" id="pl"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Durum</th><th>Ne olur?</th></tr></thead>
+    <tbody>
+      <tr><td>Bağlanma</td><td>Socket non-blocking'dir: <code>connect</code> başlatılır, <code>poll</code> ile <code>ConnectTimeout</code> kadar beklenir, sonuç socket'ten sorulur. Yanıt gelmezse <code>Timeout</code>.</td></tr>
+      <tr><td>Kernel'in send buffer'ı dolu</td><td>Karşı taraf okumuyorsa byte'lar birikir. <code>Send()</code> yer açılmasını bekler; <code>Try…</code> formları sürenin sonunda vazgeçer.</td></tr>
+      <tr><td>Send yarıda kaldı</td><td>Bir kısmı gitti, kalanı gitmedi: karşı taraf yarım bir mesaj görür. Stream artık intact değildir; sonraki her çağrı <code>InvalidState</code> döner.</td></tr>
+      <tr><td>Karşı taraf kapattı</td><td>Gönderdiklerinin hepsi okunduktan sonra receive <code>ConnectionClosed</code> döner (düzgün kapanış). Reset de aynı kind'dır; OS kodu (<code>ECONNRESET</code>) farkı söyler.</td></tr>
+      <tr><td>Kapanmış connection'a yazma</td><td><code>ConnectionClosed</code> döner (<code>EPIPE</code>). Signal üretilmez.</td></tr>
+      <tr><td>Kablo çekildi, karşı makine kapandı</td><td>TCP bunu kendiliğinden fark etmez. Ya protokol heartbeat gönderir ya da keep-alive açılır.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Mesaj sınırını protokol belirler</h3><p class="sub" style="margin:0">Bir <code>Receive()</code> bir <code>Send()</code>'e denk gelmez. Sabit boy ya da başa yazılan uzunluk kullan ve <code>ReceiveExactly()</code> ile oku. Genel framing RtCore'da olacak.</p></div></div>
+    <div class="step"><div><h3>Intact olmayan stream'i kapat</h3><p class="sub" style="margin:0">Yarıda kalan bir send ya da <code>ReceiveExactly()</code>'den sonra stream'de nerede olunduğu bilinmez. <code>IsIntact()</code> false olur; devam etmenin tek yolu <code>Close()</code> ve yeni connection'dır.</p></div></div>
+    <div class="step"><div><h3>Bağlanma ve limitsiz bekleme I/O thread'indedir</h3><p class="sub" style="margin:0"><code>StartUp()</code>, <code>Accept()</code>, <code>Send()</code>, <code>Receive()</code> ve <code>ReceiveExactly()</code> limitsiz ya da uzun bekleyebilir. Real-time loop yalnızca <code>Try…</code> ve <code>Try…Until(cycleEnd)</code> formlarını kullanır.</p></div></div>
+    <div class="step"><div><h3>Bir stream'i bir thread kullanır</h3><p class="sub" style="margin:0">Tek istisna: bir thread gönderirken başka bir thread alabilir. Başka bir thread çağrı içindeyken <code>Close()</code> çağırmak programcı hatasıdır ve kod bunu yakalayamaz.</p></div></div>
+    <div class="step"><div><h3>Ok, "ulaştı" demek değildir</h3><p class="sub" style="margin:0"><code>Send()</code>'in Ok dönmesi byte'ları OS'un aldığını söyler. Karşı uygulamanın aldığını yalnızca onun yanıtı söyler.</p></div></div>
+  </div>
+  <div class="warn"><b>!</b><span><b>Programcı hataları (<code>RT_ASSERT</code>):</b> başlamış bir stream'de <code>StartUp()</code>; başlamamış bir stream'de send ya da receive; boş buffer'a receive; başlamış bir stream'e <code>Accept()</code>; listener'da ikinci <code>StartUp()</code>.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>TrySend()</code>, <code>TryReceive()</code></td><td class="mid">◐</td><td>Beklemez, heap kullanmaz. Network stack'ten geçen system call'dur: süresi sınırlı ama sabit değil; hedefte ölçülmeli.</td></tr>
+      <tr><td><code>TrySendUntil()</code>, <code>TryReceiveUntil()</code>, <code>TryReceiveExactlyUntil()</code></td><td class="mid">◐</td><td>En çok deadline'a kadar bekler. Cycle'ın deadline'ı ile kullanılır.</td></tr>
+      <tr><td><code>Send()</code>, <code>Receive()</code>, <code>ReceiveExactly()</code></td><td class="no">✗</td><td>Limitsiz bekler.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Accept()</code> formları</td><td class="no">✗</td><td>Bağlanma ve kabul network'e ve karşı tarafa bağlıdır; kernel'de kaynak ayırır.</td></tr>
+      <tr><td><code>Close()</code></td><td class="no">✗</td><td>Kernel'de kaynak bırakır; I/O thread'inde çağrılır.</td></tr>
+      <tr><td><code>IsStarted()</code>, <code>IsIntact()</code>, <code>GetRemoteEndpoint()</code></td><td class="yes">✓</td><td>Nesnedeki bir alanı okur.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>TCP kaybolan paketi yeniden gönderir: tek bir kayıp, sonraki byte'ları onlarca millisecond geciktirebilir. Gecikmesi sınırlı olması gereken periyodik data için UDP daha uygundur.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0019-sockets.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden stream ve listener ayrı tip?</h3><div class="why"><p>Dinleyen bir socket'e yazılamaz, bağlı bir socket'ten <code>accept</code> yapılamaz. Tek tipte bunlar run-time hatasıdır; iki tipte derlenmez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Accept()</code> bir stream doldurur?</h3><div class="why"><p>Yeni bir nesne döndürmek run phase'de nesne oluşturmak demektir ve tip taşınabilir olmak zorunda kalırdı. Stream'ler baştan durur; kaç client'a hizmet edileceği startup'ta bellidir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden stream'in <code>Close()</code>'u var?</h3><div class="why"><p>Mutex ya da thread bir kez kurulur ve program boyunca yaşar. Connection run phase'de biter ve yeniden başlar: aynı nesnenin kapatılıp yeniden bağlanabilmesi gerekir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden "kapandı" ayrı bir <code>ErrKind</code>?</h3><div class="why"><p>BSD'deki "0 byte = kapandı" kuralı kolay unutulur ve sessizce yanlış çalışır. <code>ConnectionClosed</code> her hata gibi dallanılır ve platform ne derse desin aynıdır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden yarıda kalan send stream'i kilitler?</h3><div class="why"><p>Yarım mesajdan sonra gönderilen her byte karşı tarafta yanlış yere düşer. Sonraki çağrıların <code>InvalidState</code> dönmesi, bozuk bir stream'e sessizce yazmayı engeller.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden no-delay varsayılan açık?</h3><div class="why"><p>Nagle algoritması küçük mesajları biriktirir ve onlarca millisecond gecikme ekleyebilir. Komut ve durum mesajları küçüktür ve hemen gitmelidir.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> half-close, TLS, scatter/gather, başka thread'den uyandırma, birden çok socket'te bekleme, buffer boyutu ayarları, Winsock backend'i. RtCore'da: framing, reconnect, connection yönetimi.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir server thread'i bir connection kabul edip 4 byte'lık komutları yanıtlıyor; client üç komut gönderiyor, sonra "dur" diyor ve server'ın kapattığını görüyor. İkisi aynı programda, loopback üzerindedir.</p>
+  <div class="codehead"><span>TcpStreamExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir server thread'i gelen connection'ı kabul eder ve komutları yanıtlar; client komut gönderip yanıtı okur.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Ipv4Endpoint.h&gt;
+#include &lt;rt/os/TcpListener.h&gt;
+#include &lt;rt/os/TcpStream.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;functional&gt;
+#include &lt;thread&gt;
+
+using namespace rt::literals;
+
+// Protokol: her mesaj sabit 4 byte'tır (komut, argüman, iki yedek byte). TCP mesaj sınırı taşımaz;
+// sınırı bu sabit boy verir ve iki taraf da ReceiveExactly ile tam 4 byte okur.
+constexpr std::size_t MessageSize = 4;
+using Message = std::array&lt;std::byte, MessageSize&gt;;
+
+constexpr std::byte CommandDouble{1}; // yanıt: argümanın iki katı
+constexpr std::byte CommandStop{2};   // server connection'ı kapatır
+
+// Server: bir connection kabul eder, "dur" komutuna ya da connection kapanana kadar yanıtlar.
+void RunServer(rt::os::TcpListener&amp; listener)
+{
+    rt::os::TcpStream client; // başlamamış bir stream: Accept() onu doldurur
+    if (!listener.TryAcceptFor(client, 5_s).IsOk())
+    {
+        return;
+    }
+    Message message{};
+    while (client.TryReceiveExactlyFor(message, 5_s).IsOk()) // biter: "dur" komutu, hata ya da timeout
+    {
+        if (message[0] == CommandStop)
+        {
+            break;
+        }
+        message[1] = static_cast&lt;std::byte&gt;(std::to_integer&lt;std::uint8_t&gt;(message[1]) * 2U);
+        if (!client.Send(message).IsOk())
+        {
+            return;
+        }
+    }
+    client.Close(); // karşı taraf stream'in sonunu görür
+}
+
+int main()
+{
+    // Startup: listener loopback'te, port'u OS seçer (gerçek sistemde port konfigürasyondan gelir).
+    rt::os::TcpListener listener;
+    if (!listener.StartUp({.LocalEndpoint{rt::os::Ipv4Address::Loopback(), 0}}).IsOk())
+    {
+        return 1;
+    }
+    std::thread server{&amp;RunServer, std::ref(listener)};
+
+    // Client: bağlanır. Bağlanma bekleyebilir; yeri bir I/O thread'idir, real-time loop değil.
+    rt::os::TcpStream link;
+    const rt::Status connected = link.StartUp({.RemoteEndpoint = listener.GetLocalEndpoint(), .ConnectTimeout = 2_s});
+    std::printf("bağlandı: %s\n", connected.IsOk() ? "evet" : "hayır");
+    if (!connected.IsOk())
+    {
+        server.join();
+        return 2;
+    }
+
+    // Üç komut: her biri gönderilir, yanıtı tam 4 byte olarak okunur.
+    for (std::uint8_t value = 5; value &lt;= 7; ++value)
+    {
+        const Message request{CommandDouble, std::byte{value}, std::byte{0}, std::byte{0}};
+        Message answer{};
+        if (!link.Send(request).IsOk() || !link.TryReceiveExactlyFor(answer, 2_s).IsOk())
+        {
+            server.join();
+            return 3;
+        }
+        std::printf("%u -&gt; %u\n", static_cast&lt;unsigned&gt;(value), std::to_integer&lt;unsigned&gt;(answer[1]));
+    }
+
+    // Gelen bir şey yokken hiç beklemeyen form.
+    Message buffer{};
+    std::printf("TryReceive: %s\n",
+                link.TryReceive(buffer).HasFailedWith(rt::ErrKind::WouldBlock) ? "WouldBlock" : "veri");
+
+    // "dur" komutu: server kapatır; client bunu ConnectionClosed olarak görür.
+    const Message stop{CommandStop, std::byte{0}, std::byte{0}, std::byte{0}};
+    if (!link.Send(stop).IsOk())
+    {
+        server.join();
+        return 4;
+    }
+    const rt::Result&lt;std::size_t&gt; end = link.TryReceiveFor(buffer, 2_s);
+    std::printf("server kapattı: %s\n",
+                end.HasFailedWith(rt::ErrKind::ConnectionClosed) ? "ConnectionClosed" : "hayır");
+    server.join();
+
+    // Aynı nesne kapatılır ve yeniden kullanılabilir.
+    link.Close();
+    std::printf("Close() sonrası başlamış mı: %s\n", link.IsStarted() ? "evet" : "hayır");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>bağlandı: evet
+5 -&gt; 10
+6 -&gt; 12
+7 -&gt; 14
+TryReceive: WouldBlock
+server kapattı: ConnectionClosed
+Close() sonrası başlamış mı: hayır</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Mesaj sınırını protokol verdi: iki taraf da <code>ReceiveExactly</code> ile tam 4 byte okudu. Server'ın stream'i <code>Accept()</code>'ten önce de vardı; kabul onu doldurdu. Hiçbir bekleme limitsiz değil: server'daki her çağrının bir timeout'u var, bu yüzden client hiç bağlanmasa da thread biter. Server'ın kapatması client'ta sıradan bir sonuç olarak göründü ve aynı nesne <code>Close()</code> ile yeniden kullanılabilir duruma döndü.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · TcpStream · kod: <code>Src/RtOs/include/rt/os/TcpStream.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// The page's own model of one direction of a TcpStream: a queue of bytes without message borders.
+// It follows the rules of StreamSupport.cpp, with one simplification stated on the page: a receive
+// gives all the waiting bytes that fit.
+(function () {
+  let bytes = [], closed = false, intact = true, lines = [];
+  const pb = document.getElementById("pb"), pl = document.getElementById("pl"), ps = document.getElementById("ps");
+  function log(text) { lines.push(text); if (lines.length > 5) lines.shift(); }
+  function draw() {
+    pb.textContent = "";
+    if (bytes.length === 0 && !closed) { const e = document.createElement("em"); e.textContent = "yolda byte yok"; pb.appendChild(e); }
+    bytes.forEach(function (c) { const s = document.createElement("span"); s.textContent = c; pb.appendChild(s); });
+    if (closed) { const b = document.createElement("b"); b.textContent = "stream sonu"; pb.appendChild(b); }
+    ps.textContent = "IsIntact(): " + (intact ? "true" : "false") + "   ·   bekleyen: " + bytes.length + " byte";
+    pl.textContent = lines.join("\n");
+  }
+  function act(a) {
+    if (a === "reset") { bytes = []; closed = false; intact = true; lines = []; }
+    else if (a === "s5" || a === "s2") {
+      const text = a === "s5" ? "HELLO" : "OK";
+      if (closed) log('Send("' + text + '") → karşı taraf zaten kapattı');
+      else { bytes = bytes.concat(text.split("")); log('Send("' + text + '") → Ok'); }
+    }
+    else if (a === "close") { closed = true; log("karşı taraf Close() çağırdı"); }
+    else if (!intact) log("→ ErrKind::InvalidState (stream intact değil: Close() gerekir)");
+    else if (a === "r4") {
+      if (bytes.length > 0) { const got = bytes.splice(0, 4); log('TryReceive(4) → ' + got.length + ' byte: "' + got.join("") + '"'); }
+      else log("TryReceive(4) → " + (closed ? "ErrKind::ConnectionClosed" : "ErrKind::WouldBlock"));
+    }
+    else if (a === "x6") {
+      if (bytes.length >= 6) { const got = bytes.splice(0, 6); log('TryReceiveExactlyFor(6) → Ok: "' + got.join("") + '"'); }
+      else {
+        const taken = bytes.length; bytes = [];
+        if (taken > 0) intact = false;
+        log("TryReceiveExactlyFor(6) → " + (closed ? "ErrKind::ConnectionClosed" : "ErrKind::Timeout") +
+            (taken > 0 ? " (" + taken + " byte alındı ve kayboldu)" : ""));
+      }
+    }
+    draw();
+  }
+  document.querySelectorAll(".pipe button").forEach(function (b) { b.addEventListener("click", function () { act(b.dataset.a); }); });
+  draw();
+})();
+</script>
+</body>
+</html>
