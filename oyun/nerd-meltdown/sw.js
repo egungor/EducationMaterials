@@ -1,5 +1,5 @@
 // Oyunu çevrimdışı çalıştırır. Oyunun bir dosyası değişince sürümü artır: yeni sürüm arka planda iner, sonraki açılışta görünür.
-const PREFIX = "nerd-meltdown-", CACHE = PREFIX + "v1";
+const PREFIX = "nerd-meltdown-", CACHE = PREFIX + "v2";
 const SHELL = ["./", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "planck.min.js", "fonts.js", "engine.js", "levels.js", "art.js", "sound.js", "main.js"];
 
 self.addEventListener("install", event => {
