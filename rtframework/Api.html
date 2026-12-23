@@ -276,6 +276,8 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line);
 <a class="nav-item" href="#c-FileInfo" data-target="c-FileInfo">FileInfo<span>3</span></a>
 <a class="nav-item" href="#c-SpaceInfo" data-target="c-SpaceInfo">SpaceInfo<span>2</span></a>
 <a class="nav-item" href="#c-FileKind" data-target="c-FileKind">FileKind<span>3</span></a>
+<a class="nav-item" href="#c-DirectoryReader" data-target="c-DirectoryReader">DirectoryReader<span>6</span></a>
+<a class="nav-item" href="#c-DirectoryEntry" data-target="c-DirectoryEntry">DirectoryEntry<span>3</span></a>
   </nav>
   <div class="rail-foot">
     <a href="index.html">← Anlatım sayfaları</a>
@@ -293,8 +295,8 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line);
     <h1>API <span>başvurusu</span></h1>
     <p>Bugüne kadar yazılan bütün açık tipler, işlevler ve makrolar tek sayfada: imza, ne yaptığı, ne döndürdüğü ve hangi kullanımın programcı hatası olduğu. Bir bileşenin neden böyle tasarlandığını ve adım adım kullanımını "Anlatım sayfası" bağlantıları anlatır.</p>
     <div class="facts">
-      <div class="fact"><b>92</b><span>bileşen</span></div>
-      <div class="fact"><b>1118</b><span>üye ve işlev</span></div>
+      <div class="fact"><b>94</b><span>bileşen</span></div>
+      <div class="fact"><b>1127</b><span>üye ve işlev</span></div>
       <div class="fact"><b>2</b><span>modül: RtBase, RtOs</span></div>
       <div class="fact"><b>3</b><span>platform: Linux, özel POSIX işletim sistemi, Windows</span></div>
     </div>
@@ -2013,6 +2015,37 @@ settings.<var>Creation</var> = <var>rt</var>::<var>os</var>::<var>FileCreation</
 <ul class="notes"><li>Alttaki tip std::uint8_t; değerler 1'den başlar.</li></ul>
 <details class="example" open><summary>Örnek</summary><pre>info.<var>Kind</var> == <var>rt</var>::<var>os</var>::<var>FileKind</var>::<var>Directory</var></pre></details>
 <section class="members"><h4>Değerler<span>3</span></h4><div class="member"><code class="sig"><var>File</var></code><p>Sıradan bir dosya.</p></div><div class="member"><code class="sig"><var>Directory</var></code><p>Bir dizin.</p></div><div class="member"><code class="sig"><var>Other</var></code><p>Başka bir şey: device, socket, pipe, ...</p></div></section>
+</article>
+<article class="comp" id="c-DirectoryReader">
+<header class="comp-head">
+  <div class="comp-title"><h3><a href="#c-DirectoryReader">rt::os::DirectoryReader</a></h3><span class="chip kind">class</span></div>
+  <div class="comp-meta"><button class="inc" type="button" title="Kopyala" data-copy="#include &lt;rt/os/DirectoryReader.h&gt;"><b>#include</b> &lt;rt/os/DirectoryReader.h&gt;</button><a class="guide" href="DirectoryReader.html" title="Açıklamalı, örnekli sayfa">Anlatım sayfası →</a></div>
+</header>
+<p class="summary">Bir dizinde ne olduğunu listeler, her seferinde bir entry.</p>
+<ul class="notes"><li>StartUp() dizini açar, her ReadNext() bir sonraki entry'yi verir, Close() (ya da destructor) listelemeyi bitirir. . ve .. entry'leri gelmez. Sıra file system'e aittir ve bir anlam taşımaz: sıra gerekiyorsa adlar sıralanır. Yalnızca dizinin kendisi listelenir, içindeki dizinler değil.</li><li>Buradaki her çağrı disk için bekleyebilir ve sürenin üst sınırı yoktur: startup phase'de ya da bir I/O thread'inde kullanılır, real-time loop'ta asla. Nesne framework'ün heap'ini kullanmaz; dizin açılırken C library bellek ayırabilir.</li><li>Dizin listelenirken oluşturulan ya da silinen bir entry görülebilir de görülmeyebilir de; diğer her entry bir kez görülür. Okunan entry'leri okurken silmek serbesttir.</li><li>Bir reader, bir entry ve bir path buffer'ı birlikte build'in stack frame limitini aşar: işi yapan nesnenin üyeleri olarak tutulurlar.</li><li>Bir DirectoryReader'ı aynı anda bir thread kullanır. Programcı hataları (RT_ASSERT): başlamış reader'da StartUp(); başlamamış reader'da ReadNext(). Kopyalanmaz, taşınmaz.</li></ul>
+<details class="example" open><summary>Örnek</summary><pre><var>rt</var>::<var>os</var>::<var>DirectoryReader</var> reader;
+<var>RT_TRY</var>(reader.<em>StartUp</em>(<s>"/data/records"</s>));
+
+<var>rt</var>::<var>os</var>::<var>DirectoryEntry</var> entry;
+<b>while</b> (<b>true</b>)   <i>// biter: dizinin sonunda ya da ilk hatada</i>
+{
+    <var>RT_TRY_ASSIGN</var>(<b>const</b> <b>bool</b> isThere, reader.<em>ReadNext</em>(entry));
+    <b>if</b> (!isThere) { <b>break</b>; }
+    <em>Use</em>(entry.<var>Name</var>, entry.<var>Kind</var>);
+}
+<var>RT_TRY</var>(reader.<em>Close</em>());</pre></details>
+<section class="members"><h4>Kurulum<span>5</span></h4><div class="member"><code class="sig"><em>DirectoryReader</em>()</code><p>Bir şey yapmaz: dizini StartUp() açar.</p></div><div class="member"><code class="sig">~<em>DirectoryReader</em>()</code><p>Hâlâ açıksa listelemeyi bitirir.</p></div><div class="member"><code class="sig"><var>Status</var> <em>StartUp</em>(<var>StringView</var> path)</code><p>path dizinini listeleme için açar. Path boş, FileSystem::MaxPathLength'ten uzun ya da NUL içeriyorsa ve path bir dizin değilse ErrKind::InvalidArgument; orada bir şey yoksa ErrKind::NotFound; diğer durumlarda OS'un hatası. Başarısızlıkta reader başlamamış kalır ve StartUp() yeniden çağrılabilir.</p></div><div class="member"><code class="sig"><var>Status</var> <em>Close</em>()</code><p>Listelemeyi bitirir; reader başlamamış duruma geçer ve aynı dizin (ilk entry'sinden) ya da başka bir dizin için yeniden başlatılabilir. Başlamamış reader'da Ok.</p></div><div class="member"><code class="sig"><b>bool</b> <em>IsStarted</em>() <b>const</b></code><p>Başarılı bir StartUp() ile Close() arasında true.</p></div></section>
+<section class="members"><h4>Okuma<span>1</span></h4><div class="member"><code class="sig"><var>Result</var>&lt;<b>bool</b>&gt; <em>ReadNext</em>(<var>DirectoryEntry</var>&amp; entry)</code><p>Bir sonraki entry'yi entry'ye koyar. true: entry dolduruldu. false: dizinde başka entry yok (entry değişmez); sonraki çağrılar da aynısını söyler. Hata OS'un kodudur, ya da adı DirectoryEntry::MaxNameLength'ten uzun bir entry için ErrKind::OutOfRange (o entry atlanır: sonraki çağrı arkasından devam eder).</p></div></section>
+</article>
+<article class="comp" id="c-DirectoryEntry">
+<header class="comp-head">
+  <div class="comp-title"><h3><a href="#c-DirectoryEntry">rt::os::DirectoryEntry</a></h3><span class="chip kind">struct</span></div>
+  <div class="comp-meta"><button class="inc" type="button" title="Kopyala" data-copy="#include &lt;rt/os/DirectoryReader.h&gt;"><b>#include</b> &lt;rt/os/DirectoryReader.h&gt;</button><a class="guide" href="DirectoryReader.html" title="Açıklamalı, örnekli sayfa">Anlatım sayfası →</a></div>
+</header>
+<p class="summary">Bir dizinin bir entry'si, DirectoryReader::ReadNext()'in verdiği haliyle.</p>
+
+<details class="example" open><summary>Örnek</summary><pre><b>if</b> (entry.<var>Kind</var> == <var>rt</var>::<var>os</var>::<var>FileKind</var>::<var>File</var> &amp;&amp; entry.<var>Name</var>.<em>StartsWith</em>(<s>"run-"</s>)) { <i>/* bir record */</i> }</pre></details>
+<section class="members"><h4>Alanlar<span>3</span></h4><div class="member"><code class="sig"><b>static</b> <b>constexpr</b> <var>std</var>::<var>size_t</var> <var>MaxNameLength</var>{<u>255</u>}</code><p>Bir entry'nin en uzun adı, karakter (UTF-8 byte) olarak.</p></div><div class="member"><code class="sig"><var>FixedString</var>&lt;<var>MaxNameLength</var>&gt; <var>Name</var></code><p>Entry'nin yalnızca adı, dizinin path'i olmadan.</p></div><div class="member"><code class="sig"><var>FileKind</var> <var>Kind</var>{<var>FileKind</var>::<var>Other</var>}</code><p>Entry'nin türü. Link izlenir (FileSystem::GetInfo() gibi); bir yere varmayan link FileKind::Other'dır.</p></div></section>
 </article>
 </section>
   <footer>RtFramework API başvurusu · başlık dosyalarından derlendi (21 Aralık 2026 durumu) · imzalarda <code>[[nodiscard]]</code>, işlevlerde <code>constexpr</code> yazılmadı · bu sayfa dış kaynak yüklemez.</footer>

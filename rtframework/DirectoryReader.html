@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · DirectoryReader</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.dr { display: grid; gap: 12px }
+.dr .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.dr .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px }
+.dr .box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.dr .box small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 6px }
+.dr .item { font-family: var(--mono); font-size: 13px; padding: 3px 8px; border-radius: 6px; margin: 2px 0; overflow-wrap: anywhere }
+.dr .item.cur { background: var(--ok-bg); color: var(--ok-ink); outline: 1px solid var(--ok-line) }
+.dr .item.skip { color: var(--muted); text-decoration: line-through }
+.dr .item.done { color: var(--muted) }
+.dr .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 44px; overflow-wrap: anywhere; white-space: pre-wrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>DirectoryReader<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · DIRECTORYREADER</div>
+  <h1>Bir dizinde ne var:<br><span class="grad">entry entry, heap'siz</span></h1>
+  <p class="lead"><code>rt::os::DirectoryReader</code> bir dizini listeler: <code>StartUp()</code> dizini açar, her <code>ReadNext()</code> bir sonraki entry'nin adını ve türünü verir. Liste bir container'a toplanmaz; çağıran her entry'yi geldiği anda işler.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="255">0</b><span>karakter: en uzun ad</span></div>
+    <div class="stat"><b data-count="3">0</b><span>tür: File, Directory, Other</span></div>
+    <div class="stat"><b data-count="0">0</b><span>framework heap'i</span></div>
+    <div class="stat"><b data-count="1">0</b><span>seviye: recursive değil</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/DirectoryReader.h</code> ve <code>Src/RtOs/src/common/DirectoryReader.cpp</code>, platform backend'i: <code>Src/RtOs/src/posix/DirectoryNative.cpp</code> ve <code>Src/RtOs/src/windows/DirectoryNative.cpp</code>, testler: <code>Src/RtOs/tests/DirectoryReaderTest.cpp</code>. Karar: ADR 0020. Windows backend'i derlendi ama bu satır yazılırken henüz bir Windows makinesinde çalıştırılmadı. Path'ler üzerindeki diğer işler <a href="FileSystem.html">FileSystem</a>'in, dosyanın içeriği <a href="File.html">File</a>'ın işidir.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Eski kayıtları silmek, startup'ta yarım kalmış dosyaları bulmak, bir dizindeki kayıtları göstermek: hepsi "bu dizinde ne var?" sorusuyla başlar.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th><code>std::filesystem::directory_iterator</code></th><th><code>rt::os::DirectoryReader</code></th></tr></thead>
+    <tbody>
+      <tr><td>Hata</td><td>Exception (ya da <code>error_code</code> ile ayrı form)</td><td><code>rt::Result&lt;bool&gt;</code></td></tr>
+      <tr><td>Entry</td><td><code>std::filesystem::path</code>: heap'te string</td><td><code>FixedString&lt;255&gt;</code> ad + <code>FileKind</code></td></tr>
+      <tr><td>Dizinin sonu</td><td>Iterator karşılaştırması</td><td><code>ReadNext()</code> false döner</td></tr>
+      <tr><td>Recursive form</td><td>Var (<code>recursive_directory_iterator</code>)</td><td>Yok: süresi ve derinliği sınırsız olurdu</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Listele</button><button>Filtrele</button><button>Entry'nin path'i</button><button>Hatalar</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/DirectoryReader.h&gt;
+
+rt::os::DirectoryReader reader;   // constructor bir şey yapmaz
+RT_TRY(reader.StartUp("/data/records"));
+
+rt::os::DirectoryEntry entry;
+while (true)                       // biter: dizinin sonunda ya da ilk hatada
+{
+    const rt::Result&lt;bool&gt; isThere{reader.ReadNext(entry)};
+    RT_TRY(isThere);
+    if (!isThere.GetValue()) { break; }   // dizin bitti
+
+    Use(entry.Name, entry.Kind);   // "." ve ".." hiç gelmez
+}
+RT_TRY(reader.Close());            // aynı nesne başka bir dizin için yeniden StartUp() edilebilir</pre></div>
+    <div class="tab">
+<pre class="hl">// Tür entry ile birlikte gelir: her entry için ayrıca GetInfo() gerekmez.
+if (entry.Kind == rt::os::FileKind::File &amp;&amp; entry.Name.StartsWith("run-"))
+{
+    // bir record dosyası
+}
+if (entry.Kind == rt::os::FileKind::Directory) { /* alt dizin: listelenmez, yalnızca adı gelir */ }
+
+// Boyut ya da değişme zamanı gerekiyorsa: FileSystem::GetInfo(path).
+// Sıra gerekiyorsa: adları topla ve sırala; listeleme sırası file system'e aittir.</pre></div>
+    <div class="tab">
+<pre class="hl">// entry.Name yalnızca addır. Path'i çağıran kurar; buffer nesnenin üyesidir, stack'te değil.
+rt::FixedString&lt;rt::os::FileSystem::MaxPathLength&gt; path;   // üye
+
+path.Clear();
+RT_TRY(path.Append("/data/records"));
+RT_TRY(path.Append("/"));
+RT_TRY(path.Append(entry.Name));       // sığmazsa hata: path asla kesilmez
+
+RT_TRY(rt::os::FileSystem::Remove(path));   // okunan entry'yi okurken silmek serbesttir</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Status status{reader.StartUp(path)};
+status.HasFailedWith(rt::ErrKind::NotFound);          // orada bir şey yok
+status.HasFailedWith(rt::ErrKind::InvalidArgument);   // path dizin değil, ya da geçersiz
+status.HasFailedWith(rt::ErrKind::PermissionDenied);  // dizin okunamıyor
+
+const rt::Result&lt;bool&gt; isThere{reader.ReadNext(entry)};
+if (isThere.HasFailedWith(rt::ErrKind::OutOfRange))
+{
+    // Bu entry'nin adı 255 byte'a sığmıyor (Windows'ta olabilir). Entry atlandı;
+    // sonraki ReadNext() arkasından devam eder.
+}</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">İşletim sistemi entry'leri kendi sırasıyla verir; çoğu file system'de bu sıra ne alfabetiktir ne de oluşturma sırasıdır. Aşağıdaki model bir dizini adım adım okur.</p>
+  <div class="card dr">
+    <div class="cols">
+      <div class="box"><small>işletim sisteminin verdiği sıra</small><div id="dl"></div></div>
+      <div class="box"><small>ReadNext() ile gelenler</small><div id="dg"></div></div>
+    </div>
+    <div class="row">
+      <button class="btn pri" data-a="next">ReadNext()</button>
+      <button class="btn" data-a="sort">Gelenleri sırala</button>
+      <button class="btn" data-a="reset">Close() + StartUp()</button>
+    </div>
+    <div class="log" id="dm"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Konu</th><th>POSIX</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp()</code></td><td><code>opendir</code></td><td>Path'in dizin olduğuna bakar, sonra <code>FindFirstFileW</code> (path + <code>\*</code>). İlk entry burada gelir ve ilk <code>ReadNext()</code>'e kadar nesnede bekler.</td></tr>
+      <tr><td><code>ReadNext()</code></td><td><code>readdir</code></td><td><code>FindNextFileW</code>; ad UTF-16'dan UTF-8'e çevrilir</td></tr>
+      <tr><td>Tür</td><td>Entry'nin kendisinden (<code>d_type</code>); link ise ya da sistem söylemiyorsa <code>fstatat</code> ile sorulur</td><td>Entry'nin attribute'larından</td></tr>
+      <tr><td><code>Close()</code></td><td><code>closedir</code></td><td><code>FindClose</code></td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>Listelerken dizin değişirse.</b> Listeleme sırasında oluşturulan ya da silinen bir entry görülebilir de görülmeyebilir de; diğer her entry tam bir kez gelir. Okunan entry'yi okurken silmek güvenlidir: temizlik kodu bunu yapar.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Real-time thread'de kullanılmaz</h3><p class="sub" style="margin:0">Her çağrı disk için bekleyebilir ve <code>opendir</code> C library'nin içinde bellek ayırır. Startup phase ya da I/O thread.</p></div></div>
+    <div class="step"><div><h3>Sıraya güvenme</h3><p class="sub" style="margin:0">Sıra gerekiyorsa adları topla ve sırala. Dosyaları, sıralanınca doğru sırayı verecek şekilde adlandır: <code>run-0007.rec</code>, <code>run-7.rec</code> değil.</p></div></div>
+    <div class="step"><div><h3>Nesneler üye olur, local değil</h3><p class="sub" style="margin:0">Bir reader, bir entry ve bir path buffer'ı birlikte build'in 1024 byte'lık stack frame limitini aşar. Bunlar işi yapan nesnenin üyeleridir; örnek bunu gösterir.</p></div></div>
+    <div class="step"><div><h3>Sabit kapasiteye göre topla</h3><p class="sub" style="margin:0">Dizinde kaç entry olduğu önceden bilinmez. Adları toplayan kod kapasitesi dolunca ne yapacağını bilmelidir: kalanları say, sonraki turda işle ya da hata ver.</p></div></div>
+    <div class="step"><div><h3>Bir reader, bir thread</h3><p class="sub" style="margin:0">İçeride lock yoktur. Kopyalanmaz, taşınmaz.</p></div></div>
+  </div>
+  <div class="warn"><b>!</b><span><b>Programcı hataları (<code>RT_ASSERT</code>):</b> başlamış bir reader'da <code>StartUp()</code>; başlamamış bir reader'da <code>ReadNext()</code>.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp()</code>, <code>Close()</code></td><td class="no">✗</td><td>Dizini açar; POSIX'te C library bellek ayırır ve bırakır.</td></tr>
+      <tr><td><code>ReadNext()</code></td><td class="no">✗</td><td>Dizinin sonraki bloğu diskten okunabilir; link için ayrıca bir sorgu yapılır.</td></tr>
+      <tr><td><code>IsStarted()</code></td><td class="yes">✓</td><td>Nesnedeki bir alanı okur.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0020-files.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden bir listeyi doldurmuyor?</h3><div class="why"><p>Dizinde kaç entry olduğu bilinmez; her kapasite ya israf ya da yetersiz olurdu. Entry'leri tek tek vermek kararı çağırana bırakır: say, filtrele, ilk N tanesini topla.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Result&lt;bool&gt;</code>?</h3><div class="why"><p>Üç sonuç var: entry geldi, dizin bitti, hata oldu. Dizinin bitmesi hata değildir (<a href="File.html">File</a><code>::Read()</code>'in 0 dönmesi gibi); <code>bool</code> ilk ikisini, <code>Result</code> üçüncüyü taşır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden tür entry'de?</h3><div class="why"><p>Çoğu sistem türü dizinin kendisinde tutar: ayrıca sormak gerekmez. "Yalnızca dosyalar" filtresi böylece entry başına bir system call'dan kurtulur. Boyut ve zaman dizinde durmaz; gerekiyorsa <code>GetInfo()</code> ile sorulur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>.</code> ve <code>..</code> gelmez?</h3><div class="why"><p>Hiçbir kullanım onları istemez ve unutulan bir kontrol, "dizindeki her şeyi sil" kodunu üst dizine yöneltebilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden recursive değil?</h3><div class="why"><p>Ağacın derinliği ve büyüklüğü bilinmez; her seviye bir açık dizin ve bir path buffer'ı ister. Gereken yerde çağıran, derinliğini kendi sınırladığı bir döngü yazar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden uzun ad kesilmez?</h3><div class="why"><p>Kesilmiş bir ad başka bir dosyanın adı olabilir ve onunla yapılan <code>Remove()</code> yanlış dosyayı siler. Sığmayan entry <code>OutOfRange</code> ile bildirilir ve atlanır.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> wildcard ile filtreleme, entry ile birlikte boyut ve zaman, dizin izleme (watch), recursive yürüme. Custom OS'ta <code>opendir</code> / <code>readdir</code>, <code>d_type</code> ve <code>fstatat</code> henüz doğrulanmadı (Q11).</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir kayıt dizini temizlenir: dört record, bir not dosyası ve bir alt dizin var. Record'ların adları toplanır ve sıralanır; en yeni ikisi kalır, diğerleri silinir. Sonunda örnek, oluşturduğu her şeyi adıyla siler.</p>
+  <div class="codehead"><span>DirectoryReaderExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir kayıt dizini temizlenir: dizin listelenir, ".rec" ile biten dosyaların adları toplanıp sıralanır
+// ve en yeni ikisi dışındakiler silinir. Listeleme sırası file system'e aittir ve bir anlam taşımaz;
+// sıra gerekiyorsa adlar sıralanır.
+// Dizin çağrıları disk için bekleyebilir: bu kod bir I/O thread'inde ya da startup phase'de çalışır.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/DirectoryReader.h&gt;
+#include &lt;rt/os/File.h&gt;
+#include &lt;rt/os/FileSystem.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+using rt::os::FileSystem;
+
+bool EndsWith(rt::StringView text, rt::StringView suffix)
+{
+    return text.size() &gt;= suffix.size() &amp;&amp;
+           rt::StringView{text.data() + (text.size() - suffix.size()), suffix.size()} == suffix;
+}
+
+// Reader, entry ve path birkaç yüz byte'tır: stack'te değil, işi yapan nesnenin üyesi olarak dururlar.
+class RecordCleaner
+{
+public:
+    rt::Status Prepare();          // örnek için dizini ve dosyaları oluşturur
+    rt::Status KeepNewest();       // en yeni KeptCount record dışındakileri siler
+    rt::Status RemoveEverything(); // örnek arkasında bir şey bırakmaz
+
+private:
+    static constexpr rt::StringView Directory{"rt-example-records"};
+    static constexpr std::size_t KeptCount{2};
+
+    using RecordName = rt::FixedString&lt;31&gt;;
+
+    // `path` üyesini "Directory/name" yapar.
+    rt::Status SetPath(rt::StringView name);
+    rt::Status MakeEmptyFile(rt::StringView name);
+
+    rt::os::DirectoryReader reader;
+    rt::os::DirectoryEntry entry;
+    rt::FixedString&lt;FileSystem::MaxPathLength&gt; path;
+    std::array&lt;RecordName, 16&gt; records{};
+};
+
+rt::Status RecordCleaner::SetPath(rt::StringView name)
+{
+    path.Clear();
+    RT_TRY(path.Append(Directory));
+    RT_TRY(path.Append("/"));
+    return path.Append(name);
+}
+
+rt::Status RecordCleaner::MakeEmptyFile(rt::StringView name)
+{
+    RT_TRY(SetPath(name));
+    rt::os::File file;
+    RT_TRY(
+        file.StartUp({.Path = path, .Access = rt::os::FileAccess::Write, .Creation = rt::os::FileCreation::CreateNew}));
+    return file.Close();
+}
+
+rt::Status RecordCleaner::Prepare()
+{
+    RT_TRY(FileSystem::MakeDirectories(Directory));
+    // Bilerek sırasız oluşturulur.
+    RT_TRY(MakeEmptyFile("run-0003.rec"));
+    RT_TRY(MakeEmptyFile("run-0001.rec"));
+    RT_TRY(MakeEmptyFile("notes.txt"));
+    RT_TRY(MakeEmptyFile("run-0004.rec"));
+    RT_TRY(MakeEmptyFile("run-0002.rec"));
+    RT_TRY(SetPath("archive"));
+    return FileSystem::MakeDirectory(path);
+}
+
+rt::Status RecordCleaner::KeepNewest()
+{
+    // 1. Listele: record'ların adlarını topla, diğerlerini say.
+    std::size_t recordCount{0};
+    std::size_t otherCount{0};
+    RT_TRY(reader.StartUp(Directory));
+    // Biter: dizinin sonunda (ReadNext false döner) ya da ilk hatada.
+    while (true)
+    {
+        RT_TRY_ASSIGN(const bool isThere, reader.ReadNext(entry));
+        if (!isThere)
+        {
+            break;
+        }
+        const bool isRecord{entry.Kind == rt::os::FileKind::File &amp;&amp; EndsWith(entry.Name, ".rec")};
+        if (isRecord &amp;&amp; recordCount &lt; records.size())
+        {
+            RT_TRY(records[recordCount].Assign(entry.Name)); // 31 karakterden uzun ad: hata
+            ++recordCount;
+        }
+        else
+        {
+            ++otherCount;
+        }
+    }
+    RT_TRY(reader.Close());
+    std::printf("bulundu: %zu record, %zu baska entry\n", recordCount, otherCount);
+
+    // 2. Sırala: adlar numaralı olduğu için alfabetik sıra, eskiden yeniye sıradır.
+    std::sort(records.begin(), records.begin() + static_cast&lt;std::ptrdiff_t&gt;(recordCount));
+
+    // 3. En yeni KeptCount tanesi dışındakileri sil.
+    const std::size_t removedCount{recordCount &gt; KeptCount ? recordCount - KeptCount : 0};
+    // Biter: silinecek record'lar bitince; index her turda artar.
+    for (std::size_t index{0}; index &lt; removedCount; ++index)
+    {
+        RT_TRY(SetPath(records[index]));
+        RT_TRY(FileSystem::Remove(path));
+        std::printf("silindi: %s\n", records[index].GetCString());
+    }
+    // Biter: kalan record'lar yazılınca; index her turda artar.
+    for (std::size_t index{removedCount}; index &lt; recordCount; ++index)
+    {
+        std::printf("kaldi: %s\n", records[index].GetCString());
+    }
+    return {};
+}
+
+rt::Status RecordCleaner::RemoveEverything()
+{
+    // Recursive silme yoktur: dizinde ne varsa adıyla silinir, sonra dizinin kendisi.
+    RT_TRY(reader.StartUp(Directory));
+    // Biter: dizinin sonunda ya da ilk hatada.
+    while (true)
+    {
+        RT_TRY_ASSIGN(const bool isThere, reader.ReadNext(entry));
+        if (!isThere)
+        {
+            break;
+        }
+        RT_TRY(SetPath(entry.Name));
+        RT_TRY(entry.Kind == rt::os::FileKind::Directory ? FileSystem::RemoveEmptyDirectory(path)
+                                                         : FileSystem::Remove(path));
+    }
+    RT_TRY(reader.Close());
+    return FileSystem::RemoveEmptyDirectory(Directory);
+}
+
+int main()
+{
+    static RecordCleaner cleaner; // büyük nesne: stack'te değil
+    const bool isOk{cleaner.Prepare().IsOk() &amp;&amp; cleaner.KeepNewest().IsOk() &amp;&amp; cleaner.RemoveEverything().IsOk()};
+    std::printf("%s\n", isOk ? "bitti" : "HATA");
+    return isOk ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>bulundu: 4 record, 2 baska entry
+silindi: run-0001.rec
+silindi: run-0002.rec
+kaldi: run-0003.rec
+kaldi: run-0004.rec
+bitti</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Dosyalar sırasız oluşturuldu ve file system onları herhangi bir sırada verdi; çıktı yine de her makinede aynı, çünkü adlar sıralandı. "2 baska entry", <code>notes.txt</code> ile <code>archive</code> dizinidir: tür ve uzantı filtresi onları record saymadı. Reader, entry, path ve ad dizisi <code>RecordCleaner</code>'ın üyeleri; <code>main()</code> nesneyi <code>static</code> tutuyor, böylece hiçbir fonksiyonun stack frame'i büyümüyor. Sondaki temizlik recursive bir çağrı kullanmıyor: dizini listeliyor, her entry'yi türüne göre siliyor, sonra boş dizini siliyor.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · DirectoryReader · kod: <code>Src/RtOs/include/rt/os/DirectoryReader.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// The page's own model of reading a folder. It follows DirectoryReader::ReadNext() in
+// src/common/DirectoryReader.cpp: the system's order, "." and ".." left out, false at the end.
+(function () {
+  const raw = [".", "run-0003.rec", "archive", "..", "run-0001.rec", "notes.txt", "run-0002.rec"];
+  let position, got, message;
+  const dl = document.getElementById("dl"), dg = document.getElementById("dg"), dm = document.getElementById("dm");
+  function init() { position = 0; got = []; message = "StartUp() → Ok"; }
+  function draw() {
+    dl.innerHTML = "";
+    raw.forEach(function (name, index) {
+      const item = document.createElement("div");
+      const hidden = name === "." || name === "..";
+      item.className = "item" + (index < position ? (hidden ? " skip" : " done") : "") + (index === position - 1 && !hidden ? " cur" : "");
+      item.textContent = name;
+      dl.appendChild(item);
+    });
+    dg.innerHTML = "";
+    got.forEach(function (name) { const item = document.createElement("div"); item.className = "item"; item.textContent = name; dg.appendChild(item); });
+    if (got.length === 0) { const item = document.createElement("div"); item.className = "item done"; item.textContent = "(henüz yok)"; dg.appendChild(item); }
+    dm.textContent = message;
+  }
+  function act(a) {
+    if (a === "reset") { init(); }
+    else if (a === "next") {
+      let skipped = 0;
+      while (position < raw.length && (raw[position] === "." || raw[position] === "..")) { position += 1; skipped += 1; }
+      if (position >= raw.length) { message = "ReadNext() → false: dizin bitti"; }
+      else {
+        const name = raw[position]; position += 1; got.push(name);
+        const kind = name === "archive" ? "Directory" : "File";
+        message = "ReadNext() → true: Name = \"" + name + "\", Kind = " + kind + (skipped ? "  (" + skipped + " entry atlandı: . ya da ..)" : "");
+      }
+    }
+    else if (a === "sort") { got.sort(); message = "çağıran sıraladı: sıra artık anlamlı"; }
+    draw();
+  }
+  document.querySelectorAll(".dr button").forEach(function (b) { b.addEventListener("click", function () { act(b.dataset.a); }); });
+  init(); draw();
+})();
+</script>
+</body>
+</html>
