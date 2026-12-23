@@ -41,7 +41,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
     <div class="stat"><b data-count="0">0</b><span>heap ayırma, buffer</span></div>
     <div class="stat"><b data-count="2">0</b><span>yeni ErrKind: EndOfFile, NoSpace</span></div>
   </div>
-  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/File.h</code> ve <code>Src/RtOs/src/common/File.cpp</code>, platform backend'i: <code>Src/RtOs/src/posix/FileNative.cpp</code> ve <code>Src/RtOs/src/windows/FileNative.cpp</code>, testler: <code>Src/RtOs/tests/FileTest.cpp</code>. Karar: ADR 0020. Windows backend'i derlendi ama bu satır yazılırken henüz bir Windows makinesinde çalıştırılmadı. Dosya sistemi işleri (silme, rename, dizin) <code>rt::os::FileSystem</code>'in, dizin listeleme <code>rt::os::DirectoryReader</code>'ın işi olacak: ikisi de <span class="soon">TASARIM</span> aşamasında (kararlar alındı, kod yazılmadı).</span></div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/File.h</code> ve <code>Src/RtOs/src/common/File.cpp</code>, platform backend'i: <code>Src/RtOs/src/posix/FileNative.cpp</code> ve <code>Src/RtOs/src/windows/FileNative.cpp</code>, testler: <code>Src/RtOs/tests/FileTest.cpp</code>. Karar: ADR 0020. Windows backend'i derlendi ama bu satır yazılırken henüz bir Windows makinesinde çalıştırılmadı. Dosya sistemi işleri (silme, rename, dizin, boş yer) <a href="FileSystem.html">FileSystem</a>'in işidir; dizin listeleme <code>rt::os::DirectoryReader</code>'ın işi olacak: o <span class="soon">TASARIM</span> aşamasında (kararlar alındı, kod yazılmadı).</span></div>
 </section>
 
 <section id="why">
@@ -251,6 +251,7 @@ else if (!status.IsOk())
 #include &lt;rt/error/ErrKind.h&gt;
 #include &lt;rt/error/Result.hpp&gt;
 #include &lt;rt/os/File.h&gt;
+#include &lt;rt/os/FileSystem.h&gt;
 #include &lt;rt/text/StringView.h&gt;
 
 #include &lt;array&gt;
@@ -337,7 +338,7 @@ rt::Status ReadRecords()
 int main()
 {
     const bool isOk{WriteRecords().IsOk() &amp;&amp; ReadRecords().IsOk()};
-    static_cast&lt;void&gt;(std::remove(RecordPath.data())); // dosya sistemi işleri rt::os::FileSystem'in işi olacak
+    static_cast&lt;void&gt;(rt::os::FileSystem::Remove(RecordPath)); // örnek arkasında dosya bırakmaz
     std::printf("%s\n", isOk ? "bitti" : "HATA");
     return isOk ? 0 : 1;
 }</pre>
@@ -347,7 +348,7 @@ okundu: 5 record, dosya 48 byte
 record 4: value 400
 6. record: EndOfFile
 bitti</pre>
-  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Header iki kez yazıldı: önce <code>RecordCount</code> 0 ile, record'lar <code>Sync()</code> edildikten sonra 5 ile. Arada güç kesilseydi dosyada "0 record" yazardı ve okuyan taraf dosyanın yarım olduğunu anlardı: format yarım yazmaya dayanıyor. Dosya 8 byte header ve beş tane 8 byte record ile 48 byte. Dördüncü record'un yeri hesaplandı (<code>8 + 3 × 8</code>) ve <code>ReadExactlyAt()</code> ile alındı. Olmayan record <code>EndOfFile</code> ile bildirildi: sıradan bir sonuç, exception değil. Dosyayı silmek için şimdilik <code>std::remove</code> kullanıldı; bu iş <code>rt::os::FileSystem</code> yazılınca ona geçecek.</span></div>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Header iki kez yazıldı: önce <code>RecordCount</code> 0 ile, record'lar <code>Sync()</code> edildikten sonra 5 ile. Arada güç kesilseydi dosyada "0 record" yazardı ve okuyan taraf dosyanın yarım olduğunu anlardı: format yarım yazmaya dayanıyor. Dosya 8 byte header ve beş tane 8 byte record ile 48 byte. Dördüncü record'un yeri hesaplandı (<code>8 + 3 × 8</code>) ve <code>ReadExactlyAt()</code> ile alındı. Olmayan record <code>EndOfFile</code> ile bildirildi: sıradan bir sonuç, exception değil. Program sonunda dosyayı <a href="FileSystem.html">FileSystem</a><code>::Remove()</code> ile siler.</span></div>
 </section>
 </main>
 
