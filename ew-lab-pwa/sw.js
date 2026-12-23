@@ -1,9 +1,10 @@
-const CACHE_NAME = "ew-lab-academy-v11";
+const CACHE_NAME = "ew-lab-academy-v12";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
   "./PDW.html",
+  "../ortak/tema.js",
   "./icons/icon-192.png",
   "./icons/icon-512.png"
 ];
@@ -19,7 +20,7 @@ self.addEventListener("install", event => {
 self.addEventListener("activate", event => {
   event.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key))))
+      .then(keys => Promise.all(keys.filter(key => key.startsWith("ew-lab-academy-") && key !== CACHE_NAME).map(key => caches.delete(key))))
       .then(() => self.clients.claim())
   );
 });
