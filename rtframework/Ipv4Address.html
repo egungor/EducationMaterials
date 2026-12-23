@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Ipv4Address</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.parse { display: grid; gap: 12px }
+.parse input { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); color: var(--ink); font: inherit; font-family: var(--mono) }
+.parse .res { padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); font-family: var(--mono); overflow-wrap: anywhere }
+.parse .res.ok { border-color: var(--ok) }
+.parse .res.no { border-color: var(--err) }
+.bytes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px }
+.bytes div { padding: 10px 6px; border-radius: 10px; border: 1px solid var(--line); text-align: center; font-family: var(--mono); min-width: 0 }
+.bytes small { display: block; color: var(--muted) }
+.flags { display: flex; flex-wrap: wrap; gap: 8px }
+.flags span { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-family: var(--mono) }
+.flags span.on { border-color: var(--ok); color: var(--ink) }
+.quick { display: flex; flex-wrap: wrap; gap: 8px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>Ipv4Address<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · IPV4ADDRESS · IPV4ENDPOINT</div>
+  <h1>Bir socket nereye konuşur?<br><span class="grad">Denetlenmiş adres ve endpoint</span></h1>
+  <p class="lead"><code>rt::os::Ipv4Address</code> dört byte'lık bir IPv4 adresidir. <code>rt::os::Ipv4Endpoint</code> bir adres ile bir port'tur. İkisi de düz value tipidir: compile time'da kurulur, text'ten okunur, text'e yazılır. Socket tipleri adres olarak yalnızca bunları alır ve verir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="4">0</b><span>byte: bir adres</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma</span></div>
+    <div class="stat"><b data-count="0">0</b><span>OS çağrısı</span></div>
+    <div class="stat"><b data-count="21">0</b><span>karakter: en uzun endpoint text'i</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/Ipv4Address.h</code> ve <code>Ipv4Endpoint.h</code> (yalnızca header, platform kodu yok), testler: <code>Src/RtOs/tests/Ipv4AddressTest.cpp</code>. Karar: ADR 0019. Bu tipleri kullanacak socket tipleri (<code>UdpSocket</code>, <code>TcpStream</code>, <code>TcpListener</code>, <code>LocalStream</code>, <code>LocalListener</code>) <span class="soon">TASARIM</span> aşamasında: kararları verildi, kodları henüz yazılmadı.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">BSD socket API'sinde adres bir <code>sockaddr_in</code>'dir: alanları network byte order'dadır, text'ten çevirmek ayrı bir çağrıdır ve çevirmeyi unutmak derlenir. Adresi her yerde text olarak taşımak da çözüm değildir: yanlış yazılmış bir adres ancak ilk gönderimde ortaya çıkar ve her gönderimde yeniden parse edilir.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Çıplak sockaddr_in</span><span>byte order unutulur</span></div>
+<pre class="hl">sockaddr_in target{};
+target.sin_family = AF_INET;
+target.sin_port = 5000;          // htons unutuldu:
+                                 // port 34835 oldu
+inet_pton(AF_INET, "192.168.1.10",
+          &amp;target.sin_addr);     // sonucu denetlenmedi</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::Ipv4Endpoint</span><span>host order, denetlenmiş</span></div>
+<pre class="hl">#include &lt;rt/os/Ipv4Endpoint.h&gt;
+
+constexpr rt::os::Ipv4Endpoint Target{
+    rt::os::Ipv4Address{192, 168, 1, 10}, 5000};
+
+// Byte order'a çevirme socket tipinin içinde
+// yapılır; kullanıcı hiç görmez.</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Sabit adres</button><button>Text'ten oku</button><button>Türünü sor</button><button>Log'a yaz</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/Ipv4Endpoint.h&gt;
+
+// Compile time'da bilinen adresler constexpr kurulur.
+constexpr rt::os::Ipv4Address Controller{192, 168, 1, 10};
+constexpr rt::os::Ipv4Endpoint Command{Controller, 5000};
+
+// Hazır adresler
+constexpr rt::os::Ipv4Address everyInterface{rt::os::Ipv4Address::Any()};         // 0.0.0.0
+constexpr rt::os::Ipv4Address thisMachine{rt::os::Ipv4Address::Loopback()};       // 127.0.0.1
+constexpr rt::os::Ipv4Address everyone{rt::os::Ipv4Address::Broadcast()};         // 255.255.255.255
+
+// Varsayılan endpoint 0.0.0.0:0'dır: "her interface, port'u OS seçsin".
+constexpr rt::os::Ipv4Endpoint anyFreePort{};</pre></div>
+    <div class="tab">
+<pre class="hl">// Konfigürasyon dosyasından gelen text startup'ta bir kez okunur.
+const rt::Result&lt;rt::os::Ipv4Endpoint&gt; parsed{rt::os::Ipv4Endpoint::Parse("192.168.1.10:5000")};
+if (!parsed.IsOk())
+{
+    return parsed.GetError();   // ErrKind::InvalidArgument
+}
+const rt::os::Ipv4Endpoint target{parsed.GetValue()};
+
+// Yalnızca adres:
+const rt::Result&lt;rt::os::Ipv4Address&gt; address{rt::os::Ipv4Address::Parse("10.0.0.7")};</pre></div>
+    <div class="tab">
+<pre class="hl">constexpr rt::os::Ipv4Address Group{239, 1, 2, 3};
+static_assert(Group.IsMulticast());          // 224.0.0.0 - 239.255.255.255
+
+address.IsAny();         // 0.0.0.0
+address.IsLoopback();    // 127.0.0.0 - 127.255.255.255
+address.IsBroadcast();   // yalnızca 255.255.255.255
+
+// İki adres ya da iki endpoint karşılaştırılır.
+if (sender == Command) { /* ... */ }
+
+// Byte'lar ve tek sayı olarak değer (host order: ilk byte en yüksek)
+const std::array&lt;std::uint8_t, 4&gt; bytes{Controller.GetBytes()};   // {192, 168, 1, 10}
+const std::uint32_t value{Controller.GetHostOrderValue()};        // 0xC0A8010A</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+
+rt::FixedString&lt;64&gt; line;
+rt::TextBuilder text{line};
+text &lt;&lt; "bağlanılan: " &lt;&lt; Command;            // "bağlanılan: 192.168.1.10:5000"
+text &lt;&lt; " adres: " &lt;&lt; Command.Address;       // " adres: 192.168.1.10"
+
+// Bir endpoint'in sığacağı en küçük buffer:
+rt::FixedString&lt;rt::os::Ipv4Endpoint::MaxTextLength&gt; shortText;   // 21 karakter</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Adres tek bir 32 bit sayıdır ve host order'da durur: yazıldığı sıradaki ilk byte en yüksek byte'tır. <code>Parse()</code> text'i soldan sağa bir kez okur; OS'un çevirme çağrılarını kullanmaz, bu yüzden her platformda aynı text'i kabul eder. Aşağıdaki kutu sayfanın kendi modelidir ve C++'taki kuralların aynısını uygular.</p>
+  <div class="card parse">
+    <label for="pin"><b>Bir adres ya da endpoint yaz</b></label>
+    <input id="pin" value="192.168.1.10:5000" autocomplete="off" spellcheck="false" aria-label="Adres ya da endpoint">
+    <div class="quick">
+      <button class="btn" data-v="239.1.2.3">239.1.2.3</button>
+      <button class="btn" data-v="127.0.0.1:80">127.0.0.1:80</button>
+      <button class="btn" data-v="10.0.0.300">10.0.0.300</button>
+      <button class="btn" data-v="010.0.0.1">010.0.0.1</button>
+      <button class="btn" data-v="1.2.3.4:65536">1.2.3.4:65536</button>
+      <button class="btn" data-v="255.255.255.255">255.255.255.255</button>
+    </div>
+    <div class="res" id="pres"></div>
+    <div class="bytes" id="pbytes"></div>
+    <div class="flags" id="pflags"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Text</th><th>Sonuç</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>192.168.1.10</code></td><td class="yes">✓</td><td>Nokta ile ayrılmış dört sayı, her biri 0-255.</td></tr>
+      <tr><td><code>192.168.1</code></td><td class="no">✗</td><td>Dört sayı gerekir; kısa yazım kabul edilmez.</td></tr>
+      <tr><td><code>010.0.0.1</code></td><td class="no">✗</td><td>Baştaki sıfır kabul edilmez: bazı araçlar bunu octal okur.</td></tr>
+      <tr><td><code>10.0.0.256</code></td><td class="no">✗</td><td>Bir byte en çok 255'tir.</td></tr>
+      <tr><td><code>&nbsp;10.0.0.1</code></td><td class="no">✗</td><td>Boşluk, işaret ya da başka karakter kabul edilmez; text'in tamamı adres olmalıdır.</td></tr>
+      <tr><td><code>10.0.0.1:5000</code></td><td class="yes">✓</td><td><code>Ipv4Endpoint::Parse()</code> için: adres, iki nokta, 0-65535 arası port. <code>Ipv4Address::Parse()</code> bunu reddeder.</td></tr>
+      <tr><td><code>controller.local</code></td><td class="no">✗</td><td>Host name yoktur; name lookup yapılmaz.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Arayüzlerde text ya da çıplak sayı taşıma</h3><p class="sub" style="margin:0">Bir fonksiyon adres alıyorsa parametresi <code>Ipv4Address</code> ya da <code>Ipv4Endpoint</code>'tir. Konfigürasyondan gelen text startup'ta bir kez <code>Parse()</code> ile çevrilir.</p></div></div>
+    <div class="step"><div><h3><code>Parse()</code> sonucunu denetle</h3><p class="sub" style="margin:0">Dışarıdan gelen text yanlış olabilir. Sonuç bir <code>rt::Result</code>'tır: başarısız bir sonuçta <code>GetValue()</code> çağırmak programcı hatasıdır ve programı durdurur.</p></div></div>
+    <div class="step"><div><h3>Byte order çevirme</h3><p class="sub" style="margin:0">Adres ve port kullanıcı için her zaman host order'dadır. <code>htons</code> / <code>htonl</code> çağırma; network order'a çevirme socket tiplerinin işidir.</p></div></div>
+    <div class="step"><div><h3>Subnet broadcast'ini <code>IsBroadcast()</code> ile arama</h3><p class="sub" style="margin:0"><code>IsBroadcast()</code> yalnızca 255.255.255.255 için true'dur. Bir subnet'in broadcast adresi (örneğin 192.168.1.255) mask'e bağlıdır ve adres tek başına bunu bilemez.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td>Kurma, karşılaştırma, <code>Is...()</code>, <code>GetBytes()</code></td><td class="yes">✓</td><td>Yalnızca tamsayı işlemi; çoğu compile time'da biter.</td></tr>
+      <tr><td><code>Parse()</code></td><td class="yes">✓</td><td>Heap yok, OS çağrısı yok, en çok 21 karakter okur. Yine de yeri startup'tır: çevrim içinde text okumaya gerek kalmamalı.</td></tr>
+      <tr><td><code>text &lt;&lt; endpoint</code></td><td class="yes">✓</td><td><code>rt::TextBuilder</code> kullanıcının buffer'ına yazar; sığmazsa keser ve bunu bildirir.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0019-sockets.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden yalnızca IPv4?</h3><div class="why"><p>Bu framework'ün kullanıldığı ağlar IPv4'tür. Family'sini kendi taşıyan genel bir adres tipi, her çağrıda bir run-time denetimi ve hiç kullanılmayan bir dal demektir. IPv6 gerekirse bunların yanına kendi tipleri olarak gelir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden host name yok?</h3><div class="why"><p>Name lookup bekler, heap kullanır ve ağa bağlıdır. Hedef sistemler dışarıya kapalı ağlardadır; adresler sayıdır ve konfigürasyonda yazılıdır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden kendi parser'ı?</h3><div class="why"><p>OS'un çevirme çağrıları platformdan platforma farklı text kabul eder (kısa yazım, octal, hex). Tek ve dar bir kural her yerde aynı sonucu verir ve <code>constexpr</code> çalışır: yanlış yazılmış sabit bir adres derlenmez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden adres class, endpoint struct?</h3><div class="why"><p>Adresin bir kuralı vardır (dört byte, tek gösterim) ve değeri private durur. Endpoint iki bağımsız alandır; her birleşimi geçerlidir, bu yüzden alanları açıktır: <code>endpoint.Address</code>, <code>endpoint.Port</code>.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> IPv6, host name, subnet mask ile hesaplar (network adresi, subnet broadcast'i).</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir controller'ın endpoint'i konfigürasyondan text olarak geliyor. Program text'i okuyor; geçersizse derleme zamanında kurulmuş varsayılanı kullanıyor ve her adımı yazdırıyor.</p>
+  <div class="codehead"><span>Ipv4AddressExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir konfigürasyon satırındaki endpoint text'i okunur, denetlenir ve log'a yazılır.
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Ipv4Endpoint.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdio&gt;
+
+// Derleme zamanında bilinen adresler constexpr kurulur: çalışma zamanında parse edilmez.
+constexpr rt::os::Ipv4Address TelemetryGroup{239, 1, 2, 3};
+constexpr rt::os::Ipv4Endpoint DefaultController{rt::os::Ipv4Address{192, 168, 1, 10}, 5000};
+static_assert(TelemetryGroup.IsMulticast());
+
+// Bir değeri (adres ya da endpoint) text olarak yazdırır.
+template &lt;typename T&gt;
+void PrintLine(const char* title, const T&amp; value)
+{
+    rt::FixedString&lt;rt::os::Ipv4Endpoint::MaxTextLength&gt; text;
+    rt::TextBuilder builder{text};
+    builder &lt;&lt; value;
+    std::printf("%-22s %s\n", title, text.GetView().data());
+}
+
+// Konfigürasyondan gelen text'i dener: geçerliyse onu, değilse varsayılanı kullanır.
+rt::os::Ipv4Endpoint ReadController(rt::StringView configured)
+{
+    const rt::Result&lt;rt::os::Ipv4Endpoint&gt; parsed = rt::os::Ipv4Endpoint::Parse(configured);
+    if (!parsed.IsOk())
+    {
+        std::printf("geçersiz endpoint \"%s\": varsayılan kullanılıyor\n", configured.data());
+        return DefaultController;
+    }
+    return parsed.GetValue();
+}
+
+int main()
+{
+    PrintLine("varsayılan controller:", DefaultController);
+    PrintLine("telemetry grubu:", TelemetryGroup);
+
+    // Dışarıdan gelen text'ler: biri geçerli, diğerleri değil.
+    const std::array&lt;rt::StringView, 4&gt; configured{"10.0.0.7:6001", "10.0.0.7", "10.0.0.300:6001", "10.0.0.7:06001"};
+    for (const rt::StringView text : configured)
+    {
+        const rt::os::Ipv4Endpoint controller = ReadController(text);
+        PrintLine("kullanılan controller:", controller);
+    }
+
+    // Adresin türü sorulabilir: bir socket ayarı yapılmadan önce denetlemek için.
+    const rt::os::Ipv4Address address = rt::os::Ipv4Address::Parse("127.0.0.1").GetValue();
+    std::printf("127.0.0.1 loopback mi: %s, multicast mi: %s\n", address.IsLoopback() ? "evet" : "hayır",
+                address.IsMulticast() ? "evet" : "hayır");
+    std::printf("host order değeri: 0x%08X\n", DefaultController.Address.GetHostOrderValue());
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>varsayılan controller: 192.168.1.10:5000
+telemetry grubu:       239.1.2.3
+kullanılan controller: 10.0.0.7:6001
+geçersiz endpoint "10.0.0.7": varsayılan kullanılıyor
+kullanılan controller: 192.168.1.10:5000
+geçersiz endpoint "10.0.0.300:6001": varsayılan kullanılıyor
+kullanılan controller: 192.168.1.10:5000
+geçersiz endpoint "10.0.0.7:06001": varsayılan kullanılıyor
+kullanılan controller: 192.168.1.10:5000
+127.0.0.1 loopback mi: evet, multicast mi: hayır
+host order değeri: 0xC0A8010A</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Sabit adresler <code>constexpr</code> kuruldu ve <code>static_assert</code> ile denetlendi: yanlış bir multicast grubu derlenmezdi. Dışarıdan gelen üç yanlış text'in üçü de reddedildi: port'u olmayan, byte'ı 255'i aşan ve port'u sıfırla başlayan. Reddedilen text programı durdurmadı; program bilinen bir varsayılanla devam etti.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Ipv4Address · kod: <code>Src/RtOs/include/rt/os/Ipv4Address.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// The page's own model of Ipv4Address::Parse() and Ipv4Endpoint::Parse(): the same rules as the C++ code.
+function parseAddress(text) {
+  let position = 0, value = 0;
+  for (let part = 0; part < 4; ++part) {
+    if (part !== 0) {
+      if (position >= text.length || text[position] !== ".") return null;
+      ++position;
+    }
+    const start = position;
+    let number = 0;
+    while (position < text.length && position - start < 3 && text[position] >= "0" && text[position] <= "9") {
+      number = number * 10 + (text.charCodeAt(position) - 48);
+      ++position;
+    }
+    const digitCount = position - start;
+    if (digitCount === 0 || (digitCount > 1 && text[start] === "0") || number > 255) return null;
+    value = value * 256 + number;
+  }
+  return position === text.length ? value : null;
+}
+function parseEndpoint(text) {
+  const colon = text.indexOf(":");
+  if (colon < 0) return null;
+  const digits = text.slice(colon + 1);
+  if (digits.length === 0 || digits.length > 5 || !/^[0-9]+$/.test(digits)) return null;
+  const address = parseAddress(text.slice(0, colon));
+  if (address === null) return null;
+  const port = Number(digits);
+  if ((digits.length > 1 && digits[0] === "0") || port > 65535) return null;
+  return { address, port };
+}
+(function () {
+  const input = document.getElementById("pin"), res = document.getElementById("pres");
+  const bytesBox = document.getElementById("pbytes"), flags = document.getElementById("pflags");
+  function show() {
+    const text = input.value;
+    let address = parseAddress(text), port = null, call = "Ipv4Address::Parse";
+    if (address === null) {
+      const endpoint = parseEndpoint(text);
+      if (endpoint !== null) { address = endpoint.address; port = endpoint.port; call = "Ipv4Endpoint::Parse"; }
+    }
+    bytesBox.textContent = ""; flags.textContent = "";
+    if (address === null) {
+      res.className = "res no";
+      res.textContent = "✗ ErrKind::InvalidArgument (ne adres ne endpoint)";
+      return;
+    }
+    const bytes = [Math.floor(address / 16777216) % 256, Math.floor(address / 65536) % 256, Math.floor(address / 256) % 256, address % 256];
+    res.className = "res ok";
+    res.textContent = "✓ " + call + " → " + bytes.join(".") + (port === null ? "" : ":" + port) +
+      "   host order: 0x" + address.toString(16).toUpperCase().padStart(8, "0");
+    bytes.forEach(function (b, i) {
+      const cell = document.createElement("div");
+      cell.textContent = b;
+      const small = document.createElement("small");
+      small.textContent = "byte " + i;
+      cell.appendChild(small);
+      bytesBox.appendChild(cell);
+    });
+    const kinds = [["IsAny", address === 0], ["IsLoopback", bytes[0] === 127], ["IsMulticast", bytes[0] >= 224 && bytes[0] <= 239], ["IsBroadcast", address === 4294967295]];
+    kinds.forEach(function (k) {
+      const chip = document.createElement("span");
+      chip.textContent = k[0] + "(): " + (k[1] ? "true" : "false");
+      if (k[1]) chip.className = "on";
+      flags.appendChild(chip);
+    });
+  }
+  input.addEventListener("input", show);
+  document.querySelectorAll(".quick button").forEach(function (b) {
+    b.addEventListener("click", function () { input.value = b.dataset.v; show(); });
+  });
+  show();
+})();
+</script>
+</body>
+</html>
