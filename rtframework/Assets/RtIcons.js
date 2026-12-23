@@ -1,0 +1,82 @@
+// RtFramework component icons: one small line drawing per component page, put at the start of each
+// card of the index page. Kept here once so that every index page that lists the components shows
+// the same ones. No external resource: the drawings are SVG paths in this file.
+//
+// To add a component: add an entry under the name of its page (File.html -> "File") with a colour
+// variable of RtDoc.css and the SVG content for a 24 x 24 box (stroked with the current colour;
+// give fill="currentColor" to a part that is to be filled).
+(function () {
+  "use strict";
+  var ICONS = {
+    // Reference
+    Api: ["dom", '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"/>'],
+    // Errors and checks
+    ErrorSystem: ["err", '<path d="M12 3L2.5 20h19L12 3zM12 10v4.5M12 17.4v.2"/>'],
+    FaultHandler: ["err", '<path d="M13 2L5 13h6l-1 9 8-11h-6l1-9z"/>'],
+    AllocGuard: ["err", '<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3zM9.5 9.5l5 5M14.5 9.5l-5 5"/>'],
+    // Time
+    Duration: ["busy", '<path d="M7 3h10M7 21h10M8 3c0 5 8 5 8 9s-8 4-8 9M16 3c0 5-8 5-8 9s8 4 8 9"/>'],
+    MonotonicClock: ["busy", '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>'],
+    // Text
+    FixedString: ["info", '<path d="M6 5H3v14h3M18 5h3v14h-3M9 16l3-8 3 8M10.2 13h3.6"/>'],
+    TextBuilder: ["info", '<path d="M4 7h10M4 12h8M4 17h5M13 20l1-4 5-5 3 3-5 5-4 1z"/>'],
+    // Fixed-capacity data structures
+    Span: ["dom", '<path d="M2 11h20v5H2zM7 11v5M12 11v5M17 11v5M7 8V6h10v2"/>'],
+    StaticVector: ["dom", '<path d="M3 7h10v10H3z" fill="currentColor" fill-opacity=".28" stroke="none"/><path d="M3 7h18v10H3zM8 7v10M13 7v10"/>'],
+    StaticQueue: ["dom", '<path d="M3 8h18M3 16h18M8 10.5v3M12 10.5v3M16 10.5v3"/>'],
+    StaticList: ["dom", '<circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/><path d="M7.2 12h2.6M14.2 12h2.6"/>'],
+    RingBuffer: ["dom", '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/>'],
+    SpscQueue: ["dom", '<path d="M2 12h4M4.5 10l2 2-2 2M9 8h6v8H9zM17 12h4M19.5 10l2 2-2 2"/>'],
+    SlotMap: ["dom", '<path d="M3 10h18v8H3zM9 10v8M15 10v8M12 3v4M10 5l2 2 2-2"/>'],
+    Bitmap: ["dom", '<path d="M4 4h4v4H4zM16 10h4v4h-4zM10 16h4v4h-4z" fill="currentColor" stroke="none"/><path d="M10 4h4v4h-4zM16 4h4v4h-4zM4 10h4v4H4zM10 10h4v4h-4zM4 16h4v4H4zM16 16h4v4h-4z"/>'],
+    // Object and memory pools
+    Owned: ["ok", '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/>'],
+    ObjectPool: ["ok", '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zM4 7.5l8 4.5 8-4.5M12 12v9"/>'],
+    ResourcePool: ["ok", '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>'],
+    SharedPool: ["ok", '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 10.9l7.6-3.8M8.2 13.1l7.6 3.8"/>'],
+    MessagePool: ["ok", '<path d="M4 5h16v10H4zM4 5l8 6 8-6M6 19h12"/>'],
+    // Threads and synchronisation
+    Thread: ["busy", '<path d="M5 3c8 3-4 6 4 9s-4 6 4 9M11 3c8 3-4 6 4 9s-4 6 4 9"/>'],
+    ThisThread: ["busy", '<path d="M8 3c8 3-4 6 4 9s-4 6 4 9"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/>'],
+    Mutex: ["busy", '<path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3M12 14.5v2.5"/>'],
+    Semaphore: ["busy", '<rect x="8" y="2" width="8" height="20" rx="3"/><circle cx="12" cy="7" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="17" r="1.5"/>'],
+    // Data between threads
+    MessageQueue: ["wire", '<path d="M2 7h13v10H2zM2 7l6.5 5L15 7M17.5 12H22M20 10l2 2-2 2"/>'],
+    // Between processes
+    IpcQueue: ["wire", '<path d="M2 8h6v8H2zM16 8h6v8h-6zM10 12h4.5M12.5 10l2 2-2 2"/>'],
+    IpcPool: ["wire", '<path d="M2 3h6v5H2zM16 3h6v5h-6zM6 14h12v6H6zM10 14v6M14 14v6M5 8v9h1M19 8v9h-1"/>'],
+    SharedMemory: ["wire", '<path d="M2 4h7v6H2zM15 4h7v6h-7zM8 15h8v5H8zM5.5 10v7.5H8M18.5 10v7.5H16"/>'],
+    LocalStream: ["wire", '<path d="M3 4h18v12H3zM8 20h8M12 16v4M8 8.5h8M14 7l2 1.5M16 11.5H8M10 13l-2-1.5"/>'],
+    // Network
+    Ipv4Address: ["info", '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.5 3 3.5 15 0 18M12 3c-3.5 3-3.5 15 0 18"/>'],
+    UdpSocket: ["info", '<path d="M21 3L3 10.5l7 2.5 2.5 7L21 3zM10 13L21 3"/>'],
+    TcpStream: ["info", '<circle cx="4" cy="12" r="2"/><circle cx="20" cy="12" r="2"/><path d="M7.5 10h9M14.5 8l2 2M16.5 14h-9M9.5 16l-2-2"/>'],
+    // Files
+    File: ["file", '<path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/>'],
+    FileSystem: ["file", '<path d="M4 3h7v4H4zM13 10h7v4h-7zM13 17h7v4h-7zM7.5 7v12H13M7.5 12H13"/>'],
+    DirectoryReader: ["file", '<path d="M3 6h6l2 2h10v11H3zM7 12.5h10M7 15.5h6"/>']
+  };
+
+  function iconOf(href) {
+    var name = (href || "").split("/").pop().split("#")[0].replace(/\.html$/, "");
+    return Object.prototype.hasOwnProperty.call(ICONS, name) ? ICONS[name] : null;
+  }
+
+  function addIcons() {
+    var cards = document.querySelectorAll("a.card.doc[href]");
+    for (var i = 0; i < cards.length; i += 1) {
+      var card = cards[i], icon = iconOf(card.getAttribute("href"));
+      if (!icon || card.querySelector(".ico")) { continue; }
+      var holder = document.createElement("span");
+      holder.className = "ico";
+      holder.setAttribute("aria-hidden", "true");
+      holder.style.color = "var(--" + icon[0] + ")";
+      holder.innerHTML = '<svg viewBox="0 0 24 24" focusable="false">' + icon[1] + "</svg>";
+      card.insertBefore(holder, card.firstChild);
+      card.classList.add("has-ico");
+    }
+  }
+
+  if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", addIcons); }
+  else { addIcons(); }
+})();
