@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · UdpSocket</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.wait { display: grid; gap: 14px }
+.wait label { display: grid; gap: 6px }
+.wait input[type=range] { width: 100%; accent-color: var(--ok) }
+.wait .val { font-family: var(--mono); color: var(--muted) }
+.lane { position: relative; height: 34px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); overflow: hidden }
+.lane .dl { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--busy) }
+.lane .dg { position: absolute; top: 7px; width: 18px; height: 18px; margin-left: -9px; border-radius: 50%; background: var(--ok) }
+.lane .dg.none { display: none }
+.forms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
+.forms div { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-width: 0; overflow-wrap: anywhere }
+.forms b { display: block; font-family: var(--mono); font-size: 13px }
+.forms span { font-family: var(--mono); font-size: 13px; color: var(--muted) }
+.forms div.ok { border-color: var(--ok) }
+.forms div.no { border-color: var(--err) }
+.forms div.hold { border-color: var(--busy) }
+@media (max-width: 560px) { .forms { grid-template-columns: minmax(0, 1fr) } }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>UdpSocket<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · UDPSOCKET</div>
+  <h1>Datagram gönder, datagram al.<br><span class="grad">Timeout'u belli bir UDP socket</span></h1>
+  <p class="lead"><code>rt::os::UdpSocket</code> bir UDP socket'idir: tek bir alıcıya, bir multicast gruba ya da broadcast olarak datagram gönderir ve alır. Göndermek hiç beklemez. Almanın dört formu vardır ve timed olanlar monotonic clock'a göre bekler.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="4">0</b><span>receive formu</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma</span></div>
+    <div class="stat"><b data-count="65507">0</b><span>byte: en büyük datagram</span></div>
+    <div class="stat"><b data-count="1">0</b><span>backend: POSIX</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/UdpSocket.h</code>, backend: <code>Src/RtOs/src/posix/UdpSocket.cpp</code> ve <code>SocketSupport.cpp</code>, testler: <code>Src/RtOs/tests/UdpSocketTest.cpp</code>. Karar: ADR 0019. Adres tipleri: <a href="Ipv4Address.html">Ipv4Address sayfası</a>. Windows'ta tip derlenir ama <code>IsSupported</code> false'tur ve <code>StartUp()</code> <code>NotSupported</code> döner: Winsock backend'i <span class="soon">TASARIM</span> aşamasında.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">BSD socket API'si her şeyi yapabilen tek bir tiptir ve yanlış kullanımı ancak run time'da ortaya çıkar. Varsayılan hali blocking'dir: gelen datagram yoksa <code>recvfrom</code> sonsuza kadar bekler. Timeout için <code>SO_RCVTIMEO</code> kullanılırsa süre her çağrıda yeniden başlar ve "cycle'ın sonuna kadar bekle" denemez. Buffer'dan büyük datagram sessizce kesilir.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Çıplak BSD socket</span><span>sonsuza kadar bekleyebilir</span></div>
+<pre class="hl">int fd = socket(AF_INET, SOCK_DGRAM, 0);
+bind(fd, ...);               // sonucu denetlenmedi
+
+char buffer[64];
+// Datagram gelmezse cycle burada kalır.
+// 200 byte'lık datagram'ın 136 byte'ı
+// haber verilmeden atılır.
+recvfrom(fd, buffer, sizeof(buffer), 0, ...);</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::UdpSocket</span><span>deadline'a kadar, kesilme bildirilir</span></div>
+<pre class="hl">rt::os::UdpSocket telemetry;
+RT_TRY(telemetry.StartUp(settings));
+
+std::array&lt;std::byte, 64&gt; buffer{};
+const rt::Result&lt;rt::os::UdpDatagram&gt; received{
+    telemetry.TryReceiveUntil(buffer, cycleEnd)};
+// Timeout, WouldBlock ya da datagram:
+// received.GetValue().IsTruncated</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Kur</button><button>Gönder</button><button>Al</button><button>Multicast</button><button>Broadcast</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/UdpSocket.h&gt;
+
+rt::os::UdpSocket telemetry;   // constructor bir şey yapmaz
+
+// Startup phase'de: socket'i açar ve local endpoint'e bind eder.
+rt::os::UdpSettings settings;
+settings.LocalEndpoint = rt::os::Ipv4Endpoint{rt::os::Ipv4Address::Any(), 5000};
+settings.ReceiveBufferSize = 262144;   // 0: OS'un varsayılanı; OS daha azını verirse StartUp() başarısız
+RT_TRY(telemetry.StartUp(settings));
+
+// Port 0 verildiyse OS'un seçtiği port:
+const rt::os::Ipv4Endpoint local{telemetry.GetLocalEndpoint()};</pre></div>
+    <div class="tab">
+<pre class="hl">constexpr rt::os::Ipv4Endpoint Controller{rt::os::Ipv4Address{192, 168, 1, 10}, 5000};
+
+// Bir datagram: ya tamamı gider ya hiçbiri. Hiç beklemez.
+const rt::Status sent{telemetry.SendTo(bytes, Controller)};
+if (sent.HasFailedWith(rt::ErrKind::WouldBlock))
+{
+    ++droppedCount;   // kernel'in send buffer'ı dolu: datagram reddedildi
+}
+
+// Ok, "kernel datagram'ı aldı" demektir; "karşıya ulaştı" demek değildir.</pre></div>
+    <div class="tab">
+<pre class="hl">std::array&lt;std::byte, 1500&gt; buffer{};
+
+// 1) Hiç beklemez: bir şey yoksa WouldBlock
+rt::Result&lt;rt::os::UdpDatagram&gt; received{telemetry.TryReceive(buffer)};
+
+// 2) En çok bu kadar bekler: gelmezse Timeout
+received = telemetry.TryReceiveFor(buffer, 5_ms);
+
+// 3) Bu ana kadar bekler: periyodik loop'un formu
+received = telemetry.TryReceiveUntil(buffer, cycleEnd);
+
+// 4) Limitsiz bekler: yalnızca I/O thread'lerinde
+received = telemetry.Receive(buffer);
+
+if (received.IsOk())
+{
+    const rt::os::UdpDatagram&amp; datagram{received.GetValue()};
+    Process(rt::Span&lt;const std::byte&gt;{buffer.data(), datagram.Size}, datagram.Sender);
+}</pre></div>
+    <div class="tab">
+<pre class="hl">constexpr rt::os::Ipv4Address Group{239, 1, 2, 3};
+constexpr rt::os::Ipv4Address Lan{192, 168, 1, 20};   // bu makinenin o ağdaki adresi
+
+// Alıcı: grubun port'una bind eder, sonra gruba katılır (startup phase).
+rt::os::UdpSettings receiving;
+receiving.LocalEndpoint.Port = 6000;
+receiving.IsAddressReused = true;        // aynı makinede birden çok alıcı olabilsin
+RT_TRY(receiver.StartUp(receiving));
+RT_TRY(receiver.JoinGroup(Group, Lan));  // interface, local adresiyle seçilir
+
+// Gönderen: hangi interface'ten çıkacağını ve TTL'i ayarlardan alır.
+rt::os::UdpSettings sending;
+sending.MulticastInterface = Lan;
+sending.MulticastTtl = 1;                // local network'te kalır
+RT_TRY(sender.StartUp(sending));
+RT_TRY(sender.SendTo(bytes, rt::os::Ipv4Endpoint{Group, 6000}));</pre></div>
+    <div class="tab">
+<pre class="hl">// Broadcast varsayılan olarak kapalıdır: yanlışlıkla yapılamaz.
+rt::os::UdpSettings settings;
+settings.IsBroadcastAllowed = true;
+RT_TRY(discovery.StartUp(settings));
+
+RT_TRY(discovery.SendTo(bytes, rt::os::Ipv4Endpoint{rt::os::Ipv4Address::Broadcast(), 7000}));
+
+// İzin verilmemiş bir socket'te aynı çağrı ErrKind::PermissionDenied döner.</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Socket içeride non-blocking'dir: bekletecek bir çağrı hemen döner. Bekleyen formlar <code>poll</code> ile bekler ve kalan süreyi her turda monotonic clock'tan yeniden hesaplar. Bu yüzden timed bir bekleme erken bitmez ve sistem saatinin ayarlanmasından etkilenmez. Aşağıdaki model dört formun aynı durumda ne döndüğünü gösterir.</p>
+  <div class="card wait">
+    <label><b>Datagram ne zaman geliyor?</b> <span class="val" id="wArrV"></span>
+      <input type="range" id="wArr" min="0" max="110" step="5" value="30" aria-label="Datagram'ın geliş zamanı"></label>
+    <label><b>Timeout / deadline</b> <span class="val" id="wToV"></span>
+      <input type="range" id="wTo" min="0" max="100" step="5" value="50" aria-label="Timeout"></label>
+    <div class="lane" aria-hidden="true"><div class="dl" id="wDl"></div><div class="dg" id="wDg"></div></div>
+    <div class="forms" id="wForms"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Durum</th><th>Ne olur?</th></tr></thead>
+    <tbody>
+      <tr><td>Datagram buffer'dan büyük</td><td>Buffer kadarı kopyalanır, kalanı kaybolur. <code>IsTruncated</code> true olur ve <code>GetTruncatedCount()</code> bir artar.</td></tr>
+      <tr><td>Kernel'in receive buffer'ı dolu</td><td>Yeni gelen datagram'lar kernel'de atılır; socket bunu göremez. Alıcı yeterince sık okumalı ya da <code>ReceiveBufferSize</code> büyütülmeli.</td></tr>
+      <tr><td>Kernel'in send buffer'ı dolu</td><td><code>SendTo()</code> beklemez: <code>WouldBlock</code> döner, datagram gitmez.</td></tr>
+      <tr><td>Bekleme sırasında signal gelir</td><td>Bekleme aynı deadline ile sürer; toplam süre uzamaz.</td></tr>
+      <tr><td>İstenen buffer boyutu verilmez</td><td><code>StartUp()</code> <code>NoResources</code> döner. Linux'ta sınır <code>net.core.rmem_max</code> / <code>wmem_max</code>'tır.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Her çağrının sonucuna bak</h3><p class="sub" style="margin:0">Diğer RtOs tiplerinden farklı olarak run phase çağrıları <code>rt::Result</code> / <code>rt::Status</code> döner: network'te hata olağan bir olaydır. <code>Timeout</code> ve <code>WouldBlock</code> hata değil, "şimdi yok" demektir.</p></div></div>
+    <div class="step"><div><h3>UDP'nin vermediğini bekleme</h3><p class="sub" style="margin:0">Datagram ya bütün gelir ya hiç gelmez; ama kaybolabilir, iki kez gelebilir, sırası değişebilir. Sıra numarası, tekrar gönderme ya da acknowledgement gerekiyorsa üstüne sen eklersin.</p></div></div>
+    <div class="step"><div><h3>Bir socket'i bir thread kullanır</h3><p class="sub" style="margin:0">Tek istisna: bir thread gönderirken başka bir thread alabilir. Başka thread'den uyandırma yoktur: durdurulması gereken bir alıcı timed formla bekler ve arada bir stop flag'ine bakar.</p></div></div>
+    <div class="step"><div><h3>Mesajı network'ün paket boyutunda tut</h3><p class="sub" style="margin:0">Ethernet'te 1472 byte'ı geçen datagram yolda parçalanır; bir parçası kaybolursa tamamı kaybolur. <code>MaxPayloadSize</code> bir üst sınırdır, hedef değil.</p></div></div>
+    <div class="step"><div><h3>Gruba katılma startup phase'dedir</h3><p class="sub" style="margin:0"><code>JoinGroup()</code> ve <code>LeaveGroup()</code> kernel'de ve network'te iş başlatır; cycle içinde çağrılmaz. Socket kapanınca gruplardan kendiliğinden çıkılır.</p></div></div>
+  </div>
+  <div class="warn"><b>!</b><span><b>Programcı hataları (<code>RT_ASSERT</code>):</b> ikinci <code>StartUp()</code>, <code>StartUp()</code> başarılı olmadan başka bir çağrı, boş buffer'a receive.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>SendTo()</code></td><td class="mid">◐</td><td>Beklemez, heap kullanmaz. Yine de network stack'ten geçen bir system call'dur: süresi sınırlıdır ama sabit değildir; hedefte ölçülmelidir.</td></tr>
+      <tr><td><code>TryReceive()</code></td><td class="mid">◐</td><td>Beklemez; aynı kayıt geçerlidir.</td></tr>
+      <tr><td><code>TryReceiveUntil()</code>, <code>TryReceiveFor()</code></td><td class="mid">◐</td><td>En çok verilen süre kadar bekler. Cycle'ın deadline'ı ile kullanılır.</td></tr>
+      <tr><td><code>Receive()</code></td><td class="no">✗</td><td>Limitsiz bekler: yalnızca I/O thread'lerinde.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>JoinGroup()</code>, <code>LeaveGroup()</code></td><td class="no">✗</td><td>Startup phase işidir: kernel'de kaynak ayırır.</td></tr>
+      <tr><td><code>GetTruncatedCount()</code>, <code>IsStarted()</code></td><td class="yes">✓</td><td>Bir sayı okur; her thread'den çağrılabilir.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><code>ppoll</code> olmayan bir C library'de bekleme <code>poll</code> ile yapılır ve süre millisecond'a yukarı yuvarlanır: bekleme en çok 1 ms geç bitebilir, erken bitmez.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0019-sockets.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden tek bir <code>Socket</code> tipi değil?</h3><div class="why"><p>BSD arayüzündeki genel socket'te her çağrı her durumda geçerli değildir ve yanlış kullanım run time'da ortaya çıkar. Rol başına ayrı tip (<code>UdpSocket</code>, <code>TcpStream</code>, <code>TcpListener</code>) yanlış kullanımı derletmez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>SendTo()</code> hiç beklemez?</h3><div class="why"><p>UDP'de dolu bir send buffer'ı beklemek yerine datagram'ı atmak doğru davranıştır: geç kalan bir ölçüm işe yaramaz. Bekleyen bir send, periyodik loop'u network'ün durumuna bağlardı.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden run phase çağrıları <code>Result</code> döner?</h3><div class="why"><p>Mutex ya da semaphore'da run phase hatası programcı hatasıdır ve assert'tir. Network'te kablo çıkar, karşı taraf kapanır, buffer dolar: bunlar olağandır ve çağıranın karar vermesi gerekir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden küçük buffer grant'i <code>StartUp()</code>'ı düşürür?</h3><div class="why"><p>Linux istenen boyutu sessizce sistem limitine indirir. Sessiz kalan bir eksik, sahada datagram kaybı olarak geri döner. Hata startup'ta görülür ve sistem ayarı düzeltilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden başka thread'den uyandırma yok?</h3><div class="why"><p>Uyandırma ikinci bir descriptor ve her beklemede ek iş demektir. Timed form ve stop flag aynı işi sınırlı bir gecikmeyle görür. Gerçek bir ihtiyaç çıkarsa eklenir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden multicast interface'i adresle seçilir?</h3><div class="why"><p>Interface adı ve index'i platformdan platforma değişir; local adres her platformda aynı biçimde verilir ve konfigürasyonda zaten yazılıdır.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> sabit bir peer'a bağlı (connected) UDP, tek çağrıda birden çok datagram, kernel timestamp'leri, traffic priority (DSCP), source-specific multicast, başka thread'den uyandırma, Winsock backend'i.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir sensor ölçümlerini datagram olarak gönderiyor; controller her cycle'da deadline'a kadar bekleyip alıyor. İkinci cycle'da ölçüm gelmiyor ve controller onsuz devam ediyor. İki socket de aynı program içinde, loopback üzerindedir; gerçek sistemde ayrı thread'lerde ya da ayrı makinelerde olurlar.</p>
+  <div class="codehead"><span>UdpSocketExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir sensor ölçümlerini UDP datagram'ları olarak gönderir; controller her cycle'da deadline'a kadar bekleyip alır.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Ipv4Endpoint.h&gt;
+#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/os/UdpSocket.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstring&gt;
+
+using namespace rt::literals;
+
+// Ağdan geçen mesaj: sabit boyutlu, pointer içermez. İki uç aynı makinede olduğu için byte order aynıdır.
+struct Sample
+{
+    std::uint32_t Sequence{0};
+    std::int32_t Temperature{0}; // 0.1 °C
+};
+
+// Sensor tarafı: bir ölçümü tek datagram olarak gönderir. SendTo() hiç beklemez.
+bool SendSample(rt::os::UdpSocket&amp; sensor, const rt::os::Ipv4Endpoint&amp; controller, const Sample&amp; sample)
+{
+    std::array&lt;std::byte, sizeof(Sample)&gt; bytes{};
+    std::memcpy(bytes.data(), &amp;sample, sizeof(Sample));
+    return sensor.SendTo(bytes, controller).IsOk();
+}
+
+// Controller tarafı: bir cycle. Datagram gelirse işler, deadline'a kadar gelmezse cycle'ı onsuz bitirir.
+void RunCycle(rt::os::UdpSocket&amp; controller, int cycle, rt::TimePoint deadline)
+{
+    std::array&lt;std::byte, sizeof(Sample)&gt; buffer{};
+    const rt::Result&lt;rt::os::UdpDatagram&gt; received = controller.TryReceiveUntil(buffer, deadline);
+    if (received.HasFailedWith(rt::ErrKind::Timeout))
+    {
+        std::printf("cycle %d: ölçüm gelmedi, son değerle devam\n", cycle);
+        return;
+    }
+    if (!received.IsOk() || received.GetValue().Size != sizeof(Sample))
+    {
+        std::printf("cycle %d: beklenmeyen datagram\n", cycle);
+        return;
+    }
+    Sample sample;
+    std::memcpy(&amp;sample, buffer.data(), sizeof(Sample));
+    std::printf("cycle %d: ölçüm %u, sıcaklık %d.%d °C\n", cycle, sample.Sequence, sample.Temperature / 10,
+                sample.Temperature % 10);
+}
+
+int main()
+{
+    // Startup: iki socket de loopback'te, port'u OS seçer (gerçek sistemde port konfigürasyondan gelir).
+    const rt::os::UdpSettings settings{.LocalEndpoint{rt::os::Ipv4Address::Loopback(), 0}};
+    rt::os::UdpSocket controller;
+    rt::os::UdpSocket sensor;
+    if (!controller.StartUp(settings).IsOk() || !sensor.StartUp(settings).IsOk())
+    {
+        return 1;
+    }
+    const rt::os::Ipv4Endpoint controllerEndpoint = controller.GetLocalEndpoint();
+    std::printf("controller loopback'te dinliyor: %s\n", controllerEndpoint.Address.IsLoopback() ? "evet" : "hayır");
+
+    // Üç cycle: ikincisinde sensor ölçüm göndermiyor.
+    const std::array&lt;bool, 3&gt; isSampleSent{true, false, true};
+    std::uint32_t sequence = 0;
+    for (int cycle = 1; cycle &lt;= 3; ++cycle)
+    {
+        if (isSampleSent.at(static_cast&lt;std::size_t&gt;(cycle - 1)))
+        {
+            ++sequence;
+            const Sample sample{.Sequence = sequence, .Temperature = 215 + static_cast&lt;std::int32_t&gt;(sequence)};
+            if (!SendSample(sensor, controllerEndpoint, sample))
+            {
+                return 2;
+            }
+        }
+        RunCycle(controller, cycle, rt::os::MonotonicClock::Now() + 20_ms);
+    }
+
+    // Hiç beklemeyen form: gelen bir şey yoksa WouldBlock.
+    std::array&lt;std::byte, sizeof(Sample)&gt; buffer{};
+    std::printf("TryReceive: %s\n",
+                controller.TryReceive(buffer).HasFailedWith(rt::ErrKind::WouldBlock) ? "WouldBlock" : "datagram");
+
+    // Buffer'dan büyük datagram kesilir ve sayılır.
+    if (!SendSample(sensor, controllerEndpoint, Sample{.Sequence = 99, .Temperature = 0}))
+    {
+        return 2;
+    }
+    std::array&lt;std::byte, 4&gt; small{};
+    const rt::Result&lt;rt::os::UdpDatagram&gt; cut = controller.TryReceiveFor(small, 1_s);
+    if (!cut.IsOk())
+    {
+        return 3;
+    }
+    std::printf("küçük buffer: %zu byte alındı, kesildi: %s, sayaç: %llu\n", cut.GetValue().Size,
+                cut.GetValue().IsTruncated ? "evet" : "hayır",
+                static_cast&lt;unsigned long long&gt;(controller.GetTruncatedCount()));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>controller loopback'te dinliyor: evet
+cycle 1: ölçüm 1, sıcaklık 21.6 °C
+cycle 2: ölçüm gelmedi, son değerle devam
+cycle 3: ölçüm 2, sıcaklık 21.7 °C
+TryReceive: WouldBlock
+küçük buffer: 4 byte alındı, kesildi: evet, sayaç: 1</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Controller'ın loop'u network'e bağlı kalmadı: ölçüm gelmeyen cycle 20 ms sonra <code>Timeout</code> ile bitti. Gönderen taraf hiç beklemedi. Küçük buffer'a alınan datagram kesildi; bu sessizce olmadı, sonuçta ve sayaçta göründü. Mesaj <code>memcpy</code> ile byte'lara çevrildi: iki uç farklı makinelerdeyse byte order'ı ve alan boyutlarını protokol belirler, struct'ın bellekteki hali değil.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · UdpSocket · kod: <code>Src/RtOs/include/rt/os/UdpSocket.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// The page's own model of the four receive forms: what each returns when one datagram arrives at
+// `arrival` ms and the timed forms wait `timeout` ms (the same rules as UdpSocket.cpp).
+(function () {
+  const arr = document.getElementById("wArr"), to = document.getElementById("wTo");
+  const arrV = document.getElementById("wArrV"), toV = document.getElementById("wToV");
+  const dl = document.getElementById("wDl"), dg = document.getElementById("wDg"), forms = document.getElementById("wForms");
+  const NEVER = 110, SPAN = 110;
+  function row(name, text, kind) {
+    const cell = document.createElement("div");
+    cell.className = kind;
+    const b = document.createElement("b"); b.textContent = name;
+    const s = document.createElement("span"); s.textContent = text;
+    cell.appendChild(b); cell.appendChild(s);
+    forms.appendChild(cell);
+  }
+  function show() {
+    const arrival = Number(arr.value), timeout = Number(to.value), comes = arrival < NEVER;
+    arrV.textContent = comes ? "t = " + arrival + " ms" : "hiç gelmiyor";
+    toV.textContent = timeout + " ms";
+    dl.style.left = (timeout / SPAN * 100) + "%";
+    dg.className = comes ? "dg" : "dg none";
+    dg.style.left = (arrival / SPAN * 100) + "%";
+    forms.textContent = "";
+    row("TryReceive(buffer)", comes && arrival === 0 ? "datagram, t = 0 ms" : "WouldBlock, t = 0 ms", comes && arrival === 0 ? "ok" : "no");
+    const inTime = comes && arrival <= timeout;
+    row("TryReceiveFor(buffer, " + timeout + "_ms)", inTime ? "datagram, t = " + arrival + " ms" : "Timeout, t = " + timeout + " ms", inTime ? "ok" : "no");
+    row("TryReceiveUntil(buffer, start + " + timeout + "_ms)", inTime ? "datagram, t = " + arrival + " ms" : "Timeout, t = " + timeout + " ms", inTime ? "ok" : "no");
+    row("Receive(buffer)", comes ? "datagram, t = " + arrival + " ms" : "bekliyor… (dönmez)", comes ? "ok" : "hold");
+  }
+  arr.addEventListener("input", show); to.addEventListener("input", show);
+  show();
+})();
+</script>
+</body>
+</html>
