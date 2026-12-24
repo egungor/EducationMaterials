@@ -1,0 +1,826 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Örnek uygulama · İki process'li kayıt</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.app { display: grid; gap: 12px }
+.app .svgwrap { overflow-x: auto }
+.app svg { width: 100%; min-width: 660px; height: auto; display: block }
+.app .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.app .say { font-size: 14.5px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); min-height: 76px }
+.app .say code { font-family: var(--mono); font-size: 12.5px }
+.app text { font-family: var(--mono); font-size: 11.5px; fill: var(--ink) }
+.app .muted { fill: var(--muted) }
+.app .tm { fill: var(--busy) }
+.app .proc { fill: none; stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 6 5 }
+.app .box { fill: var(--inset); stroke: var(--line) }
+.app .kq { fill: var(--busy-bg); stroke: var(--busy) }
+.app .shm { fill: var(--info-bg); stroke: var(--info-line) }
+.app .blk { fill: var(--ok-bg); stroke: var(--ok-line) }
+.app .path { fill: none; stroke: var(--line); stroke-width: 2 }
+.app .data { fill: none; stroke: var(--info); stroke-width: 2; stroke-dasharray: 3 4 }
+.ph { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px }
+.ph .cell { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.ph .cell small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 8px }
+.ph .sq { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px }
+.ph .sq span { aspect-ratio: 1; border-radius: 5px; border: 1px solid var(--ok-line); background: var(--ok-bg) }
+.ph .sq span.way { border-color: var(--busy); background: var(--busy-bg) }
+.ph .sq span.dead { border-color: var(--err); background: var(--err-bg) }
+.ph .chips { display: flex; flex-wrap: wrap; gap: 5px; min-height: 26px }
+.ph .chips span { font-family: var(--mono); font-size: 11.5px; padding: 3px 7px; border-radius: 6px; border: 1px solid var(--busy-line); background: var(--busy-bg); color: var(--busy-ink) }
+.ph .chips span.e { border-style: dashed; border-color: var(--line); background: none; color: var(--muted) }
+.ph .st { font-family: var(--mono); font-size: 13px }
+.ph .st.up { color: var(--ok) } .ph .st.down { color: var(--err) }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted) }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: middle; border: 1px solid }
+.phasebar { display: flex; flex-wrap: wrap; gap: 6px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>core<span> · </span>örnek 2<small>v0.1</small></a>
+  <a href="#story">Senaryo</a><a href="#arch">Mimari</a><a href="#flow">Akış</a><a href="#tour">Kod turu</a><a href="#notes">Tasarım notları</a><a href="#try">Dene</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTCORE · ÖRNEK UYGULAMA 2</div>
+  <h1>Veri toplama ve kayıt:<br><span class="grad">iki process, biri çökebilir</span></h1>
+  <p class="lead">Zamanı kritik bir sampler ve yavaş bir recorder ayrı process'lerde çalışır. Veri shared memory'deki bir pool'da durur, process'ler arasında yalnızca handle'ı gider. Recorder çöker ve yeniden başlar; sampler bunu fark etmeden çalışmaya devam eder. <a href="IpcReceiver.html">IpcSender / IpcReceiver</a>, <a href="IpcPool.html">IpcPool</a>, timer ve request / reply aynı programda.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="2">0</b><span>process</span></div><div class="stat"><b data-count="2">0</b><span>kernel queue</span></div><div class="stat"><b data-count="8">0</b><span>block: shared pool</span></div><div class="stat"><b data-count="0">0</b><span>bekleme: sampler</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtCore/examples/AppRecorderExample.cpp</code>; <code>ctest</code> her koşuda programı çalıştırır ve çıktısını bu sayfayla karşılaştırır. POSIX'e özgü (process'ler arası queue ve shared memory). Diğer örnek uygulama: <a href="AppThermostat.html">tank ısıtma kontrolü</a>. Parçaların kendi sayfaları: <a href="ActiveObject.html">ActiveObject</a>, <a href="IpcReceiver.html">IpcReceiver</a>, <a href="IpcPool.html">IpcPool</a>, <a href="ReplyTo.html">ReplyTo</a>.</span></div>
+</section>
+
+<section id="story">
+  <div class="eyebrow">01 · SENARYO</div>
+  <h2>Uygulama ne yapıyor, neden iki process?</h2>
+  <p class="sub">Bir <b>sampler</b> 2 ms'de bir 500 sample'lık bir block üretir. Bir <b>recorder</b> bu block'ları kaydeder. Kayıt yavaş ve bloklanabilen bir iştir (dosya, disk), hatta çökebilir; örnekleme ise zamanı kritik iştir ve hiçbir şeyi beklememelidir. İkisi bu yüzden ayrı process'lerdedir: recorder çökse de sampler'ın belleği ve zamanlaması etkilenmez.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>Tek process, iki thread</th><th>İki process (bu örnek)</th></tr></thead>
+    <tbody>
+      <tr><td>Recorder çökerse</td><td>Bütün program gider</td><td>Sampler çalışmaya devam eder</td></tr>
+      <tr><td>Recorder yavaşlarsa</td><td>Mailbox dolar; sampler <code>Busy</code> görür</td><td>Queue dolar; sampler <code>Busy</code> görür (aynı)</td></tr>
+      <tr><td>1 KB'lık block'un yolu</td><td>Pool block'u, kopya yok</td><td>Shared memory'de <code>IpcPool</code> block'u, kopya yok</td></tr>
+      <tr><td>Bir message'ın maliyeti</td><td>Bir pool işlemi + kısa mutex</td><td>+ iki system call, 256 byte'lık frame</td></tr>
+      <tr><td>Ayrı güncelleme / yeniden başlatma</td><td>Hayır</td><td>Evet: queue ve pool process'lerden uzun yaşar</td></tr>
+      </tbody></table></div>
+  <div class="note" style="margin-top:14px"><b>ℹ</b><span>Örnek tek bir programdır ve kendini iki rolde çalıştırır (<code>fork</code> + <code>exec</code>): argümansız acquisition, <code>recorder &lt;n&gt;</code> ile recorder. Gerçek sistemde bunlar iki ayrı executable olur; ortak olan yalnızca catalog header'ı ve adlardır. Çökme bir simülasyondur: ilk recorder 5. block'u yazarken <code>_exit(7)</code> çağırır.</span></div>
+</section>
+
+<section id="arch">
+  <div class="eyebrow">02 · MİMARİ</div>
+  <h2>İki process, iki queue, bir shared pool</h2>
+  <p class="sub">Küçük message'lar (handle, soru, cevap) kernel queue'larından geçer. 1 KB'lık verinin kendisi hiçbir zaman queue'ya girmez: shared memory'deki pool'da durur ve iki process de onu yerinde görür.</p>
+  <div class="card app">
+    <div class="svgwrap"><svg viewBox="0 0 760 380" role="img" aria-label="İki process, iki queue, bir shared pool">
+  <defs><marker id="arAr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+  <rect class="proc" x="8" y="28" width="262" height="344" rx="14"/><text x="20" y="20">acquisition process</text>
+  <rect class="proc" x="490" y="28" width="262" height="344" rx="14"/><text x="502" y="20">recorder process (#1, sonra #2)</text>
+  <text x="380" y="20" text-anchor="middle" class="muted">kernel / shared memory</text>
+
+  <rect class="box" x="28" y="170" width="222" height="74" rx="10"/><text x="139" y="194" text-anchor="middle">Sampler (ActiveObject)</text><text x="139" y="212" text-anchor="middle" class="tm">⏱ SampleTick 2 ms (periodic)</text><text x="139" y="230" text-anchor="middle" class="muted">block doldurur, handle gönderir</text>
+  <rect class="box" x="28" y="56" width="222" height="40" rx="10"/><text x="139" y="81" text-anchor="middle">IpcSender toRecorder</text>
+  <rect class="box" x="28" y="310" width="222" height="40" rx="10"/><text x="139" y="335" text-anchor="middle">IpcReceiver inbox</text>
+
+  <rect class="box" x="510" y="170" width="222" height="74" rx="10"/><text x="621" y="194" text-anchor="middle">Recorder (ActiveObject)</text><text x="621" y="212" text-anchor="middle" class="muted">block'u okur, "yazar", bırakır</text><text x="621" y="230" text-anchor="middle" class="muted">flush'a cevap verir</text>
+  <rect class="box" x="510" y="56" width="222" height="40" rx="10"/><text x="621" y="81" text-anchor="middle">IpcReceiver inbox</text>
+  <rect class="box" x="510" y="310" width="222" height="40" rx="10"/><text x="621" y="335" text-anchor="middle">IpcSender toAcquisition</text>
+
+  <rect class="kq" x="284" y="56" width="192" height="40" rx="10"/><text x="380" y="73" text-anchor="middle">queue "rt-app-recorder"</text><text x="380" y="88" text-anchor="middle" class="muted">BlockReady · FlushRequest</text>
+  <rect class="kq" x="284" y="310" width="192" height="40" rx="10"/><text x="380" y="327" text-anchor="middle">queue "rt-app-acquisition"</text><text x="380" y="342" text-anchor="middle" class="muted">FlushReply</text>
+  <rect class="shm" x="292" y="150" width="176" height="118" rx="10"/><text x="380" y="170" text-anchor="middle">IpcPool&lt;SampleBlock&gt;</text><text x="380" y="184" text-anchor="middle" class="muted">8 block × 1008 byte</text><rect class="blk" x="318" y="196" width="22" height="22" rx="4"/><rect class="blk" x="350" y="196" width="22" height="22" rx="4"/><rect class="blk" x="382" y="196" width="22" height="22" rx="4"/><rect class="blk" x="414" y="196" width="22" height="22" rx="4"/><rect class="blk" x="318" y="228" width="22" height="22" rx="4"/><rect class="blk" x="350" y="228" width="22" height="22" rx="4"/><rect class="blk" x="382" y="228" width="22" height="22" rx="4"/><rect class="blk" x="414" y="228" width="22" height="22" rx="4"/>
+
+  <path class="path" d="M139 170V98" marker-end="url(#arAr)"/><path class="path" d="M250 76H282" marker-end="url(#arAr)"/><path class="path" d="M476 76H508" marker-end="url(#arAr)"/><path class="path" d="M621 96V168" marker-end="url(#arAr)"/>
+  <path class="path" d="M621 244V308" marker-end="url(#arAr)"/><path class="path" d="M510 330H478" marker-end="url(#arAr)"/><path class="path" d="M284 330H252" marker-end="url(#arAr)"/><path class="path" d="M139 310V246" marker-end="url(#arAr)"/>
+  <path class="data" d="M250 207H290"/><path class="data" d="M468 207H508"/>
+  <text x="380" y="284" text-anchor="middle" class="muted" style="font-size:10.5px">sampler yerinde yazar</text><text x="380" y="298" text-anchor="middle" class="muted" style="font-size:10.5px">recorder yerinde okur</text>
+</svg></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:14px"><table class="tbl">
+    <thead><tr><th>Ne</th><th>Nerede durur</th><th>Boyut</th><th>Not</th></tr></thead>
+    <tbody>
+      <tr><td><code>SampleBlock</code></td><td><code>rt::os::IpcPool</code> (shared memory)</td><td>1008 byte</td><td>Catalog message'ı değildir; queue'dan geçmez. Bir anda tek sahibi vardır.</td></tr>
+      <tr><td><code>BlockReady</code></td><td>Queue → recorder</td><td>12 byte</td><td>Block'un handle'ı ve sıra numarası. "Bu block artık senin."</td></tr>
+      <tr><td><code>FlushRequest</code></td><td>Queue → recorder</td><td><code>ReplyTo</code></td><td>Sınırı yalnızca request id geçer; adres karşıda yeniden kurulur.</td></tr>
+      <tr><td><code>FlushReply</code></td><td>Queue → acquisition</td><td>12 byte</td><td>Yazılan block sayısı, byte sayısı, checksum.</td></tr>
+      <tr><td><code>QuitCommand</code></td><td>Queue → recorder</td><td>boş</td><td>Düzgün kapanış.</td></tr>
+      <tr><td><code>BurstCommand</code>, <code>SampleTick</code>, <code>FlushCommand</code></td><td>Acquisition'ın kendi içinde</td><td>—</td><td>Id'leri yoktur: process sınırını geçmezler.</td></tr>
+      </tbody></table></div>
+</section>
+
+<section id="flow">
+  <div class="eyebrow">03 · AKIŞ</div>
+  <h2>Altı adımda ne oluyor?</h2>
+  <p class="sub">Her adımdan sonraki durumu gör: pool'daki 8 block kimin, recorder'ın queue'sunda ne bekliyor, recorder çalışıyor mu. Durumlar programın çıktısındaki sayılarla aynıdır.</p>
+  <div class="card app">
+    <div class="phasebar" id="phBar"></div>
+    <div class="ph">
+      <div class="cell"><small>IpcPool: 8 block</small><div class="sq" id="phSq"></div></div>
+      <div class="cell"><small>queue "rt-app-recorder"</small><div class="chips" id="phQ"></div></div>
+      <div class="cell"><small>recorder process</small><div class="st" id="phSt"></div></div>
+    </div>
+    <div class="say" id="phSay"></div>
+    <div class="row"><button class="btn" id="phPrev">← Geri</button><button class="btn pri" id="phNext">İleri →</button><span class="legend"><span><i style="background:var(--ok-bg);border-color:var(--ok-line)"></i>boş</span><span><i style="background:var(--busy-bg);border-color:var(--busy)"></i>yolda (handle queue'da)</span><span><i style="background:var(--err-bg);border-color:var(--err)"></i>ölen process'in elinde</span></span></div>
+  </div>
+  <h3 style="margin-top:22px">Ne kayboldu, ne korundu?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Şey</th><th>Sonuç</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td>Block 1–4</td><td class="yes">Yazıldı</td><td>Recorder #1 çökmeden önce yazıp bıraktı.</td></tr>
+      <tr><td>Block 5</td><td class="no">Kayboldu</td><td>Çöken process'in elindeydi: verisi yazılmadı. Belleği kaybolmadı: recorder #2 başlarken geri aldı.</td></tr>
+      <tr><td>Block 6–10</td><td class="yes">Yazıldı</td><td>Recorder yokken gönderildi; handle'lar queue'da, veri pool'da bekledi.</td></tr>
+      <tr><td><code>FlushRequest #2</code></td><td class="no">Timeout</td><td>Soran 50 ms bekledi. Cevap sonradan geldi, atıldı ve sayıldı (<code>LateReplyCount</code>).</td></tr>
+      <tr><td>Sampler'ın zamanlaması</td><td class="yes">Etkilenmedi</td><td><code>Send()</code> hiç beklemedi; 10 block'un 10'u da gönderildi.</td></tr>
+      </tbody></table></div>
+  <div class="pending" style="margin-top:14px"><b>⚠</b><span><b>Dürüst olalım.</b> Örnekte çökme sakin bir anda oluyor: recorder'ın elinde tek block var ve queue boş. Gerçek bir çökmede, receiver thread'inin queue'dan alıp component'in mailbox'ına koyduğu ama henüz handle edilmemiş message'lar da process ile birlikte gider; onların block'ları "yolda" kalır ve ancak bütün sistem pool silinerek yeniden başlayınca geri gelir. Kaybın kabul edilemediği veride alıcının onayını (request / reply) kullan.</span></div>
+</section>
+
+<section id="tour">
+  <div class="eyebrow">04 · KOD TURU</div>
+  <h2>Önemli yerler</h2>
+  <p class="sub">Aşağıdaki parçalar sayfanın sonundaki programdan alınmıştır.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Catalog</button><button>Sampler: zamanı kritik yol</button><button>Recorder: block'u al</button><button>Recorder: bağlantılar</button><button>Flush: request / reply</button><button>Process'i başlatma</button></div>
+    <div class="tab on">
+<pre class="hl">struct BlockReady
+{
+    static constexpr rt::core::MessageId Id{0x0301};
+struct FlushReply
+{
+    static constexpr rt::core::MessageId Id{0x0303};
+struct FlushRequest // "elindekileri yaz ve kaç block yazdığını söyle"
+{
+    static constexpr rt::core::MessageId Id{0x0302};</pre></div>
+    <div class="tab">
+<pre class="hl">// Zamanı kritik yol: block al, yerinde doldur, handle'ını gönder. Hiçbir adımı beklemez.
+virtual void OnMessage(const SampleTick&amp; message) override
+{
+    static_cast&lt;void&gt;(message);
+    const rt::os::IpcHandle&lt;SampleBlock&gt; handle{blocks.Acquire()};
+    if (handle.IsValid())
+    {
+        ++sequence;
+        SampleBlock&amp; block{blocks.Get(handle)}; // shared memory'ye yerinde yazılır
+        block.Sequence = sequence;
+        block.Count = static_cast&lt;std::uint32_t&gt;(block.Samples.size());
+        for (std::size_t index = 0; index &lt; block.Samples.size(); ++index) // biter: 500 adım
+        {
+            block.Samples[index] =
+                static_cast&lt;std::int16_t&gt;((static_cast&lt;std::size_t&gt;(sequence) * SignalStep + index) % SignalRange);
+        }
+        blocks.Detach(handle); // gönderilmeden önce bırakılır: artık "yolda"
+        if (toRecorder.Send(BlockReady{.Block = handle, .Sequence = sequence}).IsOk())
+        {
+            ++sentCount;
+        }
+        else
+        {
+            // Queue dolu: block'u geri al ve bırak, yoksa yolda kalır. Veri kaybı sayılır.
+            static_cast&lt;void&gt;(blocks.Attach(handle));
+            blocks.Release(handle);
+            ++droppedCount;
+        }
+    }
+    else
+    {
+        ++droppedCount; // pool'da boş block yok
+    }
+    --remaining;
+    if (remaining == 0)
+    {
+        CancelTimer(tick);
+        burstSent.Give();
+    }
+}</pre></div>
+    <div class="tab">
+<pre class="hl">virtual void OnMessage(const BlockReady&amp; message) override
+{
+    if (!blocks.Attach(message.Block)) // block artık bu process'in; false: handle geçersiz
+    {
+        return;
+    }
+    const SampleBlock&amp; block{blocks.Get(message.Block)}; // kopya yok: shared memory'de yerinde okunur
+    if (generation == 1 &amp;&amp; block.Sequence == Script::CrashAtSequence)
+    {
+        std::printf("[recorder #1]  %u block yazdı; block %u'i yazarken çöktü (simülasyon)\n", blockCount,
+                    block.Sequence);
+        std::fflush(stdout);
+        _exit(Script::CrashExitCode); // block elinde kaldı: Release() çağrılmadı
+    }
+    // Gerçek uygulamada burada dosyaya yazılır: yavaş ve bloklanabilen iş, acquisition'ı etkilemez.
+    for (std::size_t index = 0; index &lt; block.Count; ++index) // biter: en çok 500 adım
+    {
+        checksum = checksum * ChecksumFactor + static_cast&lt;std::uint32_t&gt;(block.Samples[index]);
+    }
+    ++blockCount;
+    byteCount += static_cast&lt;std::uint32_t&gt;(sizeof(SampleBlock));
+    blocks.Release(message.Block); // block herkes için yeniden boş
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Aynı participant id ile açılır: önceki hayatında elinde kalan block'lar burada geri alınır.
+if (!blocks.StartUp(Names::Pool, Names::BlockCount, Names::RecorderId).IsOk())
+{
+    return 1;
+}
+std::printf("[recorder #%d]  başladı; önceki hayatından kalan %zu block geri alındı\n", generation,
+            blocks.GetReclaimedCount());
+std::fflush(stdout);
+if (!pool.StartUp({16, 0, 0, 0}).IsOk() || !recorder.StartUp(MakeSettings("recorder", 0, 0), pool).IsOk() ||
+    !toAcquisition.StartUp(Names::AcquisitionInbox, Names::QueueCapacity).IsOk() ||
+    !inbox.StartUp(MakeInboxSettings(Names::RecorderInbox)).IsOk())
+{
+    return 1;
+}
+inbox.Route&lt;BlockReady&gt;(recorder);
+inbox.Route&lt;FlushRequest&gt;(recorder, toAcquisition); // reply'lar acquisition'a döner
+inbox.Route&lt;QuitCommand&gt;(recorder);
+if (!recorder.Start().IsOk() || !inbox.Start().IsOk()) // queue'da bekleyenler şimdi okunur</pre></div>
+    <div class="tab">
+<pre class="hl">virtual void OnMessage(const FlushCommand&amp; message) override
+{
+    static_cast&lt;void&gt;(toRecorder.Send(FlushRequest{.ReplyTo = MakeReplyTo&lt;FlushReply&gt;(message.Timeout)}));
+}
+
+// recorder process'inde:
+virtual void OnMessage(const FlushRequest&amp; message) override
+{
+    // Reply adresi acquisition process'ine çıkar; recorder bunu bilmez.
+    static_cast&lt;void&gt;(
+        message.ReplyTo.Send(FlushReply{.BlockCount = blockCount, .ByteCount = byteCount, .Checksum = checksum}));
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Aynı programı "recorder" rolünde, ayrı bir process olarak başlatır (fork + exec).
+pid_t StartRecorderProcess(char* program, char generation)
+{
+    std::array&lt;char, 9&gt; role{"recorder"};
+    std::array&lt;char, 2&gt; generationText{generation, '\0'};
+    std::array&lt;char*, 4&gt; arguments{program, role.data(), generationText.data(), nullptr};
+    std::fflush(stdout);
+    const pid_t child{fork()};
+    if (child == 0)
+    {
+        execv(program, arguments.data());
+        _exit(127); // NOLINT(*-magic-numbers): exec başarısız
+    }
+    return child;
+}</pre></div>
+  </div>
+</section>
+
+<section id="notes">
+  <div class="eyebrow">05 · TASARIM NOTLARI</div>
+  <h2>Neden böyle yazıldı?</h2>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden veri queue'dan geçmiyor?</h3><div class="why"><p>Queue'nun frame'i 256 byte'tır ve her frame iki kez kopyalanır. 1 KB'lık block shared memory'de bir kez yazılır, bir kez okunur; queue'dan geçen 12 byte'lık handle'dır. Büyük verinin kuralı budur: veri pool'da, adı message'da.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Detach</code> gönderimden önce?</h3><div class="why"><p>Alıcı çok hızlı olabilir: handle queue'ya girdiği anda <code>Attach</code> etmeye çalışır. Block o sırada hâlâ gönderenin olsaydı alamazdı. Sıra: doldur, <code>Detach</code>, gönder; gönderilemezse geri <code>Attach</code> et ve bırak.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden participant id sabit?</h3><div class="why"><p>Pool her block'un kimde olduğunu bilir. Çöken process aynı id ile yeniden başlayınca <code>StartUp()</code> onun elinde kalanları boşaltır. Bu yüzden her process'in id'si her çalışmada aynıdır ve iki process aynı id'yi kullanmaz.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden "karşı taraf öldü" sinyali yok?</h3><div class="why"><p>Sampler'ın bunu bilmesi gerekmez: işi block üretmektir ve queue dolana kadar hiçbir şey değişmez. Bilmesi gereken (bir cevap bekleyen) request / reply kullanır ve timeout alır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden queue'ları acquisition siliyor?</h3><div class="why"><p>Queue'lar ve pool process'lerden uzun yaşar: tek bir process yeniden başlayınca kaldığı yerden devam eder (burada istenen bu). Bütün sistem baştan başlarken ise eski içerik istenmez; onu sistemi başlatan taraf siler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Kapasiteler</h3><div class="why"><p>Queue 8 frame, pool 8 block. Recorder yokken en çok 6 frame birikir (5 block + 1 soru). Linux'ta yetkisiz bir kullanıcı için queue kapasitesi en çok 10'dur; daha uzun kesintilere dayanmak için sampler'ın <code>Busy</code> aldığında ne yapacağına (at ve say) karar verilmiştir.</p></div></div>
+  </div>
+</section>
+
+<section id="try">
+  <div class="eyebrow">06 · DENE</div>
+  <h2>Değiştir ve gözle</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Burst'ü büyüt</h3><p class="sub" style="margin:0"><code>Script::BurstSize</code> değerini 8 yap: recorder yokken queue ve pool dolar. Sampler <code>Busy</code> görür, block'u geri alıp bırakır; özet satırında "atıldı" sayısı artar. Sampler yine beklemez.</p></div></div>
+    <div class="step"><div><h3>Çökmeyi kaldır</h3><p class="sub" style="margin:0"><code>Script::CrashAtSequence</code> değerini 0 yap: recorder #1 hiç çökmez; program onun bitmesini sonsuza kadar bekler. Çökmeyi kaldırırken ilk <code>WaitForExit</code> yerine bir <code>QuitCommand</code> göndermen gerekir.</p></div></div>
+    <div class="step"><div><h3>Participant id'yi değiştir</h3><p class="sub" style="margin:0">İkinci recorder'ı başka bir id ile başlat: önceki hayatın block'u geri alınmaz ve pool'da 7 / 8 görürsün. Id'nin neden sabit olduğunu gösterir.</p></div></div>
+    <div class="step"><div><h3>Timeout'u uzat</h3><p class="sub" style="margin:0">Adım 4'teki 50 ms'lik flush'ı 5 s yap: recorder yeniden başlayınca cevap <b>zamanında</b> gelir; timeout yerine reply görürsün ve geç gelen reply sayısı 0 olur.</p></div></div>
+    <div class="step"><div><h3>Gerçekten yaz</h3><p class="sub" style="margin:0">Recorder'daki checksum döngüsünün yerine <a href="File.html"><code>rt::os::File</code></a> ile dosyaya yaz. Sampler'ın kodu değişmez; yavaşlık yalnızca recorder process'inde kalır.</p></div></div>
+  </div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Programın tamamı ve çıktısı. <code>[acquisition]</code> satırlarını ana process, <code>[recorder #n]</code> satırlarını recorder process'inin n. hayatı yazar.</p>
+  <div class="codehead"><span>AppRecorderExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Örnek uygulama 2: veri toplama ve kayıt iki ayrı process'te.
+//
+//   acquisition process   Sampler: periodic timer ile sample block'ları üretir (zamanı kritik taraf)
+//   recorder process      Recorder: block'ları "diske yazar" (yavaş olabilen, çökebilen taraf)
+//
+// Block'lar shared memory'deki bir rt::os::IpcPool'da durur; queue'dan yalnızca handle'ı geçer.
+// Recorder process'i çökse de acquisition durmaz ve beklemez: gönderdikleri queue'da kalır.
+// Program kendini iki rolde çalıştırır: argümansız "acquisition", "recorder &lt;n&gt;" ile recorder.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/IpcMessage.hpp&gt;
+#include &lt;rt/core/IpcReceiver.hpp&gt;
+#include &lt;rt/core/IpcSender.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/ReplyTo.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/IpcPool.hpp&gt;
+#include &lt;rt/os/IpcQueue.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;sys/types.h&gt;
+#include &lt;sys/wait.h&gt;
+#include &lt;unistd.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+// ---- Shared memory'deki veri: bir block. Queue'dan geçmez, yerinde yazılır ve okunur. ----
+struct SampleBlock
+{
+    std::uint32_t Sequence{0};
+    std::uint32_t Count{0};
+    std::array&lt;std::int16_t, 500&gt; Samples{};
+};
+using SamplePool = rt::os::IpcPool&lt;SampleBlock&gt;;
+
+// ---- Catalog: process sınırını geçen message'lar. İki rol de bu tanımlarla derlenir. ----
+struct BlockReady
+{
+    static constexpr rt::core::MessageId Id{0x0301};
+    rt::os::IpcHandle&lt;SampleBlock&gt; Block; // 1 KB'lık verinin kendisi değil, pool'daki adı
+    std::uint32_t Sequence{0};
+};
+struct FlushReply
+{
+    static constexpr rt::core::MessageId Id{0x0303};
+    std::uint32_t BlockCount{0};
+    std::uint32_t ByteCount{0};
+    std::uint32_t Checksum{0};
+};
+struct FlushRequest // "elindekileri yaz ve kaç block yazdığını söyle"
+{
+    static constexpr rt::core::MessageId Id{0x0302};
+    rt::core::ReplyTo&lt;FlushReply&gt; ReplyTo;
+};
+struct QuitCommand
+{
+    static constexpr rt::core::MessageId Id{0x03FF};
+};
+
+struct Names // iki process'in ortak bildiği adlar ve boyutlar
+{
+    static constexpr rt::StringView Pool{"rt-app-samples"};
+    static constexpr rt::StringView RecorderInbox{"rt-app-recorder"};
+    static constexpr rt::StringView AcquisitionInbox{"rt-app-acquisition"};
+    static constexpr std::size_t QueueCapacity{8};
+    static constexpr std::size_t BlockCount{8};
+    static constexpr std::uint32_t AcquisitionId{1}; // pool'daki participant id'leri
+    static constexpr std::uint32_t RecorderId{2};
+};
+
+struct Script // örneğin senaryosu
+{
+    static constexpr std::uint32_t BurstSize{5};
+    static constexpr std::uint32_t CrashAtSequence{5}; // ilk recorder bu block'u yazarken çöker
+    static constexpr int CrashExitCode{7};
+};
+
+rt::core::ActiveObjectSettings MakeSettings(const char* name, std::size_t timerCapacity, std::size_t requestCapacity)
+{
+    return rt::core::ActiveObjectSettings{.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+                                          .MailboxCapacity = 8,
+                                          .UrgentMailboxCapacity = 1,
+                                          .TimerCapacity = timerCapacity,
+                                          .PendingRequestCapacity = requestCapacity};
+}
+
+rt::core::IpcReceiverSettings MakeInboxSettings(rt::StringView queueName)
+{
+    return rt::core::IpcReceiverSettings{.Thread = {.Name = "inbox", .Priority = rt::os::ThreadPriority::Normal()},
+                                         .QueueName = queueName,
+                                         .QueueCapacity = Names::QueueCapacity,
+                                         .RouteCapacity = 4};
+}
+
+// =====================================================================================
+// Recorder process'i
+// =====================================================================================
+class Recorder final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;BlockReady, FlushRequest, QuitCommand&gt;&gt;
+{
+public:
+    Recorder(SamplePool&amp; blocksToUse, int generationToUse) :
+        blocks{blocksToUse},
+        generation{generationToUse}
+    {
+        static_cast&lt;void&gt;(quit.StartUp(0, 1));
+    }
+
+    void WaitUntilQuit() { quit.Take(); }
+    [[nodiscard]] std::uint32_t GetBlockCount() const { return blockCount; } // thread bittikten sonra okunur
+
+private:
+    virtual void OnMessage(const BlockReady&amp; message) override
+    {
+        if (!blocks.Attach(message.Block)) // block artık bu process'in; false: handle geçersiz
+        {
+            return;
+        }
+        const SampleBlock&amp; block{blocks.Get(message.Block)}; // kopya yok: shared memory'de yerinde okunur
+        if (generation == 1 &amp;&amp; block.Sequence == Script::CrashAtSequence)
+        {
+            std::printf("[recorder #1]  %u block yazdı; block %u'i yazarken çöktü (simülasyon)\n", blockCount,
+                        block.Sequence);
+            std::fflush(stdout);
+            _exit(Script::CrashExitCode); // block elinde kaldı: Release() çağrılmadı
+        }
+        // Gerçek uygulamada burada dosyaya yazılır: yavaş ve bloklanabilen iş, acquisition'ı etkilemez.
+        for (std::size_t index = 0; index &lt; block.Count; ++index) // biter: en çok 500 adım
+        {
+            checksum = checksum * ChecksumFactor + static_cast&lt;std::uint32_t&gt;(block.Samples[index]);
+        }
+        ++blockCount;
+        byteCount += static_cast&lt;std::uint32_t&gt;(sizeof(SampleBlock));
+        blocks.Release(message.Block); // block herkes için yeniden boş
+    }
+
+    virtual void OnMessage(const FlushRequest&amp; message) override
+    {
+        // Reply adresi acquisition process'ine çıkar; recorder bunu bilmez.
+        static_cast&lt;void&gt;(
+            message.ReplyTo.Send(FlushReply{.BlockCount = blockCount, .ByteCount = byteCount, .Checksum = checksum}));
+    }
+
+    virtual void OnMessage(const QuitCommand&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        quit.Give();
+    }
+
+    static constexpr std::uint32_t ChecksumFactor{31};
+
+    SamplePool&amp; blocks;
+    int generation;
+    std::uint32_t blockCount{0};
+    std::uint32_t byteCount{0};
+    std::uint32_t checksum{0};
+    rt::os::Semaphore quit;
+};
+
+int RunRecorderProcess(int generation)
+{
+    // static: pool ve component'ler büyük nesnelerdir, stack'te durmazlar.
+    static SamplePool blocks;
+    static rt::core::MessagePool pool;
+    static rt::core::IpcSender toAcquisition;
+    static rt::core::IpcReceiver inbox;
+    static Recorder recorder{blocks, generation};
+
+    // Aynı participant id ile açılır: önceki hayatında elinde kalan block'lar burada geri alınır.
+    if (!blocks.StartUp(Names::Pool, Names::BlockCount, Names::RecorderId).IsOk())
+    {
+        return 1;
+    }
+    std::printf("[recorder #%d]  başladı; önceki hayatından kalan %zu block geri alındı\n", generation,
+                blocks.GetReclaimedCount());
+    std::fflush(stdout);
+    if (!pool.StartUp({16, 0, 0, 0}).IsOk() || !recorder.StartUp(MakeSettings("recorder", 0, 0), pool).IsOk() ||
+        !toAcquisition.StartUp(Names::AcquisitionInbox, Names::QueueCapacity).IsOk() ||
+        !inbox.StartUp(MakeInboxSettings(Names::RecorderInbox)).IsOk())
+    {
+        return 1;
+    }
+    inbox.Route&lt;BlockReady&gt;(recorder);
+    inbox.Route&lt;FlushRequest&gt;(recorder, toAcquisition); // reply'lar acquisition'a döner
+    inbox.Route&lt;QuitCommand&gt;(recorder);
+    if (!recorder.Start().IsOk() || !inbox.Start().IsOk()) // queue'da bekleyenler şimdi okunur
+    {
+        return 1;
+    }
+
+    recorder.WaitUntilQuit();
+    inbox.RequestStop();
+    inbox.Join();
+    recorder.RequestStop();
+    recorder.Join();
+    std::printf("[recorder #%d]  kapanıyor; bu hayatında yazdığı block: %u\n", generation, recorder.GetBlockCount());
+    std::fflush(stdout);
+    return 0;
+}
+
+// =====================================================================================
+// Acquisition process'i
+// =====================================================================================
+struct BurstCommand // "şu kadar block üret"
+{
+    std::uint32_t Count{0};
+};
+struct SampleTick // Sampler'ın periodic timer'ı
+{
+};
+struct FlushCommand
+{
+    rt::Duration Timeout{rt::Duration::Zero()};
+};
+
+class Sampler final
+    : public rt::core::ActiveObject&lt;
+          rt::core::Handles&lt;BurstCommand, SampleTick, FlushCommand, FlushReply, rt::core::ReplyTimeout&lt;FlushReply&gt;&gt;&gt;
+{
+public:
+    Sampler(SamplePool&amp; blocksToUse, rt::core::IpcSender&amp; toRecorderToUse) :
+        blocks{blocksToUse},
+        toRecorder{toRecorderToUse}
+    {
+        static_cast&lt;void&gt;(burstSent.StartUp(0, 1));
+        static_cast&lt;void&gt;(flushed.StartUp(0, 1));
+    }
+
+    rt::Status StartBurst(std::uint32_t count) { return Post(BurstCommand{.Count = count}); }
+    rt::Status Flush(rt::Duration timeout) { return Post(FlushCommand{.Timeout = timeout}); }
+    bool WaitUntilBurstIsSent() { return burstSent.TryTakeFor(10_s); } // yalnızca örnek için: main bekler
+    bool WaitUntilFlushed() { return flushed.TryTakeFor(10_s); }
+
+    [[nodiscard]] std::uint32_t GetSentCount() const { return sentCount; } // thread bittikten sonra okunur
+    [[nodiscard]] std::uint32_t GetDroppedCount() const { return droppedCount; }
+
+private:
+    virtual void OnMessage(const BurstCommand&amp; message) override
+    {
+        remaining = message.Count;
+        tick = StartPeriodicTimer(2_ms, SampleTick{});
+    }
+
+    // Zamanı kritik yol: block al, yerinde doldur, handle'ını gönder. Hiçbir adımı beklemez.
+    virtual void OnMessage(const SampleTick&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        const rt::os::IpcHandle&lt;SampleBlock&gt; handle{blocks.Acquire()};
+        if (handle.IsValid())
+        {
+            ++sequence;
+            SampleBlock&amp; block{blocks.Get(handle)}; // shared memory'ye yerinde yazılır
+            block.Sequence = sequence;
+            block.Count = static_cast&lt;std::uint32_t&gt;(block.Samples.size());
+            for (std::size_t index = 0; index &lt; block.Samples.size(); ++index) // biter: 500 adım
+            {
+                block.Samples[index] =
+                    static_cast&lt;std::int16_t&gt;((static_cast&lt;std::size_t&gt;(sequence) * SignalStep + index) % SignalRange);
+            }
+            blocks.Detach(handle); // gönderilmeden önce bırakılır: artık "yolda"
+            if (toRecorder.Send(BlockReady{.Block = handle, .Sequence = sequence}).IsOk())
+            {
+                ++sentCount;
+            }
+            else
+            {
+                // Queue dolu: block'u geri al ve bırak, yoksa yolda kalır. Veri kaybı sayılır.
+                static_cast&lt;void&gt;(blocks.Attach(handle));
+                blocks.Release(handle);
+                ++droppedCount;
+            }
+        }
+        else
+        {
+            ++droppedCount; // pool'da boş block yok
+        }
+        --remaining;
+        if (remaining == 0)
+        {
+            CancelTimer(tick);
+            burstSent.Give();
+        }
+    }
+
+    virtual void OnMessage(const FlushCommand&amp; message) override
+    {
+        static_cast&lt;void&gt;(toRecorder.Send(FlushRequest{.ReplyTo = MakeReplyTo&lt;FlushReply&gt;(message.Timeout)}));
+    }
+
+    virtual void OnMessage(const FlushReply&amp; message) override
+    {
+        std::printf("[acquisition]  flush reply #%u: recorder %u block yazmış (%u byte, checksum %08X)\n",
+                    GetCurrentRequestId(), message.BlockCount, message.ByteCount, message.Checksum);
+        std::fflush(stdout);
+        flushed.Give();
+    }
+
+    virtual void OnMessage(const rt::core::ReplyTimeout&lt;FlushReply&gt;&amp; message) override
+    {
+        std::printf("[acquisition]  flush timeout #%u: recorder cevap vermiyor\n", message.RequestId);
+        std::fflush(stdout);
+        flushed.Give();
+    }
+
+    static constexpr std::size_t SignalStep{37};
+    static constexpr std::size_t SignalRange{1000};
+
+    SamplePool&amp; blocks;
+    rt::core::IpcSender&amp; toRecorder;
+    rt::core::TimerHandle tick;
+    std::uint32_t remaining{0};
+    std::uint32_t sequence{0};
+    std::uint32_t sentCount{0};
+    std::uint32_t droppedCount{0};
+    rt::os::Semaphore burstSent;
+    rt::os::Semaphore flushed;
+};
+
+void Say(const char* text)
+{
+    std::printf("[acquisition]  %s\n", text);
+    std::fflush(stdout);
+}
+
+// Aynı programı "recorder" rolünde, ayrı bir process olarak başlatır (fork + exec).
+pid_t StartRecorderProcess(char* program, char generation)
+{
+    std::array&lt;char, 9&gt; role{"recorder"};
+    std::array&lt;char, 2&gt; generationText{generation, '\0'};
+    std::array&lt;char*, 4&gt; arguments{program, role.data(), generationText.data(), nullptr};
+    std::fflush(stdout);
+    const pid_t child{fork()};
+    if (child == 0)
+    {
+        execv(program, arguments.data());
+        _exit(127); // NOLINT(*-magic-numbers): exec başarısız
+    }
+    return child;
+}
+
+int WaitForExit(pid_t child)
+{
+    int state{0};
+    static_cast&lt;void&gt;(waitpid(child, &amp;state, 0));
+    return WIFEXITED(state) ? WEXITSTATUS(state) : -1;
+}
+
+void RemoveSharedObjects() // queue'lar ve pool process'lerden uzun yaşar: sistemi başlatan siler
+{
+    using Queue = rt::os::IpcQueue&lt;rt::core::detail::IpcFrame&gt;;
+    static_cast&lt;void&gt;(Queue::Remove(Names::RecorderInbox));
+    static_cast&lt;void&gt;(Queue::Remove(Names::AcquisitionInbox));
+    static_cast&lt;void&gt;(SamplePool::Remove(Names::Pool));
+}
+
+int RunAcquisitionProcess(char* program)
+{
+    static SamplePool blocks;
+    static rt::core::MessagePool pool;
+    static rt::core::IpcSender toRecorder;
+    static rt::core::IpcReceiver inbox;
+    static Sampler sampler{blocks, toRecorder};
+
+    RemoveSharedObjects();
+    if (!blocks.StartUp(Names::Pool, Names::BlockCount, Names::AcquisitionId).IsOk() ||
+        !pool.StartUp({16, 0, 0, 0}).IsOk() || !sampler.StartUp(MakeSettings("sampler", 1, 2), pool).IsOk() ||
+        !toRecorder.StartUp(Names::RecorderInbox, Names::QueueCapacity).IsOk() ||
+        !inbox.StartUp(MakeInboxSettings(Names::AcquisitionInbox)).IsOk())
+    {
+        return 1;
+    }
+    inbox.Route&lt;FlushReply&gt;(sampler); // kendi request'lerimizin reply'ları
+    if (!sampler.Start().IsOk() || !inbox.Start().IsOk())
+    {
+        return 1;
+    }
+
+    // 1) Recorder process'i başlar. İlk flush "hazır mısın?" sorusudur: cevap 0 block.
+    Say("recorder process başlatılıyor");
+    const pid_t first{StartRecorderProcess(program, '1')};
+    if (!sampler.Flush(5_s).IsOk() || !sampler.WaitUntilFlushed())
+    {
+        return 1;
+    }
+
+    // 2) İlk burst. Recorder 5. block'u yazarken çöker.
+    Say("burst 1: 5 block üretiliyor");
+    if (!sampler.StartBurst(Script::BurstSize).IsOk() || !sampler.WaitUntilBurstIsSent())
+    {
+        return 1;
+    }
+    const int firstExitCode{WaitForExit(first)};
+    std::printf("[acquisition]  recorder process bitti, exit code %d; pool'da boş block: %zu / %zu\n", firstExitCode,
+                blocks.GetFreeCount(), blocks.GetBlockCount());
+    std::fflush(stdout);
+
+    // 3) Recorder yokken ikinci burst: sampler ne bekler ne de hata alır; frame'ler queue'da kalır.
+    Say("burst 2: 5 block üretiliyor (recorder çalışmıyor)");
+    if (!sampler.StartBurst(Script::BurstSize).IsOk() || !sampler.WaitUntilBurstIsSent())
+    {
+        return 1;
+    }
+    std::printf("[acquisition]  burst 2 gönderildi; pool'da boş block: %zu / %zu\n", blocks.GetFreeCount(),
+                blocks.GetBlockCount());
+    std::fflush(stdout);
+    if (!sampler.Flush(50_ms).IsOk() || !sampler.WaitUntilFlushed()) // cevap veren yok: timeout
+    {
+        return 1;
+    }
+
+    // 4) Recorder yeniden başlar: elinde kalan block'u geri alır, queue'da bekleyenleri yazar.
+    Say("recorder process yeniden başlatılıyor");
+    const pid_t second{StartRecorderProcess(program, '2')};
+    if (!sampler.Flush(5_s).IsOk() || !sampler.WaitUntilFlushed())
+    {
+        return 1;
+    }
+    std::printf("[acquisition]  pool'da boş block: %zu / %zu\n", blocks.GetFreeCount(), blocks.GetBlockCount());
+    std::fflush(stdout);
+
+    // 5) Kapanış.
+    if (!toRecorder.Send(QuitCommand{}).IsOk())
+    {
+        return 1;
+    }
+    const int secondExitCode{WaitForExit(second)};
+    std::printf("[acquisition]  recorder process bitti, exit code %d\n", secondExitCode);
+    inbox.RequestStop();
+    inbox.Join();
+    sampler.RequestStop();
+    sampler.Join();
+    std::printf("[acquisition]  özet: %u block gönderildi, %u atıldı; geç gelip atılan reply: %u\n",
+                sampler.GetSentCount(), sampler.GetDroppedCount(), sampler.GetCounters().LateReplyCount);
+    RemoveSharedObjects();
+    return 0;
+}
+
+int main(int argc, char** argv)
+{
+    const rt::Span&lt;char*&gt; arguments{argv, static_cast&lt;std::size_t&gt;(argc)};
+    if (arguments.size() == 3 &amp;&amp; rt::StringView{arguments[1]} == "recorder")
+    {
+        return RunRecorderProcess(arguments[2][0] - '0');
+    }
+    return RunAcquisitionProcess(arguments[0]);
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>[acquisition]  recorder process başlatılıyor
+[recorder #1]  başladı; önceki hayatından kalan 0 block geri alındı
+[acquisition]  flush reply #1: recorder 0 block yazmış (0 byte, checksum 00000000)
+[acquisition]  burst 1: 5 block üretiliyor
+[recorder #1]  4 block yazdı; block 5'i yazarken çöktü (simülasyon)
+[acquisition]  recorder process bitti, exit code 7; pool'da boş block: 7 / 8
+[acquisition]  burst 2: 5 block üretiliyor (recorder çalışmıyor)
+[acquisition]  burst 2 gönderildi; pool'da boş block: 2 / 8
+[acquisition]  flush timeout #2: recorder cevap vermiyor
+[acquisition]  recorder process yeniden başlatılıyor
+[recorder #2]  başladı; önceki hayatından kalan 1 block geri alındı
+[acquisition]  flush reply #3: recorder 5 block yazmış (5040 byte, checksum 4960D8E2)
+[acquisition]  pool'da boş block: 8 / 8
+[recorder #2]  kapanıyor; bu hayatında yazdığı block: 5
+[acquisition]  recorder process bitti, exit code 0
+[acquisition]  özet: 10 block gönderildi, 0 atıldı; geç gelip atılan reply: 1</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Çıktıyı okurken.</b> <code>exit code 7</code> satırındaki <code>7 / 8</code>: bir block ölen recorder'ın elinde. Burst 2'den sonra <code>2 / 8</code>: beş block yolda, biri hâlâ ölü process'te. Recorder #2'nin ilk satırı o block'u geri aldığını söyler. <code>flush reply #3</code> beş block bildirir: recorder #2 yalnızca kendi hayatında yazdıklarını sayar (6–10). Son satırdaki "geç gelip atılan reply: 1", timeout'a uğrayan <code>#2</code> numaralı request'in sonradan gelen cevabıdır.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Örnek uygulama · İki process'li kayıt · kod: <code>Src/RtCore/examples/AppRecorderExample.cpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// The page's own picture of the example's five phases (AppRecorderExample.cpp, RunAcquisitionProcess):
+// the state after each phase, as the program's output shows it.
+(function () {
+  const PHASES = [
+    { name: "1 · Başlangıç", rec: ["up", "recorder #1 çalışıyor"], blocks: "ffffffff", queue: [],
+      say: "Acquisition process'i recorder process'ini başlatır ve ilk <code>FlushRequest</code>'i gönderir: \"hazır mısın?\". Request, recorder'ın inbox queue'sundan geçer; reply acquisition'ın queue'sundan döner: <b>0 block</b>. Recorder henüz açılmamış olsaydı da request queue'da beklerdi." },
+    { name: "2 · Burst 1 ve çökme", rec: ["down", "recorder #1 çöktü (exit code 7)"], blocks: "fffffffd", queue: [],
+      say: "Sampler 2 ms'de bir block üretir: pool'dan alır, yerinde doldurur, <code>Detach</code> eder ve handle'ını gönderir. Recorder ilk 4 block'u yazıp bırakır. 5. block'u <code>Attach</code> ettikten sonra çöker: block onun elinde kalır (kırmızı). Acquisition'da hiçbir şey olmaz; pool'da 7 boş block vardır." },
+    { name: "3 · Burst 2 (recorder yok)", rec: ["down", "recorder çalışmıyor"], blocks: "ffwwwwwd", queue: ["BlockReady 6", "BlockReady 7", "BlockReady 8", "BlockReady 9", "BlockReady 10"],
+      say: "Sampler çalışmaya devam eder: 5 block daha üretir. <code>Send()</code> her seferinde <code>Ok</code> döner, çünkü queue process'ten bağımsız yaşar. Beş handle queue'da, beş block \"yolda\" (sarı): kimsenin değil, alıcısını bekliyor. Sampler bir an bile beklemedi." },
+    { name: "4 · Flush: timeout", rec: ["down", "recorder çalışmıyor"], blocks: "ffwwwwwd", queue: ["BlockReady 6", "BlockReady 7", "BlockReady 8", "BlockReady 9", "BlockReady 10", "FlushRequest #2"],
+      say: "Sampler 50 ms timeout'lu bir <code>FlushRequest</code> gönderir. O da queue'ya girer ama cevap veren yoktur: 50 ms sonra sampler'a <code>ReplyTimeout&lt;FlushReply&gt;</code> gelir. Karşı process'in öldüğünü söyleyen ayrı bir mekanizma yok; gerek de yok." },
+    { name: "5 · Yeniden başlama", rec: ["up", "recorder #2 çalışıyor"], blocks: "ffffffff", queue: [],
+      say: "Recorder aynı participant id ile yeniden başlar: <code>IpcPool::StartUp()</code> önceki hayatında elinde kalan block'u geri alır (1 block). Sonra queue'da bekleyenleri sırayla okur: 5 block'u yazar, eski <code>FlushRequest #2</code>'ye cevap verir (acquisition'da geç kalmış reply olarak atılır ve sayılır), yeni <code>#3</code>'e cevap verir: <b>5 block</b>. Pool yeniden 8 / 8 boş." },
+    { name: "6 · Kapanış", rec: ["down", "recorder #2 kapandı (exit code 0)"], blocks: "ffffffff", queue: [],
+      say: "<code>QuitCommand</code> ile recorder düzgün kapanır. Özet: 10 block gönderildi, queue dolduğu için atılan yok. 9'u yazıldı; kaybolan tek block, çöken process'in o an elinde olan 5. block'tur." }
+  ];
+  let index = 0;
+  const bar = document.getElementById("phBar"), sq = document.getElementById("phSq"), qu = document.getElementById("phQ"), st = document.getElementById("phSt"), say = document.getElementById("phSay");
+  PHASES.forEach(function (p, i) {
+    const b = document.createElement("button"); b.className = "btn sm"; b.textContent = p.name;
+    b.addEventListener("click", function () { index = i; draw(); }); bar.appendChild(b);
+  });
+  function draw() {
+    const p = PHASES[index];
+    bar.querySelectorAll("button").forEach(function (b, i) { b.classList.toggle("on", i === index); });
+    sq.innerHTML = "";
+    p.blocks.split("").forEach(function (c) { const e = document.createElement("span"); if (c === "w") { e.className = "way"; } if (c === "d") { e.className = "dead"; } sq.appendChild(e); });
+    qu.innerHTML = "";
+    if (p.queue.length === 0) { const e = document.createElement("span"); e.className = "e"; e.textContent = "boş"; qu.appendChild(e); }
+    p.queue.forEach(function (t) { const e = document.createElement("span"); e.textContent = t; qu.appendChild(e); });
+    st.className = "st " + p.rec[0]; st.textContent = (p.rec[0] === "up" ? "● " : "✗ ") + p.rec[1];
+    say.innerHTML = p.say;
+  }
+  document.getElementById("phNext").addEventListener("click", function () { index = (index + 1) % PHASES.length; draw(); });
+  document.getElementById("phPrev").addEventListener("click", function () { index = (index + PHASES.length - 1) % PHASES.length; draw(); });
+  draw();
+})();
+</script>
+</body>
+</html>

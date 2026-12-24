@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Shared</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.sh { display: grid; gap: 12px }
+.sh .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.sh .own { display: flex; flex-wrap: wrap; gap: 8px; min-height: 40px }
+.sh .o { font-family: var(--mono); font-size: 13px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--ok-line); background: var(--ok-bg); color: var(--ok-ink) }
+.sh .blk { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); overflow-wrap: anywhere }
+.sh .blk.free { color: var(--muted); border-style: dashed }
+.sh .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 44px; overflow-wrap: anywhere }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>Shared<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · SHARED</div>
+  <h1>Bir nesne, birden çok owner:<br><span class="grad">kopyasız, heap'siz, lock'suz</span></h1>
+  <p class="lead"><code>rt::Shared&lt;T&gt;</code>, pool'dan alınmış bir nesnenin sayılan owner'larından biridir. Kopyalamak nesneyi değil owner sayısını artırır; son owner bıraktığında nesne pool'una döner. Bütün owner'lar nesneyi <code>const</code> görür.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="16">0</b><span>byte: iki pointer</span></div><div class="stat"><b data-count="1">0</b><span>atomik işlem: kopya ya da bırakma</span></div><div class="stat"><b data-count="0">0</b><span>heap</span></div><div class="stat"><b data-count="0">0</b><span>byte: nesneye eklenen</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/memory/Shared.hpp</code>; sayaç: <code>Src/RtBase/include/rt/memory/detail/BlockPool.h</code>; testler: <code>Src/RtBase/tests/memory/SharedTest.cpp</code>. Kararlar: ADR 0011 ve ADR 0021. Tek owner'lı hali: <a href="Owned.html">Owned</a>; pool'lar: <a href="SharedPool.html">SharedPool</a>, <a href="MessagePool.html">MessagePool</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Aynı veri birden çok thread'e gidecekse üç yol vardır: her alıcıya bir kopya, herkesin baktığı tek bir nesne ve onun ömrünü elle yönetmek, ya da sayılan ownership.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>Her alıcıya kopya</th><th><code>rt::Owned&lt;T&gt;</code></th><th><code>rt::Shared&lt;T&gt;</code></th></tr></thead>
+    <tbody>
+      <tr><td>Owner sayısı</td><td>Her kopyanın bir owner'ı</td><td>Tam bir</td><td>Birden çok</td></tr>
+      <tr><td>Büyük veri</td><td>Alıcı sayısı kadar kopya ve block</td><td>Tek block, ama tek alıcı</td><td>Tek block, çok alıcı</td></tr>
+      <tr><td>Yazma</td><td>Herkes kendi kopyasına</td><td>Owner yazar</td><td>Kimse yazamaz: <code>const T&amp;</code></td></tr>
+      <tr><td>Ne zaman pool'a döner</td><td>Her kopya ayrı ayrı</td><td>Owner bırakınca</td><td>Son owner bırakınca</td></tr>
+      <tr><td>Maliyet</td><td>Kopyanın kendisi</td><td>Yok</td><td>Kopya ve bırakma başına bir atomik işlem</td></tr>
+      </tbody></table></div>
+  <div class="tip"><b>✓</b><span><b>Asıl kullanıcısı.</b> <code>rt::core::Topic</code> bir yayını tek block'a yazar ve her subscriber'ın mailbox'ına aynı block'un bir owner'ını koyar. Tek alıcı varsa <a href="Owned.html"><code>rt::Owned&lt;T&gt;</code></a> yeter ve daha ucuzdur.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Paylaş</button><button>Oku</button><button>Bırak</button><button>Hangi pool</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/memory/Shared.hpp&gt;
+#include &lt;rt/memory/SharedPool.hpp&gt;
+
+rt::SharedPool&lt;Frame, 8&gt; frames;
+
+RT_TRY_ASSIGN(rt::Owned&lt;Frame&gt; frame, frames.Acquire());
+Capture(*frame);                               // tek owner: yazabilir
+
+rt::Shared&lt;Frame&gt; shared{std::move(frame)};    // buradan sonra kimse yazamaz
+static_cast&lt;void&gt;(toDisplay.TryPush(shared));              // kopya: bir owner daha
+static_cast&lt;void&gt;(toRecorder.TryPush(std::move(shared)));  // taşıma: sayaç değişmez</pre></div>
+    <div class="tab">
+<pre class="hl">rt::Shared&lt;Frame&gt; frame;
+if (queue.TryPop(frame))
+{
+    Show(frame-&gt;Pixels);          // const erişim
+    const Frame&amp; same{*frame};
+    // frame-&gt;Number = 0;         // derlenmez: paylaşılan nesne değiştirilemez
+}                                 // bu owner biter; sonuncuysa Frame pool'a döner</pre></div>
+    <div class="tab">
+<pre class="hl">shared.Reset();                   // şimdi bırak; sonra IsEmpty() true
+rt::Shared&lt;Frame&gt; other;          // boş
+other = shared;                   // eskisini bırakır, yenisinin owner'ı olur
+if (!other.IsEmpty()) { Use(*other); }</pre></div>
+    <div class="tab">
+<pre class="hl">rt::SharedPool&lt;Frame, 8&gt;                 // olur
+rt::MessagePool&lt;rt::BlockClass&lt;64, 8&gt;&gt;   // olur
+rt::ObjectPool&lt;Frame, 8&gt;                 // RT_ASSERT: tek thread'in pool'u owner saymaz
+rt::ResourcePool&lt;Frame, 8&gt;               // RT_ASSERT: aynı sebep</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Sayaç nesnenin içinde değil, pool'un her block için tuttuğu kayıtta durur (<a href="SharedPool.html">SharedPool</a>, "Yan kayıt"). Bu yüzden <code>T</code>'ye bir şey eklenmez, block'un tamamı nesneye kalır ve <code>rt::Shared&lt;T&gt;</code> iki pointer'dır: nesne ve pool.</p>
+  <div class="card sh">
+    <div class="blk" id="shBlk"></div>
+    <div class="own" id="shOwn"></div>
+    <div class="row"><button class="btn pri" data-a="acquire">Acquire() + Shared</button><button class="btn" data-a="copy">Kopyala</button><button class="btn" data-a="release">Bir owner bırak</button><button class="btn" data-a="reset">Sıfırla</button></div>
+    <div class="log" id="shLog"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>Sayaç</th><th>Ne olur</th></tr></thead>
+    <tbody>
+      <tr><td><code>Shared{std::move(owned)}</code></td><td>1 kalır</td><td>Ownership devralınır; pool'un owner sayıp saymadığına bir kez bakılır</td></tr>
+      <tr><td>Kopya</td><td>+1</td><td>Tek <code>fetch_add</code></td></tr>
+      <tr><td>Taşıma</td><td>değişmez</td><td>İki pointer el değiştirir</td></tr>
+      <tr><td>Destructor, <code>Reset()</code></td><td>−1</td><td>Tek <code>fetch_sub</code>; 0'a inerse nesnenin destructor'ı çalışır ve block boş listeye döner</td></tr>
+      </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Önce doldur, sonra paylaş</h3><p class="sub" style="margin:0">Nesne <code>rt::Owned&lt;T&gt;</code> iken yazılır. <code>Shared</code>'a çevrildikten sonra geri dönüş yoktur: herkes <code>const</code> görür.</p></div></div>
+    <div class="step"><div><h3>Her thread kendi kopyasını kullanır</h3><p class="sub" style="margin:0">Korunan şey sayaçtır, <code>Shared</code> nesnesinin kendisi değil. Aynı <code>Shared</code> değişkenine iki thread'den dokunma; her birine bir kopya ver.</p></div></div>
+    <div class="step"><div><h3><code>const</code> yetmez: nesnenin içi de değişmemeli</h3><p class="sub" style="margin:0"><code>mutable</code> alan ya da nesnenin içindeki bir pointer üzerinden yazmak, okuyan diğer thread'lerle data race olur.</p></div></div>
+    <div class="step"><div><h3>Destructor son owner'ın thread'inde çalışır</h3><p class="sub" style="margin:0">Hangisinin son olacağı bilinmez. Destructor'ı ağır bir tip paylaşılıyorsa bu iş herhangi bir alıcıya düşebilir.</p></div></div>
+    <div class="step"><div><h3>Pool en son yok edilir</h3><p class="sub" style="margin:0">Bütün owner'lar bitmeden pool'u yok etmek programcı hatasıdır (<code>RT_ASSERT</code>).</p></div></div>
+  </div>
+  <div class="warn"><b>!</b><span><b>Programcı hataları (<code>RT_ASSERT</code>):</b> owner saymayan bir pool'un nesnesini paylaşmak; boş bir <code>Shared</code>'a <code>*</code> ya da <code>-&gt;</code> ile erişmek.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td>Kopya, taşıma</td><td class="yes">✓</td><td>Bir atomik işlem ya da hiç; lock yok, heap yok.</td></tr>
+      <tr><td><code>Reset()</code>, destructor</td><td class="yes">✓</td><td>Bir atomik işlem. Son owner'da ek olarak <code>T</code>'nin destructor'ı ve pool'un lock-free geri alma döngüsü çalışır.</td></tr>
+      <tr><td><code>Get()</code>, <code>*</code>, <code>-&gt;</code>, <code>IsEmpty()</code></td><td class="yes">✓</td><td>Nesnedeki alanları okur.</td></tr>
+      <tr><td>Interrupt'tan kullanım</td><td class="yes">✓</td><td>Pool'un kendisi gibi: beklemez.</td></tr>
+      </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0011-shared-pool-and-message-pool.md</code> ve <code>0021-active-object.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden sayaç pool'da?</h3><div class="why"><p>Sayaç nesnenin önünde dursaydı her block'tan yer giderdi ve <code>Owned&lt;T&gt;</code> ile <code>Shared&lt;T&gt;</code> farklı block düzenleri isterdi. Pool zaten block başına bir kayıt tutuyor; sayaç oraya ADR 0011'de ayrılmıştı.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden yalnızca <code>const</code>?</h3><div class="why"><p>Birden çok thread aynı anda okuyacak. Yazma izni olsaydı her kullanıcı kendi lock'unu taşımak zorunda kalırdı; ownership modelinin amacı bunu gereksiz kılmak.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Owned</code>'dan kuruluyor?</h3><div class="why"><p>Doldurma ve paylaşma böylece tipte ayrılır: yazılabilen tek owner'lı hal, sonra okunabilen çok owner'lı hal. Pool'lara ikinci bir <code>Acquire</code> çeşidi eklemek gerekmedi.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden weak owner yok?</h3><div class="why"><p>Bir kullanım çıkmadı. Geçersizleşebilen referans için framework'te <a href="SlotMap.html"><code>rt::Handle&lt;T&gt;</code></a> var.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden tek thread'in pool'ları dışarıda?</h3><div class="why"><p><code>rt::ObjectPool</code> atomik işlem yapmaz; nesnesi başka thread'e geçemez. Paylaşmak isteyen <code>rt::SharedPool</code> kullanır; yanlış pool ilk kullanımda <code>RT_ASSERT</code> ile yakalanır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3><code>std::shared_ptr</code> neden değil?</h3><div class="why"><p>Control block'u heap'ten alır ve nesnenin nereye döneceğini bir deleter ile taşır. Burada block da sayaç da baştan ayrılmış pool belleğindedir.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> <code>Shared</code>'dan tekrar tek owner'a dönmek (sayaç 1 ise), handler'a <code>rt::Shared&lt;T&gt;</code> veren bir <code>Topic</code> formu, owner sayısını okuyan bir işlev.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir kamera thread'i 1000 frame üretir; her frame iki tüketiciye gider. Pool'da yalnızca dört frame vardır.</p>
+  <div class="codehead"><span>SharedExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir frame iki thread'e gider: ekran ve kayıt. Frame bir kez doldurulur, hiç kopyalanmaz;
+// son owner bıraktığında pool'a döner.
+#include &lt;rt/container/SpscQueue.hpp&gt;
+#include &lt;rt/memory/Shared.hpp&gt;
+#include &lt;rt/memory/SharedPool.hpp&gt;
+
+#include &lt;array&gt;
+#include &lt;atomic&gt;
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+#include &lt;utility&gt;
+
+struct Frame
+{
+    int Number{0};
+    std::array&lt;int, 256&gt; Pixels{}; // kopyalamak istemeyeceğin kadar büyük
+};
+
+constexpr int FrameCount = 1000;
+
+rt::SharedPool&lt;Frame, 4&gt; frames;
+rt::SpscQueue&lt;rt::Shared&lt;Frame&gt;, 4&gt; toDisplay; // queue'da yalnızca ownership durur (16 byte)
+rt::SpscQueue&lt;rt::Shared&lt;Frame&gt;, 4&gt; toRecorder;
+std::atomic&lt;long long&gt; displaySum{0};
+std::atomic&lt;long long&gt; recorderSum{0};
+
+void Consume(rt::SpscQueue&lt;rt::Shared&lt;Frame&gt;, 4&gt;&amp; queue, std::atomic&lt;long long&gt;&amp; sum)
+{
+    int receivedCount = 0;
+    while (receivedCount &lt; FrameCount) // biter: kamera her frame'i gönderir
+    {
+        rt::Shared&lt;Frame&gt; frame;
+        if (!queue.TryPop(frame))
+        {
+            std::this_thread::yield();
+            continue;
+        }
+        ++receivedCount;
+        sum += frame-&gt;Pixels[255]; // yalnızca okur: frame-&gt;Number = 0 derlenmez
+    } // bu thread'in ownership'i burada biter; diğeri de bıraktıysa frame pool'a döner
+}
+
+int main()
+{
+    std::thread display{[] { Consume(toDisplay, displaySum); }};
+    std::thread recorder{[] { Consume(toRecorder, recorderSum); }};
+
+    int number = 1;
+    while (number &lt;= FrameCount) // biter: tüketiciler frame'leri bırakıp yer açar
+    {
+        auto acquired = frames.Acquire();
+        if (!acquired.IsOk())
+        {
+            std::this_thread::yield(); // pool tükendi: tüketiciler yetişemedi
+            continue;
+        }
+        rt::Owned&lt;Frame&gt; frame{std::move(acquired).GetValue()};
+        frame-&gt;Number = number; // tek owner: yazabilir
+        frame-&gt;Pixels[255] = number * 2;
+
+        rt::Shared&lt;Frame&gt; shared{std::move(frame)}; // buradan sonra kimse yazamaz
+        // Pool'da 4 frame var, her queue'da 4 yer: bir frame bir queue'da en çok bir kez durur, push reddedilemez.
+        static_cast&lt;void&gt;(toDisplay.TryPush(rt::Shared&lt;Frame&gt;{shared})); // kopya = bir owner daha, bir Frame daha değil
+        static_cast&lt;void&gt;(toRecorder.TryPush(std::move(shared)));        // sonuncusu taşınır: sayaç değişmez
+        ++number;
+    }
+    display.join();
+    recorder.join();
+
+    std::printf("ekran toplamı: %lld, kayıt toplamı: %lld\n", displaySum.load(), recorderSum.load());
+    std::printf("pool'da dışarıda kalan: %zu / %zu\n", frames.GetUsedCount(), frames.GetCapacity());
+    std::printf("bir rt::Shared&lt;Frame&gt;: %zu byte, bir Frame: %zu byte\n", sizeof(rt::Shared&lt;Frame&gt;), sizeof(Frame));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>ekran toplamı: 1001000, kayıt toplamı: 1001000
+pool'da dışarıda kalan: 0 / 4
+bir rt::Shared&lt;Frame&gt;: 16 byte, bir Frame: 1028 byte</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> 1000 frame iki thread'e gitti, ama pool'dan en çok dört <code>Frame</code> çıktı ve hiçbiri kopyalanmadı: queue'larda 1028 byte'lık frame değil 16 byte'lık ownership dolaştı. İki toplam da aynı: her tüketici her frame'i gördü. Sonda dışarıda frame kalmadı: her frame'i, hangisi sonra bıraktıysa o thread pool'a döndürdü.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Shared · kod: <code>Src/RtBase/include/rt/memory/Shared.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// The page's own model of the owner count kept by the pool (rt::detail::BlockPool: AddOwner / ReturnToPool).
+(function () {
+  let owners, next, message;
+  const own = document.getElementById("shOwn"), blk = document.getElementById("shBlk"), log = document.getElementById("shLog");
+  function init() { owners = []; next = 1; message = "pool'da bir Frame var; henüz kimse almadı"; }
+  function draw() {
+    own.innerHTML = "";
+    owners.forEach(function (name) { const e = document.createElement("span"); e.className = "o"; e.textContent = name; own.appendChild(e); });
+    if (owners.length === 0) { const e = document.createElement("span"); e.style.color = "var(--muted)"; e.textContent = "(owner yok)"; own.appendChild(e); }
+    blk.className = "blk" + (owners.length === 0 ? " free" : "");
+    blk.textContent = owners.length === 0 ? "block boş: pool'da" : "Frame dışarıda · OwnerCount = " + owners.length;
+    log.textContent = message;
+  }
+  function act(a) {
+    if (a === "reset") { init(); }
+    else if (a === "acquire") {
+      if (owners.length > 0) { message = "bu modelde tek block var ve dışarıda: Acquire() → NoResources"; }
+      else { owners.push("Shared #" + next); next += 1; message = "Acquire() + Shared{std::move(owned)}: sayaç 1"; }
+    }
+    else if (a === "copy") {
+      if (owners.length === 0) { message = "kopyalanacak owner yok"; }
+      else { owners.push("Shared #" + next); next += 1; message = "kopya: sayaç atomik olarak " + owners.length + " oldu; Frame kopyalanmadı"; }
+    }
+    else if (a === "release") {
+      if (owners.length === 0) { message = "bırakılacak owner yok"; }
+      else { const name = owners.shift(); message = owners.length === 0 ? name + " son owner'dı: Frame'in destructor'ı çalıştı, block pool'a döndü" : name + " bıraktı: sayaç " + owners.length + "; Frame yerinde"; }
+    }
+    draw();
+  }
+  document.querySelectorAll(".sh button").forEach(function (b) { b.addEventListener("click", function () { act(b.dataset.a); }); });
+  init(); draw();
+})();
+</script>
+</body>
+</html>

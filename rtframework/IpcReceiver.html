@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · IpcReceiver</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.ipc { display: grid; gap: 12px }
+.ipc .svgwrap { overflow-x: auto }
+.ipc svg { width: 100%; min-width: 640px; height: auto; display: block }
+.ipc .row { display: flex; flex-wrap: wrap; gap: 8px }
+.ipc .say { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 44px; overflow-wrap: anywhere }
+.ipc text { font-family: var(--mono); font-size: 11.5px; fill: var(--ink) }
+.ipc .muted { fill: var(--muted) }
+.ipc .proc { fill: none; stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 6 5 }
+.ipc .box { fill: var(--inset); stroke: var(--line) }
+.ipc .kq { fill: var(--busy-bg); stroke: var(--busy) }
+.ipc .path { fill: none; stroke: var(--line); stroke-width: 2 }
+.ipc .path.on { stroke: var(--info); stroke-width: 3 }
+.ipc .path.back.on { stroke: var(--ok) }
+.ipc .box.on { stroke: var(--info); stroke-width: 2 }
+.ipc .kq.on { stroke-width: 2.5 }
+.frame { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; font-family: var(--mono); font-size: 12.5px }
+.frame div { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--inset); min-width: 0; overflow-wrap: anywhere }
+.frame div small { display: block; color: var(--muted); font-size: 11px }
+.frame .pay { grid-column: 1 / -1; border-color: var(--info); color: var(--info) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>core<span>::</span>IpcReceiver<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTCORE · PROCESS'LER ARASI</div>
+  <h1>Aynı message,<br><span class="grad">başka bir process'te</span></h1>
+  <p class="lead"><code>rt::core::IpcSender</code> bir catalog message'ını başka bir process'in kernel queue'suna koyar; o process'teki <code>rt::core::IpcReceiver</code> queue'yu okur ve message'ı, tipi için route edilmiş component'in mailbox'ına bırakır. Component'in kodu değişmez; request / reply ve publish / subscribe da aynı yoldan geçer.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="256">0</b><span>byte: bir frame</span></div><div class="stat"><b data-count="240">0</b><span>byte: en büyük message</span></div><div class="stat"><b data-count="0">0</b><span>bekleme: Send()</span></div><div class="stat"><b data-count="1">0</b><span>receiver: process başına</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtCore/include/rt/core/{IpcMessage,IpcSender,IpcReceiver}.hpp</code>; testler: <code>Src/RtCore/tests/IpcTest.cpp</code> (gerçek kernel queue'ları ve <code>fork</code>). POSIX'e özgü. Üstüne kurulduğu parçalar: <a href="ActiveObject.html">ActiveObject</a>, <a href="ReplyTo.html">ReplyTo</a>, <a href="Topic.html">Topic</a>, <a href="IpcQueue.html">IpcQueue</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bazı sistemler tek process içinde çok thread yerine birkaç process olarak kurulur: biri çökerse diğeri yaşar, ayrı ayrı başlatılıp güncellenirler. O zaman bir component'in message'ı başka bir process'teki component'e ulaşmalıdır; ama iki process aynı belleği görmez: pointer, mailbox, pool hiçbiri karşıda geçerli değildir.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>Elle <code>IpcQueue</code> + <code>switch</code></th><th>Socket + serialization</th><th><code>IpcSender</code> / <code>IpcReceiver</code></th></tr></thead>
+    <tbody>
+      <tr><td>Message hangi component'e gidecek?</td><td>Elle yazılmış <code>switch</code></td><td>Elle</td><td>Startup'ta <code>Route&lt;T&gt;(component)</code></td></tr>
+      <tr><td>Yanlış tipe route</td><td>Runtime'da fark edilir</td><td>Runtime</td><td>Derlenmez</td></tr>
+      <tr><td>Component'in kodu değişir mi?</td><td>Evet</td><td>Evet</td><td>Hayır: aynı <code>OnMessage(const T&amp;)</code></td></tr>
+      <tr><td>Request / reply, publish / subscribe</td><td>Yeniden yazılır</td><td>Yeniden yazılır</td><td>Aynı <code>ReplyTo</code> ve <code>Topic</code></td></tr>
+      <tr><td>Gönderen bekler mi?</td><td>Seçime bağlı</td><td>Olabilir</td><td>Hayır: <code>Busy</code> döner</td></tr>
+      <tr><td>Karşı process kapalıysa</td><td>—</td><td>Bağlantı hatası</td><td>Frame queue'da bekler; request timeout olur</td></tr>
+      </tbody></table></div>
+  <div class="tip"><b>✓</b><span><b>Sonuç.</b> Process sınırı iki küçük parçada kalır: gönderen uçta bir <code>IpcSender</code>, alan uçta bir <code>IpcReceiver</code>. Component'ler message'ın nereden geldiğini bilmez.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Catalog</button><button>Gönderen process</button><button>Alan process</button><button>Request / reply</button><button>Publish</button><button>Sistemi başlatan</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/core/IpcMessage.hpp&gt;
+
+// Process sınırını geçen message'ların ortak header'ı: iki process de bununla derlenir.
+// Her birinin bir Id'si vardır; bir kez verilir, bir daha başka tipe verilmez.
+struct SpeedCommand
+{
+    static constexpr rt::core::MessageId Id{0x0101};
+    std::int32_t Rpm{0};
+};
+
+struct StatusReply
+{
+    static constexpr rt::core::MessageId Id{0x0103};
+    std::int32_t Rpm{0};
+};
+
+struct StatusRequest
+{
+    static constexpr rt::core::MessageId Id{0x0102};
+    rt::core::ReplyTo&lt;StatusReply&gt; ReplyTo;     // tip adı nitelikli yazılır
+};
+
+static_assert(rt::core::IpcMessage&lt;SpeedCommand&gt;);   // plain struct, 240 byte'a sığar, Id'si var</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/core/IpcSender.hpp&gt;
+
+rt::core::IpcSender toMotor;
+
+// startup phase: karşı process'in okuduğu queue'nun adı ve kapasitesi
+RT_TRY(toMotor.StartUp("motor-inbox", 8));
+
+// run phase, her thread'den, beklemez:
+const rt::Status status{toMotor.Send(SpeedCommand{.Rpm = 1200})};
+
+status.IsOk();                                  // frame kernel queue'da (handle edildi demek değil)
+status.HasFailedWith(rt::ErrKind::Busy);        // queue dolu
+toMotor.GetSentCount();
+toMotor.GetRejectedCount();</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/core/IpcReceiver.hpp&gt;
+
+rt::core::IpcReceiver inbox;                    // process başına bir tane
+
+RT_TRY(inbox.StartUp({.Thread = {.Name = "inbox", .Priority = rt::os::ThreadPriority::Normal()},
+                      .QueueName = "motor-inbox",
+                      .QueueCapacity = 8,
+                      .RouteCapacity = 4}));
+inbox.Route&lt;SpeedCommand&gt;(motor);               // Motor SpeedCommand handle etmiyorsa derlenmez
+inbox.Route&lt;StatusRequest&gt;(motor, toPanel);     // request: reply'ı toPanel üzerinden döner
+RT_TRY(inbox.Start());                          // thread başlar, frame'ler okunur
+
+// ... kapanırken:
+inbox.RequestStop();
+inbox.Join();</pre></div>
+    <div class="tab">
+<pre class="hl">// Soran component (panel process'i): local kullanımla aynı kod, yalnızca Send bir IpcSender'da.
+virtual void OnMessage(const AskCommand&amp;) override
+{
+    static_cast&lt;void&gt;(toMotor.Send(StatusRequest{.ReplyTo = MakeReplyTo&lt;StatusReply&gt;(50_ms)}));
+}
+virtual void OnMessage(const StatusReply&amp; reply) override { Show(reply.Rpm); }
+virtual void OnMessage(const rt::core::ReplyTimeout&lt;StatusReply&gt;&amp;) override { ShowOffline(); }
+
+// Soran process'in inbox'ı reply tipini soran component'e route eder:
+panelInbox.Route&lt;StatusReply&gt;(panel);
+
+// Cevaplayan component (motor process'i): hiçbir şey değişmez.
+virtual void OnMessage(const StatusRequest&amp; message) override
+{
+    static_cast&lt;void&gt;(message.ReplyTo.Send(StatusReply{.Rpm = rpm}));
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Publisher process'i: başka process bir IpcSender üzerinden subscribe olur.
+motor.SpeedChangedTopic.StartUp(pool);
+motor.SpeedChangedTopic.Subscribe(display);     // aynı process'teki subscriber
+motor.SpeedChangedTopic.Subscribe(toPanel);     // diğer process (T bir IpcMessage olmalı)
+
+// Subscriber process'i: publication'ı kendi component'ine route eder.
+panelInbox.Route&lt;SpeedChanged&gt;(panel);</pre></div>
+    <div class="tab">
+<pre class="hl">// Queue'lar process'lerden uzun yaşar. Bütün sistemi başlatan kod, process'leri
+// başlatmadan önce eski queue'ları siler; yoksa önceki çalışmanın frame'leri okunur.
+using Queue = rt::os::IpcQueue&lt;rt::core::detail::IpcFrame&gt;;
+static_cast&lt;void&gt;(Queue::Remove("motor-inbox"));
+static_cast&lt;void&gt;(Queue::Remove("panel-inbox"));
+
+// Platformda process'ler arası queue yoksa (Windows):
+if (!rt::core::IpcReceiver::IsSupported) { /* tek process olarak kur */ }
+// ... ya da StartUp() rt::ErrKind::NotSupported döner.</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Her process'in bir <b>inbox queue</b>'su vardır: adı olan bir kernel queue (<a href="IpcQueue.html"><code>rt::os::IpcQueue</code></a>). Process kendi inbox'ını bir <code>IpcReceiver</code> ile okur; başkalarının inbox'ına birer <code>IpcSender</code> ile yazar. Aşağıda bir request'in ve reply'ının yolunu adım adım izle.</p>
+  <div class="card ipc">
+    <div class="svgwrap"><svg viewBox="0 0 760 330" role="img" aria-label="İki process, iki kernel queue">
+  <defs><marker id="ipAr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+  <rect class="proc" x="8" y="28" width="270" height="294" rx="14"/><text x="20" y="20">panel process</text>
+  <rect class="proc" x="482" y="28" width="270" height="294" rx="14"/><text x="494" y="20">motor process</text>
+  <text x="380" y="20" text-anchor="middle" class="muted">kernel</text>
+
+  <rect class="box" id="ipPanel" x="28" y="52" width="230" height="56" rx="10"/><text x="143" y="76" text-anchor="middle">Panel (ActiveObject)</text><text x="143" y="94" text-anchor="middle" class="muted">mailbox + kendi thread'i</text>
+  <rect class="box" id="ipToMotor" x="100" y="140" width="158" height="40" rx="10"/><text x="179" y="165" text-anchor="middle">IpcSender toMotor</text>
+  <rect class="box" id="ipPanelIn" x="28" y="250" width="230" height="52" rx="10"/><text x="143" y="272" text-anchor="middle">IpcReceiver inbox</text><text x="143" y="290" text-anchor="middle" class="muted">kendi thread'i + route table</text>
+
+  <rect class="box" id="ipMotor" x="502" y="52" width="230" height="56" rx="10"/><text x="617" y="76" text-anchor="middle">Motor (ActiveObject)</text><text x="617" y="94" text-anchor="middle" class="muted">mailbox + kendi thread'i</text>
+  <rect class="box" id="ipMotorIn" x="502" y="134" width="158" height="52" rx="10"/><text x="581" y="156" text-anchor="middle">IpcReceiver inbox</text><text x="581" y="174" text-anchor="middle" class="muted">thread + route table</text>
+  <rect class="box" id="ipToPanel" x="502" y="256" width="230" height="40" rx="10"/><text x="617" y="281" text-anchor="middle">IpcSender toPanel</text>
+
+  <rect class="kq" id="ipQm" x="300" y="140" width="160" height="40" rx="10"/><text x="380" y="165" text-anchor="middle">queue "motor-inbox"</text>
+  <rect class="kq" id="ipQp" x="300" y="256" width="160" height="40" rx="10"/><text x="380" y="281" text-anchor="middle">queue "panel-inbox"</text>
+
+  <path class="path" id="ipA1" d="M179 108V138" marker-end="url(#ipAr)"/>
+  <path class="path" id="ipA2" d="M258 160H298" marker-end="url(#ipAr)"/>
+  <path class="path" id="ipA3" d="M460 160H500" marker-end="url(#ipAr)"/>
+  <path class="path" id="ipA4" d="M581 134V110" marker-end="url(#ipAr)"/>
+  <path class="path back" id="ipB1" d="M700 108V254" marker-end="url(#ipAr)"/>
+  <path class="path back" id="ipB2" d="M502 276H462" marker-end="url(#ipAr)"/>
+  <path class="path back" id="ipB3" d="M300 276H260" marker-end="url(#ipAr)"/>
+  <path class="path back" id="ipB4" d="M60 250V110" marker-end="url(#ipAr)"/>
+</svg></div>
+    <div class="row"><button class="btn" data-a="prev">← Geri</button><button class="btn pri" data-a="next">İleri →</button><button class="btn" data-a="reset">Başa dön</button></div>
+    <div class="say" id="ipSay"></div>
+  </div>
+  <h3 style="margin-top:22px">Queue'dan geçen şey: 256 byte'lık frame</h3>
+  <p class="sub">Queue sabit boylu eleman taşır. Her message bir frame'e kopyalanır; frame'in başındaki 16 byte message'ı tanıtır.</p>
+  <div class="card"><div class="frame"><div><small>4 byte</small>Id</div><div><small>4 byte</small>RequestId</div><div><small>4 byte</small>Size</div><div><small>4 byte</small>reserved</div><div class="pay"><small>240 byte</small>Payload: message'ın byte'ları (kalanı sıfır)</div></div></div>
+  <div class="card" style="overflow:auto;margin-top:14px"><table class="tbl">
+    <thead><tr><th>Alan</th><th>Ne işe yarar</th></tr></thead>
+    <tbody>
+      <tr><td><code>Id</code></td><td>Message'ın catalog numarası. Receiver route table'da bununla arar. 0: yalnızca receiver thread'ini uyandıran boş frame (<code>RequestStop()</code>).</td></tr>
+      <tr><td><code>RequestId</code></td><td>0 değilse frame bir request'e aittir: giden request'te soranın verdiği numara, dönen reply'da aynı numara.</td></tr>
+      <tr><td><code>Size</code></td><td>Gönderenin gördüğü <code>sizeof(T)</code>. Alanın tipiyle tutmuyorsa iki process farklı catalog'la derlenmiştir: frame sayılır ve atılır.</td></tr>
+      <tr><td><code>Payload</code></td><td>Message'ın kendisi. Request'in <code>ReplyTo</code> üyesi sıfırlanarak gider; alan tarafta yeniden kurulur.</td></tr>
+      </tbody></table></div>
+  <div class="note" style="margin-top:16px"><b>ℹ</b><span><b>Neden <code>ReplyTo</code> yeniden kuruluyor?</b> İçinde soran component'in adresi vardır ve o adres başka process'te hiçbir şey ifade etmez. Sınırı yalnızca request id geçer; alan process "reply'ı şu sender'dan, şu id ile geri gönder" diyen kendi adresini yazar.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Yalnızca catalog message'ları geçer</h3><p class="sub" style="margin:0">Plain struct (trivially copyable, default constructible), en çok 240 byte, hizası en çok 8, bir <code>Id</code>'si var. Uymayan tip <code>Send()</code> ya da <code>Route()</code>'ta derlenmez.</p></div></div>
+    <div class="step"><div><h3>Message'da pointer olmaz</h3><p class="sub" style="margin:0">Adres karşı process'te geçersizdir; derleyici bunu göremez, kural senindir. <code>rt::Owned</code>, <code>rt::Shared</code>, <code>StringView</code> de birer adrestir. Büyük veri <a href="IpcPool.html"><code>rt::os::IpcPool</code></a> block'unda durur, message onun handle'ını taşır.</p></div></div>
+    <div class="step"><div><h3>İki uç aynı ad, aynı kapasite, aynı catalog</h3><p class="sub" style="margin:0">Queue'yu ilk <code>StartUp()</code> eden yaratır, ikincisi açar; kapasite tutmazsa <code>StartUp()</code> hata döner. Catalog header'ı iki process'te de aynı sürüm olmalıdır.</p></div></div>
+    <div class="step"><div><h3>Route yalnızca startup'ta</h3><p class="sub" style="margin:0"><code>StartUp()</code>'tan sonra, <code>Start()</code>'tan önce; bir id bir component'e. İhlali <code>RT_ASSERT</code>.</p></div></div>
+    <div class="step"><div><h3>Request'ler reply sender'ı ile route edilir</h3><p class="sub" style="margin:0"><code>Route&lt;StatusRequest&gt;(motor, toPanel)</code>: reply o sender'ın gittiği process'e döner. Sender'sız biçim request tipi için derlenmez. Bir request tipi bir receiver'da tek bir soran process'e bağlıdır.</p></div></div>
+    <div class="step"><div><h3><code>Ok</code> "queue'da" demektir</h3><p class="sub" style="margin:0">Karşı process çalışmıyor olabilir; frame onu bekler. Teslim edildiğini bilmen gerekiyorsa request / reply kullan: cevap ya da timeout gelir.</p></div></div>
+    <div class="step"><div><h3>Kayıplar alan tarafta sayılır</h3><p class="sub" style="margin:0">Route'u olmayan ya da boyutu tutmayan frame: <code>GetUnknownCount()</code>. Component'in mailbox'ı dolu ya da component durmuş: <code>GetDroppedCount()</code>. Gönderen bunları öğrenmez.</p></div></div>
+    <div class="step"><div><h3>Eski queue'ları sistemi başlatan siler</h3><p class="sub" style="margin:0">Queue process'lerden uzun yaşar. Yeniden başlayan tek bir process kaldığı yerden okur (istenen davranış); bütün sistemi baştan başlatan kod önce <code>Remove()</code> çağırır.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>IpcSender::Send()</code></td><td class="yes">✓</td><td>Beklemez, heap kullanmaz: 256 byte'lık bir kopya ve bir system call (<code>mq_timedsend</code>, süresi dolmuş deadline ile).</td></tr>
+      <tr><td>Sayaçlar</td><td class="yes">✓</td><td>Atomic okuma.</td></tr>
+      <tr><td>Receiver thread'inin teslimatı</td><td class="yes">✓</td><td>Pool'dan bir block, mailbox'a bir <code>Post</code>: heap yok. Thread'in priority'si settings'te verilir.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Route()</code>, <code>Start()</code></td><td class="no">✗</td><td>Startup phase: queue açılır, route table allocate edilir, thread yaratılır.</td></tr>
+      <tr><td><code>RequestStop()</code>, <code>Join()</code></td><td class="no">✗</td><td>Kapanış: receiver en geç 100 ms içinde durur.</td></tr>
+      </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>Maliyet.</b> Process içinde bir <code>Post()</code> bir pool işlemi ve kısa bir mutex'tir. Process'ler arasında buna iki system call, iki 256 byte'lık kopya ve bir thread uyanması eklenir. Sık ve büyük veri için frame yerine <a href="IpcPool.html">IpcPool</a> handle'ı taşı. Linux'ta bir queue'nun kapasitesi yetkisiz kullanıcı için en çok 10'dur (<code>fs.mqueue.msg_max</code>).</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0021-active-object.md</code> (karar 11) ve <code>0018-inter-process-communication.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden tam location transparency yok?</h3><div class="why"><p>Bir component'i başka process'e taşımak, sistemi kuran kodda local nesnenin yerine bir <code>IpcSender</code> koymak demektir: birkaç satır, ama görünür. "Fark edilmeden uzak" çağrılar, maliyeti ve hata biçimi farklı olan şeyi aynı gösterir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden numara yalnızca burada?</h3><div class="why"><p>Process içinde bir message'ı tipi ayırt eder; derleyici bilir. İki ayrı derlenmiş program arasında tip yoktur, yalnızca byte'lar vardır: ortak bir numara gerekir. Bu yüzden yalnızca sınırı geçenler <code>Id</code> alır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden sabit boylu frame?</h3><div class="why"><p>Kernel queue'su sabit boylu eleman taşır; bellek ve süre baştan bellidir. 240 byte çoğu command ve status için yeter; büyüğü IpcPool'da durur. Değişken boylu message gerekirse sonradan eklenebilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden bilinmeyen id hata değil?</h3><div class="why"><p>İki process ayrı ayrı güncellenir: yeni sürüm, eskisinin tanımadığı bir message gönderebilir. Bunu sayıp atmak sistemi ayakta tutar; sayaç sorunu gösterir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden "karşı taraf öldü" bildirimi yok?</h3><div class="why"><p>Queue iki process'ten de bağımsız yaşar: gönderen karşıdakinin durumunu göremez. Cevap bekleyen zaten request / reply kullanır ve timeout alır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden receiver ayrı bir thread?</h3><div class="why"><p>Kernel queue'sunu bekleyen biri gerekir ve bu, component'lerin kendi mailbox bekleyişiyle birleşmez. Tek bir receiver thread'i process'in bütün component'lerine dağıtır.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sınırlar.</b> POSIX'e özgü: Windows'ta <code>StartUp()</code> <code>NotSupported</code> döner. Bir request tipi bir receiver'da tek bir soran process'e cevap verir. Değişken boylu message ve network üzerinden taşıma sonraya bırakıldı.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Tek program iki process olur (<code>fork</code>): panel ve motor. Panel bir command gönderir, hızı sorar, motorun publication'ını alır; sonra motor process'i kapanır ve aynı soru bu kez timeout ile biter.</p>
+  <div class="codehead"><span>IpcReceiverExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// İki process: "panel" ve "motor". Aralarında yalnızca iki kernel queue ve ortak bir message catalog'u
+// var. Panel motora bir command gönderir, hızını sorar ve motorun publish ettiklerini dinler.
+// Örnek tek bir programdır: fork() ile motor process'ini kendisi başlatır.
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/IpcMessage.hpp&gt;
+#include &lt;rt/core/IpcReceiver.hpp&gt;
+#include &lt;rt/core/IpcSender.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/ReplyTo.hpp&gt;
+#include &lt;rt/core/Topic.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/IpcQueue.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;sys/types.h&gt;
+#include &lt;sys/wait.h&gt;
+#include &lt;unistd.h&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+// ---- Catalog: process sınırını geçen message'lar. İki process de bu tanımlarla derlenir. ----
+struct SpeedCommand
+{
+    static constexpr rt::core::MessageId Id{0x0101};
+    int Rpm{0};
+};
+struct StatusReply
+{
+    static constexpr rt::core::MessageId Id{0x0103};
+    int Rpm{0};
+};
+struct StatusRequest
+{
+    static constexpr rt::core::MessageId Id{0x0102};
+    rt::core::ReplyTo&lt;StatusReply&gt; ReplyTo; // sınırı geçerken framework yeniden kurar
+};
+struct SpeedChanged
+{
+    static constexpr rt::core::MessageId Id{0x0104};
+    int Rpm{0};
+};
+struct QuitCommand
+{
+    static constexpr rt::core::MessageId Id{0x01FF};
+};
+
+struct Names // iki process'in bildiği tek ortak şey: queue adları ve kapasitesi
+{
+    static constexpr rt::StringView MotorInbox{"rt-example-motor"};
+    static constexpr rt::StringView PanelInbox{"rt-example-panel"};
+    static constexpr std::size_t QueueCapacity{8};
+};
+
+void Say(const char* who, const char* text, int value) // iki process aynı çıktıya yazıyor: hemen flush
+{
+    std::printf("[%s] %s%d\n", who, text, value);
+    std::fflush(stdout);
+}
+
+rt::core::ActiveObjectSettings MakeSettings(const char* name, std::size_t requestCapacity)
+{
+    return rt::core::ActiveObjectSettings{.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+                                          .MailboxCapacity = 8,
+                                          .UrgentMailboxCapacity = 1,
+                                          .TimerCapacity = 0,
+                                          .PendingRequestCapacity = requestCapacity};
+}
+
+rt::core::IpcReceiverSettings MakeInboxSettings(rt::StringView queueName)
+{
+    return rt::core::IpcReceiverSettings{.Thread = {.Name = "inbox", .Priority = rt::os::ThreadPriority::Normal()},
+                                         .QueueName = queueName,
+                                         .QueueCapacity = Names::QueueCapacity,
+                                         .RouteCapacity = 4};
+}
+
+// ---- Motor process'i ----
+// Motor component'i message'ın başka bir process'ten geldiğini bilmez: kodu local kullanımla aynıdır.
+class Motor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SpeedCommand, StatusRequest, QuitCommand&gt;&gt;
+{
+public:
+    Motor() { static_cast&lt;void&gt;(quit.StartUp(0, 1)); }
+
+    void WaitUntilQuit() { quit.Take(); }
+
+    rt::core::Topic&lt;SpeedChanged, 2&gt; SpeedChangedTopic; // NOLINT(*-non-private-member-variables-in-classes)
+
+private:
+    virtual void OnMessage(const SpeedCommand&amp; message) override
+    {
+        rpm = message.Rpm;
+        Say("motor process", "SpeedCommand alındı: ", rpm);
+        static_cast&lt;void&gt;(SpeedChangedTopic.Publish(SpeedChanged{.Rpm = rpm}));
+    }
+
+    virtual void OnMessage(const StatusRequest&amp; message) override
+    {
+        static_cast&lt;void&gt;(message.ReplyTo.Send(StatusReply{.Rpm = rpm})); // adres panel process'ine çıkar
+    }
+
+    virtual void OnMessage(const QuitCommand&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        quit.Give();
+    }
+
+    int rpm{0};
+    rt::os::Semaphore quit;
+};
+
+int RunMotorProcess()
+{
+    // static: pool ve component'ler büyük nesnelerdir, stack'te durmazlar.
+    static rt::core::MessagePool pool;
+    static rt::core::IpcSender toPanel;
+    static rt::core::IpcReceiver inbox;
+    static Motor motor;
+    if (!pool.StartUp({16, 0, 0, 0}).IsOk() || !motor.StartUp(MakeSettings("motor", 0), pool).IsOk() ||
+        !toPanel.StartUp(Names::PanelInbox, Names::QueueCapacity).IsOk() ||
+        !inbox.StartUp(MakeInboxSettings(Names::MotorInbox)).IsOk())
+    {
+        return 1;
+    }
+    inbox.Route&lt;SpeedCommand&gt;(motor);
+    inbox.Route&lt;StatusRequest&gt;(motor, toPanel); // request: reply'ı toPanel üzerinden döner
+    inbox.Route&lt;QuitCommand&gt;(motor);
+    motor.SpeedChangedTopic.StartUp(pool);
+    motor.SpeedChangedTopic.Subscribe(toPanel); // diğer process bu publication'a subscribe
+    if (!motor.Start().IsOk() || !inbox.Start().IsOk())
+    {
+        return 1;
+    }
+
+    motor.WaitUntilQuit();
+    inbox.RequestStop();
+    inbox.Join();
+    motor.RequestStop();
+    motor.Join();
+    Say("motor process", "kapanıyor; inbox'ın teslim ettiği message: ", static_cast&lt;int&gt;(inbox.GetDeliveredCount()));
+    return 0;
+}
+
+// ---- Panel process'i ----
+struct AskCommand
+{
+    rt::Duration Timeout{rt::Duration::Zero()}; // cevap için ne kadar beklenecek
+};
+
+class Panel final : public rt::core::ActiveObject&lt;
+                        rt::core::Handles&lt;AskCommand, StatusReply, rt::core::ReplyTimeout&lt;StatusReply&gt;, SpeedChanged&gt;&gt;
+{
+public:
+    explicit Panel(rt::core::IpcSender&amp; toMotorToUse) :
+        toMotor{toMotorToUse}
+    {
+        static_cast&lt;void&gt;(answered.StartUp(0, 1));
+    }
+
+    rt::Status Ask(rt::Duration timeout) { return Post(AskCommand{.Timeout = timeout}); }
+    bool WaitUntilAnswered() { return answered.TryTakeFor(5_s); }
+
+private:
+    virtual void OnMessage(const AskCommand&amp; message) override
+    {
+        // Local request / reply ile aynı kod; yalnızca request bir IpcSender ile gönderiliyor.
+        static_cast&lt;void&gt;(toMotor.Send(StatusRequest{.ReplyTo = MakeReplyTo&lt;StatusReply&gt;(message.Timeout)}));
+    }
+
+    virtual void OnMessage(const StatusReply&amp; message) override
+    {
+        Say("panel process", "StatusReply: ", message.Rpm);
+        answered.Give();
+    }
+
+    virtual void OnMessage(const rt::core::ReplyTimeout&lt;StatusReply&gt;&amp; message) override
+    {
+        Say("panel process", "timeout: motor process cevap vermedi, request #", static_cast&lt;int&gt;(message.RequestId));
+        answered.Give();
+    }
+
+    virtual void OnMessage(const SpeedChanged&amp; message) override
+    {
+        Say("panel process", "SpeedChanged publication'ı: ", message.Rpm);
+    }
+
+    rt::core::IpcSender&amp; toMotor;
+    rt::os::Semaphore answered;
+};
+
+int main()
+{
+    using Queue = rt::os::IpcQueue&lt;rt::core::detail::IpcFrame&gt;;
+    // Queue'lar process'lerden uzun yaşar: sistemi başlatan, önceki çalışmadan kalanı siler.
+    static_cast&lt;void&gt;(Queue::Remove(Names::MotorInbox));
+    static_cast&lt;void&gt;(Queue::Remove(Names::PanelInbox));
+
+    std::fflush(stdout);
+    const pid_t motorProcess{fork()}; // thread'ler yaratılmadan önce
+    if (motorProcess == 0)
+    {
+        _exit(RunMotorProcess());
+    }
+
+    static rt::core::MessagePool pool;
+    static rt::core::IpcSender toMotor;
+    static rt::core::IpcReceiver inbox;
+    static Panel panel{toMotor};
+    if (!pool.StartUp({16, 0, 0, 0}).IsOk() || !panel.StartUp(MakeSettings("panel", 2), pool).IsOk() ||
+        !toMotor.StartUp(Names::MotorInbox, Names::QueueCapacity).IsOk() ||
+        !inbox.StartUp(MakeInboxSettings(Names::PanelInbox)).IsOk())
+    {
+        return 1;
+    }
+    inbox.Route&lt;StatusReply&gt;(panel);  // kendi request'lerimizin reply'ları
+    inbox.Route&lt;SpeedChanged&gt;(panel); // motorun publication'ı
+    if (!panel.Start().IsOk() || !inbox.Start().IsOk())
+    {
+        return 1;
+    }
+
+    // 1) Command, sonra soru. Motor process'i henüz hazır olmasa da frame'ler queue'da bekler;
+    //    timeout bu yüzden cömert: karşı process'in açılış süresini de kapsar.
+    Say("panel process", "SpeedCommand gönderiliyor: ", 1200);
+    if (!toMotor.Send(SpeedCommand{.Rpm = 1200}).IsOk() || !panel.Ask(4_s).IsOk() || !panel.WaitUntilAnswered())
+    {
+        return 1;
+    }
+
+    // 2) Motor process'i kapanır.
+    if (!toMotor.Send(QuitCommand{}).IsOk())
+    {
+        return 1;
+    }
+    int state{0};
+    static_cast&lt;void&gt;(waitpid(motorProcess, &amp;state, 0));
+    Say("panel process", "motor process bitti, exit code: ", WEXITSTATUS(state));
+
+    // 3) Karşıda kimse yok: Send yine Ok döner (frame queue'da bekler), cevap gelmez, timeout olur.
+    if (!panel.Ask(50_ms).IsOk() || !panel.WaitUntilAnswered())
+    {
+        return 1;
+    }
+
+    inbox.RequestStop();
+    inbox.Join();
+    panel.RequestStop();
+    panel.Join();
+    Say("panel process", "motor queue'sunda bekleyen frame: ", static_cast&lt;int&gt;(toMotor.GetSentCount()) - 3);
+    static_cast&lt;void&gt;(Queue::Remove(Names::MotorInbox));
+    static_cast&lt;void&gt;(Queue::Remove(Names::PanelInbox));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>[panel process] SpeedCommand gönderiliyor: 1200
+[motor process] SpeedCommand alındı: 1200
+[panel process] SpeedChanged publication'ı: 1200
+[panel process] StatusReply: 1200
+[motor process] kapanıyor; inbox'ın teslim ettiği message: 3
+[panel process] motor process bitti, exit code: 0
+[panel process] timeout: motor process cevap vermedi, request #2
+[panel process] motor queue'sunda bekleyen frame: 1</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>Motor</code> ve <code>Panel</code> sınıflarında process'e dair tek şey, panelin request'i bir <code>IpcSender</code> ile göndermesidir; handler'lar local kullanımla aynıdır. Motor process'inin inbox'ı 3 message teslim etti: <code>SpeedCommand</code>, <code>StatusRequest</code>, <code>QuitCommand</code>. Motor kapandıktan sonraki <code>Send()</code> yine <code>Ok</code> döndü: frame queue'da bekliyor (son satır), motor yeniden başlasa onu okurdu; panel ise 50 ms sonra timeout aldı.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · IpcReceiver · kod: <code>Src/RtCore/include/rt/core/IpcReceiver.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// The page's own walk through one request and its reply between two processes (IpcSender::Send,
+// IpcReceiver::Run, DeliverRequest, IpcSender::SendReply).
+(function () {
+  const STEPS = [
+    { on: [], say: "Başlangıç: iki process, iki kernel queue. Her process kendi inbox queue'sunu okur, diğerininkine yazar." },
+    { on: ["ipPanel", "ipA1", "ipToMotor"], say: "1 · Panel kendi thread'inde MakeReplyTo<StatusReply>(50_ms) yapar ve toMotor.Send(StatusRequest{...}) çağırır. Request id = 7; timeout saati panelde çalışmaya başlar." },
+    { on: ["ipToMotor", "ipA2", "ipQm"], say: "2 · Send() message'ın byte'larını 256 byte'lık bir frame'e kopyalar (Id = 0x0102, RequestId = 7) ve kernel queue'ya koyar. Beklemez: Ok = \"queue'da\"." },
+    { on: ["ipQm", "ipA3", "ipMotorIn"], say: "3 · Motor process'inin IpcReceiver thread'i frame'i okur, Id'yi route table'da arar: StatusRequest → Motor. Boyut tutmuyorsa ya da route yoksa sayar ve atar." },
+    { on: ["ipMotorIn", "ipA4", "ipMotor"], say: "4 · Receiver message'ı yeniden kurar, ReplyTo'sunu \"toPanel üzerinden, request 7\" olarak yazar ve Motor'un mailbox'ına Post eder. Motor için bu sıradan bir message'dır." },
+    { on: ["ipMotor", "ipB1", "ipToPanel"], say: "5 · Motor kendi thread'inde OnMessage(const StatusRequest&) içinde message.ReplyTo.Send(StatusReply{1200}) der. Kimin sorduğunu bilmez; adres toPanel sender'ına çıkar." },
+    { on: ["ipToPanel", "ipB2", "ipQp"], say: "6 · Reply bir frame olur (Id = 0x0103, RequestId = 7) ve panelin queue'suna girer." },
+    { on: ["ipQp", "ipB3", "ipPanelIn"], say: "7 · Panel process'inin IpcReceiver'ı frame'i okur: StatusReply → Panel. RequestId 0 değil: bu bir reply'dır." },
+    { on: ["ipPanelIn", "ipB4", "ipPanel"], say: "8 · Panel'in mailbox'ına request 7'nin reply'ı olarak girer. Request hâlâ açıksa OnMessage(const StatusReply&) çalışır; timeout çoktan geldiyse reply atılır ve sayılır." }
+  ];
+  let index = 0;
+  const say = document.getElementById("ipSay");
+  function draw() {
+    document.querySelectorAll(".ipc svg .on").forEach(function (e) { e.classList.remove("on"); });
+    STEPS[index].on.forEach(function (id) { document.getElementById(id).classList.add("on"); });
+    say.textContent = STEPS[index].say;
+  }
+  document.querySelectorAll(".ipc button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      if (b.dataset.a === "next") { index = (index + 1) % STEPS.length; }
+      else if (b.dataset.a === "prev") { index = (index + STEPS.length - 1) % STEPS.length; }
+      else { index = 0; }
+      draw();
+    });
+  });
+  draw();
+})();
+</script>
+</body>
+</html>
