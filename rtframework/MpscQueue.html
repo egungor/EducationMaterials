@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · MpscQueue</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: normal }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; background: var(--bg2); font: 500 11.5px var(--mono); color: var(--dim); min-width: 0 }
+.slot b { display: block; color: var(--strong); font-weight: 600 }
+.slot.used { border-color: var(--ok-line) }
+.slot.claimed { border-color: var(--busy-line); border-style: dashed }
+.slot.front { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 4px }
+.side { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0 }
+.side h4 { margin: 0 0 8px; font: 600 13px var(--mono); color: var(--strong) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>MpscQueue<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · MPSCQUEUE</div>
+  <h1>Çok producer, tek consumer,<br><span class="grad">lock-free queue</span></h1>
+  <p class="lead"><code>rt::MpscQueue&lt;T, N&gt;</code> birçok thread'den tek bir thread'e veri taşıyan sabit kapasiteli queue'dur (MPSC: multiple producers, single consumer). Lock yoktur, bekleme yoktur, heap yoktur; gönderen kimseyi uyandırmaz. Logger'ın queue'su budur.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>lock ve system call</span></div><div class="stat"><b data-count="1">0</b><span>consumer; producer sayısı serbest</span></div><div class="stat"><b data-count="8">0</b><span>byte: hücre başına sequence</span></div><div class="stat"><b data-count="0">0</b><span>heap ayırma (çalışma evresinde)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/container/MpscQueue.hpp</code> (yalnızca başlık; <code>rt::MpscQueue&lt;T, N&gt;</code> ve <code>rt::DynamicMpscQueue&lt;T&gt;</code>), testler: <code>Src/RtBase/tests/container/MpscQueueTest.cpp</code> (sekiz gerçek producer thread'iyle yük testi dahil; ThreadSanitizer ile de çalıştırıldı). Karar: ADR 0022, madde 5.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Birçok thread tek bir thread'e iş verir: log satırları, olaylar, kayıtlar. Mutex'li bir queue'da gönderenler birbirini bekler ve her gönderme alıcıyı uyandırır; ölçümde bir çağrının neredeyse tamamı uyandırmaya gidiyordu (<code>Doc/AI/measurements/2026-12-24-logger-call-cost.md</code>). <a href="SpscQueue.html"><code>rt::SpscQueue</code></a> lock-free'dir ama yalnızca tek producer'a izin verir. <code>rt::MpscQueue</code> ikisinin arasıdır: çok producer, tek consumer, lock yok, uyandırma yok.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Mutex'li queue, her çağrıda uyandırma</span><span>çağıran bekler</span></div>
+<pre class="hl">void Motor::Step()
+{
+    // mutex al: başka bir gönderen tutuyorsa bekle
+    // semaphore ver: alıcı thread uyanır (system call)
+    static_cast&lt;void&gt;(events.TrySend(Event{...}));
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::MpscQueue</span><span>lock yok, system call yok</span></div>
+<pre class="hl">void Motor::Step()
+{
+    // bir compare-and-swap ve bir kopya
+    static_cast&lt;void&gt;(events.TryPush(Event{...}));
+}
+// Alıcı kendi periyodunda uyanır ve boşaltır.</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Gönder ve al</button><button>Yerinde kur</button><button>Önemli olana yer ayır</button><button>Kapasite StartUp'ta</button><button>İzle</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/MpscQueue.hpp&gt;
+
+rt::MpscQueue&lt;Event, 256&gt; events;
+
+void Motor::Step()                         // producer: her thread'den
+{
+    static_cast&lt;void&gt;(events.TryPush(Event{.Kind = EventKind::Stalled}));   // dolu: atılır ve sayılır
+}
+
+void Recorder::Drain()                     // consumer: yalnızca TEK thread
+{
+    Event event;
+    while (events.TryPop(event))           // biter: queue boşalır
+    {
+        Write(event);
+    }
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Kopyalamadan, elemanı queue'nun içinde kur: argümanlar T'nin constructor'ına gider.
+if (!events.TryEmplace(EventKind::Stalled, motorId, speed))
+{
+    ++lostEventCount;   // dolu: argümanlara dokunulmadı
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Sıradan trafik son 32 yeri boş bırakır; önemli trafik onları da kullanır.
+// Tek queue olduğu için elemanların sırası bozulmaz.
+if (isAlarm)
+{
+    static_cast&lt;void&gt;(events.TryPush(event));
+}
+else
+{
+    static_cast&lt;void&gt;(events.TryEmplaceLeaving(32, event));
+}</pre></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicMpscQueue&lt;Event&gt; events;        // kapasite yapılandırmadan gelir
+
+rt::Status Recorder::StartUp(const Config&amp; config)
+{
+    RT_TRY(events.StartUp(config.EventQueueLength));   // tek heap ayırma burada
+    return rt::Ok();
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Her thread'den okunabilir; karar için değil, izleme için.
+const std::uint64_t rejected{events.GetRejectedCount()};   // dolu olduğu için reddedilenler
+const std::size_t waiting{events.GetApproximateSize()};    // yaklaşık: okunurken değişebilir
+const std::size_t capacity{events.GetCapacity()};</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Queue bir hücre halkasıdır ve her hücrenin bir <b>sequence</b> numarası vardır. Position'lar hiç sıfırlanmadan artar (64 bit); bir position'ın hücresi <code>position &amp; mask</code>'tir. Producer iki adım atar: <b>tail</b>'de compare-and-swap ile position'ı alır, elemanı o hücrede kurar ve hücrenin sequence'ını yazarak yayınlar. Consumer bir hücreyi ancak yayınlandıysa alır. Aşağıdaki model <code>MpscQueue.hpp</code> ile aynı adımları izler.</p>
+  <div class="card">
+    <div class="sides">
+      <div class="side"><h4>Producer A</h4>
+        <div class="controls"><button class="btn pri" id="mPushA">TryPush</button><button class="btn" id="mClaimA">Yalnızca yeri al</button><button class="btn" id="mPublishA">Yayınla</button></div></div>
+      <div class="side"><h4>Producer B</h4>
+        <div class="controls"><button class="btn pri" id="mPushB">TryPush</button><button class="btn" id="mPushB1">TryEmplaceLeaving(1)</button></div></div>
+      <div class="side"><h4>Consumer</h4>
+        <div class="controls"><button class="btn pri" id="mPop">TryPop</button><button class="btn" id="mDrain">Boşalana kadar</button></div></div>
+    </div>
+    <div class="cap">Kapasite 4, hücre 4 (düz çerçeve: head; kesikli kenar: bir producer elemanı kuruyor)</div>
+    <div class="slots" id="mCells"></div>
+    <div class="out" id="mOut"></div>
+    <div class="controls"><button class="btn" id="mReset">Sıfırla</button></div>
+  </div>
+  <div class="tip"><b>✓</b><span><b>Dene:</b> A ile "Yalnızca yeri al", sonra B ile <code>TryPush</code>, sonra <code>TryPop</code>. B'nin elemanı hazırdır ama A'nınki sıradadır ve henüz yayınlanmamıştır: <code>TryPop</code> false döner. A "Yayınla" deyince ikisi de sırayla alınır.</span></div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Sequence ne söyler?</h3>
+      <p class="sub" style="margin:0">Hücrenin sequence'ı position <code>p</code>'ye eşitse hücre <code>p</code>'yi alan producer için boştur. <code>p + 1</code> ise <code>p</code>'nin elemanını tutar ve consumer için hazırdır. Consumer elemanı alınca sequence'ı bir tur sonrasının position'ına çevirir.</p></div>
+    <div class="card"><h3>Producer'lar birbirini bekler mi?</h3>
+      <p class="sub" style="margin:0">Hayır. Bir producer yalnızca almak üzere olduğu position'ı başka bir producer kaptığında yeniden dener; her turda bir producer mutlaka ilerler (lock-free). Tek producer varken döngü bir kez döner.</p></div>
+    <div class="card"><h3>Kapasite ve hücre sayısı</h3>
+      <p class="sub" style="margin:0">Hücre sayısı kapasitenin bir üst ikinin kuvvetidir (en az 2); böylece hücre bulmak bölme değil, bir <code>&amp;</code> işlemidir. Kapasite yine tam olarak istenen sayıdır: 100 istenirse 128 hücre ayrılır ama en çok 100 eleman bekler.</p></div>
+    <div class="card"><h3>Ayrı cache line'lar</h3>
+      <p class="sub" style="margin:0">Producer'ların yazdığı <code>tail</code> ile consumer'ın yazdığı <code>head</code> 64 byte'a hizalanmış ayrı bloklardadır. <code>std::atomic&lt;std::uint64_t&gt;</code> hedefte lock-free değilse kod derlenmez.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Tam olarak bir consumer</h3><p class="sub" style="margin:0"><code>TryPop</code>'u hep aynı tek thread çağırır. Bu derleyiciyle denetlenemez; ikinci bir consumer queue'yu bozar. Producer sayısında sınır yoktur.</p></div></div>
+    <div class="step"><div><h3>Dolu ve boş olağandır</h3><p class="sub" style="margin:0">İkisi de <code>false</code> döner; hiçbir çağrı beklemez. Dolu queue'da ne yapılacağına producer karar verir: at ve say, ya da sonra yeniden dene.</p></div></div>
+    <div class="step"><div><h3>Sıra, yer alma sırasıdır</h3><p class="sub" style="margin:0">Elemanlar producer'ların position aldığı sırayla çıkar. Bir producer'ın kendi elemanları kendi sırasını korur; farklı producer'ların elemanları arasındaki sıra, CAS'ı kimin kazandığına bağlıdır.</p></div></div>
+    <div class="step"><div><h3>Yarım kalan bir push arkasındakileri bekletir</h3><p class="sub" style="margin:0">Position'ı alıp elemanı yayınlamadan kesilen (preempt edilen) bir producer, o eleman ve arkasındakiler için <code>TryPop</code>'un false dönmesine yol açar. Hiçbir şey kaybolmaz; producer devam edince hepsi görünür. Consumer "false" sonucunu "tamamen boş" diye yorumlamamalıdır.</p></div></div>
+    <div class="step"><div><h3>Tek producer varsa SpscQueue</h3><p class="sub" style="margin:0">Burada her hücre 8 byte fazla taşır ve push bir compare-and-swap'tır. Tek producer ve tek consumer için <a href="SpscQueue.html"><code>rt::SpscQueue</code></a> daha hafiftir.</p></div></div>
+    <div class="step"><div><h3>Kurulum ve yıkım tek taraflıdır</h3><p class="sub" style="margin:0"><code>DynamicMpscQueue::StartUp()</code> ve destructor çalışırken başka hiçbir thread queue'ya dokunmamalıdır.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Eleman tipinin constructor'ı producer'ın thread'inde, move assignment'ı ve destructor'ı consumer'ın thread'inde çalışır. Kısa ve bekleme yapmayan tipler kullan.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>TryPush</code>, <code>TryEmplace</code>, <code>TryEmplaceLeaving</code></td><td class="yes">✓</td><td>Lock, system call ve heap yok. Yalnızca başka bir producer aynı anda yer aldığında yeniden dener.</td></tr>
+      <tr><td><code>TryPop</code></td><td class="yes">✓</td><td>Sabit sayıda adım; lock ve heap yok.</td></tr>
+      <tr><td><code>GetRejectedCount</code>, <code>GetApproximateSize</code>, <code>GetCapacity</code></td><td class="yes">✓</td><td>Atomic okuma.</td></tr>
+      <tr><td><code>DynamicMpscQueue::StartUp</code></td><td class="no">✗</td><td>Heap ayırır: yalnızca startup evresinde.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Producer tarafı lock-free'dir, wait-free değildir: çok sayıda producer aynı anda yüklenirse bir producer birkaç kez yeniden deneyebilir. Ölçümde dört thread aynı anda yoğun gönderirken çağrı başına yaklaşık 0,5 µs çıktı; mutex'li queue aynı durumda yaklaşık 60 µs idi (paylaşımlı bir cloud makinesinde, bu queue'nun bir ön sürümüyle).</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0022-logger.md</code> (madde 5) ve ölçüm sayfası <code>Doc/AI/measurements/2026-12-24-logger-call-cost.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden sequence'lı hücre halkası?</h3><div class="why"><p>Sabit bellek, heap yok ve eleman başına bir compare-and-swap. Bağlı listeli lock-free queue'lar düğüm ayırmak ister; bizde çalışma evresinde heap yoktur. Yöntem D. Vyukov'un sınırlı queue'sudur, tek consumer'a indirgenmiş hâliyle.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden tek consumer?</h3><div class="why"><p>İhtiyaç bu: birçok thread tek bir thread'e yazar (Logger). Tek consumer <code>TryPop</code>'u compare-and-swap'sız ve sabit adımlı yapar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden ayrılan yer tek queue'nun içinde?</h3><div class="why"><p>Önemli trafik için ikinci bir queue, iki queue'nun elemanları arasındaki sırayı kaybettirirdi. <code>TryEmplaceLeaving(reserve)</code> aynı queue'da yer bırakır; sıra korunur ve sınır, position'ı kazanan producer için tam olarak tutar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden consumer'ı uyandıran bir şey yok?</h3><div class="why"><p>Uyandırma bir system call'dur ve çağrının en pahalı kısmıdır. Queue yalnızca veri taşır; ne zaman boşaltılacağına consumer karar verir (periyodik, ya da kendi semaphore'uyla).</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> elemanı queue'nun içinde doldurmak için bir "yer al, doldur, yayınla" arayüzü (Logger'ın ihtiyacına göre), interrupt'tan gönderme için ayrı bir doğrulama.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Üç producer thread 50 000'er olay gönderiyor; her bininci olay bir alarm. Sıradan olaylar son 8 yeri boş bırakıyor ve yer yoksa atılıyor; alarmlar ayrılan yerleri kullanıyor ve hiç atılmıyor. Tek consumer hepsini topluyor. Kaç olayın atıldığı çalıştırmadan çalıştırmaya değişir; bu yüzden sayılar değil, tutması gereken eşitlikler yazdırılıyor.</p>
+  <div class="codehead"><span>MpscQueueExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Üç producer thread olay gönderir, tek consumer thread toplar. Lock yok; consumer uyandırılmaz.
+#include &lt;rt/container/MpscQueue.hpp&gt;
+
+#include &lt;array&gt;
+#include &lt;atomic&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+
+constexpr int ProducerCount = 3;
+constexpr int EventCountPerProducer = 50000;
+
+struct Event
+{
+    int Producer{0};
+    int Sequence{0};
+    bool IsAlarm{false};
+};
+
+rt::MpscQueue&lt;Event, 64&gt; events; // çok producer, yalnızca BİR consumer
+
+std::atomic&lt;int&gt; droppedCount{0};
+
+void Produce(int producer) // producer taraf: her thread'den çağrılabilir
+{
+    for (int sequence = 0; sequence &lt; EventCountPerProducer; ++sequence)
+    {
+        const bool isAlarm = sequence % 1000 == 0;
+        const Event event{.Producer = producer, .Sequence = sequence, .IsAlarm = isAlarm};
+        if (!isAlarm)
+        {
+            // Sıradan olay: son 8 yeri alarmlara bırakır. Yer yoksa atılır, producer beklemez.
+            if (!events.TryEmplaceLeaving(8, event))
+            {
+                ++droppedCount;
+            }
+            continue;
+        }
+        // Alarm: ayrılan yerleri de kullanır. Yine de dolu ise yer açılana kadar dener.
+        while (!events.TryPush(event)) // biter: consumer yer açar
+        {
+            std::this_thread::yield();
+        }
+    }
+}
+
+int main()
+{
+    std::array&lt;std::thread, ProducerCount&gt; producers;
+    for (int producer = 0; producer &lt; ProducerCount; ++producer)
+    {
+        producers.at(producer) = std::thread{&amp;Produce, producer};
+    }
+
+    // Consumer taraf: yalnızca bu thread TryPop çağırır.
+    std::array&lt;int, ProducerCount&gt; lastSequence{-1, -1, -1};
+    int receivedCount = 0;
+    int alarmCount = 0;
+    bool isEachProducerInOrder = true;
+    const int alarmTotal = ProducerCount * (EventCountPerProducer / 1000);
+    Event event;
+    while (alarmCount &lt; alarmTotal || events.GetApproximateSize() &gt; 0) // biter: producer'lar bitirir, queue boşalır
+    {
+        if (!events.TryPop(event))
+        {
+            std::this_thread::yield();
+            continue;
+        }
+        ++receivedCount;
+        alarmCount += event.IsAlarm ? 1 : 0;
+        isEachProducerInOrder = isEachProducerInOrder &amp;&amp; event.Sequence &gt; lastSequence.at(event.Producer);
+        lastSequence.at(event.Producer) = event.Sequence;
+    }
+    for (std::thread&amp; producer : producers)
+    {
+        producer.join();
+    }
+    while (events.TryPop(event)) // biter: artık kimse eklemiyor
+    {
+        ++receivedCount;
+        isEachProducerInOrder = isEachProducerInOrder &amp;&amp; event.Sequence &gt; lastSequence.at(event.Producer);
+        lastSequence.at(event.Producer) = event.Sequence;
+    }
+
+    const int sentCount = ProducerCount * EventCountPerProducer;
+    std::printf("gönderilen             : %d\n", sentCount);
+    std::printf("alınan + atılan aynı mı: %s\n", receivedCount + droppedCount.load() == sentCount ? "evet" : "hayır");
+    std::printf("alarmların hepsi geldi : %s (%d / %d)\n", alarmCount == alarmTotal ? "evet" : "hayır", alarmCount,
+                alarmTotal);
+    std::printf("her producer sırasında : %s\n", isEachProducerInOrder ? "evet" : "hayır");
+    std::printf("atılanı queue da saydı : %s\n",
+                events.GetRejectedCount() &gt;= static_cast&lt;std::uint64_t&gt;(droppedCount.load()) ? "evet" : "hayır");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>gönderilen             : 150000
+alınan + atılan aynı mı: evet
+alarmların hepsi geldi : evet (150 / 150)
+her producer sırasında : evet
+atılanı queue da saydı : evet</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Alınan ile atılanın toplamı gönderilene eşittir: hiçbir olay kaybolmaz ya da iki kez gelmez. Alarmların hepsi gelir, çünkü sıradan trafik onlara yer bırakır. Her producer'ın olayları kendi sırasıyla çıkar. Consumer'ın döngüsü <code>TryPop</code> false döndüğünde bitmez: bir producer elemanını henüz yayınlamamış olabilir; bitiş koşulu producer'ların bitmesi ve queue'nun boşalmasıdır.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · MpscQueue · kod: <code>Src/RtBase/include/rt/container/MpscQueue.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: rt::MpscQueue<int, 4>. MpscQueue.hpp ile aynı adımlar: her hücrede bir sequence, tail'de CAS,
+// eleman kurulduktan sonra yayınlama. Bir producer'ın "yer al" ile "yayınla" arasında kesilmesi de gösterilir.
+(function () {
+  const CELL_COUNT = 4, CAPACITY = 4;
+  let cells, head, tail, rejected, nextValue, pending, lastNote;
+  function reset() {
+    cells = []; for (let i = 0; i < CELL_COUNT; ++i) { cells.push({ sequence: i, value: null }); }
+    head = 0; tail = 0; rejected = 0; nextValue = 1; pending = { A: null, B: null }; lastNote = "hazır";
+  }
+  // TryEmplaceLeaving'in ilk yarısı: yeri al (tail'de compare-and-swap).
+  function claim(who, reserve) {
+    if (pending[who] !== null) { lastNote = who + " önce aldığı yeri yayınlamalı"; return false; }
+    const limit = reserve < CAPACITY ? CAPACITY - reserve : 0;
+    const position = tail, cell = cells[position % CELL_COUNT];
+    if (cell.sequence < position || (cell.sequence === position && position - head >= limit)) {
+      ++rejected; lastNote = who + ": push → false (" + (reserve > 0 && position - head < CAPACITY ? "ayrılan yere girmez" : "dolu") + "), reddedilen " + rejected; return false;
+    }
+    tail = position + 1; pending[who] = { position: position, value: nextValue++ };
+    lastNote = who + ": position " + position + " alındı (tail " + tail + "); eleman henüz yayınlanmadı";
+    return true;
+  }
+  // İkinci yarısı: elemanı kur ve sequence'ı yazarak yayınla.
+  function publish(who) {
+    const mine = pending[who];
+    if (mine === null) { lastNote = who + ": yayınlanacak yer yok"; return false; }
+    const cell = cells[mine.position % CELL_COUNT];
+    cell.value = mine.value; cell.sequence = mine.position + 1; pending[who] = null;
+    lastNote = who + ": eleman " + mine.value + " yayınlandı (sequence " + cell.sequence + ")";
+    return true;
+  }
+  function push(who, reserve) { if (claim(who, reserve)) { const value = pending[who].value; publish(who); lastNote = who + ": push(" + value + ") → true"; } }
+  function tryPop() {
+    const cell = cells[head % CELL_COUNT];
+    if (cell.sequence !== head + 1) {
+      lastNote = "TryPop → false (" + (tail === head ? "boş" : "en eski eleman henüz yayınlanmadı") + ")"; return false;
+    }
+    lastNote = "TryPop → true, out = " + cell.value;
+    cell.value = null; ++head; cell.sequence = head - 1 + CELL_COUNT;
+    return true;
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function owner(index) {
+    for (const who of ["A", "B"]) { if (pending[who] !== null && pending[who].position % CELL_COUNT === index) { return who; } }
+    return null;
+  }
+  function render() {
+    const box = document.getElementById("mCells");
+    box.innerHTML = "";
+    cells.forEach(function (cell, index) {
+      const who = owner(index), element = document.createElement("div");
+      element.className = "slot" + (cell.value !== null ? " used" : "") + (who !== null ? " claimed" : "") + (index === head % CELL_COUNT ? " front" : "");
+      element.innerHTML = "<b>" + (cell.value !== null ? cell.value : who !== null ? who + " kuruyor" : "boş") + "</b>hücre " + index + " · seq " + cell.sequence + (index === head % CELL_COUNT ? " · head" : "");
+      box.appendChild(element);
+    });
+    document.getElementById("mOut").innerHTML =
+      row("son işlem", lastNote) +
+      row("head · tail", head + " · " + tail) +
+      row("bekleyen · kapasite", (tail - head) + " · " + CAPACITY) +
+      row("reddedilen", rejected);
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("mPushA", function () { push("A", 0); });
+  on("mClaimA", function () { claim("A", 0); });
+  on("mPublishA", function () { publish("A"); });
+  on("mPushB", function () { push("B", 0); });
+  on("mPushB1", function () { push("B", 1); });
+  on("mPop", tryPop);
+  on("mDrain", function () { let taken = 0; while (tryPop()) { ++taken; } lastNote = "TryPop × " + taken + ", sonra: " + lastNote; });
+  on("mReset", reset);
+  reset(); push("A", 0); push("B", 0); lastNote = "iki eleman eklendi"; render();
+})();
+</script>
+</body>
+</html>

@@ -14,6 +14,7 @@
     ActiveObject: ["dom", '<rect x="3" y="6" width="9" height="12" rx="2"/><path d="M5.5 9.5h4M5.5 12h4M5.5 14.5h4M12 12h3"/><circle cx="18" cy="12" r="3"/><path d="M18 10.6V12l1 .8"/>'],
     ReplyTo: ["dom", '<path d="M3 8h14M13 4l4 4-4 4M21 16H7M11 12l-4 4 4 4"/>'],
     Topic: ["dom", '<circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7.5 11l9.5-5M7.5 12H17M7.5 13l9.5 5"/>'],
+    Logger: ["dom", '<path d="M4 6h11M4 10h8M4 14h11M4 18h6"/><path d="M17 9l4 3-4 3M13 12h8"/>'],
     IpcReceiver: ["dom", '<rect x="2" y="6" width="7" height="12" rx="2"/><rect x="15" y="6" width="7" height="12" rx="2"/><path d="M9 10h6M13 8l2 2-2 2M15 14H9M11 12l-2 2 2 2"/>'],
     // Errors and checks
     ErrorSystem: ["err", '<path d="M12 3L2.5 20h19L12 3zM12 10v4.5M12 17.4v.2"/>'],
@@ -22,6 +23,8 @@
     // Time
     Duration: ["busy", '<path d="M7 3h10M7 21h10M8 3c0 5 8 5 8 9s-8 4-8 9M16 3c0 5-8 5-8 9s8 4 8 9"/>'],
     MonotonicClock: ["busy", '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>'],
+    WallTime: ["busy", '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4M12 13v3l2 1"/>'],
+    WallClock: ["busy", '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>'],
     // Text
     FixedString: ["info", '<path d="M6 5H3v14h3M18 5h3v14h-3M9 16l3-8 3 8M10.2 13h3.6"/>'],
     TextBuilder: ["info", '<path d="M4 7h10M4 12h8M4 17h5M13 20l1-4 5-5 3 3-5 5-4 1z"/>'],
@@ -31,6 +34,7 @@
     StaticQueue: ["dom", '<path d="M3 8h18M3 16h18M8 10.5v3M12 10.5v3M16 10.5v3"/>'],
     StaticList: ["dom", '<circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/><path d="M7.2 12h2.6M14.2 12h2.6"/>'],
     RingBuffer: ["dom", '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/>'],
+    MpscQueue: ["dom", '<path d="M2 6h4l3 6M2 12h7M2 18h4l3-6M11 8h6v8h-6zM19 12h3M20.5 10.5l1.5 1.5-1.5 1.5"/>'],
     SpscQueue: ["dom", '<path d="M2 12h4M4.5 10l2 2-2 2M9 8h6v8H9zM17 12h4M19.5 10l2 2-2 2"/>'],
     SlotMap: ["dom", '<path d="M3 10h18v8H3zM9 10v8M15 10v8M12 3v4M10 5l2 2 2-2"/>'],
     Bitmap: ["dom", '<path d="M4 4h4v4H4zM16 10h4v4h-4zM10 16h4v4h-4z" fill="currentColor" stroke="none"/><path d="M10 4h4v4h-4zM16 4h4v4h-4zM4 10h4v4H4zM10 10h4v4h-4zM4 16h4v4H4zM16 16h4v4h-4z"/>'],
