@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Logger</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: normal }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>core<span>::</span>Logger<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTCORE · LOGGER</div>
+  <h1>Log yaz,<br><span class="grad">thread'ini bekletme</span></h1>
+  <p class="lead"><code>rt::core::Logger</code> her thread'den gelen log çağrılarını bekletmeden alır ve satırları kendi thread'inde adapter'lara (console, ileride dosya ve network) yazar. Kod yalnızca <code>&lt;rt/core/Log.h&gt;</code> include eder ve <code>RT_LOG_INFO(...)</code> gibi makroları kullanır; çağıran thread'de lock, heap ve metin kurma yoktur.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="256">0</b><span>byte: bir kayıt</span></div><div class="stat"><b data-count="5">0</b><span>level: Trace … Error</span></div><div class="stat"><b data-count="8">0</b><span>adapter (en çok)</span></div><div class="stat"><b data-count="0">0</b><span>lock ve heap (çağrıda)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtCore/include/rt/core/Log.h</code> (makrolar), <code>Logger.hpp</code>, <code>LogAdapter.h</code>, <code>ConsoleLogAdapter.h</code>, <code>LogLevel.h</code>, <code>LogOnce.h</code>; testler: <code>Src/RtCore/tests/LoggerTest.cpp</code>; ölçüm programı: <code>Src/RtCore/benchmarks/LoggerBenchmark.cpp</code>. Karar: ADR 0022. Queue: <a href="MpscQueue.html">MpscQueue</a>, zaman: <a href="WallTime.html">WallTime</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Log yazmak, log'layan thread'i yavaşlatmamalı. Eski yapıda metin çağıran thread'de kuruluyor ve her satır Logger'ın thread'ini uyandırıyordu: ölçümde çağrı başına yaklaşık 8 µs. Ayrıca her sınıf kendi unit ve object ID'sini elle taşıyordu. Yeni yapıda çağıran thread yalnızca argümanların ham byte'larını lock-free bir queue'ya kopyalar (yaklaşık 0,1 µs); metni Logger'ın kendi thread'i kurar. Adlar build'den ve dosya adından gelir.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Eski yapı</span><span>çağrı başına ~8 µs</span></div>
+<pre class="hl">// Her sınıf ID'lerini taşır; yanlış yazmak kolay.
+LOG_INFO(UNIT_COMM_MANAGER, OBJ_TCP_SERVER,
+         "client connected: %s port %d",
+         address, port);
+// 1) metin çağıran thread'de kurulur (snprintf)
+// 2) mesaj mutex'li queue'ya girer
+// 3) Logger thread'i her satırda uyandırılır</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::core::Logger</span><span>çağrı başına ~0,1 µs</span></div>
+<pre class="hl">#include &lt;rt/core/Log.h&gt;
+
+RT_LOG_INFO("client connected: ", address,
+            " port ", port);
+// 1) level açık mı: tek atomic okuma
+// 2) ham byte'lar lock-free queue'ya kopyalanır
+// 3) metni Logger'ın thread'i kurar; lock, heap,
+//    system call yok. Ad yazılmaz: build'den gelir.</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Kurulum</button><button>Log çağrısı</button><button>Unit ve object adı</button><button>Level değiştirme</button><button>Sıklık sınırlama</button><button>Kendi adapter'ın</button><button>Logger'dan önce</button><button>Fault handler</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/core/ConsoleLogAdapter.h&gt;
+#include &lt;rt/core/Log.h&gt;
+
+using namespace rt::literals;
+
+int main()
+{
+    // Konfigürasyon okunurken yazılan satırlar console'a gider ("Logger'dan önce" sekmesi).
+    rt::core::ConsoleLogAdapter console;
+    rt::core::Logger logger;   // process başına bir tane; adapter ondan uzun yaşamalı
+
+    rt::core::LoggerSettings settings;
+    settings.Level = rt::core::LogLevel::Info;   // herkes için threshold
+    settings.UtcOffset = 3_h;                    // satırlardaki saat: UTC+3
+    RT_ASSERT(logger.StartUp(settings).IsOk());  // bellek burada alınır
+    RT_ASSERT(logger.AddAdapter(console).IsOk());
+    RT_ASSERT(logger.Start().IsOk());            // Logger'ın thread'i başlar
+
+    // ... uygulama çalışır ...
+
+    logger.RequestStop();
+    logger.Join();   // bekleyen her satır yazılır, adapter'lar flush edilir
+    return 0;
+}</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/core/Log.h&gt;
+
+RT_LOG_TRACE("adim ", step);
+RT_LOG_DEBUG("buffer ", rt::Hex(address), " boyut ", size);
+RT_LOG_INFO("client connected: ", address, " port ", port);
+RT_LOG_WARNING("sicaklik yuksek: ", rt::Fixed(celsius, 1), " C");
+RT_LOG_ERROR("send failed: ", status.GetError());
+
+RT_LOG(level, "state ", state);   // level run time'da biliniyorsa (rt::core::LogLevel)
+
+// Argümanlar sırayla yazılır (rt::TextBuilder kuralları); format string yok.
+// - "literal": adresi taşınır, kopyalanmaz.
+// - const char*, rt::StringView, rt::FixedString: karakterleri çağrı anında kopyalanır.
+// - char dizisi literal sayılır: local buffer'ı rt::StringView(buffer.data()) olarak ver.
+// - Sayılar, bool, char, rt::Duration, rt::Dec / rt::Hex / rt::Fixed / rt::Ptr.
+// - Kendi tipin: trivially copyable olmalı ve bir Put(rt::TextBuilder&amp;, const T&amp;) fonksiyonu olmalı.
+// Level kapalıysa argümanlar hesaplanmaz: argümanlarda yan etki olmasın.</pre></div>
+    <div class="tab">
+<pre class="hl"># CMake: unit adı target başına bir kez söylenir; kodda yazılmaz.
+add_library(CommManager STATIC TcpServer.cpp MessageReceiver.cpp)
+rt_log_unit(CommManager "CommManager")
+
+// TcpServer.cpp: object adı dosya adıdır (klasör ve uzantı olmadan).
+RT_LOG_INFO("listening");            // ... INFO    CommManager/TcpServer: listening
+
+// Başka bir ad isteyen dosya, include'lardan sonra bir kez:
+RT_LOG_OBJECT("Receiver")
+RT_LOG_INFO("started");              // ... INFO    CommManager/Receiver: started
+
+// rt_log_unit çağrılmamış bir target'ın unit adı boştur:
+//                                      ... INFO    TcpServer: listening</pre></div>
+    <div class="tab">
+<pre class="hl">// Dört kapsam; en özel olan kazanır. Her thread'den, her zaman çağrılabilir.
+logger.SetLevel(rt::core::LogLevel::Warning);                         // herkes
+RT_TRY(logger.SetLevel("CommManager", rt::core::LogLevel::Info));     // bir unit
+RT_TRY(logger.SetLevel("CommManager", "TcpServer",
+                       rt::core::LogLevel::Trace));                   // bir unit'in bir object'i
+RT_TRY(logger.SetAdapterLevel(console, rt::core::LogLevel::Error));   // bir adapter
+
+// Start()'tan önce (konfigürasyondan): ad henüz log'lamamış olsa da ayar saklanır.
+// Start()'tan sonra (network komutundan): log'lamamış bir ad ErrKind::NotFound döner;
+// yanlış yazılmış bir ad sessizce kabul edilmez.
+
+// Log'layan adlar ve threshold'ları:
+std::array&lt;rt::core::LogSourceInfo, 64&gt; sources;
+const std::size_t count{logger.GetSources(rt::Span&lt;rt::core::LogSourceInfo&gt;(sources))};</pre></div>
+    <div class="tab">
+<pre class="hl">// Çok sık tekrarlayacak satırlar. Level burada yalın adıyla yazılır: Trace, Debug, Info, Warning, Error.
+RT_LOG_ONCE(Warning, "calibration eksik");              // yalnızca ilk seferde
+RT_LOG_EVERY_N(100, Debug, "frame ", number);           // 1., 101., 201. ... çağrı
+RT_LOG_EVERY(1_s, Warning, "queue dolmak uzere: ", n);  // saniyede en çok bir satır
+
+// RT_LOG_EVERY_N ve RT_LOG_EVERY satırın sonuna tutulan çağrı sayısını ekler:
+//   ... WARNING CommManager/TcpServer: queue dolmak uzere: 57 [+412 suppressed]
+
+// Gelip giden bir durum için yeniden kurulabilen "once": rt::core::LogOnce.
+rt::core::LogOnce lostOnce;   // genelde sınıfın member'ı
+
+if (!sensor.IsAlive())
+{
+    RT_LOG_ONCE_WITH(lostOnce, Warning, "sensor kayboldu");   // kayıp başına bir satır
+}
+else
+{
+    lostOnce.Reset();   // geri geldi: bir sonraki kayıp yine yazılır
+}
+// Önce level'a bakılır: level'ı kapalı bir çağrı "once" hakkını harcamaz.
+// Tutulan çağrının argümanları hesaplanmaz. Sayaç çağrı yerine aittir, bütün thread'ler için ortaktır.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/core/LogAdapter.h&gt;
+
+class UartLogAdapter final : public rt::core::LogAdapter
+{
+public:
+    // Logger'ın thread'inde çağrılır. Uzun süre bloklamamalı: o sürerken diğer adapter'lar bekler.
+    void Write(const rt::core::LogLine&amp; line) override
+    {
+        std::array&lt;char, 700&gt; buffer;
+        rt::TextBuilder text{buffer};
+        rt::core::FormatLogLine(text, line);   // alışılmış düzen; ya da alanları kendin diz
+        uart.Send(text.GetView());
+    }
+
+    // Queue boşaldığında, bir Error'dan sonra ve kapanışta çağrılır.
+    void Flush() override { uart.Drain(); }
+};
+// line.Text ve adlar yalnızca Write() süresince geçerlidir: saklayacaksan kopyala.
+// LogLine alanları: Time, MonotonicTime, UtcOffset, Level, Unit, Object, Thread, Sequence,
+//                   Text, IsTruncated, WasOnConsole</pre></div>
+    <div class="tab">
+<pre class="hl">int main()
+{
+    RT_LOG_INFO("configuration okunuyor: ", path);   // Logger yok: satır hemen console'a yazılır
+    const Config config{ReadConfig(path)};
+
+    rt::core::Logger logger;
+    // StartUp, AddAdapter, Start ...
+}
+// Logger yokken (ve Join()'den sonra) aynı makrolar doğrudan console'a yazar:
+// - threshold sabittir: Info; zaman UTC gösterilir (ayar henüz yok)
+// - ilk 32 satır saklanır ve Start() onları adapter'lara ilk iş olarak verir
+//   (LogLine::WasOnConsole = true; ConsoleLogAdapter bunları ikinci kez yazmaz)
+// - bu yol kısa bir spin lock kullanır: startup ve kapanış içindir, RT thread için değil</pre></div>
+    <div class="tab">
+<pre class="hl">// Program durmak üzereyken Logger'ın thread'i beklenemez.
+void OnFault(const rt::FaultInfo&amp; fault)
+{
+    rt::core::Logger::WriteNow("fault: program durduruluyor");
+}
+// WriteNow çağıran thread'de, queue'yu atlayarak adapter'lara Error satırı yazar ve flush eder
+// (Logger yoksa console'a). Lock almaz; o anda yazılan bir satırla karışabilir.
+// Yalnızca program bitmek üzereyken kullan.</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · NASIL ÇALIŞIR</div>
+  <h2>Bir satırın yolu</h2>
+  <p class="sub">Bir log çağrısı iki thread'e bölünür: çağıran thread'de ucuz kısım, Logger'ın thread'inde pahalı kısım.</p>
+  <div class="steps">
+    <div class="step"><div><h3>1 · Level açık mı? (çağıran thread)</h3><p class="sub" style="margin:0">Her çağrı yerinin ("site") kendi static nesnesi ve içinde atomic bir threshold vardır. Makro tek bir atomic okuma yapar; level kapalıysa argümanlar hesaplanmadan çıkar.</p></div></div>
+    <div class="step"><div><h3>2 · Kaydı doldur (çağıran thread)</h3><p class="sub" style="margin:0">Monotonic clock okunur, thread id alınır ve argümanların ham byte'ları 256 byte'lık kayda kopyalanır. Kayıt doğrudan queue'nun içinde kurulur (<code>rt::DynamicMpscQueue</code>): lock, heap ve system call yok. Metin kurulmaz.</p></div></div>
+    <div class="step"><div><h3>3 · Uyandırma (yalnızca Error)</h3><p class="sub" style="margin:0">Warning ve altı Logger'ın thread'ini uyandırmaz: o thread <code>DrainPeriod</code> (varsayılan 10 ms) aralıkla kendi uyanır, satır en çok o kadar gecikir. Error onu hemen uyandırır; bu bir system call'dur.</p></div></div>
+    <div class="step"><div><h3>4 · Metni kur (Logger'ın thread'i)</h3><p class="sub" style="margin:0">Kayıt queue'dan alınır; argümanlar <code>rt::TextBuilder</code> ile metne çevrilir (en çok 512 karakter). Monotonic zaman takvim zamanına çevrilir: iki saat arasındaki fark saniyede bir örneklenir.</p></div></div>
+    <div class="step"><div><h3>5 · Adapter'lara ver</h3><p class="sub" style="margin:0">Her adapter'ın kendi threshold'u vardır. Queue boşaldığında ve her Error'dan sonra adapter'lar flush edilir.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">Satırın alışılmış düzeni (<code>FormatLogLine</code>)</h3>
+<pre>2026-12-24 15:04:31.250123+03:00 INFO    CommManager/TcpServer: client connected: 10.0.0.7 port 8080
+2026-12-24 15:04:31.250201+03:00 WARNING CommManager/TcpServer: send queue 90% dolu
+2026-12-24 15:04:31.251377+03:00 WARNING rt/Logger: 12 log calls dropped: the queue was full</pre>
+  <p class="sub">Zaman çağrının yapıldığı andır, satırın yazıldığı an değil. Son satırı Logger kendisi yazar: queue dolduğu için atılan çağrıların sayısı.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Sınırlar ve davranış</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Durum</th><th>Ne olur?</th></tr></thead>
+    <tbody>
+      <tr><td>Queue dolu</td><td>Yeni çağrı atılır (drop), sayılır; Logger kendi Warning satırıyla kaç çağrının atıldığını yazar. Çağıran thread hiç beklemez.</td></tr>
+      <tr><td>Info ve altı, queue'nun son kısmı</td><td><code>ReservedForWarnings</code> kadar yer yalnızca Warning ve Error içindir (varsayılan: queue'nun sekizde biri; 0: ayırma yok).</td></tr>
+      <tr><td>Argümanlar kayda sığmıyor</td><td>Bir kayıtta argümanlar için 216 byte vardır. Sığmayan metin kesilir, sığmayan argüman ve sonrakiler atılır; satır <code>IsTruncated</code> ile işaretlenir (alışılmış düzende sonunda <code> [cut]</code>).</td></tr>
+      <tr><td>Metin 512 karakteri aşıyor</td><td>Kesilir ve aynı şekilde işaretlenir.</td></tr>
+      <tr><td>Level ayarı sayısı</td><td>Unit ve object ayarları toplam en çok 32; ad en çok 47 karakter. Fazlası <code>ErrKind::NoResources</code> / <code>InvalidArgument</code>.</td></tr>
+      <tr><td>Adapter sayısı</td><td>En çok 8; <code>StartUp()</code>'tan sonra, <code>Start()</code>'tan önce eklenir.</td></tr>
+      <tr><td>Process'te ikinci Logger</td><td><code>StartUp()</code> <code>ErrKind::Busy</code> döner. Birincisi <code>Join()</code> edildikten sonra yenisi başlatılabilir.</td></tr>
+      <tr><td>Level değişirken queue'da bekleyen satır</td><td>Çağrıldığı andaki level'a göre yazılır; sonradan yapılan değişiklik onu silmez.</td></tr>
+      <tr><td>Logger yok edilirken</td><td>Thread'i <code>Join()</code> edilmiş olmalı (<code>RT_ASSERT</code>). Log'layan thread'ler Logger yok edilmeden önce log'lamayı bırakmış olmalı.</td></tr>
+      <tr><td>Sıklığı sınırlanan çağrı</td><td>Önce level'a bakılır, sonra sıklığa. Tutulan çağrılar sayılır ve bir sonraki satırın sonuna <code> [+N suppressed]</code> olarak eklenir.</td></tr>
+      <tr><td>Interrupt içinden log</td><td>Desteklenmiyor.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>Sayaçlar.</b> <code>logger.GetCounters()</code>: <code>WrittenCount</code>, <code>DroppedCount</code>, <code>TruncatedCount</code>, <code>QueuePeak</code>. <code>QueuePeak</code> queue kapasitesine yaklaşıyorsa <code>QueueCapacity</code>'yi büyüt ya da <code>DrainPeriod</code>'u kısalt.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td>Level'ı kapalı bir log çağrısı</td><td class="yes">✓</td><td>Tek atomic okuma; ölçümde yaklaşık 1 ns.</td></tr>
+      <tr><td><code>RT_LOG_TRACE</code> / <code>DEBUG</code> / <code>INFO</code> / <code>WARNING</code></td><td class="yes">✓</td><td>Lock, heap, system call yok; ölçümde medyan 0,1 – 0,15 µs. Bir yerin ilk çağrısı o yeri bir listeye ekler (lock-free, bir kez).</td></tr>
+      <tr><td><code>RT_LOG_ERROR</code></td><td class="yes">✓ *</td><td>Lock ve heap yok, ama uyuyan Logger thread'ini uyandırmak bir system call'dur: ölçümde yaklaşık 8 µs. Art arda gelen Error satırları bunu bir kez öder.</td></tr>
+      <tr><td>Logger yokken log çağrısı</td><td class="no">✗</td><td>Console'a yazar ve bir spin lock alır: startup ve kapanış içindir.</td></tr>
+      <tr><td><code>SetLevel</code>, <code>SetAdapterLevel</code>, <code>GetSources</code></td><td class="no">✗</td><td>Mutex alır ve log'lamış bütün yerleri dolaşır: konfigürasyon ya da komut thread'inden çağır.</td></tr>
+      <tr><td><code>GetCounters</code></td><td class="yes">✓</td><td>Atomic okumalar.</td></tr>
+      <tr><td><code>StartUp</code>, <code>AddAdapter</code>, <code>Start</code>, <code>Join</code></td><td class="no">✗</td><td>Bellek alır, thread kurar ya da bekler: startup ve kapanış evresi.</td></tr>
+      <tr><td><code>Logger::WriteNow</code></td><td class="no">✗</td><td>Adapter'ları çağıran thread'de çalıştırır: yalnızca fault handler'da.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Sayılar paylaşımlı bir bulut makinesinde, Release build ile ölçüldü (<code>Doc/AI/measurements/2026-12-24-logger-call-cost.md</code>); hedef donanımda <code>RtCoreLoggerBenchmark</code> ile yeniden ölçülmeli. Logger'ın thread'i varsayılan olarak <code>ThreadPriority::Background()</code> ile çalışır; adapter'lar o thread'de çalıştığı için yavaş bir disk log'layan thread'leri etkilemez, yalnızca queue dolar ve satırlar atılır.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0022-logger.md</code> ve ölçüm sayfası <code>Doc/AI/measurements/2026-12-24-logger-call-cost.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden makro?</h3><div class="why"><p>İki nedenle: level kapalıyken argümanlar hesaplanmamalı ve her çağrı yeri kendi static nesnesine (yer ve threshold) ihtiyaç duyar. Fonksiyon bunların ikisini de yapamaz. Kılavuzdaki "mantık için makro yok" kuralının adı konmuş istisnasıdır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden Logger her sınıfa geçirilmiyor?</h3><div class="why"><p>Çok sayıda alt sınıf var ve hepsinin bir <code>StartUp()</code>'ı yok. Logger main'de açıkça kurulur ve kendini process'in Logger'ı olarak kaydeder; kod yalnızca <code>&lt;rt/core/Log.h&gt;</code> include eder.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden adlar kodda yazılmıyor?</h3><div class="why"><p>Elle yazılan unit adı iki farklı şekilde yazılabilir (DataReceiver / DateReceiver). Unit adı target başına CMake'te bir kez söylenir; object adı dosya adından gelir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden metin Logger'ın thread'inde kuruluyor?</h3><div class="why"><p>Metin kurmak çağrının en pahalı iki kısmından biridir (diğeri thread uyandırmak). Çağıran thread yalnızca byte kopyalar; bu yüzden argümanlar trivially copyable olmalıdır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden yalnızca Error uyandırıyor?</h3><div class="why"><p>Thread uyandırmak çağıran thread'e yaklaşık 8 µs'ye mal oluyor (ölçüldü); Info ise 0,1 µs. Warning normal akışta da çıkabilir, bu yüzden periyodu bekler. Error nadirdir ve hemen yazılıp flush edilmesi gerekir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden dolu queue'da çağrı atılıyor?</h3><div class="why"><p>Log yüzünden bir RT thread'i bekletmek, bir satırı kaybetmekten kötüdür. Kayıp gizlenmez: sayılır ve Logger kendi satırıyla bildirir. Warning ve Error için yer ayrılır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden tek Logger thread'i?</h3><div class="why"><p>Adapter başına thread, adapter'lar arasında satır sırasını ve belleği karmaşıklaştırır. Tek thread'de her adapter aynı satırları aynı sırayla görür; bedeli, yavaş bir adapter'ın diğerlerini bekletmesidir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden zaman çağıran thread'de monotonic okunuyor?</h3><div class="why"><p>Monotonic clock okumak ucuzdur ve geri gitmez. Takvim zamanına çevirme (ve UTC farkı) Logger'ın thread'inde yapılır; satırlar çağrı sırasıyla ve çağrı anının zamanıyla yazılır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden Test ve Fatal level yok?</h3><div class="why"><p>Test level'ının eski yapıdaki amacı bilinmiyor. Durması gereken program <code>RT_ASSERT</code> ve fault handler üzerinden durur; oradan <code>Logger::WriteNow</code> çağrılır.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> dosya ve network adapter'ları (<code>RtExt/LogAdapters</code>), konfigürasyon okuma ve network komutu çözme (uygulamada kalır). POSIX tabanlı custom OS'ta ve Windows'ta henüz ölçülmedi.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir pompa kodu log yazıyor. Satırlar zaman göstermeyen küçük bir adapter'a gidiyor, böylece çıktı her çalıştırmada aynı. Unit adı ("Ornek") CMake'ten, object adı ("Pompa") <code>RT_LOG_OBJECT</code>'ten geliyor.</p>
+  <div class="codehead"><span>LoggerExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Logger: log satırlarını çağıran thread'i bekletmeden alır, kendi thread'inde adapter'lara yazar.
+// Bu program satırları kendi küçük adapter'ına verir; zaman göstermediği için çıktısı hep aynıdır.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/core/Log.h&gt;
+#include &lt;rt/core/LogAdapter.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+// Bu dosyanın log satırları "LoggerExample" yerine bu object adını taşır. Unit adı ("Ornek")
+// CMake'ten gelir: rt_log_unit(RtCoreExampleLogger "Ornek").
+RT_LOG_OBJECT("Pompa")
+
+namespace
+{
+
+using namespace rt::literals;
+using rt::core::LogLevel;
+
+// Bir destination: Logger'ın thread'i her satır için Write() çağırır. Gerçek bir adapter satırı
+// FormatLogLine() ile zamanıyla birlikte yazar; bu örnek zamanı atlar.
+class OrnekAdapter final : public rt::core::LogAdapter
+{
+public:
+    void Write(const rt::core::LogLine&amp; line) override
+    {
+        std::printf("%2llu %-7.*s %.*s/%.*s: %.*s\n", static_cast&lt;unsigned long long&gt;(line.Sequence),
+                    static_cast&lt;int&gt;(GetName(line.Level).size()), GetName(line.Level).data(),
+                    static_cast&lt;int&gt;(line.Unit.size()), line.Unit.data(), static_cast&lt;int&gt;(line.Object.size()),
+                    line.Object.data(), static_cast&lt;int&gt;(line.Text.size()), line.Text.data());
+    }
+
+    void Flush() override { static_cast&lt;void&gt;(std::fflush(stdout)); }
+};
+
+// Projenin kendi tipi: trivially copyable ve bir Put() fonksiyonu var, o halde log'lanabilir.
+struct Basinc
+{
+    int Bar{0};
+    int Milibar{0};
+};
+
+void Put(rt::TextBuilder&amp; text, const Basinc&amp; basinc)
+{
+    text &lt;&lt; basinc.Bar &lt;&lt; '.' &lt;&lt; rt::Dec(basinc.Milibar, 3, '0') &lt;&lt; " bar";
+}
+
+// Log'layan kod: Logger'ı tanımaz, yalnızca &lt;rt/core/Log.h&gt; makrolarını kullanır.
+int PompayiCalistir()
+{
+    // 2) Log çağrısı: argümanlar sırayla yazılır, format string yok. Çağıran thread yalnızca ham
+    //    byte'ları kopyalar; metni Logger'ın thread'i kurar.
+    const int devir{1450};
+    RT_LOG_INFO("pompa calisti, devir ", devir, " rpm, basinc ", Basinc{.Bar = 4, .Milibar = 75});
+
+    // 3) Kapalı level: argümanlar hesaplanmaz bile.
+    int hesapSayisi{0};
+    RT_LOG_DEBUG("ayrinti ", ++hesapSayisi);
+
+    // 4) Local bir buffer rt::StringView olarak verilir: karakterleri çağrı anında kopyalanır.
+    std::array&lt;char, 8&gt; seriNo{'P', '-', '1', '0', '7', '\0', '\0', '\0'};
+    RT_LOG_INFO("seri no ", rt::StringView(seriNo.data()));
+    seriNo.fill('?'); // satır daha yazılmamış olabilir; kendi kopyasından yazılacak
+    return hesapSayisi;
+}
+
+void ArizaVer()
+{
+    // 6) Error, Logger'ın thread'ini hemen uyandırır ve ardından adapter'lar flush edilir; Warning beklemez.
+    RT_LOG_WARNING("basinc dusuk: ", Basinc{.Bar = 1, .Milibar = 900});
+    RT_LOG_ERROR("pompa durdu, kod ", rt::Hex(0x2AU));
+
+    // 8) Çok sık tekrarlayacak satırlar: ilk çağrı ve sonra her üçüncüsü yazılır.
+    for (int tur = 1; tur &lt;= 7; ++tur)
+    {
+        RT_LOG_EVERY_N(3, Warning, "titresim, tur ", tur);
+        RT_LOG_ONCE(Info, "ilk titresim turda ", tur);
+    }
+
+    // 7) Level run time'da biliniyorsa.
+    const LogLevel level{LogLevel::Info};
+    RT_LOG(level, "yeniden baslatma ", true);
+}
+
+} // namespace
+
+int main()
+{
+    // 1) Kurulum: main'in başında, bir kez. Threshold Info, saat dilimi UTC+3.
+    OrnekAdapter adapter;
+    rt::core::Logger logger;
+    RT_ASSERT(logger.StartUp(rt::core::LoggerSettings{.Level = LogLevel::Info, .UtcOffset = 3_h}).IsOk());
+    RT_ASSERT(logger.AddAdapter(adapter).IsOk());
+    RT_ASSERT(logger.Start().IsOk());
+
+    int hesapSayisi{PompayiCalistir()};
+
+    // 5) Level'ı çalışırken değiştirmek: yalnızca bu object için Debug.
+    RT_ASSERT(logger.SetLevel("Ornek", "Pompa", LogLevel::Debug).IsOk());
+    RT_LOG_DEBUG("ayrinti ", ++hesapSayisi);
+    // Yanlış yazılmış bir ad sessizce kabul edilmez.
+    const bool yanlisAdReddedildi{
+        logger.SetLevel("Ornek", "Ponpa", LogLevel::Debug).HasFailedWith(rt::ErrKind::NotFound)};
+
+    ArizaVer();
+
+    // Log'layan adlar ve o anki threshold'ları.
+    std::array&lt;rt::core::LogSourceInfo, 2&gt; kaynaklar;
+    const std::size_t kaynakSayisi{logger.GetSources(rt::Span&lt;rt::core::LogSourceInfo&gt;(kaynaklar))};
+
+    // 9) Kapanış: bekleyen her satır yazılır, adapter'lar flush edilir.
+    logger.RequestStop();
+    logger.Join();
+
+    const rt::core::LoggerCounters sayaclar{logger.GetCounters()};
+    std::printf("yazilan %llu, dusen %llu, kesilen %llu\n", static_cast&lt;unsigned long long&gt;(sayaclar.WrittenCount),
+                static_cast&lt;unsigned long long&gt;(sayaclar.DroppedCount),
+                static_cast&lt;unsigned long long&gt;(sayaclar.TruncatedCount));
+    std::printf("Debug argumani %d kez hesaplandi\n", hesapSayisi);
+    std::printf("yanlis ad reddedildi: %s\n", yanlisAdReddedildi ? "evet" : "hayir");
+    for (std::size_t i = 0; i &lt; kaynakSayisi &amp;&amp; i &lt; kaynaklar.size(); ++i)
+    {
+        const rt::core::LogSourceInfo&amp; kaynak{kaynaklar.at(i)};
+        std::printf("kaynak %.*s/%.*s: %.*s\n", static_cast&lt;int&gt;(kaynak.Unit.size()), kaynak.Unit.data(),
+                    static_cast&lt;int&gt;(kaynak.Object.size()), kaynak.Object.data(),
+                    static_cast&lt;int&gt;(GetName(kaynak.Threshold).size()), GetName(kaynak.Threshold).data());
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre> 1 INFO    Ornek/Pompa: pompa calisti, devir 1450 rpm, basinc 4.075 bar
+ 2 INFO    Ornek/Pompa: seri no P-107
+ 3 DEBUG   Ornek/Pompa: ayrinti 1
+ 4 WARNING Ornek/Pompa: basinc dusuk: 1.900 bar
+ 5 ERROR   Ornek/Pompa: pompa durdu, kod 0x2a
+ 6 WARNING Ornek/Pompa: titresim, tur 1
+ 7 INFO    Ornek/Pompa: ilk titresim turda 1
+ 8 WARNING Ornek/Pompa: titresim, tur 4 [+2 suppressed]
+ 9 WARNING Ornek/Pompa: titresim, tur 7 [+2 suppressed]
+10 INFO    Ornek/Pompa: yeniden baslatma true
+yazilan 10, dusen 0, kesilen 0
+Debug argumani 1 kez hesaplandi
+yanlis ad reddedildi: evet
+kaynak Ornek/Pompa: DEBUG</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> İlk Debug satırı yok: level kapalıydı ve argümanı hiç hesaplanmadı (sayaç 1'de kaldı, 2 değil). Seri numarası buffer sonradan değiştiği halde doğru yazıldı: karakterler çağrı anında kopyalandı. Satır numaraları çağrı sırasıdır. Yedi titreşim turundan üçü yazıldı; aradakilerin sayısı satırın sonunda. <code>RT_LOG_ONCE</code> yalnızca ilk turda yazdı. "Ponpa" adı reddedildi, çünkü o adla log'lamış bir yer yok.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Logger · kod: <code>Src/RtCore/include/rt/core/Logger.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+</body>
+</html>
