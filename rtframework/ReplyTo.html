@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · ReplyTo</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.seq { display: grid; gap: 12px }
+.seq .svgwrap { overflow-x: auto }
+.seq svg { width: 100%; min-width: 560px; height: auto; display: block }
+.seq .row { display: flex; flex-wrap: wrap; gap: 8px }
+.seq .say { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 44px; overflow-wrap: anywhere }
+.seq text { font-family: var(--mono); font-size: 12px; fill: var(--ink) }
+.seq .lane { stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 4 4 }
+.seq .head { fill: var(--inset); stroke: var(--line) }
+.seq .req { stroke: var(--info); fill: none; stroke-width: 2 }
+.seq .rep { stroke: var(--ok); fill: none; stroke-width: 2 }
+.seq .late { stroke: var(--err); fill: none; stroke-width: 2; stroke-dasharray: 5 4 }
+.seq .tmo { stroke: var(--busy); fill: none; stroke-width: 2 }
+.seq .wait { fill: var(--busy-bg); stroke: var(--busy) }
+.seq .hid { display: none }
+.seq .muted { fill: var(--muted) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>core<span>::</span>ReplyTo<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTCORE · REQUEST / REPLY</div>
+  <h1>Sor, ama bekleme:<br><span class="grad">cevap bir message olarak gelir</span></h1>
+  <p class="lead"><code>rt::core::ReplyTo&lt;T&gt;</code> bir request'in cevabının gideceği adrestir. Soran component adresi request'in içine koyar ve işine devam eder; cevap kendi thread'ine bir message olarak gelir. Zamanında gelmezse onun yerine <code>ReplyTimeout&lt;T&gt;</code> gelir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>sonuç: reply ya da timeout</span></div><div class="stat"><b data-count="0">0</b><span>bekleyen handler</span></div><div class="stat"><b data-count="3">0</b><span>word: adresin boyu</span></div><div class="stat"><b data-count="0">0</b><span>heap: run phase</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtCore/include/rt/core/ReplyTo.hpp</code>, <code>ReplyWaiter.hpp</code> ve <code>ActiveObject.hpp</code> (<code>MakeReplyTo</code>); testler: <code>Src/RtCore/tests/ReplyTest.cpp</code>. Önce <a href="ActiveObject.html">ActiveObject</a> sayfasını oku: bu sayfa onun üstüne kurulur.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bir component bazen başka bir component'e bir şey sormak zorundadır: "hızın kaç?", "kayıt bitti mi?". Akla ilk gelen çözüm, sorup cevabı beklemektir. Ama bekleyen bir handler, component'in bütün diğer message'larını ve timer'larını da bekletir; iki component birbirine sorarsa da deadlock olur.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>Sor ve bekle (blocking call)</th><th><code>ReplyTo&lt;T&gt;</code></th></tr></thead>
+    <tbody>
+      <tr><td>Soran component beklerken</td><td>Mailbox'ı işlenmez, timer'ları gecikir</td><td>Diğer message'larını işlemeye devam eder</td></tr>
+      <tr><td>İki component birbirine sorarsa</td><td>Deadlock</td><td>Sorun yok: ikisi de beklemiyor</td></tr>
+      <tr><td>Cevap gelmezse</td><td>Sonsuza kadar bekler ya da her çağrıya elle timeout</td><td>Timeout zorunlu: <code>ReplyTimeout&lt;T&gt;</code> message'ı gelir</td></tr>
+      <tr><td>Cevap veren, soranı tanımalı mı?</td><td>Evet (geri çağıracağı nesneyi bilir)</td><td>Hayır: yalnızca request'in içindeki adrese gönderir</td></tr>
+      <tr><td>Cevap hemen hazır değilse</td><td>Çağıran bloklanır</td><td>Adres saklanır, cevap sonra gönderilir</td></tr>
+      <tr><td>Geç gelen cevap</td><td>Yarış: timeout ve cevap birlikte işlenebilir</td><td>Atılır ve sayılır: request tek bir sonuçla biter</td></tr>
+      </tbody></table></div>
+  <div class="tip"><b>✓</b><span><b>Kural tek cümle:</b> her request için soran ya reply'ı ya da timeout'u handle eder. İkisi birden olmaz; component çalıştığı sürece hiçbiri de olmaz.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Message'lar</button><button>Soran (requester)</button><button>Cevap veren (responder)</button><button>Sonra cevapla</button><button>Hangi request?</button><button>ReplyWaiter</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/core/ReplyTo.hpp&gt;
+
+struct StatusReply { int Rpm; };
+
+struct StatusRequest
+{
+    rt::core::ReplyTo&lt;StatusReply&gt; ReplyTo;   // reply'ın gideceği adres: soran doldurur
+};
+
+// Üye adı tipin adıyla aynıysa tipi namespace'iyle yaz (rt::core::ReplyTo&lt;...&gt;);
+// "using rt::core::ReplyTo;" ile kısaltılmış halde derlenmez.</pre></div>
+    <div class="tab">
+<pre class="hl">class Panel final
+    : public rt::core::ActiveObject&lt;rt::core::Handles&lt;
+          RefreshCommand, StatusReply, rt::core::ReplyTimeout&lt;StatusReply&gt;&gt;&gt;
+{
+private:
+    virtual void OnMessage(const RefreshCommand&amp; message) override
+    {
+        const rt::core::ReplyTo&lt;StatusReply&gt; replyTo{MakeReplyTo&lt;StatusReply&gt;(20_ms)};
+        if (!replyTo.IsValid()) { return; }            // bekleyen request sayısı sınırda
+        static_cast&lt;void&gt;(motor.AskStatus(replyTo));   // gönderilemezse de timeout gelir
+    }                                                  // handler biter: bekleme yok
+
+    virtual void OnMessage(const StatusReply&amp; message) override
+    {
+        Show(message.Rpm);                             // panelin kendi thread'inde
+    }
+
+    virtual void OnMessage(const rt::core::ReplyTimeout&lt;StatusReply&gt;&amp; message) override
+    {
+        ShowUnknown();                                 // message.RequestId: hangi request
+    }
+};</pre></div>
+    <div class="tab">
+<pre class="hl">class Motor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;StatusRequest&gt;&gt;
+{
+public:
+    rt::Status AskStatus(rt::core::ReplyTo&lt;StatusReply&gt; replyTo)
+    {
+        return Post(StatusRequest{.ReplyTo = replyTo});
+    }
+
+private:
+    virtual void OnMessage(const StatusRequest&amp; message) override
+    {
+        // Kimin sorduğunu bilmez: bir component de olabilir, bir ReplyWaiter da.
+        static_cast&lt;void&gt;(message.ReplyTo.Send(StatusReply{.Rpm = rpm}));
+    }
+    int rpm{0};
+};</pre></div>
+    <div class="tab">
+<pre class="hl">// Cevap hemen hazır değilse adresi sakla; hazır olunca gönder.
+virtual void OnMessage(const SaveRequest&amp; message) override
+{
+    pending = message.ReplyTo;          // ReplyTo küçük bir değerdir, serbestçe kopyalanır
+    StartWriting();
+}
+
+virtual void OnMessage(const WriteDone&amp; message) override
+{
+    static_cast&lt;void&gt;(pending.Send(SaveReply{.IsSaved = true}));
+    pending = {};
+}
+// Ne kadar geç "çok geç"tir? Buna soranın timeout'u karar verir.</pre></div>
+    <div class="tab">
+<pre class="hl">// Aynı anda birden çok request bekliyorsa id ile eşleştir.
+const rt::core::ReplyTo&lt;StatusReply&gt; replyTo{MakeReplyTo&lt;StatusReply&gt;(50_ms)};
+leftMotorRequest = replyTo.GetRequestId();
+static_cast&lt;void&gt;(leftMotor.AskStatus(replyTo));
+
+virtual void OnMessage(const StatusReply&amp; message) override
+{
+    if (GetCurrentRequestId() == leftMotorRequest) { ... }
+}
+
+CancelRequest(leftMotorRequest);        // vazgeç: ne reply ne timeout handle edilir
+IsRequestPending(leftMotorRequest);     // hâlâ bekliyor mu?</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/core/ReplyWaiter.hpp&gt;
+
+// main(), bir test ya da düz bir rt::os::Thread: Active Object olmayan bir thread
+// bekleyerek sorar. Bir handler'ın içinde ASLA kullanılmaz.
+rt::core::ReplyWaiter&lt;StatusReply&gt; waiter;
+RT_TRY(waiter.StartUp());
+
+RT_TRY(motor.AskStatus(waiter.MakeReplyTo()));
+const rt::Result&lt;StatusReply&gt; reply{waiter.WaitFor(100_ms)};
+if (reply.HasFailedWith(rt::ErrKind::Timeout)) { ... }
+else if (reply.IsOk()) { Use(reply.GetValue().Rpm); }</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub"><code>MakeReplyTo&lt;T&gt;(timeout)</code> iki şey yapar: component'in sabit boylu "bekleyen request" listesine bir kayıt (id + deadline) koyar ve üç word'lük bir adres döndürür: hedef, gönderme fonksiyonu, request id. <code>Send()</code> reply'ı sıradan bir message gibi soranın mailbox'ına koyar; envelope'unda request id vardır.</p>
+  <div class="card seq">
+    <div class="row"><button class="btn" data-s="ok">Reply zamanında</button><button class="btn" data-s="late">Reply geç kaldı</button></div>
+    <div class="svgwrap"><svg viewBox="0 0 640 300" role="img" aria-label="Request / reply sequence diagram">
+  <defs>
+    <marker id="aI" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="var(--info)"/></marker>
+    <marker id="aO" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="var(--ok)"/></marker>
+    <marker id="aE" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="var(--err)"/></marker>
+  </defs>
+  <rect class="head" x="60" y="8" width="150" height="30" rx="8"/><text x="135" y="28" text-anchor="middle">Panel (requester)</text>
+  <rect class="head" x="430" y="8" width="150" height="30" rx="8"/><text x="505" y="28" text-anchor="middle">Motor (responder)</text>
+  <line class="lane" x1="135" y1="38" x2="135" y2="292"/><line class="lane" x1="505" y1="38" x2="505" y2="292"/>
+  <text x="20" y="72" class="muted">1</text><text x="145" y="60">MakeReplyTo&lt;StatusReply&gt;(20_ms)</text>
+  <path class="req" d="M135 78H497" marker-end="url(#aI)"/><text x="320" y="72" text-anchor="middle">StatusRequest{ReplyTo}</text>
+  <rect class="wait" id="sqWait" x="129" y="84" width="12" height="60" rx="3"/>
+  <text x="20" y="100" class="muted">2</text><text x="148" y="104" class="muted">handler biter; panel beklemez</text>
+  <g id="sqOk"><text x="20" y="150" class="muted">3</text>
+    <path class="rep" d="M505 146H143" marker-end="url(#aO)"/><text x="320" y="140" text-anchor="middle">ReplyTo.Send(StatusReply{1500})</text>
+    <text x="145" y="172">OnMessage(const StatusReply&amp;)</text><text x="145" y="190" class="muted">request kapandı: timeout artık gelmez</text></g>
+  <g id="sqLate" class="hid"><text x="20" y="166" class="muted">3</text>
+    <rect class="wait" x="129" y="144" width="12" height="20" rx="3"/>
+    <path class="tmo" d="M60 166H127"/><text x="145" y="170">20 ms doldu → OnMessage(const ReplyTimeout&lt;StatusReply&gt;&amp;)</text>
+    <text x="20" y="232" class="muted">4</text>
+    <path class="late" d="M505 228H143" marker-end="url(#aE)"/><text x="320" y="222" text-anchor="middle">ReplyTo.Send(...) → Ok (geç)</text>
+    <text x="145" y="252">request kapalı: reply atılır, LateReplyCount + 1</text><text x="145" y="270" class="muted">handler çağrılmaz</text></g>
+</svg></div>
+    <div class="say" id="sqSay"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:14px"><table class="tbl">
+    <thead><tr><th>Olay</th><th>Soranın thread'i ne yapar</th></tr></thead>
+    <tbody>
+      <tr><td>Reply geldi, request bekliyor</td><td>Kaydı siler, <code>OnMessage(const T&amp;)</code> çalışır</td></tr>
+      <tr><td>Deadline geçti, request bekliyor</td><td>Kaydı siler, <code>OnMessage(const ReplyTimeout&lt;T&gt;&amp;)</code> çalışır</td></tr>
+      <tr><td>Reply geldi, kayıt yok (timeout olmuş ya da iptal edilmiş)</td><td>Reply'ın block'u pool'a döner, <code>LateReplyCount</code> artar; handler çağrılmaz</td></tr>
+      <tr><td>Aynı request'e ikinci reply</td><td>Yukarıdaki gibi: atılır ve sayılır</td></tr>
+      </tbody></table></div>
+  <div class="note" style="margin-top:16px"><b>ℹ</b><span><b>Timeout ayrı bir timer değildir.</b> Component'in loop'u zaten "bir message gelene ya da en yakın deadline'a kadar" bekler; bekleyen request'lerin deadline'ları timer'larınkiyle aynı hesaba girer. Timeout bir pool block'u ya da mailbox'ta yer istemez, bu yüzden kaybolamaz.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Soran, iki sonucu da handle eder</h3><p class="sub" style="margin:0"><code>MakeReplyTo&lt;T&gt;()</code> yalnızca <code>Handles</code> listesinde hem <code>T</code> hem <code>ReplyTimeout&lt;T&gt;</code> varsa derlenir. "Cevap gelmezse ne olacak?" sorusu derleme zamanında sorulur.</p></div></div>
+    <div class="step"><div><h3>Handler'da bekleme yok</h3><p class="sub" style="margin:0"><code>ReplyWaiter::WaitFor()</code> bir Active Object'in handler'ında çağrılmaz. Component kendi <code>MakeReplyTo()</code>'su ile sorar.</p></div></div>
+    <div class="step"><div><h3>Request gönderilemezse geri alma gerekmez</h3><p class="sub" style="margin:0"><code>AskStatus()</code> <code>Busy</code> dönse bile kayıt durur ve timeout gelir. Beklemek istemiyorsan <code>CancelRequest(id)</code> çağır.</p></div></div>
+    <div class="step"><div><h3><code>PendingRequestCapacity</code> settings'te verilir</h3><p class="sub" style="margin:0">Aynı anda cevabı beklenen en çok request. Dolduğunda <code>MakeReplyTo()</code> geçersiz bir adres döndürür: <code>IsValid()</code> ile bak.</p></div></div>
+    <div class="step"><div><h3>Soran, son <code>Send()</code>'den uzun yaşar</h3><p class="sub" style="margin:0">Adres soranı gösterir. Duran bir component'e <code>Send()</code> <code>InvalidState</code> döner; yok edilmiş birine göndermek hatadır. Component'ler program boyunca yaşadığı için pratikte kendiliğinden sağlanır.</p></div></div>
+    <div class="step"><div><h3>Durduktan sonra timeout gelmez</h3><p class="sub" style="margin:0"><code>RequestStop()</code>'tan sonra kuyruktaki reply'lar yine işlenir ama süresi dolan request'ler için <code>ReplyTimeout</code> çalışmaz.</p></div></div>
+    <div class="step"><div><h3><code>MakeReplyTo()</code> yalnızca kendi thread'inden</h3><p class="sub" style="margin:0">Bir handler'dan, <code>OnStart()</code>'tan ya da <code>OnInit()</code>'ten. Başka thread'den çağırmak programcı hatasıdır (<code>RT_ASSERT</code>).</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>MakeReplyTo()</code>, <code>CancelRequest()</code></td><td class="yes">✓</td><td>Sabit boylu listede gezinir (kapasite kadar adım); heap yok.</td></tr>
+      <tr><td><code>ReplyTo::Send()</code></td><td class="yes">✓</td><td>Bir <code>Post()</code>'tur: beklemez, heap kullanmaz.</td></tr>
+      <tr><td>Reply / timeout dispatch'i</td><td class="yes">✓</td><td>Listede bir arama ve bir function pointer çağrısı.</td></tr>
+      <tr><td><code>ReplyWaiter::MakeReplyTo()</code></td><td class="yes">✓</td><td>Kısa bir mutex; heap yok. Reply waiter'ın içine taşınır, pool block'u kullanmaz.</td></tr>
+      <tr><td><code>ReplyWaiter::WaitFor()</code></td><td class="no">✗</td><td>Bekler: yalnızca beklemesi kabul edilen thread'lerde (main, test, yardımcı thread).</td></tr>
+      <tr><td><code>ReplyWaiter::StartUp()</code></td><td class="no">✗</td><td>OS nesnesi yaratır: startup phase.</td></tr>
+      </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Test: <code>ReplyTest.AskingAndReplyingDoNotUseTheHeap</code> yirmi request / reply turunu ve bir timeout'u <a href="AllocGuard.html">AllocGuard</a> altında çalıştırır.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0021-active-object.md</code>, karar 9.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden reply bir message, bir return değeri değil?</h3><div class="why"><p>Return değeri beklemek demektir. Reply'ın message olması, soranın state'ine yine yalnızca kendi thread'inin dokunması demektir: lock yok, callback başka thread'de çalışmıyor.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden timeout soranın işi?</h3><div class="why"><p>Ne kadar bekleyebileceğini bilen odur. Cevap veren için "kaç request birikebilir", "ne zaman vazgeçilir" gibi ayarlar gerekmez; geç kalan cevabı framework atar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden geç reply atılıyor?</h3><div class="why"><p>Timeout'u işleyip göstergeyi "---" yapan bir component'e sonradan eski cevabı vermek, her handler'a "bu request hâlâ geçerli mi" kontrolü yazdırırdı. Bir request tek sonuçla biter.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden adresin içi kapalı?</h3><div class="why"><p><code>ReplyTo</code> düz, kopyalanabilir küçük bir değerdir ve içini kullanıcı görmez. Böylece ileride başka bir process'teki soranı da gösterebilir; request message'ı değişmez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>ReplyWaiter</code> ayrı bir tip?</h3><div class="why"><p>Beklemek yalnızca Active Object olmayan thread'lerde kabul edilebilir. Ayrı tip, beklemenin nerede yapıldığını kodda görünür kılar.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> process'ler arası request / reply (adresin uzak hali), urgent seviyede reply.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Panel motora hızını üç kez sorar: motor önce hemen cevap verir, sonra meşgulken cevap veremez (timeout), sonra geç kalan cevabı gönderir (atılır). Arada <code>main</code>, bir <code>ReplyWaiter</code> ile aynı soruyu bekleyerek sorar.</p>
+  <div class="codehead"><span>ReplyToExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Request / reply: panel motora hızını sorar. Reply bir message olarak, panelin kendi thread'ine gelir;
+// zamanında gelmezse onun yerine bir ReplyTimeout gelir. Hiçbir handler beklemez.
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/ReplyTo.hpp&gt;
+#include &lt;rt/core/ReplyWaiter.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+struct StatusReply
+{
+    int Rpm{0};
+};
+struct StatusRequest
+{
+    rt::core::ReplyTo&lt;StatusReply&gt; ReplyTo; // reply'ın gideceği adres: soran doldurur
+};
+struct SetBusyCommand // true: motor meşgul, sorulara hemen cevap vermez
+{
+    bool IsBusy{false};
+};
+
+// Cevap veren taraf: kimin sorduğunu bilmez, yalnızca request'in içindeki adrese gönderir.
+class Motor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;StatusRequest, SetBusyCommand&gt;&gt;
+{
+public:
+    rt::Status AskStatus(rt::core::ReplyTo&lt;StatusReply&gt; replyTo) { return Post(StatusRequest{.ReplyTo = replyTo}); }
+    rt::Status SetBusy(bool isBusyNow) { return Post(SetBusyCommand{.IsBusy = isBusyNow}); }
+
+private:
+    virtual void OnMessage(const StatusRequest&amp; message) override
+    {
+        if (isBusy)
+        {
+            waiting = message.ReplyTo; // adres saklanabilir: cevap sonra da gönderilir
+            return;
+        }
+        static_cast&lt;void&gt;(message.ReplyTo.Send(StatusReply{.Rpm = rpm}));
+    }
+
+    virtual void OnMessage(const SetBusyCommand&amp; message) override
+    {
+        isBusy = message.IsBusy;
+        if (!isBusy &amp;&amp; waiting.IsValid())
+        {
+            const rt::Status sent{waiting.Send(StatusReply{.Rpm = rpm})};
+            std::printf("[motor] bekleyen request #%u şimdi cevaplandı: Send %s\n", waiting.GetRequestId(),
+                        sent.IsOk() ? "Ok" : "başarısız");
+            waiting = {};
+        }
+    }
+
+    int rpm{1500};
+    bool isBusy{false};
+    rt::core::ReplyTo&lt;StatusReply&gt; waiting;
+};
+
+struct RefreshCommand
+{
+};
+
+// Soran taraf: reply'ı ve timeout'u iki ayrı message olarak handle eder.
+class Panel final
+    : public rt::core::ActiveObject&lt;rt::core::Handles&lt;RefreshCommand, StatusReply, rt::core::ReplyTimeout&lt;StatusReply&gt;&gt;&gt;
+{
+public:
+    explicit Panel(Motor&amp; motorToUse) :
+        motor{motorToUse}
+    {
+        static_cast&lt;void&gt;(refreshed.StartUp(0, 1));
+    }
+
+    rt::Status Refresh() { return Post(RefreshCommand{}); }
+    bool WaitUntilRefreshed() { return refreshed.TryTakeFor(5_s); } // yalnızca örnek için: main bekler
+
+private:
+    virtual void OnMessage(const RefreshCommand&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        // 200 ms içinde ya StatusReply ya da ReplyTimeout&lt;StatusReply&gt; gelecek: ikisi birden asla.
+        const rt::core::ReplyTo&lt;StatusReply&gt; replyTo{MakeReplyTo&lt;StatusReply&gt;(200_ms)};
+        std::printf("[panel] request #%u: motora hız soruldu\n", replyTo.GetRequestId());
+        static_cast&lt;void&gt;(motor.AskStatus(replyTo)); // gönderilemezse de timeout gelir
+        // Handler burada biter. Panel beklemez: başka message'ları işlemeye devam edebilir.
+    }
+
+    virtual void OnMessage(const StatusReply&amp; message) override
+    {
+        std::printf("[panel] reply   #%u: %d rpm\n", GetCurrentRequestId(), message.Rpm);
+        refreshed.Give();
+    }
+
+    virtual void OnMessage(const rt::core::ReplyTimeout&lt;StatusReply&gt;&amp; message) override
+    {
+        std::printf("[panel] timeout #%u: cevap gelmedi, gösterge '---'\n", message.RequestId);
+        refreshed.Give();
+    }
+
+    Motor&amp; motor;
+    rt::os::Semaphore refreshed;
+};
+
+rt::core::MessagePool pool;
+Motor motor;
+Panel panel{motor};
+
+int main()
+{
+    if (!pool.StartUp({16, 0, 0, 0}).IsOk())
+    {
+        return 1;
+    }
+    const rt::core::ActiveObjectSettings motorSettings{
+        .Thread = {.Name = "motor", .Priority = rt::os::ThreadPriority::Normal()},
+        .MailboxCapacity = 8,
+        .UrgentMailboxCapacity = 1,
+        .TimerCapacity = 0,
+        .PendingRequestCapacity = 0}; // motor kimseye soru sormuyor
+    const rt::core::ActiveObjectSettings panelSettings{
+        .Thread = {.Name = "panel", .Priority = rt::os::ThreadPriority::Normal()},
+        .MailboxCapacity = 8,
+        .UrgentMailboxCapacity = 1,
+        .TimerCapacity = 0,
+        .PendingRequestCapacity = 2};          // aynı anda en çok 2 cevabı beklenen request
+    rt::core::ReplyWaiter&lt;StatusReply&gt; waiter; // main bir Active Object değil: o bekleyerek sorar
+    if (!motor.StartUp(motorSettings, pool).IsOk() || !panel.StartUp(panelSettings, pool).IsOk() ||
+        !waiter.StartUp().IsOk() || !motor.Start().IsOk() || !panel.Start().IsOk())
+    {
+        return 1;
+    }
+
+    // 1) Motor hemen cevap verir.
+    if (!panel.Refresh().IsOk() || !panel.WaitUntilRefreshed())
+    {
+        return 1;
+    }
+
+    // 2) Motor meşgul: cevap 200 ms içinde gelmez, panel timeout'u handle eder.
+    if (!motor.SetBusy(true).IsOk() || !panel.Refresh().IsOk() || !panel.WaitUntilRefreshed())
+    {
+        return 1;
+    }
+
+    // 3) Motor geç kalan cevabı şimdi gönderir. Panel o request'i kapattı: reply atılır ve sayılır.
+    if (!motor.SetBusy(false).IsOk())
+    {
+        return 1;
+    }
+
+    // 4) Active Object olmayan bir thread ReplyWaiter ile sorar ve bekler (handler'da asla yapılmaz).
+    if (!motor.AskStatus(waiter.MakeReplyTo()).IsOk())
+    {
+        return 1;
+    }
+    const rt::Result&lt;StatusReply&gt; answer{waiter.WaitFor(5_s)};
+    if (!answer.IsOk())
+    {
+        return 1;
+    }
+    std::printf("[main]  ReplyWaiter: %d rpm\n", answer.GetValue().Rpm);
+
+    // 5) Panel yeniden sorar: yeni request'in yeni bir id'si var.
+    if (!panel.Refresh().IsOk() || !panel.WaitUntilRefreshed())
+    {
+        return 1;
+    }
+
+    panel.RequestStop();
+    panel.Join();
+    motor.RequestStop();
+    motor.Join();
+
+    std::printf("[main]  panelin attığı geç reply: %u\n", panel.GetCounters().LateReplyCount);
+    std::printf("[main]  pool'da dışarıda kalan block: %zu\n", pool.GetUsedCount(0));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>[panel] request #1: motora hız soruldu
+[panel] reply   #1: 1500 rpm
+[panel] request #2: motora hız soruldu
+[panel] timeout #2: cevap gelmedi, gösterge '---'
+[motor] bekleyen request #2 şimdi cevaplandı: Send Ok
+[main]  ReplyWaiter: 1500 rpm
+[panel] request #3: motora hız soruldu
+[panel] reply   #3: 1500 rpm
+[main]  panelin attığı geç reply: 1
+[main]  pool'da dışarıda kalan block: 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Request #2 tek bir sonuçla bitti: timeout. Motorun sonradan gönderdiği cevap için <code>Send</code> <code>Ok</code> döndü (motor soranın vazgeçtiğini bilmez) ama panelin <code>OnMessage(const StatusReply&amp;)</code> fonksiyonu çağrılmadı; sayaç 1 oldu. Motor aynı <code>StatusRequest</code> handler'ı ile hem panele hem <code>main</code>'e cevap verdi: kimin sorduğunu bilmiyor. Panelin hiçbir handler'ı beklemedi.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · ReplyTo · kod: <code>Src/RtCore/include/rt/core/ReplyTo.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// The page's own picture of the two endings of a request (ActiveObjectCore::Dispatch, RunDueRequests).
+(function () {
+  const ok = document.getElementById("sqOk"), late = document.getElementById("sqLate"), say = document.getElementById("sqSay");
+  function show(which) {
+    ok.classList.toggle("hid", which !== "ok"); late.classList.toggle("hid", which !== "late");
+    say.textContent = which === "ok"
+      ? "Reply zamanında geldi: panel OnMessage(const StatusReply&) çalıştırır. Timeout iptal olur."
+      : "Reply 20 ms içinde gelmedi: panel ReplyTimeout'u handle eder. Sonradan gelen reply sessizce atılır ve sayılır; panel aynı request için iki sonuç görmez.";
+    document.querySelectorAll(".seq button").forEach(function (b) { b.classList.toggle("pri", b.dataset.s === which); });
+  }
+  document.querySelectorAll(".seq button").forEach(function (b) { b.addEventListener("click", function () { show(b.dataset.s); }); });
+  show("ok");
+})();
+</script>
+</body>
+</html>

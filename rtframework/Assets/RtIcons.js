@@ -10,6 +10,11 @@
   var ICONS = {
     // Reference
     Api: ["dom", '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"/>'],
+    // Active Object
+    ActiveObject: ["dom", '<rect x="3" y="6" width="9" height="12" rx="2"/><path d="M5.5 9.5h4M5.5 12h4M5.5 14.5h4M12 12h3"/><circle cx="18" cy="12" r="3"/><path d="M18 10.6V12l1 .8"/>'],
+    ReplyTo: ["dom", '<path d="M3 8h14M13 4l4 4-4 4M21 16H7M11 12l-4 4 4 4"/>'],
+    Topic: ["dom", '<circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7.5 11l9.5-5M7.5 12H17M7.5 13l9.5 5"/>'],
+    IpcReceiver: ["dom", '<rect x="2" y="6" width="7" height="12" rx="2"/><rect x="15" y="6" width="7" height="12" rx="2"/><path d="M9 10h6M13 8l2 2-2 2M15 14H9M11 12l-2 2 2 2"/>'],
     // Errors and checks
     ErrorSystem: ["err", '<path d="M12 3L2.5 20h19L12 3zM12 10v4.5M12 17.4v.2"/>'],
     FaultHandler: ["err", '<path d="M13 2L5 13h6l-1 9 8-11h-6l1-9z"/>'],
@@ -33,6 +38,7 @@
     Owned: ["ok", '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/>'],
     ObjectPool: ["ok", '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zM4 7.5l8 4.5 8-4.5M12 12v9"/>'],
     ResourcePool: ["ok", '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>'],
+    Shared: ["ok", '<rect x="8" y="9" width="8" height="6" rx="1.5"/><circle cx="4" cy="5" r="1.8"/><circle cx="20" cy="5" r="1.8"/><circle cx="12" cy="20.5" r="1.8"/><path d="M5.4 6.4L8.6 9M18.6 6.4L15.4 9M12 15v3.7"/>'],
     SharedPool: ["ok", '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 10.9l7.6-3.8M8.2 13.1l7.6 3.8"/>'],
     MessagePool: ["ok", '<path d="M4 5h16v10H4zM4 5l8 6 8-6M6 19h12"/>'],
     // Threads and synchronisation

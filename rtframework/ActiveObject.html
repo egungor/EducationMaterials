@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · ActiveObject</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.applink { display: block; text-decoration: none; color: inherit }
+.applink svg { width: 100%; height: 84px; display: block; border-radius: 8px; background: var(--inset); margin-bottom: 12px }
+.applink h3 { color: var(--info) }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.mb { display: grid; gap: 12px }
+.mb .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.mb .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px }
+.mb .box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.mb .box small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 6px }
+.mb .q { display: flex; flex-wrap: wrap; gap: 6px; min-height: 32px }
+.mb .m { font-family: var(--mono); font-size: 12.5px; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--line) }
+.mb .m.u { border-color: var(--err); color: var(--err) }
+.mb .m.t { border-color: var(--busy); color: var(--busy) }
+.mb .m.n { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ok-ink) }
+.mb .m.e { color: var(--muted); border-style: dashed }
+.mb .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 66px; overflow-wrap: anywhere; white-space: pre-wrap }
+.flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 14px }
+.flow div { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); font-size: 14px }
+.flow b { display: block; font-family: var(--mono); font-size: 13px; margin-bottom: 4px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>core<span>::</span>ActiveObject<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#apps">Uygulamalar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTCORE · ACTIVEOBJECT</div>
+  <h1>Kendi thread'i olan component:<br><span class="grad">message gelir, sırayla işlenir, lock yok</span></h1>
+  <p class="lead"><code>rt::core::ActiveObject</code>, thread'li bir component'in iskeletidir: bir thread, bir mailbox ve handle ettiği her message tipi için bir <code>OnMessage(const T&amp;)</code>. Diğer thread'ler component'in public fonksiyonlarını çağırır; o fonksiyonlar yalnızca bir message <code>Post</code> eder ve hemen döner.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>thread + 1 mailbox</span></div><div class="stat"><b data-count="2">0</b><span>seviye: urgent, normal</span></div><div class="stat"><b data-count="0">0</b><span>heap: run phase</span></div><div class="stat"><b data-count="0">0</b><span>lock: component'in içinde</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtCore/include/rt/core/ActiveObject.hpp</code>, <code>System.hpp</code>, <code>MessagePool.h</code> ve <code>Src/RtCore/src/</code>; testler: <code>Src/RtCore/tests/</code>. Karar: ADR 0021. Bu sayfa çekirdeği anlatır: command, lifecycle, timer'lar ve <code>System</code>. Bir component'in diğerine soru sorması: <a href="ReplyTo.html">ReplyTo</a>; bir olayı birden çok component'e duyurmak: <a href="Topic.html">Topic</a>; başka bir process'teki component'e message göndermek: <a href="IpcReceiver.html">IpcReceiver</a>. Altındaki parçalar: <a href="Thread.html">Thread</a>, <a href="MessagePool.html">MessagePool</a>, <a href="Mutex.html">Mutex</a>, <a href="Semaphore.html">Semaphore</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Thread'li bir component'in klasik hali: bir thread, bir queue, queue'da base class pointer'ları ve handler'da message tipine göre bir <code>switch</code> ile cast. Her yeni message için bir enum değeri, bir <code>case</code>, bir cast ve çoğu zaman bir factory yazılır; unutulan <code>case</code> sessizce yok sayılır.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>Elle: thread + queue + <code>switch</code></th><th><code>rt::core::ActiveObject</code></th></tr></thead>
+    <tbody>
+      <tr><td>Yeni message tipi</td><td>Enum değeri, <code>case</code>, cast, factory</td><td>Struct, <code>Handles</code> listesine bir ad, bir <code>OnMessage</code></td></tr>
+      <tr><td>Unutulan handler</td><td>Runtime'da sessizce yok sayılır</td><td>Derlenmez</td></tr>
+      <tr><td>Yanlış tipe cast</td><td>Mümkün</td><td>Cast yok: dispatch tipten üretilir</td></tr>
+      <tr><td>Message belleği</td><td>Tip başına factory</td><td>Process'te tek pool; block işlenince kendiliğinden döner</td></tr>
+      <tr><td>Public fonksiyon</td><td>Bazen hemen çalışır, bazen queue'ya atar</td><td>Hep aynı: <code>Post</code> eder, iş component'in thread'inde yapılır</td></tr>
+      <tr><td>Dolu queue</td><td>Çoğu zaman yeni message sessizce atılır</td><td><code>Busy</code> döner ve sayılır</td></tr>
+      <tr><td>Öncelik</td><td>Tek queue</td><td>İki seviye: urgent önce</td></tr>
+      <tr><td>Timer</td><td>Ayrı mekanizma</td><td>Timer da bir message: aynı <code>OnMessage</code></td></tr>
+      </tbody></table></div>
+  <div class="tip"><b>✓</b><span><b>Kazanılan şey.</b> Component'in state'ine yalnızca kendi thread'i dokunur; handler'lar tek tek çalışır. Bu yüzden component'in içinde <b>lock yoktur</b> ve data race olamaz.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Component yaz</button><button>Başlat, durdur</button><button>Hook'lar</button><button>Timer</button><button>Sonuçlar</button><button>System</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/core/ActiveObject.hpp&gt;
+
+struct SetSpeedCommand { int Rpm; };     // message'lar: sıradan struct'lar, class'tan önce
+struct EmergencyStopCommand {};
+
+class Motor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SetSpeedCommand, EmergencyStopCommand&gt;&gt;
+{
+public:
+    // Public fonksiyonlar yalnızca Post eder; içlerinde iş mantığı olmaz.
+    rt::Status SetSpeed(int rpm) { return Post(SetSpeedCommand{.Rpm = rpm}); }
+    rt::Status EmergencyStop()   { return PostUrgent(EmergencyStopCommand{}); }
+
+private:
+    // Motorun kendi thread'inde, tek tek çalışır.
+    virtual void OnMessage(const SetSpeedCommand&amp; message) override { target = message.Rpm; }
+    virtual void OnMessage(const EmergencyStopCommand&amp; message) override { target = 0; }
+
+    int target{0};                        // lock'suz: yalnızca bu thread dokunur
+};</pre></div>
+    <div class="tab">
+<pre class="hl">rt::core::MessagePool pool;               // process'te bir tane
+Motor motor;
+
+RT_TRY(pool.StartUp({64, 16, 0, 0}));     // 64 / 256 / 1024 / 4096 byte'lık block sayıları
+
+const rt::core::ActiveObjectSettings settings{
+    .Thread = {.Name = "motor", .Priority = rt::os::ThreadPriority::Normal()},
+    .MailboxCapacity = 32,
+    .UrgentMailboxCapacity = 4,
+    .TimerCapacity = 2,
+    .PendingRequestCapacity = 0};         // hiçbirinin default'u yok
+
+RT_TRY(motor.StartUp(settings, pool));    // mailbox kurulur, OnInit() çalışır; thread yok
+RT_TRY(motor.Start());                    // thread: OnStart(), sonra loop
+
+motor.RequestStop();                      // hemen döner; kuyruktakiler yine işlenir
+motor.Join();                             // OnStop() çalıştı, thread bitti</pre></div>
+    <div class="tab">
+<pre class="hl">class Sensor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;PollTick&gt;&gt;
+{
+private:
+    // StartUp() içinde, çağıranın thread'inde. Hata verebilen ve bellek ayıran her şey burada.
+    virtual rt::Status OnInit() override
+    {
+        RT_TRY(device.Open("/dev/sensor0"));
+        return rt::Ok();                  // hata dönerse StartUp() o hatayla başarısız olur
+    }
+
+    // Kendi thread'inde, ilk message'dan önce. Hata veremez.
+    virtual void OnStart() override { poll = StartPeriodicTimer(10_ms, PollTick{}); }
+
+    // Kendi thread'inde, son message'dan sonra.
+    virtual void OnStop() override { device.Close(); }
+    ...
+};</pre></div>
+    <div class="tab">
+<pre class="hl">rt::core::TimerHandle poll;
+rt::core::TimerHandle watchdog;
+
+poll = StartPeriodicTimer(10_ms, PollTick{});          // her 10 ms: OnMessage(const PollTick&amp;)
+watchdog = StartOneShotTimer(500_ms, LinkTimeout{});   // 500 ms sonra bir kez
+
+if (!poll.IsValid()) { /* timer listesi dolu ya da pool'da block yok */ }
+
+static_cast&lt;void&gt;(RestartTimer(watchdog));   // süreyi şimdiden yeniden başlat (veri geldikçe)
+CancelTimer(poll);                           // stale handle zararsızdır
+if (IsTimerActive(watchdog)) { ... }
+
+// Timer fonksiyonları yalnızca component'in kendi thread'inden çağrılır:
+// bir handler'dan, OnStart()'tan ya da OnInit()'ten.</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Status status{motor.SetSpeed(1200)};
+
+status.IsOk();                                      // kuyruğa girdi (işlendi demek değil)
+status.HasFailedWith(rt::ErrKind::Busy);            // mailbox dolu
+status.HasFailedWith(rt::ErrKind::NoResources);     // pool'da o boyda block kalmadı
+status.HasFailedWith(rt::ErrKind::InvalidState);    // StartUp() edilmedi ya da duruyor
+
+// Kayıp kabul edilebiliyorsa sonucu bilerek yok say:
+static_cast&lt;void&gt;(display.ShowSpeed(rpm));
+
+const rt::core::ActiveObjectCounters counters{motor.GetCounters()};
+// HandledCount, RejectedCount, MailboxPeak, UrgentMailboxPeak, LateReplyCount, TimerOverrunCount</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/core/System.hpp&gt;
+
+rt::core::System&lt;3&gt; system;               // isteğe bağlı yardımcı
+system.Add(logger, loggerSettings);       // Add sırası = başlatma sırası
+system.Add(motor, motorSettings);
+system.Add(panel, panelSettings);
+
+RT_TRY(system.StartUp(pool));             // hepsinin OnInit()'i çalıştı; thread yok
+RT_TRY(system.Start());                   // thread'ler çalışıyor
+...
+system.Stop();                            // ters sırada, tek tek: panel, motor, logger
+
+// Biri başarısız olursa: system.GetFailedName() hangisi olduğunu söyler.</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Her component'in bir mailbox'ı vardır: sabit kapasiteli iki queue (urgent ve normal). <code>Post()</code> çağıranın thread'inde çalışır ve dört adımdır: pool'dan block al, message'ı içinde kur, queue'ya koy, component'i uyandır. Component'in thread'i sırayla şuna bakar: urgent message'lar, zamanı gelen timer'lar, bir normal message.</p>
+  <div class="card mb">
+    <div class="cols">
+      <div class="box"><small>urgent queue (kapasite 2)</small><div class="q" id="mbU"></div></div>
+      <div class="box"><small>normal queue (kapasite 4)</small><div class="q" id="mbN"></div></div>
+      <div class="box"><small>timer listesi</small><div class="q" id="mbT"></div></div>
+    </div>
+    <div class="row"><button class="btn pri" data-a="post">Post()</button><button class="btn" data-a="urgent">PostUrgent()</button><button class="btn" data-a="timer">Timer due olsun</button><button class="btn pri" data-a="step">Thread: bir adım</button><button class="btn" data-a="stop">RequestStop()</button><button class="btn" data-a="reset">Sıfırla</button></div>
+    <div class="log" id="mbLog"></div>
+    <div class="row" style="color:var(--muted);font-size:13px" id="mbSt"></div>
+  </div>
+  <p class="sub" style="margin-top:14px">Dene: normal queue'yu doldur, sonra bir <code>PostUrgent()</code> yap ve "Thread: bir adım" ile hangisinin önce işlendiğine bak. Queue doluyken <code>Post()</code> beklemez: <code>Busy</code> döner.</p>
+  <div class="card" style="overflow:auto;margin-top:4px"><table class="tbl">
+    <thead><tr><th>Kod</th><th>Hangi thread</th><th>Ne zaman</th></tr></thead>
+    <tbody>
+      <tr><td><code>OnInit()</code></td><td>Çağıranın (startup)</td><td><code>StartUp()</code> içinde; hata verebilir, bellek ayırabilir</td></tr>
+      <tr><td><code>OnStart()</code>, <code>OnStop()</code></td><td>Component'in kendi thread'i</td><td>Loop'tan önce / son message'dan sonra</td></tr>
+      <tr><td><code>OnMessage(const T&amp;)</code></td><td>Component'in kendi thread'i</td><td>Tek tek: urgent, due timer'lar, sonra bir normal message</td></tr>
+      <tr><td>Public fonksiyon (<code>motor.SetSpeed()</code>)</td><td>Çağıranın</td><td>Hemen döner</td></tr>
+      </tbody></table></div>
+  <div class="flow"><div><b>StartUp(settings, pool)</b>Mailbox ve timer listesi ayrılır, <code>OnInit()</code> çalışır. Thread yok; <code>Post()</code> kabul edilir ve bekler.</div><div><b>Start()</b>Thread yaratılır: <code>OnStart()</code>, sonra loop.</div><div><b>RequestStop()</b>Yeni <code>Post()</code> reddedilir, timer çalışmaz; kuyruktakiler işlenir.</div><div><b>Join()</b><code>OnStop()</code> çalışmış, thread bitmiştir. Component bir kez yaşar.</div></div>
+  <div class="note" style="margin-top:16px"><b>ℹ</b><span><b>Timer'lar.</b> Ayrı bir timer thread'i yoktur: loop "bir message gelene ya da en yakın timer'a kadar" bekler. Timer'ın message'ı timer başlatılırken bir kez kurulur; zamanı geldiğinde ne pool'dan block ne de mailbox'ta yer gerekir, yani bir tick kaybolamaz. Periodic timer ilk tick'in grid'inde kalır (drift yok); component bir periyottan fazla gecikirse kaçan tick'ler arka arkaya çalıştırılmaz, atlanır ve <code>GetTimerOverrunCount()</code> ile sayılır.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Public fonksiyon yalnızca <code>Post</code> eder</h3><p class="sub" style="margin:0">İçinde iş mantığı olmaz ve component'in state'ine dokunmaz. "Bazen hemen yapar, bazen queue'ya atar" diye bir fonksiyon yoktur: çağıran hangi thread'de çalışacağını hep bilir.</p></div></div>
+    <div class="step"><div><h3>Handler beklemez</h3><p class="sub" style="margin:0">Sleep, blocking receive, <code>Join()</code>, uzun dosya işi yok. Handler çalışırken component'in diğer bütün message'ları ve timer'ları bekler. Beklemesi gereken şey bir timer ya da bir reply message'ıdır (<a href="ReplyTo.html">ReplyTo</a>).</p></div></div>
+    <div class="step"><div><h3>Message'ı sakla değil, kopyala</h3><p class="sub" style="margin:0"><code>OnMessage(const T&amp;)</code> dönünce block pool'a döner. Sonra lazım olanı üyeye kopyala; referansını ya da adresini tutma.</p></div></div>
+    <div class="step"><div><h3>Post sonucuna bak</h3><p class="sub" style="margin:0"><code>Busy</code> ve <code>NoResources</code> boyutlandırma hatasıdır ve sayaçlarda görünür. Kaybı kabul edilebilen yerde sonucu <code>static_cast&lt;void&gt;</code> ile bilerek yok say.</p></div></div>
+    <div class="step"><div><h3>Message adları base class'ın fonksiyonlarıyla çakışmasın</h3><p class="sub" style="margin:0"><code>Start</code>, <code>Join</code>, <code>StartUp</code> adında bir message struct'ı component'in içinde görünmez: aynı adlı üye fonksiyon onu gizler. <code>StartCommand</code>, <code>SpeedChanged</code> gibi adlar kullan.</p></div></div>
+    <div class="step"><div><h3>Büyük veri message'ın içinde <code>rt::Owned&lt;T&gt;</code> olarak gider</h3><p class="sub" style="margin:0">Message en çok 4096 byte olabilir (daha büyüğü derlenmez). Büyük buffer'ı kendi <a href="SharedPool.html"><code>rt::SharedPool</code></a>'undan al ve owner'ını message'a koy: kopyasız taşınır.</p></div></div>
+    <div class="step"><div><h3>Pool en önce kurulur, en son yok edilir</h3><p class="sub" style="margin:0"><code>rt::core::MessagePool</code> bütün component'lerden önce <code>StartUp()</code> edilir ve hepsinden uzun yaşar.</p></div></div>
+    <div class="step"><div><h3>Sıkı kontrol döngüsü ActiveObject değildir</h3><p class="sub" style="margin:0">Timer'lar milisaniye ve üstü periyotlar içindir. Mikrosaniye hassasiyetli döngü düz bir <a href="Thread.html"><code>rt::os::Thread</code></a> ve <a href="ThisThread.html"><code>SleepUntil()</code></a> ile yazılır.</p></div></div>
+  </div>
+  <div class="warn"><b>!</b><span><b>Programcı hataları (<code>RT_ASSERT</code>):</b> çalışan bir component'i <code>Join()</code> etmeden yok etmek; <code>StartUp()</code>'tan önce <code>Start()</code>; ikinci <code>StartUp()</code>; timer fonksiyonlarını başka bir thread'den çağırmak; sıfır ya da sonsuz timer süresi.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>Post()</code>, <code>PostUrgent()</code></td><td class="yes">✓</td><td>Beklemez, heap kullanmaz. Pool lock-free; mailbox'ın mutex'i birkaç instruction için tutulur ve priority inheritance'lıdır.</td></tr>
+      <tr><td><code>OnMessage()</code> dispatch'i</td><td class="yes">✓</td><td>Bir function pointer çağrısı; <code>switch</code> ya da arama yok.</td></tr>
+      <tr><td>Timer başlat / iptal / restart</td><td class="yes">✓</td><td>Sabit boylu listede gezinir (kapasite kadar adım); heap yok.</td></tr>
+      <tr><td><code>RequestStop()</code>, <code>GetCounters()</code></td><td class="yes">✓</td><td>Beklemez.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Start()</code></td><td class="no">✗</td><td>Bellek ayırır, thread yaratır: yalnızca startup phase.</td></tr>
+      <tr><td><code>Join()</code>, <code>TryJoinFor()</code></td><td class="no">✗</td><td>Thread'in bitmesini bekler: shutdown'da.</td></tr>
+      <tr><td>Interrupt'tan <code>Post()</code></td><td class="no">✗</td><td>Mailbox bir mutex kullanır. Desteklenen hedeflerde uygulama kodu interrupt'ta çalışmaz.</td></tr>
+      </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Run phase'de heap kullanılmadığını test doğrular: <code>ActiveObjectTest.RunPhaseDoesNotUseTheHeap</code> (<a href="AllocGuard.html">AllocGuard</a>).</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0021-active-object.md</code> ve <code>Doc/AI/ActiveObject.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden template, neden code generator değil?</h3><div class="why"><p>Dispatch'i derleyici <code>Handles&lt;...&gt;</code> listesinden üretir: araç, YAML ya da build adımı gerekmez. İleride bir generator eklenirse bu formun üstüne oturur (message catalog, ince bir base, system modeli); elle yazılmış component değişmez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden message'ların numarası yok?</h3><div class="why"><p>Bir component'in kendi message'ları başka kimseyi ilgilendirmez; ortak bir enum her yeni message'da herkesi yeniden derletirdi. Numara yalnızca process sınırını geçen message'lara verilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden iki seviye, üç değil?</h3><div class="why"><p>"Stop, veri seli yüzünden bekliyor" sorununu çözmek için ikisi yeter. Üçüncü bir lane her component'e bir kapasite ve bir karar daha yüklerdi.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden dolu mailbox bloklamıyor?</h3><div class="why"><p>Bekleyen bir gönderen, alıcının yavaşlığını kendi deadline'ına taşır ve iki component birbirini beklerse deadlock olur. Reddetmek sorunu görünür kılar: sonuç ve sayaç.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden iki adımlı başlatma?</h3><div class="why"><p>Bütün component'lerin mailbox'ı, ilk thread çalışmadan önce hazır olur: <code>OnStart()</code>'tan başka bir component'e gönderilen message kaybolmaz. Hata verebilen her şey de thread'ler yokken, tek bir yerde yapılır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>RequestStop()</code> kuyruğu boşaltıyor?</h3><div class="why"><p>Kabul edilmiş (<code>Ok</code> dönmüş) bir message'ın işlenmemesi sürpriz olurdu. Hemen durması gereken iş için urgent bir message ve handler'da bir bayrak kullanılır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden timer bir message?</h3><div class="why"><p>Tek mekanizma: timer'ın işi de aynı thread'de, aynı handler biçimiyle, diğerleriyle sıraya girerek çalışır. Ayrı bir <code>OnTick()</code> ya da callback thread'i yok.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Post()</code> protected?</h3><div class="why"><p>Component'in dışarıya sunduğu şey fonksiyonlarıdır, message tipleri değil. Böylece message'lar değişse de çağıranlar değişmez.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> birden çok component'i tek thread'de çalıştıran executor, last-value channel, rate group'lar, mailbox'ta bekleme süresinin ölçümü, code generator. Windows backend'i derlendi ama bu satır yazılırken bir Windows makinesinde çalıştırılmadı.</span></div>
+</section>
+
+<section id="apps">
+  <div class="eyebrow">07 · ÖRNEK UYGULAMALAR</div>
+  <h2>Daha büyük iki örnek</h2>
+  <p class="sub">Aşağıdaki küçük örnek tek bir component'i gösterir. Parçaların birlikte nasıl kullanıldığını görmek için iki tam uygulama var; her birinin kendi sayfası kodu, mimariyi ve akışı adım adım anlatır. İkisi de <code>ctest</code> ile her koşuda çalıştırılır.</p>
+  <div class="grid g2">
+    <a class="card applink" href="AppThermostat.html">
+      <svg viewBox="0 0 240 70" aria-hidden="true"><rect x="0" y="0" width="92" height="70" fill="var(--busy-bg)"/><rect x="132" y="0" width="14" height="70" fill="var(--busy-bg)"/><rect x="184" y="0" width="14" height="70" fill="var(--busy-bg)"/><line x1="0" y1="14" x2="240" y2="14" stroke="var(--info)" stroke-width="1.5" stroke-dasharray="6 4"/><polyline points="0,62 92,12 132,26 146,14 184,26 198,14 232,24" fill="none" stroke="var(--ok)" stroke-width="2.5" stroke-linejoin="round"/></svg>
+      <h3>1 · Tank ısıtma kontrolü</h3>
+      <p>Tek process, dört component: simüle edilen tank, hysteresis'li controller, panel, recorder. Command, periodic ve one-shot timer (watchdog), iki topic, request / reply ve <code>System</code> bir arada. Sensor arızalanınca watchdog sistemi güvenli duruma alır.</p>
+    </a>
+    <a class="card applink" href="AppRecorder.html">
+      <svg viewBox="0 0 240 70" aria-hidden="true"><rect x="4" y="8" width="70" height="54" rx="8" fill="none" stroke="var(--line)" stroke-width="1.5" stroke-dasharray="5 4"/><rect x="166" y="8" width="70" height="54" rx="8" fill="none" stroke="var(--err)" stroke-width="1.5" stroke-dasharray="5 4"/><rect x="94" y="8" width="52" height="16" rx="5" fill="var(--busy-bg)" stroke="var(--busy)"/><rect x="94" y="34" width="52" height="28" rx="5" fill="var(--info-bg)" stroke="var(--info-line)"/><rect x="100" y="41" width="8" height="8" rx="2" fill="var(--ok-bg)" stroke="var(--ok-line)"/><rect x="112" y="41" width="8" height="8" rx="2" fill="var(--busy-bg)" stroke="var(--busy)"/><rect x="124" y="41" width="8" height="8" rx="2" fill="var(--busy-bg)" stroke="var(--busy)"/><rect x="136" y="41" width="6" height="8" rx="2" fill="var(--err-bg)" stroke="var(--err)"/><path d="M74 16H94M146 16H166" stroke="var(--muted)" stroke-width="1.5"/><path d="M74 48H94M146 48H166" stroke="var(--info)" stroke-width="1.5" stroke-dasharray="2 3"/></svg>
+      <h3>2 · İki process'li kayıt</h3>
+      <p>Zamanı kritik bir sampler ve yavaş bir recorder ayrı process'lerde. Veri shared memory'deki <code>IpcPool</code>'da, process'ler arasında yalnızca handle'ı gider. Recorder çöker ve yeniden başlar; sampler beklemeden çalışmaya devam eder. POSIX'e özgü.</p>
+    </a>
+  </div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">08 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir motor component'i: hız komutu alır, bir periodic timer ile hedefe doğru rampa yapar, emergency stop'ta kilitlenir. Beş message thread başlamadan önce gönderilir; çıktı bu yüzden her çalıştırmada aynıdır.</p>
+  <div class="codehead"><span>ActiveObjectExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir motor component'i: kendi thread'i ve mailbox'ı var. Diğer thread'ler yalnızca public
+// fonksiyonlarını çağırır; iş motorun kendi thread'inde, sırayla yapılır.
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+// Component'in kendi message'ları: sıradan struct'lar. Numaraları yok, paylaşılan bir dosyada durmazlar.
+struct SetSpeedCommand
+{
+    int Rpm{0};
+};
+struct EmergencyStopCommand
+{
+};
+struct ResetCommand
+{
+};
+struct RampTick // timer message'ı
+{
+};
+
+class Motor final
+    : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SetSpeedCommand, EmergencyStopCommand, ResetCommand, RampTick&gt;&gt;
+{
+public:
+    // Public fonksiyonlar yalnızca Post eder: çağıran beklemez, iş sonra motorun thread'inde yapılır.
+    rt::Status SetSpeed(int rpm) { return Post(SetSpeedCommand{.Rpm = rpm}); }
+    rt::Status Reset() { return Post(ResetCommand{}); }
+    rt::Status EmergencyStop() { return PostUrgent(EmergencyStopCommand{}); } // sıradakilerin önüne geçer
+
+    bool WaitUntilTargetReached() { return targetReached.TryTakeFor(5_s); }
+
+private:
+    // StartUp() içinde, çağıranın thread'inde çalışır: hata verebilecek her şey burada.
+    virtual rt::Status OnInit() override { return targetReached.StartUp(0, 1); }
+
+    // Motorun kendi thread'inde, ilk message'dan önce.
+    virtual void OnStart() override { std::printf("[motor] thread çalışıyor\n"); }
+
+    virtual void OnStop() override { std::printf("[motor] duruyor: hız %d rpm\n", speed); }
+
+    virtual void OnMessage(const SetSpeedCommand&amp; message) override
+    {
+        if (isLocked)
+        {
+            std::printf("[motor] SetSpeed(%d) yok sayıldı: emergency stop sonrası kilitli\n", message.Rpm);
+            return;
+        }
+        target = message.Rpm;
+        std::printf("[motor] hedef %d rpm\n", target);
+        if (!IsTimerActive(ramp))
+        {
+            ramp = StartPeriodicTimer(2_ms, RampTick{}); // her 2 ms'de OnMessage(const RampTick&amp;)
+        }
+    }
+
+    virtual void OnMessage(const EmergencyStopCommand&amp; /*message*/) override
+    {
+        CancelTimer(ramp);
+        speed = 0;
+        target = 0;
+        isLocked = true;
+        std::printf("[motor] EMERGENCY STOP: hız 0, kilitlendi\n");
+    }
+
+    virtual void OnMessage(const ResetCommand&amp; /*message*/) override
+    {
+        isLocked = false;
+        std::printf("[motor] reset: kilit açıldı\n");
+    }
+
+    virtual void OnMessage(const RampTick&amp; /*message*/) override
+    {
+        speed += (target &gt; speed) ? RampStep : -RampStep;
+        std::printf("[motor] tick: hız %d rpm\n", speed);
+        if (speed == target)
+        {
+            CancelTimer(ramp); // kendi handler'ından iptal etmek serbest
+            targetReached.Give();
+        }
+    }
+
+    static constexpr int RampStep{100};
+
+    // Yalnızca motorun thread'i dokunur: lock gerekmez.
+    int speed{0};
+    int target{0};
+    bool isLocked{false};
+    rt::core::TimerHandle ramp;
+    rt::os::Semaphore targetReached; // main'e haber vermek için
+};
+
+rt::core::MessagePool pool; // process'in tek message pool'u
+Motor motor;
+
+int main()
+{
+    // Startup phase: pool, sonra component. Bundan sonra heap kullanılmaz.
+    if (!pool.StartUp({16, 0, 0, 0}).IsOk()) // 16 adet 64 byte'lık block yeter
+    {
+        return 1;
+    }
+    const rt::core::ActiveObjectSettings settings{
+        .Thread = {.Name = "motor", .Priority = rt::os::ThreadPriority::Normal()},
+        .MailboxCapacity = 8,
+        .UrgentMailboxCapacity = 2,
+        .TimerCapacity = 1,
+        .PendingRequestCapacity = 0};
+    if (!motor.StartUp(settings, pool).IsOk()) // mailbox kuruldu, OnInit() çalıştı; thread henüz yok
+    {
+        return 1;
+    }
+
+    // Thread yokken gönderilenler mailbox'ta bekler. EmergencyStop en son gönderiliyor ama urgent.
+    const bool isQueued{motor.SetSpeed(200).IsOk() &amp;&amp; motor.SetSpeed(400).IsOk() &amp;&amp; motor.Reset().IsOk() &amp;&amp;
+                        motor.SetSpeed(300).IsOk() &amp;&amp; motor.EmergencyStop().IsOk()};
+    std::printf("[main] 5 message kuyruğa girdi: %s (henüz hiçbiri işlenmedi)\n", isQueued ? "evet" : "hayır");
+
+    if (!motor.Start().IsOk()) // thread başlar: önce urgent olan, sonra diğerleri gönderildikleri sırayla
+    {
+        return 1;
+    }
+    if (!motor.WaitUntilTargetReached())
+    {
+        return 1;
+    }
+
+    motor.RequestStop(); // yeni message kabul edilmez; kuyruktakiler işlenir, sonra thread biter
+    motor.Join();
+
+    const rt::Status late{motor.SetSpeed(100)};
+    std::printf("[main] durduktan sonra SetSpeed: %s\n",
+                late.HasFailedWith(rt::ErrKind::InvalidState) ? "InvalidState" : "beklenmeyen sonuç");
+
+    const rt::core::ActiveObjectCounters counters{motor.GetCounters()};
+    std::printf("[main] işlenen: %llu, reddedilen: %u, mailbox'ta en çok bekleyen: %zu normal + %zu urgent\n",
+                static_cast&lt;unsigned long long&gt;(counters.HandledCount), counters.RejectedCount, counters.MailboxPeak,
+                counters.UrgentMailboxPeak);
+    std::printf("[main] pool'da dışarıda kalan block: %zu\n", pool.GetUsedCount(0));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>[main] 5 message kuyruğa girdi: evet (henüz hiçbiri işlenmedi)
+[motor] thread çalışıyor
+[motor] EMERGENCY STOP: hız 0, kilitlendi
+[motor] SetSpeed(200) yok sayıldı: emergency stop sonrası kilitli
+[motor] SetSpeed(400) yok sayıldı: emergency stop sonrası kilitli
+[motor] reset: kilit açıldı
+[motor] hedef 300 rpm
+[motor] tick: hız 100 rpm
+[motor] tick: hız 200 rpm
+[motor] tick: hız 300 rpm
+[motor] duruyor: hız 300 rpm
+[main] durduktan sonra SetSpeed: InvalidState
+[main] işlenen: 8, reddedilen: 0, mailbox'ta en çok bekleyen: 4 normal + 1 urgent
+[main] pool'da dışarıda kalan block: 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>EmergencyStop()</code> en son gönderildi ama ilk işlendi: urgent queue her zaman önce boşalır. Ondan önce gönderilmiş iki <code>SetSpeed</code> kilit yüzünden yok sayıldı; <code>Reset</code> ve üçüncü <code>SetSpeed</code> gönderildikleri sırayla işlendi. Üç tick, aynı <code>RampTick</code> block'unun üç kez handler'a verilmesidir: pool'dan yeni block alınmadı. "İşlenen: 8" beş message ve üç tick'tir. Durduktan sonraki <code>SetSpeed</code> sessizce kaybolmadı: <code>InvalidState</code> döndü. <code>Motor</code>'un hiçbir üyesinde lock yok: <code>speed</code>, <code>target</code> ve <code>isLocked</code>'a yalnızca motorun thread'i dokunuyor.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · ActiveObject · kod: <code>Src/RtCore/include/rt/core/ActiveObject.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// The page's own model of the mailbox and the loop (rt::core::detail::Mailbox, ActiveObjectCore::Run):
+// two bounded queues, urgent first, then due timers, then one normal message; a full queue refuses.
+(function () {
+  const CAP = 4, UCAP = 2;
+  let normal, urgent, timerDue, open, next, lines, handled, rejected;
+  const qn = document.getElementById("mbN"), qu = document.getElementById("mbU"), qt = document.getElementById("mbT"), log = document.getElementById("mbLog"), st = document.getElementById("mbSt");
+  function init() { normal = []; urgent = []; timerDue = false; open = true; next = 1; lines = ["StartUp() + Start(): thread uyuyor, mailbox boş"]; handled = 0; rejected = 0; }
+  function say(t) { lines.push(t); if (lines.length > 3) { lines.shift(); } }
+  function fill(el, items, cls, cap) {
+    el.innerHTML = "";
+    items.forEach(function (x) { const e = document.createElement("span"); e.className = "m " + cls; e.textContent = x; el.appendChild(e); });
+    for (let i = items.length; i < cap; i += 1) { const e = document.createElement("span"); e.className = "m e"; e.textContent = "boş"; el.appendChild(e); }
+  }
+  function draw() {
+    fill(qu, urgent, "u", UCAP); fill(qn, normal, "n", CAP); fill(qt, timerDue ? ["PollTick: due"] : [], "t", 1);
+    log.textContent = lines.join("\n");
+    st.textContent = "işlenen: " + handled + " · reddedilen: " + rejected + " · " + (open ? "message kabul ediyor" : "RequestStop() çağrıldı");
+  }
+  function post(q, cap, name, label) {
+    if (!open) { say(label + " → InvalidState: component duruyor"); return; }
+    if (q.length === cap) { rejected += 1; say(label + " → Busy: queue dolu, message reddedildi ve sayıldı"); return; }
+    q.push(name + next); next += 1; say(label + " → Ok: kuyruğa girdi (henüz işlenmedi)");
+  }
+  function act(a) {
+    if (a === "reset") { init(); }
+    else if (a === "post") { post(normal, CAP, "Cmd", "Post()"); }
+    else if (a === "urgent") { post(urgent, UCAP, "Urg", "PostUrgent()"); }
+    else if (a === "timer") { if (!open) { say("duran component'te timer çalışmaz"); } else { timerDue = true; say("timer'ın zamanı geldi: mailbox'a girmez, listede bekler"); } }
+    else if (a === "stop") { open = false; timerDue = false; say("RequestStop(): yeni message yok, timer yok; kuyruktakiler işlenecek"); }
+    else if (a === "step") {
+      if (urgent.length > 0) { handled += 1; say("thread: OnMessage(" + urgent.shift() + ")  ← urgent her zaman önce"); }
+      else if (timerDue) { timerDue = false; handled += 1; say("thread: OnMessage(PollTick)  ← due timer, normal message'lardan önce"); }
+      else if (normal.length > 0) { handled += 1; say("thread: OnMessage(" + normal.shift() + ")  ← bir normal message, sonra yine urgent'a bakar"); }
+      else if (!open) { say("kuyruklar boş ve component duruyor: OnStop(), thread biter"); }
+      else { say("yapacak iş yok: thread uyur (message ya da en yakın timer'a kadar)"); }
+    }
+    draw();
+  }
+  document.querySelectorAll(".mb button").forEach(function (b) { b.addEventListener("click", function () { act(b.dataset.a); }); });
+  init(); draw();
+})();
+</script>
+</body>
+</html>

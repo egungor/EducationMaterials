@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Topic</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.fan { display: grid; gap: 12px }
+.fan .row { display: flex; flex-wrap: wrap; gap: 8px }
+.fan .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px }
+.fan .box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.fan .box small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 6px }
+.fan .q { display: flex; flex-wrap: wrap; gap: 6px; min-height: 30px }
+.fan .m { font-family: var(--mono); font-size: 12.5px; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--ok-line); background: var(--ok-bg); color: var(--ok-ink) }
+.fan .m.e { color: var(--muted); border-style: dashed; border-color: var(--line); background: none }
+.fan .blk { font-family: var(--mono); font-size: 12.5px; padding: 6px 9px; border-radius: 7px; border: 1px solid var(--info); color: var(--info) }
+.fan .say { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 44px; overflow-wrap: anywhere }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>core<span>::</span>Topic<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTCORE · PUBLISH / SUBSCRIBE</div>
+  <h1>Bir kez publish et:<br><span class="grad">herkes aynı block'u okur</span></h1>
+  <p class="lead"><code>rt::core::Topic&lt;T, N&gt;</code> bir publication'dır: publish edilen her <code>T</code>, subscribe olmuş her component'e kendi thread'inde bir message olarak gelir. Publisher kimin dinlediğini bilmez; message bir kez kurulur ve kopyalanmadan paylaşılır.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>block: subscriber sayısı ne olursa olsun</span></div><div class="stat"><b data-count="N">0</b><span>subscriber: tipin parçası</span></div><div class="stat"><b data-count="0">0</b><span>lock: subscriber listesinde</span></div><div class="stat"><b data-count="0">0</b><span>heap</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtCore/include/rt/core/Topic.hpp</code>; testler: <code>Src/RtCore/tests/TopicTest.cpp</code>. Üstüne kurulduğu parçalar: <a href="ActiveObject.html">ActiveObject</a>, <a href="Shared.html">Shared</a>, <a href="MessagePool.html">MessagePool</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Motorun hızı değişti ve bunu display, recorder, belki bir alarm component'i bilmek istiyor. Motor her birinin fonksiyonunu tek tek çağırırsa, motor herkesi tanımak zorunda kalır: yeni bir dinleyici eklemek motorun kodunu değiştirmek demektir. Her dinleyiciye ayrı bir kopya göndermek de büyük veride pahalıdır.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>Her dinleyiciyi elle çağır</th><th>Global message bus</th><th><code>rt::core::Topic&lt;T, N&gt;</code></th></tr></thead>
+    <tbody>
+      <tr><td>Publisher dinleyicileri tanır mı?</td><td>Evet, hepsini</td><td>Hayır</td><td>Hayır</td></tr>
+      <tr><td>Kim kimi dinliyor, nerede görünür?</td><td>Publisher'ın kodunda</td><td>Hiçbir yerde (runtime'da kayıt)</td><td>Sistemi kuran kodda, startup'ta</td></tr>
+      <tr><td>Dinleyici başına kopya</td><td>Evet</td><td>Çoğu zaman evet</td><td>Hayır: tek block, <code>rt::Shared&lt;T&gt;</code></td></tr>
+      <tr><td>Yanlış tipe subscribe</td><td>Olmaz</td><td>Runtime hatası</td><td>Derlenmez</td></tr>
+      <tr><td>Run phase'de liste değişir mi?</td><td>—</td><td>Evet: lock gerekir</td><td>Hayır: lock yok</td></tr>
+      <tr><td>Bir dinleyici yavaşsa</td><td>Çağıran etkilenir</td><td>Değişir</td><td>Yalnızca o kaçırır; sayılır</td></tr>
+      </tbody></table></div>
+  <div class="tip"><b>✓</b><span><b>Sonuç.</b> Publisher yalnızca "şu oldu" der. Kimin dinlediği, sistemi kuran birkaç satırda yazılıdır ve program çalışırken değişmez.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Publisher</button><button>Subscriber</button><button>Bağlama (startup)</button><button>Sonuçlar</button><button>Büyük veri</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/core/Topic.hpp&gt;
+
+struct SpeedChanged { int Rpm; };
+
+class Motor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SetSpeedCommand&gt;&gt;
+{
+public:
+    // Publication public bir üyedir: en çok 4 subscriber.
+    rt::core::Topic&lt;SpeedChanged, 4&gt; SpeedChangedTopic;
+
+private:
+    virtual void OnMessage(const SetSpeedCommand&amp; message) override
+    {
+        rpm = message.Rpm;
+        static_cast&lt;void&gt;(SpeedChangedTopic.Publish(SpeedChanged{.Rpm = rpm}));
+    }
+    int rpm{0};
+};</pre></div>
+    <div class="tab">
+<pre class="hl">// Subscriber'ın özel bir şey yapması gerekmez: T'yi handle etmesi yeter.
+class Display final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SpeedChanged&gt;&gt;
+{
+private:
+    virtual void OnMessage(const SpeedChanged&amp; message) override
+    {
+        Show(message.Rpm);     // display'in kendi thread'inde; message yalnızca okunur
+    }
+};</pre></div>
+    <div class="tab">
+<pre class="hl">// Sistemi kuran kod: kim kimi dinliyor burada yazılıdır.
+RT_TRY(pool.StartUp({64, 16, 0, 0}));
+RT_TRY(motor.StartUp(motorSettings, pool));
+RT_TRY(display.StartUp(displaySettings, pool));
+RT_TRY(recorder.StartUp(recorderSettings, pool));
+
+motor.SpeedChangedTopic.StartUp(pool);           // message'lar bu pool'da kurulur
+motor.SpeedChangedTopic.Subscribe(display);      // Display SpeedChanged handle etmiyorsa derlenmez
+motor.SpeedChangedTopic.Subscribe(recorder);
+
+RT_TRY(motor.Start());                           // ilk Publish()'ten sonra Subscribe() yok
+RT_TRY(display.Start());
+RT_TRY(recorder.Start());</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Status status{SpeedChangedTopic.Publish(SpeedChanged{.Rpm = rpm})};
+
+status.IsOk();                                    // bütün subscriber'lar aldı (hiç yoksa da Ok)
+status.HasFailedWith(rt::ErrKind::Busy);          // en az biri alamadı; diğerleri aldı
+status.HasFailedWith(rt::ErrKind::NoResources);   // pool'da block yok: kimse almadı
+
+topic.GetPublishedCount();     // kaç Publish() çağrıldı
+topic.GetMissedCount();        // kaç teslimat kaçtı (subscriber başına bir)
+topic.GetSubscriberCount();
+display.GetCounters().RejectedCount;   // kaçıran subscriber'ın kendi sayacı da artar</pre></div>
+    <div class="tab">
+<pre class="hl">// Message bir kez kurulur ve paylaşılır: büyük olması subscriber sayısıyla çarpılmaz.
+struct Frame
+{
+    std::array&lt;std::uint8_t, 4000&gt; Pixels;        // 4096 byte'lık block'a sığar
+};
+rt::core::Topic&lt;Frame, 3&gt; FrameTopic;
+
+// 4096 byte'tan büyük veri: kendi rt::SharedPool'undan al, owner'ını message'a koy.
+struct ScanReady
+{
+    rt::Shared&lt;Scan&gt; Data;                        // kopyalanabilir owner: her subscriber okur
+};</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub"><code>Publish()</code> message'ı pool'dan aldığı <b>tek</b> block'ta kurar. Sonra subscriber listesini gezer ve her birinin mailbox'ına aynı block'un bir owner'ını daha koyar (<a href="Shared.html"><code>rt::Shared&lt;T&gt;</code></a>: owner sayısı pool'da, block'un yanında tutulur). Her subscriber message'ı kendi thread'inde handle eder; sonuncusu bitirince block pool'a döner.</p>
+  <div class="card fan">
+    <div class="grid">
+      <div class="box"><small>Display mailbox (kapasite 2)</small><div class="q" id="fnD"></div></div>
+      <div class="box"><small>Recorder mailbox (kapasite 4)</small><div class="q" id="fnR"></div></div>
+      <div class="box"><small>MessagePool: dışarıdaki block'lar</small><div class="q" id="fnP"></div></div>
+    </div>
+    <div class="row"><button class="btn pri" data-a="pub">Publish()</button><button class="btn" data-a="d">Display: handle et</button><button class="btn" data-a="r">Recorder: handle et</button><button class="btn" data-a="reset">Sıfırla</button></div>
+    <div class="say" id="fnSay"></div>
+  </div>
+  <p class="sub" style="margin-top:14px">Dene: üç kez <code>Publish()</code> yap. Üçüncüde display'in mailbox'ı doludur: o kaçırır, recorder alır, sonuç <code>Busy</code> olur. Sonra iki tarafı da boşalt ve block'ların ne zaman pool'a döndüğüne bak.</p>
+  <div class="card" style="overflow:auto;margin-top:4px"><table class="tbl">
+    <thead><tr><th>Adım</th><th>Hangi thread</th><th>Maliyet</th></tr></thead>
+    <tbody>
+      <tr><td>Block al, message'ı kur</td><td>Publish eden</td><td>Bir lock-free pool işlemi; kopya bir kez</td></tr>
+      <tr><td>Her subscriber için owner ekle + mailbox'a koy</td><td>Publish eden</td><td>Bir atomic artırma + kısa mailbox mutex'i</td></tr>
+      <tr><td><code>OnMessage(const T&amp;)</code></td><td>Her subscriber'ın kendi thread'i</td><td>Kopya yok: hepsi aynı nesneyi okur</td></tr>
+      <tr><td>Son owner bırakır</td><td>O subscriber'ın thread'i</td><td>Destructor + block pool'a döner</td></tr>
+      </tbody></table></div>
+  <div class="note" style="margin-top:16px"><b>ℹ</b><span><b>Neden lock yok?</b> Subscriber listesi yalnızca startup phase'de yazılır ve ilk <code>Publish()</code>'ten sonra değişmez (sonradan <code>Subscribe()</code> çağırmak <code>RT_ASSERT</code>). Run phase'de liste salt okunurdur; birden çok thread aynı anda publish edebilir.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Subscribe yalnızca startup'ta</h3><p class="sub" style="margin:0">İlk <code>Publish()</code>'ten önce, en çok <code>N</code> kez, her component bir kez. <code>Unsubscribe()</code> yoktur. İhlali programcı hatasıdır (<code>RT_ASSERT</code>).</p></div></div>
+    <div class="step"><div><h3>Önce <code>StartUp(pool)</code></h3><p class="sub" style="margin:0">Topic bir component değildir; message'larını hangi pool'da kuracağını bilmesi gerekir. Process'in <code>rt::core::MessagePool</code>'u verilir.</p></div></div>
+    <div class="step"><div><h3>Subscriber message'ı yalnızca okur</h3><p class="sub" style="margin:0">Hepsi aynı nesneyi görür (<code>const T&amp;</code>). Sonra lazım olanı kopyalar; adresini saklamaz.</p></div></div>
+    <div class="step"><div><h3><code>Busy</code> bir boyutlandırma işaretidir</h3><p class="sub" style="margin:0">Kaçıran subscriber'ın mailbox'ı küçük ya da kendisi yavaştır. Kayıp kabul edilebiliyorsa (ör. display) sonucu bilerek yok say; edilemiyorsa (ör. recorder) mailbox'ı büyüt.</p></div></div>
+    <div class="step"><div><h3>Sıra publisher başınadır</h3><p class="sub" style="margin:0">Bir subscriber, tek bir thread'in publish ettiklerini publish sırasıyla alır. İki ayrı thread'in publish ettikleri arasında sıra garantisi yoktur.</p></div></div>
+    <div class="step"><div><h3>Publication'lar normal seviyede gider</h3><p class="sub" style="margin:0">Urgent queue'ya girmezler: bir veri seli, subscriber'ın urgent message'larını geciktirmez.</p></div></div>
+    <div class="step"><div><h3>Subscriber'lar son <code>Publish()</code>'ten uzun yaşar</h3><p class="sub" style="margin:0">Topic component'lerin adresini tutar. Durmuş bir subscriber'a teslimat başarısız olur ve sayılır; yok edilmişine göndermek hatadır.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>Publish()</code></td><td class="yes">✓</td><td>Beklemez, heap kullanmaz; süresi subscriber sayısıyla sınırlıdır (en çok <code>N</code> adım).</td></tr>
+      <tr><td>Sayaçlar</td><td class="yes">✓</td><td>Atomic okuma.</td></tr>
+      <tr><td><code>Subscribe()</code>, <code>StartUp()</code></td><td class="no">✗</td><td>Startup phase: liste run phase'de değişmez.</td></tr>
+      <tr><td>Interrupt'tan <code>Publish()</code></td><td class="no">✗</td><td>Mailbox bir mutex kullanır.</td></tr>
+      </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Test: <code>TopicTest.PublishingDoesNotUseTheHeap</code>; dört thread'in aynı anda publish etmesi: <code>TopicTest.SeveralThreadsMayPublishAtTheSameTime</code> (ThreadSanitizer altında da).</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0021-active-object.md</code>, karar 10.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden global bir bus yok?</h3><div class="why"><p>Global bus'ta "bu message'ı kim gönderiyor, kim alıyor" sorusunun cevabı kodda bir yerde yazmaz. Topic bir nesnedir: bağlantılar sistemi kuran kodda, birkaç satırda okunur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden run phase'de subscribe yok?</h3><div class="why"><p>Değişen bir liste lock ya da karmaşık bir lock-free yapı ister ve "şu an kim dinliyor" sorusunu zamana bağlar. Gömülü bir sistemde bağlantılar baştan bellidir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden dolu subscriber diğerlerini bekletmiyor?</h3><div class="why"><p>Yavaş bir display yüzünden recorder'ın veri kaçırması ya da publisher'ın bloklanması kabul edilemez. Her subscriber kendi kapasitesinin sonucunu yaşar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden numara değil tip?</h3><div class="why"><p>Process içinde bir publication'ı tipi ayırt eder: <code>Topic&lt;SpeedChanged, 4&gt;</code>. Numara yalnızca process sınırını geçen message'lara verilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden kapasite tipin parçası?</h3><div class="why"><p>Liste topic'in içinde sabit boylu bir dizidir: heap yok, startup'ta bile.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> handler'a <code>rt::Shared&lt;T&gt;</code> veren (message'ı handler'dan sonra da tutabilen) biçim, başka process'teki subscriber'lar, last-value channel.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Motor dört hız değişikliği publish eder. Recorder hepsini alır; mailbox'ı iki message'lık olan display, meşgulken gelen üçüncüyü kaçırır.</p>
+  <div class="codehead"><span>TopicExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Publish / subscribe: motor her hız değişikliğini bir Topic'e publish eder. Kimin dinlediğini bilmez;
+// display ve recorder subscribe olur ve message'ı kendi thread'lerinde, kopyasız alır.
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/Topic.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+struct SpeedChanged // publish edilen message: bütün subscriber'lar aynı nesneyi okur
+{
+    int Rpm{0};
+};
+struct SetSpeedCommand
+{
+    int Rpm{0};
+};
+
+class Motor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SetSpeedCommand&gt;&gt;
+{
+public:
+    Motor() { static_cast&lt;void&gt;(published.StartUp(0, 8)); }
+
+    rt::Status SetSpeed(int rpm) { return Post(SetSpeedCommand{.Rpm = rpm}); }
+    bool WaitUntilPublished() { return published.TryTakeFor(5_s); } // yalnızca örnek için: main bekler
+
+    // Publication motorun public üyesidir: dinlemek isteyen buna subscribe olur.
+    rt::core::Topic&lt;SpeedChanged, 4&gt; SpeedChangedTopic; // NOLINT(*-non-private-member-variables-in-classes)
+
+private:
+    virtual void OnMessage(const SetSpeedCommand&amp; message) override
+    {
+        const rt::Status status{SpeedChangedTopic.Publish(SpeedChanged{.Rpm = message.Rpm})};
+        std::printf("[motor] SpeedChanged{%d} publish edildi: %s\n", message.Rpm,
+                    status.IsOk() ? "Ok" : "Busy (bir subscriber alamadı)");
+        published.Give();
+    }
+
+    rt::os::Semaphore published;
+};
+
+struct FreezeCommand // örnek için: dinleyicinin thread'ini main bırakana kadar tutar
+{
+};
+
+// İki dinleyici de aynı class: gördüklerini yazar, sonunda main okur.
+class Listener final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SpeedChanged, FreezeCommand&gt;&gt;
+{
+public:
+    Listener()
+    {
+        static_cast&lt;void&gt;(seen.StartUp(0, 8));
+        static_cast&lt;void&gt;(frozen.StartUp(0, 1));
+        static_cast&lt;void&gt;(thaw.StartUp(0, 1));
+    }
+
+    rt::Status Freeze() { return Post(FreezeCommand{}); }
+    bool WaitUntilFrozen() { return frozen.TryTakeFor(5_s); }
+    void Thaw() { thaw.Give(); }
+    bool WaitUntilSeen() { return seen.TryTakeFor(5_s); }
+
+    void Print(const char* name) const // thread bittikten sonra çağrılır
+    {
+        std::printf("[%s] gördüğü hızlar:", name);
+        for (std::size_t index = 0; index &lt; count; ++index) // biter: en çok 8 adım
+        {
+            std::printf(" %d", values[index]);
+        }
+        std::printf("\n");
+    }
+
+private:
+    virtual void OnMessage(const SpeedChanged&amp; message) override
+    {
+        // message yalnızca okunur ve handler bitene kadar geçerlidir: lazım olan kopyalanır.
+        if (count &lt; values.size())
+        {
+            values[count] = message.Rpm;
+            ++count;
+        }
+        seen.Give();
+    }
+
+    virtual void OnMessage(const FreezeCommand&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        frozen.Give();
+        thaw.Take(); // yalnızca örnek için: gerçek bir handler beklemez
+    }
+
+    std::array&lt;int, 8&gt; values{};
+    std::size_t count{0};
+    rt::os::Semaphore seen;
+    rt::os::Semaphore frozen;
+    rt::os::Semaphore thaw;
+};
+
+rt::core::ActiveObjectSettings MakeSettings(const char* name, std::size_t mailboxCapacity)
+{
+    return rt::core::ActiveObjectSettings{.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+                                          .MailboxCapacity = mailboxCapacity,
+                                          .UrgentMailboxCapacity = 1,
+                                          .TimerCapacity = 0,
+                                          .PendingRequestCapacity = 0};
+}
+
+rt::core::MessagePool pool;
+Motor motor;
+Listener display;
+Listener recorder;
+
+int main()
+{
+    // Startup phase: pool, component'ler, sonra kim kimi dinliyor. Bundan sonra liste değişmez.
+    if (!pool.StartUp({16, 0, 0, 0}).IsOk() || !motor.StartUp(MakeSettings("motor", 8), pool).IsOk() ||
+        !display.StartUp(MakeSettings("display", 2), pool).IsOk() || // küçük mailbox: yalnızca 2 message
+        !recorder.StartUp(MakeSettings("recorder", 8), pool).IsOk())
+    {
+        return 1;
+    }
+    motor.SpeedChangedTopic.StartUp(pool);
+    motor.SpeedChangedTopic.Subscribe(display);
+    motor.SpeedChangedTopic.Subscribe(recorder);
+    if (!motor.Start().IsOk() || !display.Start().IsOk() || !recorder.Start().IsOk())
+    {
+        return 1;
+    }
+
+    // 1) İki subscriber da alır.
+    if (!motor.SetSpeed(100).IsOk() || !motor.WaitUntilPublished() || !display.WaitUntilSeen() ||
+        !recorder.WaitUntilSeen())
+    {
+        return 1;
+    }
+
+    // 2) Display meşgul: mailbox'ı iki message alır, üçüncüsünü kaçırır. Recorder hepsini alır.
+    if (!display.Freeze().IsOk() || !display.WaitUntilFrozen())
+    {
+        return 1;
+    }
+    if (!motor.SetSpeed(200).IsOk() || !motor.SetSpeed(300).IsOk() || !motor.SetSpeed(400).IsOk())
+    {
+        return 1;
+    }
+    for (int index = 0; index &lt; 3; ++index) // biter: 3 adım
+    {
+        if (!motor.WaitUntilPublished() || !recorder.WaitUntilSeen())
+        {
+            return 1;
+        }
+    }
+    // Motor ve recorder işini bitirdi: durdur, ki handle ettikleri message'ların block'ları kesin dönsün.
+    motor.RequestStop();
+    motor.Join();
+    recorder.RequestStop();
+    recorder.Join();
+    // Kalanlar display'in: elindeki FreezeCommand ve mailbox'ında bekleyen iki SpeedChanged.
+    std::printf("[main] display beklerken pool'da dışarıdaki block: %zu\n", pool.GetUsedCount(0));
+    display.Thaw();
+    if (!display.WaitUntilSeen() || !display.WaitUntilSeen())
+    {
+        return 1;
+    }
+    display.RequestStop();
+    display.Join();
+
+    display.Print("display");
+    recorder.Print("recorder");
+    std::printf("[main] publish: %llu, kaçan teslimat: %u, display'in reddettiği: %u\n",
+                static_cast&lt;unsigned long long&gt;(motor.SpeedChangedTopic.GetPublishedCount()),
+                motor.SpeedChangedTopic.GetMissedCount(), display.GetCounters().RejectedCount);
+    std::printf("[main] pool'da dışarıda kalan block: %zu\n", pool.GetUsedCount(0));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>[motor] SpeedChanged{100} publish edildi: Ok
+[motor] SpeedChanged{200} publish edildi: Ok
+[motor] SpeedChanged{300} publish edildi: Ok
+[motor] SpeedChanged{400} publish edildi: Busy (bir subscriber alamadı)
+[main] display beklerken pool'da dışarıdaki block: 3
+[display] gördüğü hızlar: 100 200 300
+[recorder] gördüğü hızlar: 100 200 300 400
+[main] publish: 4, kaçan teslimat: 1, display'in reddettiği: 1
+[main] pool'da dışarıda kalan block: 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Motorun kodunda display ya da recorder adı geçmiyor: bağlantı <code>main</code>'deki iki <code>Subscribe()</code> satırında. Dördüncü publish <code>Busy</code> döndü ama recorder onu yine aldı (400). Display beklerken dışarıda 3 block vardı: display'in işlediği <code>FreezeCommand</code> ve mailbox'ında bekleyen iki <code>SpeedChanged</code>; recorder aynı iki message'ı çoktan handle etmişti (hatta durmuştu) ama block'lar display'in owner'ı yüzünden yerinde kaldı. Sonunda hepsi pool'a döndü.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Topic · kod: <code>Src/RtCore/include/rt/core/Topic.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// The page's own model of Topic::Publish(): one pool block per publication, one owner per subscriber
+// mailbox that took it; a full mailbox misses it; the block returns when the last owner has handled it.
+(function () {
+  const CAP = { display: 2, recorder: 4 };
+  let boxes, blocks, next, missed, line;
+  const els = { display: document.getElementById("fnD"), recorder: document.getElementById("fnR"), pool: document.getElementById("fnP"), say: document.getElementById("fnSay") };
+  function init() { boxes = { display: [], recorder: [] }; blocks = {}; next = 1; missed = 0; line = "Startup: display ve recorder subscribe oldu. Liste artık değişmez."; }
+  function draw() {
+    ["display", "recorder"].forEach(function (k) {
+      els[k].innerHTML = "";
+      boxes[k].forEach(function (id) { const e = document.createElement("span"); e.className = "m"; e.textContent = "#" + id; els[k].appendChild(e); });
+      for (let i = boxes[k].length; i < CAP[k]; i += 1) { const e = document.createElement("span"); e.className = "m e"; e.textContent = "boş"; els[k].appendChild(e); }
+    });
+    els.pool.innerHTML = "";
+    const ids = Object.keys(blocks);
+    if (ids.length === 0) { const e = document.createElement("span"); e.className = "m e"; e.textContent = "dışarıda block yok"; els.pool.appendChild(e); }
+    ids.forEach(function (id) { const e = document.createElement("span"); e.className = "blk"; e.textContent = "#" + id + " · owner: " + blocks[id]; els.pool.appendChild(e); });
+    els.say.textContent = line + "  (kaçan teslimat: " + missed + ")";
+  }
+  function handle(k, name) {
+    if (boxes[k].length === 0) { line = name + ": mailbox boş, yapacak iş yok."; return; }
+    const id = boxes[k].shift(); blocks[id] -= 1;
+    if (blocks[id] === 0) { delete blocks[id]; line = name + " #" + id + " message'ını handle etti: son owner'dı, block pool'a döndü."; }
+    else { line = name + " #" + id + " message'ını handle etti: bir owner daha var, block yerinde."; }
+  }
+  function act(a) {
+    if (a === "reset") { init(); }
+    else if (a === "pub") {
+      const id = next; next += 1; let owners = 0; const lost = [];
+      ["display", "recorder"].forEach(function (k) { if (boxes[k].length < CAP[k]) { boxes[k].push(id); owners += 1; } else { lost.push(k); } });
+      if (owners > 0) { blocks[id] = owners; }
+      missed += lost.length;
+      line = lost.length === 0 ? "Publish #" + id + " → Ok: bir block, " + owners + " owner (kopya yok)."
+        : "Publish #" + id + " → Busy: " + lost.join(", ") + " mailbox'ı dolu, kaçırdı" + (owners > 0 ? "; diğeri aldı." : "; block hemen pool'a döndü.");
+    }
+    else if (a === "d") { handle("display", "Display"); }
+    else if (a === "r") { handle("recorder", "Recorder"); }
+    draw();
+  }
+  document.querySelectorAll(".fan button").forEach(function (b) { b.addEventListener("click", function () { act(b.dataset.a); }); });
+  init(); draw();
+})();
+</script>
+</body>
+</html>
