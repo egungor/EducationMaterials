@@ -27,7 +27,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
   <div class="stats">
     <div class="stat"><b data-count="64">0</b><span>KiB: buffer (varsayılan)</span></div><div class="stat"><b data-count="1">0</b><span>MiB: chunk (varsayılan)</span></div><div class="stat"><b data-count="5">0</b><span>sn: yeniden deneme</span></div><div class="stat"><b data-count="0">0</b><span>heap (Write / Flush)</span></div>
   </div>
-  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/<wbr>RtExt/<wbr>LogAdapters/<wbr>include/<wbr>rt/<wbr>ext/<wbr>logadapters/<wbr>FileLogAdapter.h</code>; testler: <code>Src/<wbr>RtExt/<wbr>LogAdapters/<wbr>tests/<wbr>FileLogAdapterTest.cpp</code>; CMake hedefi: <code>Rt::Ext::LogAdapters</code>. Kararlar: ADR 0023. Ad kuralı ve oturum: <a href="RecordSession.html">RecordSession</a>; satırların geldiği yer: <a href="Logger.html">Logger</a>.</span></div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/<wbr>RtExt/<wbr>LogAdapters/<wbr>include/<wbr>rt/<wbr>ext/<wbr>logadapters/<wbr>FileLogAdapter.h</code>; testler: <code>Src/<wbr>RtExt/<wbr>LogAdapters/<wbr>tests/<wbr>FileLogAdapterTest.cpp</code>; CMake hedefi: <code>Rt::Ext::LogAdapters</code>. Kararlar: ADR 0023. Ad kuralı ve oturum: <a href="RecordSession.html">RecordSession</a>; network'e gönderen adapter'lar: <a href="NetworkLogAdapters.html">Network log adapter'ları</a>; satırların geldiği yer: <a href="Logger.html">Logger</a>.</span></div>
 </section>
 
 <section id="why">
@@ -113,7 +113,7 @@ RT_ASSERT(session.StartUp(rt::core::RecordSessionSettings{.IsUtcValidAtStart = f
 // GPS thread'i saati öğrenince (adapter'ı tanıması gerekmez):
 session.SetUtcTime(gpsTime);
 
-// Adapter bir sonraki Flush()'ta, Logger'ın thread'inde:
+// Adapter bunu Logger'ın bir sonraki turunda (Poll()) görür, Logger'ın thread'inde:
 //   1) hedef ad dolu mu diye dizine bakar (doluysa -N alır)
 //   2) her chunk'ın başlık satırını yamalar (start=..., utc=1)
 //   3) bu çalıştırmanın bütün dosyalarını yeniden adlandırır:
@@ -159,7 +159,7 @@ if (!counters.IsWriting)
     <div class="step"><div><h3>1 · Write(): buffer'a kopyala</h3><p class="sub" style="margin:0">Satır alışılmış düzende (<code>FormatLogLine</code>) kurulur ve buffer'a eklenir. Dosyaya dokunulmaz. Buffer dolduysa önce dosyaya yazılır.</p></div></div>
     <div class="step"><div><h3>2 · Chunk doldu mu?</h3><p class="sub" style="margin:0">Satır chunk'ı <code>ChunkSize</code>'ın üstüne çıkaracaksa önce buffer yazılır, dosya kapatılır ve sıradaki chunk açılır. Satır bölünmez: her dosya tam bir satırla biter.</p></div></div>
     <div class="step"><div><h3>3 · Flush(): dosyaya yaz</h3><p class="sub" style="margin:0">Logger queue'su boşaldığında, her Error'dan sonra ve kapanışta <code>Flush()</code> çağırır. Buffer tek bir <code>write</code> ile dosyaya gider. Son flush'tan beri bir Error yazıldıysa ardından <code>File::Sync()</code> çağrılır.</p></div></div>
-    <div class="step"><div><h3>4 · Flush(): bakım</h3><p class="sub" style="margin:0">Aynı çağrıda, gerekiyorsa: oturumun saati geldiyse dosyalar yeniden adlandırılır; yazma başarısızsa <code>RetryPeriod</code> dolunca yeniden denenir; boş alana bakılır.</p></div></div>
+    <div class="step"><div><h3>4 · Poll(): bakım</h3><p class="sub" style="margin:0">Logger'ın thread'i her turunda, satır yazılmasa da çağırır (en geç her <code>DrainPeriod</code>'da): oturumun saati geldiyse dosyalar yeniden adlandırılır; yazma başarısızsa <code>RetryPeriod</code> dolunca yeniden denenir; boş alana bakılır.</p></div></div>
   </div>
   <h3 style="margin-top:22px">Dosyanın içi</h3>
 <pre># rt-log 1 session=0x85affbe9bf747daf start=20261116T142742Z utc=1 chunk=0000000002
@@ -191,7 +191,7 @@ if (!counters.IsWriting)
       <tr><td>Saat geldi ama dizin okunamıyor</td><td>Hiçbir şey değişmez; <code>RetryPeriod</code> sonra yeniden denenir. Rename yarıda kalırsa kalan chunk'lar bir sonraki denemede taşınır.</td></tr>
       <tr><td>Aynı saniyeye düşen ikinci <code>SetUtcTime()</code></td><td>Yalnızca başlıklar yamalanır; ad değişmediği için rename yapılmaz.</td></tr>
       <tr><td>Overwrite açık, silinecek dosya kalmadı</td><td>Adapter açık dosyasına yazmayı sürdürür; disk gerçekten dolarsa "yazılamıyor" durumuna geçer.</td></tr>
-      <tr><td>Bakım ne zaman yapılır?</td><td>Yalnızca <code>Flush()</code> içinde, yani log satırı aktıkça, ve <code>Close()</code>'da. Hiç log yazmayan program <code>_unsynced</code> adlarını kapanışa kadar taşır.</td></tr>
+      <tr><td>Bakım ne zaman yapılır?</td><td><code>Poll()</code> içinde: Logger'ın thread'i onu her turunda çağırır, log satırı akmasa da. Yani rename, yeniden deneme ve boş alan kontrolü en geç bir <code>DrainPeriod</code> (10 ms) içinde başlar.</td></tr>
       <tr><td><code>Close()</code>'dan sonra gelen satır</td><td>Atılır. <code>Close()</code> Logger <code>Join()</code> edildikten sonra çağrılır.</td></tr>
       <tr><td>Chunk boyutu</td><td>Bir chunk <code>ChunkSize</code>'ı aşmaz; tek istisna, yazılamayan bir dönemden sonra buffer'da bekleyen satırların aynı dosyaya yazılmasıdır.</td></tr>
     </tbody></table></div>
@@ -226,7 +226,7 @@ if (!counters.IsWriting)
     <div class="card dec"><span class="plus">+</span><h3>Neden dosyada başlık satırı?</h3><div class="why"><p>Ad değişebilir (saat gelir, yarıda kalan rename seriyi iki ada böler). Sabit genişlikli başlık yerinde yamalanır ve seriyi addan bağımsız birleştirir.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden adapter hatasını Logger üzerinden bildiriyor?</h3><div class="why"><p>Dosya yazılamıyorsa bunu dosyaya yazmak işe yaramaz. Logger üzerinden giden satır console'da ve diğer adapter'larda görünür.</p></div></div>
   </div>
-  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> network adapter'ı (ayrı kararlarla), başlık satırını okuyup seriyi birleştiren araç, aynı oturumu kullanan RecordManager.</span></div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> başlık satırını okuyup seriyi birleştiren araç, aynı oturumu kullanan RecordManager.</span></div>
 </section>
 
 <section id="example">
@@ -342,7 +342,7 @@ void Calis(rt::core::RecordSession&amp; oturum, FileLogAdapter&amp; dosya, rt::c
     const rt::core::RecordSessionTime ilkZaman{oturum.GetTime()}; // adlar bundan kurulmuştu
     Listele("saat gelmeden once:", ilkZaman);
 
-    // 4) GPS saati bildirdi. Adapter bunu bir sonraki Flush()'ta görür: başlıkları yamalar ve bu
+    // 4) GPS saati bildirdi. Adapter bunu Logger'ın bir sonraki turunda (Poll()) görür: başlıkları yamalar ve bu
     //    çalıştırmanın bütün dosyalarını yeniden adlandırır.
     constexpr std::uint32_t YarimSaniye{500'000'000};
     oturum.SetUtcTime(rt::WallTime::FromCalendar(rt::CalendarTime{

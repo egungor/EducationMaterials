@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · NetworkLogAdapters</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: normal }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>ext<span>::</span>logadapters<span>::</span>Udp / TcpServer / TcpClient<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · LOGADAPTERS</div>
+  <h1>Log satırları network'te,<br><span class="grad">Logger beklemeden</span></h1>
+  <p class="lead">Üç adapter Logger'ın satırlarını network'e taşır: <code>UdpLogAdapter</code> her satırı bir datagram olarak yollar, <code>TcpServerLogAdapter</code> bağlanan izleyicilere gönderir, <code>TcpClientLogAdapter</code> bir log server'ına kendisi bağlanır. Hiçbiri beklemez: socket'in almadığı satır buffer'da durur, buffer dolarsa satır atılır, sayılır ve karşı tarafa bildirilir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="3">0</b><span>adapter: UDP, TCP server, TCP client</span></div><div class="stat"><b data-count="64">0</b><span>KiB: TCP buffer (varsayılan)</span></div><div class="stat"><b data-count="32">0</b><span>byte: binary header</span></div><div class="stat"><b data-count="0">0</b><span>bekleme ve heap (Write / Flush / Poll)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/<wbr>RtExt/<wbr>LogAdapters/<wbr>include/<wbr>rt/<wbr>ext/<wbr>logadapters/<wbr></code> (<code>UdpLogAdapter.h</code>, <code>TcpServerLogAdapter.h</code>, <code>TcpClientLogAdapter.h</code>, <code>LogWire.h</code>); testler: <code>Src/<wbr>RtExt/<wbr>LogAdapters/<wbr>tests/<wbr></code>; CMake hedefi: <code>Rt::Ext::LogAdapters</code>. Kararlar: ADR 0024. Satırların geldiği yer: <a href="Logger.html">Logger</a>; kullanılan socket'ler: <a href="UdpSocket.html">UdpSocket</a>, <a href="TcpStream.html">TcpStream</a>; dosyaya yazan adapter: <a href="FileLogAdapter.html">FileLogAdapter</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Cihaz sahada çalışırken log'u başka bir makineden canlı izlemek ya da merkezi bir yerde toplamak gerekir. Ama network yavaşlayabilir, kablo çıkabilir, karşı taraf kapanabilir. Logger'ın tek thread'i bir socket'te beklerse queue dolar ve diğer adapter'lar da (console, dosya) durur.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Bloklayan socket ile yaz</span><span>network yavaşlarsa Logger durur</span></div>
+<pre class="hl">void Write(const rt::core::LogLine&amp; line) override
+{
+    FormatLine(line);
+    ::send(socket, text, length, 0);   // karşı taraf okumuyorsa bekler
+}
+// - server yoksa program açılışta takılır
+// - bağlantı kopunca kim yeniden kuracak?
+// - yavaş bir izleyici bütün log'u durdurur</pre></div>
+    <div class="good"><div class="codehead"><span>✓ Network log adapter'ları</span><span>hiç beklemez; sığmayan satırı sayar</span></div>
+<pre class="hl">rt::ext::logadapters::TcpServerLogAdapter viewers;
+RT_TRY(viewers.StartUp({.ListenEndpoint =
+    rt::os::Ipv4Endpoint{rt::os::Ipv4Address::Any(), 5514}}));
+RT_TRY(logger.AddAdapter(viewers));
+// - socket ne kadar alırsa o kadar gönderir, gerisi buffer'da bekler
+// - buffer dolarsa satır atılır, sayılır ve karşı tarafa bildirilir
+// - bağlanma, kabul, yeniden deneme: Logger'ın thread'inde, Poll() içinde</pre></div>
+  </div>
+  <h3 style="margin-top:22px">Hangi adapter?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Adapter</th><th>Ne yapar?</th><th>Ne zaman?</th></tr></thead>
+    <tbody>
+      <tr><td><code>UdpLogAdapter</code></td><td>Her satırı bir UDP datagram'ı olarak ayarlanan adrese yollar (tek alıcı, multicast ya da broadcast). Bağlantı ve buffer yoktur.</td><td>Kayıp kabul edilebilirse; birden çok dinleyici varsa; en az iş isteniyorsa.</td></tr>
+      <tr><td><code>TcpServerLogAdapter</code></td><td>Bir portu dinler; bağlanan izleyicilere (en çok 4) satırları yollar. Her izleyici bağlandığı andan sonraki satırları görür.</td><td>Bir mühendis cihaza bağlanıp log'u canlı izleyecekse (eski sistemdeki kullanım).</td></tr>
+      <tr><td><code>TcpClientLogAdapter</code></td><td>Ayarlanan log server'ına kendisi bağlanır; bağlantı yokken satırları buffer'da tutar, kopunca yeniden bağlanır.</td><td>Log'lar merkezi bir server'da toplanacaksa.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">UDP</button><button>TCP server</button><button>TCP client</button><button>Binary</button><button>Sayaçlar</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/logadapters/UdpLogAdapter.h&gt;
+
+rt::ext::logadapters::UdpLogAdapter udp;            // Logger'dan uzun yaşamalı
+RT_ASSERT(udp.StartUp(rt::ext::logadapters::UdpLogAdapterSettings{
+    .Target = rt::os::Ipv4Endpoint{rt::os::Ipv4Address{192, 168, 1, 20}, 5514}}).IsOk());
+RT_ASSERT(logger.AddAdapter(udp).IsOk());
+
+// Diğer ayarlar:
+//   .LocalEndpoint       gönderilen yerel adres ve port (varsayılan: sistem seçer)
+//   .IsBroadcastAllowed  Target bir broadcast adresiyse true olmalı
+//   .MulticastInterface  Target bir multicast grubuysa: hangi interface'ten
+//   .MulticastTtl        multicast datagram'ı kaç router geçebilir (varsayılan 1)
+//   .Format              LogWireFormat::Text (varsayılan) ya da ::Binary
+//   .LineEnd             "\n" (varsayılan) ya da "\r\n"
+
+// Alıcının gördüğü (her datagram bir satır; baştaki sayı Logger'ın sequence numarası):
+//   #41 2026-12-25 15:35:40.113892Z INFO    Ornek/Pompa: pompa açıldı
+//   #42 2026-12-25 15:35:40.113950Z WARNING Ornek/Pompa: basınç yüksek
+//   #44 ...          &lt;- 43 yolda kayboldu: alıcı boşluğu numaradan görür
+// CMake: target_link_libraries(&lt;hedef&gt; PRIVATE Rt::Ext::LogAdapters)</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/ext/logadapters/TcpServerLogAdapter.h&gt;
+
+rt::ext::logadapters::TcpServerLogAdapter viewers;
+RT_ASSERT(viewers.StartUp(rt::ext::logadapters::TcpServerLogAdapterSettings{
+    .ListenEndpoint = rt::os::Ipv4Endpoint{rt::os::Ipv4Address::Any(), 5514},
+    .MaxClientCount = 2}).IsOk());                  // varsayılan 1, en çok 4
+RT_ASSERT(logger.AddAdapter(viewers).IsOk());
+
+// Diğer ayarlar:
+//   .Format      LogWireFormat::Text (varsayılan) ya da ::Binary
+//   .LineEnd     "\n" (varsayılan) ya da "\r\n"
+//   .BufferSize  bir client için bekleyebilecek byte (varsayılan 64 KiB, en az 4 KiB);
+//                StartUp() her client yeri için bu kadar memory alır
+
+// Port 0 verilirse sistem seçer:  viewers.GetLocalEndpoint().Port
+
+// Bağlanan izleyicinin gördüğü (örneğin: nc 192.168.1.10 5514):
+//   # rt-log 1
+//   2026-12-25 15:35:41.002113Z INFO    LogAdapters/TcpServerLogAdapter: log over TCP: client 192.168.1.20:51844 connected
+//   2026-12-25 15:35:41.250871Z INFO    Ornek/Pompa: pompa açıldı
+// İzleyici yokken yazılan satırlar tutulmaz: izleyici bağlandığı andan sonrasını görür.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/ext/logadapters/TcpClientLogAdapter.h&gt;
+
+rt::ext::logadapters::TcpClientLogAdapter remote;
+RT_ASSERT(remote.StartUp(rt::ext::logadapters::TcpClientLogAdapterSettings{
+    .RemoteEndpoint = rt::os::Ipv4Endpoint{rt::os::Ipv4Address{192, 168, 1, 20}, 5514}}).IsOk());
+RT_ASSERT(logger.AddAdapter(remote).IsOk());
+// StartUp() network'e dokunmaz: server ayakta olmasa da başarılıdır.
+// İlk bağlantı denemesi Logger çalışınca (ilk Poll()) başlar.
+
+// Diğer ayarlar:
+//   .LocalEndpoint  bağlanılan yerel adres ve port (varsayılan: sistem seçer)
+//   .Format         LogWireFormat::Text (varsayılan) ya da ::Binary
+//   .LineEnd        "\n" (varsayılan) ya da "\r\n"
+//   .BufferSize     bekleyebilecek byte (varsayılan 64 KiB, en az 4 KiB); bağlantı yokken de dolar
+//   .RetryPeriod    başarısız ya da kopan bağlantıdan sonra yeniden deneme aralığı (varsayılan 5_s)
+
+// Server yokken: satırlar buffer'da bekler; bir kez Warning log'lanır:
+//   log over TCP: cannot connect to 192.168.1.20:5514 (Connection refused); trying again every 5 s
+// Server gelince: bağlanır, "# rt-log 1" ile başlar, bekleyen satırları yollar.
+// Bağlantı koparsa: Info log'lanır, satırlar yine bekler, RetryPeriod sonra yeniden dener.</pre></div>
+    <div class="tab">
+<pre class="hl">// Üç adapter'da da aynı ayar: satır yerine binary record gönderilir.
+settings.Format = rt::ext::logadapters::LogWireFormat::Binary;
+
+// Alıcı tarafta (bir araç, bir test): gelen byte'lardan record okumak
+#include &lt;rt/ext/logadapters/LogWire.h&gt;
+
+rt::Span&lt;const std::byte&gt; bytes{/* socket'ten okunanlar */};
+const rt::Result&lt;rt::ext::logadapters::LogWireRecord&gt; read{rt::ext::logadapters::LogWire::Read(bytes)};
+if (read.IsOk())
+{
+    const rt::ext::logadapters::LogWireRecord&amp; record{read.GetValue()};
+    record.Level;      // rt::core::LogLevel
+    record.Sequence;   // Logger'ın sequence numarası
+    record.Time;       // rt::WallTime, UTC
+    record.Unit;       // view'lar bytes'ın içini gösterir
+    record.Object;
+    record.Text;
+    record.IsNotice;   // true: adapter'ın bildirimi ("3 lines dropped")
+    record.Size;       // sonraki record bu kadar byte ileride
+}
+else if (read.HasFailedWith(rt::ErrKind::EndOfFile))
+{
+    // record henüz tam gelmedi: daha fazla byte bekle (TCP'de olağan)
+}
+else
+{
+    // ErrKind::ProtocolError: bu byte'lar bir record değil
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Üçünde de GetCounters() her thread'den çağrılabilir; bir kopya döner.
+const rt::ext::logadapters::UdpLogAdapterCounters u{udp.GetCounters()};
+u.SentLineCount;      // sistemin aldığı datagram (ulaşan değil)
+u.DroppedLineCount;   // sistemin almadığı satır
+u.SentByteCount;
+
+const rt::ext::logadapters::TcpServerLogAdapterCounters s{viewers.GetCounters()};
+s.SentLineCount;            // client'lara tam gönderilen satır (client'lar üzerinden toplam)
+s.DroppedLineCount;         // bir client'ın buffer'ına sığmayan satır
+s.SentByteCount;
+s.ConnectionCount;          // kabul edilen client
+s.RefusedConnectionCount;   // yer olmadığı için hemen kapatılan bağlantı
+s.ClientCount;              // şu an bağlı
+
+const rt::ext::logadapters::TcpClientLogAdapterCounters c{remote.GetCounters()};
+c.SentLineCount;
+c.DroppedLineCount;   // buffer'a sığmayan ya da kopan bağlantının yarıda bıraktığı satır
+c.SentByteCount;
+c.ConnectionCount;    // bağlantı kaç kez kuruldu
+c.IsConnected;
+
+if (!c.IsConnected)
+{
+    // örneğin operatöre: log server'ına bağlı değil
+}</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · NASIL ÇALIŞIR</div>
+  <h2>Bir satırın network'e yolu</h2>
+  <p class="sub">Adapter'ların kendi thread'i yoktur: her şey Logger'ın thread'inde, <code>Write()</code>, <code>Flush()</code> ve <code>Poll()</code> içinde olur. Socket'lerin hepsi non-blocking'dir.</p>
+  <div class="steps">
+    <div class="step"><div><h3>1 · Write(): satırı wire biçimine çevir</h3><p class="sub" style="margin:0">Satır ayarlanan biçimde kurulur (<code>LogWire::PutLine</code>): metin satırı ya da binary record. En çok 1088 byte.</p></div></div>
+    <div class="step"><div><h3>2 · UDP: hemen yolla</h3><p class="sub" style="margin:0">Tek bir <code>SendTo()</code>. Sistem almazsa (send buffer dolu, route yok) satır atılır ve sayılır; ilki bir Warning ile bildirilir.</p></div></div>
+    <div class="step"><div><h3>3 · TCP: buffer'a koy, socket ne kadar alırsa gönder</h3><p class="sub" style="margin:0">Satır o bağlantının buffer'ına bütün olarak girer; ardından <code>TrySendSome()</code> ile socket'in aldığı kadarı gönderilir. Kalan, sonraki <code>Write()</code>, <code>Flush()</code> ya da <code>Poll()</code>'da devam eder. Buffer'da yer yoksa satır atılır ve sayılır.</p></div></div>
+    <div class="step"><div><h3>4 · Poll(): bağlantı işleri</h3><p class="sub" style="margin:0">Logger'ın thread'i her turunda çağırır (en geç her <code>DrainPeriod</code>'da), satır yazılmasa da. Server adapter'ı bekleyen bağlantıları kabul eder; client adapter'ı bağlanmayı başlatır, bitirir ya da <code>RetryPeriod</code> dolunca yeniden dener. İkisi de karşı tarafın gönderdiğini okuyup atar ve bekleyen byte'ları göndermeyi sürdürür.</p></div></div>
+    <div class="step"><div><h3>5 · Yer açılınca: bildirim</h3><p class="sub" style="margin:0">Satır atıldıysa, buffer'da yeniden yer olunca sıradaki satırdan önce bir bildirim gider: <code># 3 lines dropped</code>. Karşı taraf log'da boşluk olduğunu ve büyüklüğünü görür.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">Metin biçimi</h3>
+<pre># rt-log 1
+2026-12-25 15:35:41.250871Z INFO    Ornek/Pompa: pompa açıldı, hedef 4 bar
+2026-12-25 15:35:41.250913Z WARNING Ornek/Pompa: basınç yüksek: 6 bar
+# 3 lines dropped
+2026-12-25 15:35:44.801220Z INFO    Ornek/Pompa: pompa kapandı</pre>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Satır</th><th>Anlamı</th></tr></thead>
+    <tbody>
+      <tr><td><code># rt-log 1</code></td><td>Her TCP bağlantısının ilk satırı: biçim sürümü. UDP'de yoktur.</td></tr>
+      <tr><td><code># N lines dropped</code></td><td>Adapter'ın bildirimi: bu noktadan önce N satır gönderilemedi. <code>#</code> ile başlayan her satır adapter'ındır, programın değil.</td></tr>
+      <tr><td><code>#41 2026-…</code> (yalnızca UDP)</td><td>Satır Logger'ın sequence numarasıyla başlar; datagram kaybolursa alıcı numaradaki boşluktan anlar.</td></tr>
+      <tr><td>Diğerleri</td><td>Log satırları, console ile aynı düzende (<code>FormatLogLine</code>), ayarlanan satır sonuyla.</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">Binary record</h3>
+  <p class="sub">32 byte'lık header (little-endian), ardından unit adı, object adı ve metin (UTF-8, sonlandırıcı yok). Her record kendi başına okunur; TCP'de selam satırı yoktur.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Offset</th><th>Boyut</th><th>Alan</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td>4</td><td>magic: <code>RTLG</code></td></tr>
+      <tr><td>4</td><td>1</td><td>version: 1</td></tr>
+      <tr><td>5</td><td>1</td><td>level (<code>rt::core::LogLevel</code>: 0 Trace … 4 Error)</td></tr>
+      <tr><td>6</td><td>2</td><td>flags: bit 0 metin kesildi, bit 1 adapter'ın bildirimi</td></tr>
+      <tr><td>8</td><td>8</td><td>sequence numarası (bildirimde 0)</td></tr>
+      <tr><td>16</td><td>8</td><td>zaman: UTC, 1970'ten beri nanosaniye</td></tr>
+      <tr><td>24</td><td>1</td><td>unit adının uzunluğu</td></tr>
+      <tr><td>25</td><td>1</td><td>object adının uzunluğu</td></tr>
+      <tr><td>26</td><td>2</td><td>metnin uzunluğu</td></tr>
+      <tr><td>28</td><td>4</td><td>reserved (0)</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Sınırlar ve davranış</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Durum</th><th>Ne olur?</th></tr></thead>
+    <tbody>
+      <tr><td>Karşı taraf yavaş okuyor (TCP)</td><td>Socket dolar, sonra o bağlantının buffer'ı dolar, sonra satırlar atılır ve sayılır. Yer açılınca <code># N lines dropped</code> gider. Log'layan kod, Logger ve diğer adapter'lar etkilenmez.</td></tr>
+      <tr><td>Server adapter'ında birden çok client</td><td>Her client'ın kendi buffer'ı vardır: yavaş olan yalnızca kendi satırlarını kaybeder.</td></tr>
+      <tr><td>Server adapter'ına bağlı kimse yok</td><td>Satırlar tutulmaz ve sayılmaz. Geçmişi görmek için dosya adapter'ı vardır.</td></tr>
+      <tr><td><code>MaxClientCount</code> dolu, biri daha bağlanıyor</td><td>Bağlantı kabul edilip hemen kapatılır, <code>RefusedConnectionCount</code> artar ve bir Info satırı log'lanır.</td></tr>
+      <tr><td>Client bağlantıyı kapattı</td><td>Yeri boşalır, buffer'ında bekleyenler atılır, bir Info satırı log'lanır. Yeni bir client o yere girebilir.</td></tr>
+      <tr><td>Client adapter'ının server'ı yok</td><td><code>StartUp()</code> yine başarılıdır. Satırlar buffer'da bekler; bir kez Warning log'lanır; her <code>RetryPeriod</code>'da yeniden denenir. Bitmeyen bir deneme de <code>RetryPeriod</code> sonunda bırakılır.</td></tr>
+      <tr><td>Client adapter'ının bağlantısı koptu</td><td>Bir Info satırı log'lanır; bekleyen satırlar durur. Yeni bağlantı selam satırıyla ve tam bir satırla başlar: yarısı gitmiş satır atılır ve sayılır.</td></tr>
+      <tr><td>Karşı taraf bir şey gönderiyor</td><td>Okunur ve atılır. Adapter'lar yalnızca gönderir; uzaktan level değiştirmek gibi komutlar uygulamanın işidir.</td></tr>
+      <tr><td>UDP datagram'ı yolda kayboldu</td><td>Adapter bilemez. Alıcı sequence numarasındaki boşluktan görür.</td></tr>
+      <tr><td><code>StartUp()</code> başarısız</td><td>Geçersiz ayar <code>InvalidArgument</code>; socket açılamıyor ya da port doluysa onun hatası (UDP ve server). Hiçbir şey tutulmaz; yeniden çağrılabilir.</td></tr>
+      <tr><td>Uzun satır</td><td>Bir satır ya da record en çok 1088 byte'tır: adlar 255 byte'ta, metin kalan yerde kesilir (binary'de flag ile işaretlenir). Bir UDP datagram'ı Ethernet'te bölünmez.</td></tr>
+      <tr><td>Güvenlik</td><td>Şifreleme ve kimlik doğrulama yoktur: log açık metin gider ve server adapter'ına bağlanan herkes okur. Kapalı ağ içindir.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td>Log çağrısı (<code>RT_LOG_INFO</code> …)</td><td class="yes">✓</td><td>Adapter'a hiç dokunmaz: satır queue'ya girer (bkz. Logger).</td></tr>
+      <tr><td><code>GetCounters</code></td><td class="yes">✓</td><td>Atomic okumalar.</td></tr>
+      <tr><td><code>Write</code>, <code>Flush</code>, <code>Poll</code></td><td class="no">✗</td><td>Logger'ın thread'ine aittir. Heap kullanmaz ve beklemez, ama system call yapar (<code>send</code>, <code>recv</code>, <code>accept</code>, <code>connect</code>).</td></tr>
+      <tr><td><code>StartUp</code></td><td class="no">✗</td><td>Memory alır, socket açar: startup evresi.</td></tr>
+      <tr><td><code>LogWire::PutLine</code>, <code>PutNotice</code>, <code>Read</code></td><td class="yes">✓</td><td>Yalnızca verilen buffer üzerinde çalışır.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Hiçbir çağrı network'ü beklemez; en kötü durumda satır atılır ve sayılır. Linux'ta denendi; Windows derlemesi ve testleri CI'da çalışır. POSIX tabanlı custom OS'ta ve hedef donanımda henüz denenmedi. Multicast ve broadcast gerçek bir ağda denenmedi (testler loopback kullanır).</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0024-network-log-adapters.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden üç ayrı adapter?</h3><div class="why"><p>Üç kullanımın ayarları ve davranışı farklıdır (hedef adres, dinlenen port, yeniden bağlanma). Tek sınıfta "mod" ayarı, yarısı o modda anlamsız alanlar demek olurdu. Proje hangisini istiyorsa onu ekler; birden çoğu birlikte çalışır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden hiç beklemiyor?</h3><div class="why"><p>Logger'ın tek thread'i bütün adapter'lara hizmet eder. Bir socket'te beklerse console ve dosya da durur, queue dolar. Bu yüzden network yavaşladığında kaybeden yalnızca network adapter'ıdır, o da sayarak.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden sabit buffer ve satır atma?</h3><div class="why"><p>Bellek startup'ta bir kez alınır ve büyümez. Sınırsız kuyruk, kopuk bir kabloda belleği tüketirdi. Atılan satır sayılır ve karşı tarafa bildirilir; log'un tamamı dosya adapter'ındadır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden bağlantı işleri Poll() içinde?</h3><div class="why"><p>Bağlanma ve kabul, satır yazılmasa da ilerlemelidir. Ayrı bir thread yerine Logger'ın thread'i her turunda <code>Poll()</code> çağırır: socket'e tek thread dokunur, kilit gerekmez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden iki biçim?</h3><div class="why"><p>Metin her araçla okunur (<code>nc</code>, terminal) ve varsayılandır. Binary record alanları ayrıştırmadan verir; eski sistemin araçları binary bekliyordu. Biçim ayardan seçilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden her record kendi başına ve 32 byte header?</h3><div class="why"><p>Bir record tek başına anlaşılır: UDP'de sıra ve bağlantı yoktur, TCP'de bir izleyici akışın ortasında bağlanır. Sabit header, uzunlukları okuyup record'u atlamayı kolaylaştırır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden server adapter'ı izleyici yokken satır tutmuyor?</h3><div class="why"><p>Kimse bağlanmayabilir; tutulan satırlar boşuna yer kaplar ve ilk bağlanan eski bir yığınla karşılaşırdı. Client adapter'ı ise bilinen bir server'a gönderir: kısa bir kesintiyi buffer kapatır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden adapter olaylarını Logger üzerinden bildiriyor?</h3><div class="why"><p>Bağlantı kurulamıyorsa bunu o bağlantıdan söylemek olmaz. Logger üzerinden giden satır console'da, dosyada ve diğer adapter'larda görünür.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> şifreleme ve kimlik doğrulama, IPv6, binary record'ları okuyan izleme aracı, RedisServer adapter'ı.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Üç adapter aynı Logger'a eklenir; karşı taraflar da programın içindedir (loopback): bir UDP alıcısı, server adapter'ına bağlanan bir izleyici ve client adapter'ının bağlandığı bir log server'ı. Client adapter'ı binary record gönderir, diğer ikisi metin. Yazdırırken zaman damgası çıkarılır ve yalnızca programın kendi satırları gösterilir; böylece çıktı her çalıştırmada aynıdır.</p>
+  <div class="codehead"><span>NetworkLogAdaptersExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Üç network log adapter'ı tek programda: UdpLogAdapter (metin), TcpServerLogAdapter (metin) ve
+// TcpClientLogAdapter (binary). Karşı taraflar da bu programın içinde, loopback üzerinde: bir UDP
+// alıcısı, server adapter'ına bağlanan bir izleyici ve client adapter'ının bağlandığı bir log server'ı.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/core/Log.h&gt;
+#include &lt;rt/core/LogLevel.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/logadapters/LogWire.h&gt;
+#include &lt;rt/ext/logadapters/TcpClientLogAdapter.h&gt;
+#include &lt;rt/ext/logadapters/TcpServerLogAdapter.h&gt;
+#include &lt;rt/ext/logadapters/UdpLogAdapter.h&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Ipv4Endpoint.h&gt;
+#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/os/TcpListener.h&gt;
+#include &lt;rt/os/TcpStream.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/os/UdpSocket.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+#include &lt;string_view&gt;
+
+RT_LOG_OBJECT("Pompa")
+
+namespace
+{
+
+using namespace rt::literals;
+using rt::ext::logadapters::LogWire;
+using rt::ext::logadapters::LogWireFormat;
+using rt::ext::logadapters::LogWireRecord;
+using rt::ext::logadapters::TcpClientLogAdapter;
+using rt::ext::logadapters::TcpServerLogAdapter;
+using rt::ext::logadapters::UdpLogAdapter;
+using rt::os::Ipv4Address;
+using rt::os::Ipv4Endpoint;
+
+constexpr rt::Duration Sabir{rt::Duration::FromSeconds(10)};
+constexpr int SatirSayisi{3};                 // programın yazdığı log satırı
+constexpr std::string_view Bizim{"/Pompa: "}; // adapter'ların kendi satırlarını değil, bunları gösteriyoruz
+
+// Karşı tarafların okuduğu byte'lar. Örnek tek thread'den okur; stack'te yer tutmasın diye burada.
+std::array&lt;std::byte, 4096&gt; tampon{};
+std::size_t dolu{0};
+
+std::string_view Metin(std::size_t baslangic, std::size_t uzunluk)
+{
+    return {reinterpret_cast&lt;const char*&gt;(tampon.data()) + baslangic, uzunluk}; // NOLINT(*-reinterpret-cast)
+}
+
+// Bir metin satırını yazdırır. Zaman damgası her çalıştırmada değiştiği için çıkarılır:
+// "#5 2026-12-25 10:00:00.000000Z INFO ..." -&gt; "#5 INFO ...". Adapter'ın '#' satırları olduğu gibi yazılır.
+void SatirYaz(std::string_view satir)
+{
+    const std::size_t damgaSonu{satir.find("Z ")};
+    if (satir.starts_with("# ") || damgaSonu == std::string_view::npos)
+    {
+        std::printf("  %.*s\n", static_cast&lt;int&gt;(satir.size()), satir.data());
+        return;
+    }
+    // UDP'de satır "#&lt;sequence&gt; " ile başlar; o kısım kalır.
+    const std::string_view onEk{satir.substr(0, satir.starts_with("#") ? satir.find(' ') + 1 : 0)};
+    const std::string_view kalan{satir.substr(damgaSonu + 2)};
+    std::printf("  %.*s%.*s\n", static_cast&lt;int&gt;(onEk.size()), onEk.data(), static_cast&lt;int&gt;(kalan.size()),
+                kalan.data());
+}
+
+// UDP alıcısı: her datagram bir satırdır.
+void UdpOku(rt::os::UdpSocket&amp; alici)
+{
+    std::printf("UDP alıcısı (her datagram bir satır):\n");
+    const rt::TimePoint sonZaman{rt::os::MonotonicClock::Now() + Sabir};
+    int gorulen{0};
+    while (gorulen &lt; SatirSayisi &amp;&amp; rt::os::MonotonicClock::Now() &lt; sonZaman) // ends: satırlar geldi ya da sabır bitti
+    {
+        const rt::Result&lt;rt::os::UdpDatagram&gt; datagram{alici.TryReceiveFor(tampon, 100_ms)};
+        if (!datagram.IsOk())
+        {
+            continue;
+        }
+        std::string_view satir{Metin(0, datagram.GetValue().Size)};
+        if (satir.find(Bizim) != std::string_view::npos)
+        {
+            satir.remove_suffix(1); // satır sonu
+            SatirYaz(satir);
+            ++gorulen;
+        }
+    }
+}
+
+// Bağlantıdan, tampona sığdığı kadar, yeni byte okur.
+void TcpOku(rt::os::TcpStream&amp; baglanti)
+{
+    const rt::Result&lt;std::size_t&gt; okunan{baglanti.TryReceiveFor(rt::Span&lt;std::byte&gt;(tampon).GetSubspan(dolu), 100_ms)};
+    if (okunan.IsOk())
+    {
+        dolu += okunan.GetValue();
+    }
+}
+
+// Server adapter'ına bağlanan izleyici: bir metin akışı. İlk satır adapter'ın selamıdır.
+void IzleyiciOku(rt::os::TcpStream&amp; izleyici)
+{
+    std::printf("TCP server adapter'ına bağlanan izleyici (metin akışı):\n");
+    const rt::TimePoint sonZaman{rt::os::MonotonicClock::Now() + Sabir};
+    dolu = 0;
+    std::size_t satirBasi{0};
+    int gorulen{0};
+    while (gorulen &lt; SatirSayisi &amp;&amp; rt::os::MonotonicClock::Now() &lt; sonZaman) // ends: satırlar geldi ya da sabır bitti
+    {
+        TcpOku(izleyici);
+        std::size_t satirSonu{Metin(0, dolu).find('\n', satirBasi)};
+        while (satirSonu != std::string_view::npos) // ends: tamponda tam satır kalmadı
+        {
+            const std::string_view satir{Metin(satirBasi, satirSonu - satirBasi)};
+            if (satir.starts_with("# ") || satir.find(Bizim) != std::string_view::npos)
+            {
+                SatirYaz(satir);
+                gorulen += satir.starts_with("# ") ? 0 : 1;
+            }
+            satirBasi = satirSonu + 1;
+            satirSonu = Metin(0, dolu).find('\n', satirBasi);
+        }
+    }
+}
+
+// Client adapter'ının bağlandığı log server'ı: binary record'lar. LogWire::Read() her birini çözer.
+void RecordOku(rt::os::TcpStream&amp; baglanti)
+{
+    std::printf("TCP client adapter'ının bağlandığı log server'ı (binary record'lar):\n");
+    const rt::TimePoint sonZaman{rt::os::MonotonicClock::Now() + Sabir};
+    dolu = 0;
+    std::size_t recordBasi{0};
+    int gorulen{0};
+    while (gorulen &lt; SatirSayisi &amp;&amp;
+           rt::os::MonotonicClock::Now() &lt; sonZaman) // ends: record'lar geldi ya da sabır bitti
+    {
+        TcpOku(baglanti);
+        rt::Result&lt;LogWireRecord&gt; okunan{
+            LogWire::Read(rt::Span&lt;const std::byte&gt;(tampon).GetSubspan(recordBasi, dolu - recordBasi))};
+        while (okunan.IsOk()) // ends: tamponda tam record kalmadı (EndOfFile)
+        {
+            const LogWireRecord&amp; record{okunan.GetValue()};
+            if (record.Object == rt::StringView("Pompa"))
+            {
+                const rt::StringView seviye{rt::core::GetName(record.Level)};
+                std::printf("  %zu byte: sequence %llu, %.*s, %.*s/%.*s, \"%.*s\"\n", record.Size,
+                            static_cast&lt;unsigned long long&gt;(record.Sequence), static_cast&lt;int&gt;(seviye.size()),
+                            seviye.data(), static_cast&lt;int&gt;(record.Unit.size()), record.Unit.data(),
+                            static_cast&lt;int&gt;(record.Object.size()), record.Object.data(),
+                            static_cast&lt;int&gt;(record.Text.size()), record.Text.data());
+                ++gorulen;
+            }
+            recordBasi += record.Size;
+            okunan = LogWire::Read(rt::Span&lt;const std::byte&gt;(tampon).GetSubspan(recordBasi, dolu - recordBasi));
+        }
+    }
+}
+
+// İki TCP bağlantısı da kurulana kadar bekler: bağlantıları Logger'ın thread'i (Poll()) kurar.
+void BaglantilariBekle(const TcpServerLogAdapter&amp; server, const TcpClientLogAdapter&amp; client)
+{
+    const rt::TimePoint sonZaman{rt::os::MonotonicClock::Now() + Sabir};
+    while ((server.GetCounters().ClientCount == 0 || !client.GetCounters().IsConnected) &amp;&amp;
+           rt::os::MonotonicClock::Now() &lt; sonZaman) // ends: bağlandılar ya da sabır bitti
+    {
+        rt::os::ThisThread::SleepFor(1_ms);
+    }
+}
+
+void SayaclariYaz(const UdpLogAdapter&amp; udp, const TcpServerLogAdapter&amp; server, const TcpClientLogAdapter&amp; client)
+{
+    std::printf("Sayaçlar:\n");
+    std::printf("  UDP: atılan satır %llu\n", static_cast&lt;unsigned long long&gt;(udp.GetCounters().DroppedLineCount));
+    std::printf("  TCP server: client %zu, geri çevrilen %llu, atılan satır %llu\n", server.GetCounters().ClientCount,
+                static_cast&lt;unsigned long long&gt;(server.GetCounters().RefusedConnectionCount),
+                static_cast&lt;unsigned long long&gt;(server.GetCounters().DroppedLineCount));
+    std::printf("  TCP client: bağlantı %llu, atılan satır %llu\n",
+                static_cast&lt;unsigned long long&gt;(client.GetCounters().ConnectionCount),
+                static_cast&lt;unsigned long long&gt;(client.GetCounters().DroppedLineCount));
+}
+
+// Karşı taraflar: UDP alıcısı, server adapter'ına bağlanan izleyici, client adapter'ının log server'ı.
+struct KarsiTaraf
+{
+    rt::os::UdpSocket UdpAlici;
+    rt::os::TcpListener LogServer;
+    rt::os::TcpStream Izleyici;
+    rt::os::TcpStream Gelen; // log server'ının client adapter'ından aldığı bağlantı
+};
+
+rt::Status Calis(KarsiTaraf&amp; karsi)
+{
+    // Port 0: boş bir portu sistem seçer.
+    RT_TRY(karsi.UdpAlici.StartUp({.LocalEndpoint = Ipv4Endpoint{Ipv4Address::Loopback(), 0}}));
+    RT_TRY(karsi.LogServer.StartUp({.LocalEndpoint = Ipv4Endpoint{Ipv4Address::Loopback(), 0}}));
+
+    // 1) Adapter'lar: StartUp() memory'yi alır; UDP ve server adapter'ı socket'ini de açar. Hiçbiri
+    //    beklemez. Client adapter'ı bağlantıyı Logger çalışınca kurar, server'ı ayakta olmasa da başlar.
+    UdpLogAdapter udp;
+    RT_TRY(udp.StartUp({.Target = karsi.UdpAlici.GetLocalEndpoint()}));
+    TcpServerLogAdapter server;
+    RT_TRY(server.StartUp({.ListenEndpoint = Ipv4Endpoint{Ipv4Address::Loopback(), 0}}));
+    TcpClientLogAdapter client;
+    RT_TRY(client.StartUp({.RemoteEndpoint = karsi.LogServer.GetLocalEndpoint(), .Format = LogWireFormat::Binary}));
+
+    // 2) Logger'a eklenirler; bundan sonra her satır üçüne de gider.
+    rt::core::Logger logger;
+    RT_TRY(logger.StartUp({.DrainPeriod = 1_ms}));
+    RT_TRY(logger.AddAdapter(udp));
+    RT_TRY(logger.AddAdapter(server));
+    RT_TRY(logger.AddAdapter(client));
+    RT_TRY(logger.Start());
+
+    // 3) Bir izleyici server adapter'ına bağlanır; log server'ı client adapter'ının bağlantısını alır.
+    //    Bağlantıları adapter'lar Logger'ın thread'inde (Poll()) kurar ve kabul eder.
+    RT_TRY(karsi.Izleyici.StartUp({.RemoteEndpoint = server.GetLocalEndpoint()}));
+    RT_TRY(karsi.LogServer.TryAcceptFor(karsi.Gelen, Sabir));
+    BaglantilariBekle(server, client);
+
+    // 4) Program log yazar: çağrı hiçbir network işi yapmaz, satırı Logger'ın queue'suna bırakır.
+    RT_LOG_INFO("pompa açıldı, hedef ", 4, " bar");
+    RT_LOG_WARNING("basınç yüksek: ", 6, " bar");
+    RT_LOG_INFO("pompa kapandı");
+
+    // 5) Karşı tarafların gördüğü.
+    UdpOku(karsi.UdpAlici);
+    IzleyiciOku(karsi.Izleyici);
+    RecordOku(karsi.Gelen);
+
+    logger.RequestStop();
+    logger.Join();
+    SayaclariYaz(udp, server, client);
+    return rt::Ok();
+}
+
+} // namespace
+
+int main()
+{
+    static KarsiTaraf karsi; // stack'te yer tutmasın
+    const rt::Status durum{Calis(karsi)};
+    if (!durum.IsOk())
+    {
+        std::printf("hata\n");
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>UDP alıcısı (her datagram bir satır):
+  #3 INFO    Ornek/Pompa: pompa açıldı, hedef 4 bar
+  #4 WARNING Ornek/Pompa: basınç yüksek: 6 bar
+  #5 INFO    Ornek/Pompa: pompa kapandı
+TCP server adapter'ına bağlanan izleyici (metin akışı):
+  # rt-log 1
+  INFO    Ornek/Pompa: pompa açıldı, hedef 4 bar
+  WARNING Ornek/Pompa: basınç yüksek: 6 bar
+  INFO    Ornek/Pompa: pompa kapandı
+TCP client adapter'ının bağlandığı log server'ı (binary record'lar):
+  70 byte: sequence 3, INFO, Ornek/Pompa, "pompa açıldı, hedef 4 bar"
+  65 byte: sequence 4, WARNING, Ornek/Pompa, "basınç yüksek: 6 bar"
+  56 byte: sequence 5, INFO, Ornek/Pompa, "pompa kapandı"
+Sayaçlar:
+  UDP: atılan satır 0
+  TCP server: client 1, geri çevrilen 0, atılan satır 0
+  TCP client: bağlantı 1, atılan satır 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Log'layan kod üç <code>RT_LOG_*</code> çağrısından ibaret: hangi adapter'ların ekli olduğunu bilmiyor. Sequence numaraları 3'ten başlıyor, çünkü ilk iki satırı adapter'lar kendileri yazdı (izleyici bağlandı, log server'ına bağlanıldı); bu satırlar da üç yere gitti, örnek yalnızca yazdırmıyor. Aynı satır UDP'de numarasıyla, TCP metin akışında selamdan sonra, binary'de alanlarına ayrılmış olarak görünüyor.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · NetworkLogAdapters · kod: <code>Src/<wbr>RtExt/<wbr>LogAdapters/<wbr>include/<wbr>rt/<wbr>ext/<wbr>logadapters/<wbr>LogWire.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+</body>
+</html>
