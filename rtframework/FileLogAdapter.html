@@ -277,17 +277,18 @@ private:
     static constexpr std::uint64_t Saniye{4'567'890};
 };
 
-// Oturumun şu anki zamanına göre "sys" serisinin adlarını kuran yardımcı.
-RecordSeries SeriOf(const rt::core::RecordSession&amp; oturum)
+// Oturumun verilen zamanına göre "sys" serisinin adlarını kuran yardımcı.
+RecordSeries SeriOf(const rt::core::RecordSessionTime&amp; zaman)
 {
     RecordSeries seri{.Directory = Klasor, .Prefix = "sys", .Extension = "log"};
-    seri.SetTime(oturum.GetTime());
+    seri.SetTime(zaman);
     return seri;
 }
 
 // Serinin diskte duran dosyalarını, klasör olmadan yazdırır.
-void Listele(const char* baslik, const RecordSeries&amp; seri)
+void Listele(const char* baslik, const rt::core::RecordSessionTime&amp; zaman)
 {
+    const RecordSeries seri{SeriOf(zaman)};
     std::printf("%s\n", baslik);
     for (std::uint64_t chunk = 0; chunk &lt; EnCokChunk; ++chunk) // ends: EnCokChunk
     {
@@ -299,8 +300,9 @@ void Listele(const char* baslik, const RecordSeries&amp; seri)
     }
 }
 
-void Temizle(const RecordSeries&amp; seri)
+void Temizle(const rt::core::RecordSessionTime&amp; zaman)
 {
+    const RecordSeries seri{SeriOf(zaman)};
     for (std::uint64_t chunk = 0; chunk &lt; EnCokChunk; ++chunk) // ends: EnCokChunk
     {
         RecordPath yol;
@@ -331,6 +333,45 @@ void OlcumleriLogla(int ilk, int adet)
     }
 }
 
+// Programın çalışan kısmı: log yazar, saat gelir, yine log yazar; arada dosyaların adlarını gösterir.
+void Calis(rt::core::RecordSession&amp; oturum, FileLogAdapter&amp; dosya, rt::core::Logger&amp; logger)
+{
+    constexpr int IlkAdet{15};
+    OlcumleriLogla(0, IlkAdet);
+    Bekle(dosya, [](const FileLogAdapterCounters&amp; sayaclar) { return sayaclar.WrittenLineCount &gt;= IlkAdet; });
+    const rt::core::RecordSessionTime ilkZaman{oturum.GetTime()}; // adlar bundan kurulmuştu
+    Listele("saat gelmeden once:", ilkZaman);
+
+    // 4) GPS saati bildirdi. Adapter bunu bir sonraki Flush()'ta görür: başlıkları yamalar ve bu
+    //    çalıştırmanın bütün dosyalarını yeniden adlandırır.
+    constexpr std::uint32_t YarimSaniye{500'000'000};
+    oturum.SetUtcTime(rt::WallTime::FromCalendar(rt::CalendarTime{
+        .Year = 2026, .Month = 11, .Day = 16, .Hour = 14, .Minute = 27, .Second = 42, .Nanosecond = YarimSaniye}));
+    RT_LOG_INFO("GPS saati alindi");
+    // Beklenen: GPS satırı ve adapter'ın kendi "renamed" satırı da dosyada.
+    Bekle(dosya, [](const FileLogAdapterCounters&amp; sayaclar) {
+        return sayaclar.RenamedFileCount != 0 &amp;&amp; sayaclar.WrittenLineCount &gt;= IlkAdet + 2;
+    });
+
+    // 5) Sonraki satırlar yeni adlı dosyalara gider.
+    constexpr int SonAdet{10};
+    OlcumleriLogla(IlkAdet, SonAdet);
+    logger.RequestStop();
+    logger.Join();
+    RT_ASSERT(dosya.Close().IsOk());
+
+    Listele("saat geldikten sonra:", oturum.GetTime());
+    const FileLogAdapterCounters sayaclar{dosya.GetCounters()};
+    std::printf("yazilan satir %llu, kayip %llu, acilan dosya %llu, yeniden adlandirilan %llu\n",
+                static_cast&lt;unsigned long long&gt;(sayaclar.WrittenLineCount),
+                static_cast&lt;unsigned long long&gt;(sayaclar.LostLineCount),
+                static_cast&lt;unsigned long long&gt;(sayaclar.ChunkCount),
+                static_cast&lt;unsigned long long&gt;(sayaclar.RenamedFileCount));
+
+    Temizle(ilkZaman);
+    Temizle(oturum.GetTime());
+}
+
 } // namespace
 
 int main()
@@ -358,40 +399,7 @@ int main()
     RT_ASSERT(logger.AddAdapter(dosya).IsOk());
     RT_ASSERT(logger.Start().IsOk());
 
-    constexpr int IlkAdet{15};
-    OlcumleriLogla(0, IlkAdet);
-    Bekle(dosya, [](const FileLogAdapterCounters&amp; sayaclar) { return sayaclar.WrittenLineCount &gt;= IlkAdet; });
-    const RecordSeries senkronsuz{SeriOf(oturum)};
-    Listele("saat gelmeden once:", senkronsuz);
-
-    // 4) GPS saati bildirdi. Adapter bunu bir sonraki Flush()'ta görür: başlıkları yamalar ve bu
-    //    çalıştırmanın bütün dosyalarını yeniden adlandırır.
-    constexpr std::uint32_t YarimSaniye{500'000'000};
-    oturum.SetUtcTime(rt::WallTime::FromCalendar(rt::CalendarTime{
-        .Year = 2026, .Month = 11, .Day = 16, .Hour = 14, .Minute = 27, .Second = 42, .Nanosecond = YarimSaniye}));
-    RT_LOG_INFO("GPS saati alindi");
-    // Beklenen: GPS satırı ve adapter'ın kendi "renamed" satırı da dosyada.
-    Bekle(dosya, [](const FileLogAdapterCounters&amp; sayaclar) {
-        return sayaclar.RenamedFileCount != 0 &amp;&amp; sayaclar.WrittenLineCount &gt;= IlkAdet + 2;
-    });
-
-    // 5) Sonraki satırlar yeni adlı dosyalara gider.
-    constexpr int SonAdet{10};
-    OlcumleriLogla(IlkAdet, SonAdet);
-    logger.RequestStop();
-    logger.Join();
-    RT_ASSERT(dosya.Close().IsOk());
-
-    Listele("saat geldikten sonra:", SeriOf(oturum));
-    const FileLogAdapterCounters sayaclar{dosya.GetCounters()};
-    std::printf("yazilan satir %llu, kayip %llu, acilan dosya %llu, yeniden adlandirilan %llu\n",
-                static_cast&lt;unsigned long long&gt;(sayaclar.WrittenLineCount),
-                static_cast&lt;unsigned long long&gt;(sayaclar.LostLineCount),
-                static_cast&lt;unsigned long long&gt;(sayaclar.ChunkCount),
-                static_cast&lt;unsigned long long&gt;(sayaclar.RenamedFileCount));
-
-    Temizle(senkronsuz);
-    Temizle(SeriOf(oturum));
+    Calis(oturum, dosya, logger);
     return 0;
 }</pre>
   <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
