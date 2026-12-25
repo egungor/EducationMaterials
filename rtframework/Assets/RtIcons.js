@@ -16,6 +16,7 @@
     Topic: ["dom", '<circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7.5 11l9.5-5M7.5 12H17M7.5 13l9.5 5"/>'],
     Logger: ["dom", '<path d="M4 6h11M4 10h8M4 14h11M4 18h6"/><path d="M17 9l4 3-4 3M13 12h8"/>'],
     FileLogAdapter: ["dom", '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 15h6M9 18h4"/>'],
+    NetworkLogAdapters: ["dom", '<path d="M5 4h9v6H5z"/><path d="M7 7h5"/><circle cx="6" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="18" cy="19" r="2"/><path d="M9.5 10v3M6 17v-4h12v4M12 13v4"/>'],
     RecordSession: ["dom", '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><circle cx="12" cy="14" r="3.2"/><path d="M12 12.4V14l1.1.8"/>'],
     IpcReceiver: ["dom", '<rect x="2" y="6" width="7" height="12" rx="2"/><rect x="15" y="6" width="7" height="12" rx="2"/><path d="M9 10h6M13 8l2 2-2 2M15 14H9M11 12l-2 2 2 2"/>'],
     // Errors and checks

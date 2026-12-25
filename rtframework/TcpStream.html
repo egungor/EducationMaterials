@@ -72,7 +72,7 @@ RT_TRY(link.ReceiveExactly(header)); // tam header.size()
   <div class="eyebrow">02 · KULLANIM</div>
   <h2>En sık yapılan işler</h2>
   <div class="tabs">
-    <div class="seg"><button class="on">Client</button><button>Server</button><button>Gönder / al</button><button>Kapanış</button><button>Seçenekler</button></div>
+    <div class="seg"><button class="on">Client</button><button>Server</button><button>Gönder / al</button><button>Kapanış</button><button>Seçenekler</button><button>Hiç beklemeden</button></div>
     <div class="tab on">
 <pre class="hl">#include &lt;rt/os/TcpStream.h&gt;
 
@@ -138,6 +138,28 @@ options.KeepAliveProbeCount = 3;        // yanıtsız kaç probe connection'ı b
 
 settings.Options = options;                  // bağlanan stream için
 listenerSettings.StreamOptions = options;    // kabul edilen her stream için</pre></div>
+    <div class="tab">
+<pre class="hl">// Hiç bekleyemeyen bir thread için (örneğin bir log adapter'ı): bağlanma iki adımda,
+// gönderme kendi buffer'ından.
+rt::os::TcpStream link;
+RT_TRY(link.StartConnecting({.RemoteEndpoint = server}));   // başlatır ve hemen döner
+
+// sonra, her turda:
+const rt::Result&lt;bool&gt; connected{link.TryFinishConnecting()};
+if (!connected.IsOk())
+{
+    // bağlanamadı (IoError: reddedildi ...): stream kapandı, daha sonra yeniden denenir
+}
+else if (connected.GetValue())
+{
+    // bağlı. TrySendSome(): sistemin şu an aldığı kadarını verir, kaç byte gittiğini söyler.
+    const rt::Result&lt;std::size_t&gt; sent{link.TrySendSome(pending)};
+    if (sent.IsOk())
+    {
+        // pending'in ilk sent.GetValue() byte'ı gitti (0 olabilir); kalanı sonraki tura
+    }
+}
+// false: bağlantı hâlâ kuruluyor; ne kadar bekleneceğine çağıran karar verir (Close() vazgeçer)</pre></div>
   </div>
 </section>
 
@@ -192,6 +214,7 @@ listenerSettings.StreamOptions = options;    // kabul edilen her stream için</p
     <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
     <tbody>
       <tr><td><code>TrySend()</code>, <code>TryReceive()</code></td><td class="mid">◐</td><td>Beklemez, heap kullanmaz. Network stack'ten geçen system call'dur: süresi sınırlı ama sabit değil; hedefte ölçülmeli.</td></tr>
+      <tr><td><code>TrySendSome()</code>, <code>StartConnecting()</code>, <code>TryFinishConnecting()</code></td><td class="mid">◐</td><td>Beklemez, heap kullanmaz. <code>TrySendSome()</code> bir kısmını gönderse de stream intact kalır: yeri çağıran bilir. <code>StartConnecting()</code> kernel'de socket açar.</td></tr>
       <tr><td><code>TrySendUntil()</code>, <code>TryReceiveUntil()</code>, <code>TryReceiveExactlyUntil()</code></td><td class="mid">◐</td><td>En çok deadline'a kadar bekler. Cycle'ın deadline'ı ile kullanılır.</td></tr>
       <tr><td><code>Send()</code>, <code>Receive()</code>, <code>ReceiveExactly()</code></td><td class="no">✗</td><td>Limitsiz bekler.</td></tr>
       <tr><td><code>StartUp()</code>, <code>Accept()</code> formları</td><td class="no">✗</td><td>Bağlanma ve kabul network'e ve karşı tarafa bağlıdır; kernel'de kaynak ayırır.</td></tr>
