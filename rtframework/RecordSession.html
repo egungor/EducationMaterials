@@ -27,7 +27,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
   <div class="stats">
     <div class="stat"><b data-count="255">0</b><span>karakter: en uzun yol</span></div><div class="stat"><b data-count="43">0</b><span>karakter: kuralın eklediği</span></div><div class="stat"><b data-count="9999">0</b><span>en büyük -N</span></div><div class="stat"><b data-count="0">0</b><span>heap</span></div>
   </div>
-  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtCore/include/rt/core/RecordSession.h</code>, <code>RecordFileName.h</code>; testler: <code>Src/RtCore/tests/RecordSessionTest.cpp</code>, <code>RecordFileNameTest.cpp</code>. Kararlar: ADR 0023. Kuralı kullanan dosya log adapter'ı ve RecordManager henüz yazılmadı.</span></div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtCore/include/rt/core/RecordSession.h</code>, <code>RecordFileName.h</code>; testler: <code>Src/RtCore/tests/RecordSessionTest.cpp</code>, <code>RecordFileNameTest.cpp</code>. Kararlar: ADR 0023. Kuralı kullananlar: <a href="FileLogAdapter.html">FileLogAdapter</a> (log dosyaları) ve <a href="RecordManager.html">RecordManager</a> (record dosyaları).</span></div>
 </section>
 
 <section id="why">
@@ -97,6 +97,8 @@ RT_ASSERT(session.StartUp(rt::core::RecordSessionSettings{.IsUtcValidAtStart = f
 session.SetUtcTime(gpsTime);                      // gpsTime: şu anın UTC'si (rt::WallTime)
 // ya da sistemin saatini kendin ayarladıysan:
 session.SetUtcTime(rt::os::WallClock::Now());
+// Fix daha önce alındıysa (GPS mesajı geldiği an not edildi, şimdi işleniyor): alındığı anı da ver.
+session.SetUtcTime(fix, fixTakenAt);              // fixTakenAt: rt::TimePoint, fix'in geçerli olduğu monotonic an
 
 // Oturumun başlangıcı = verilen an - StartUp()'tan beri geçen süre (monotonic clock).
 // Bundan sonra IsUtcValid true; Version bir artar. Dosyaları taşımak kullanıcıların işidir.
@@ -175,7 +177,7 @@ const bool isMine{RecordFileName::IsOfSeries(entry.Name, series)};   // bu oturu
   <div class="steps">
     <div class="step"><div><h3>1 · Oturum başlar</h3><p class="sub" style="margin:0"><code>StartUp()</code> monotonic clock'u ve sistemin saatini okur. <code>IsUtcValidAtStart</code> false ise saat "geçerli değil" olarak işaretlenir; adlar <code>_unsynced</code> taşır.</p></div></div>
     <div class="step"><div><h3>2 · Seriler adını alır</h3><p class="sub" style="margin:0">Her bileşen <code>FindCollision()</code> ile dizine bir kez bakar: aynı zaman parçasını taşıyan dosya varsa, kullanılan en büyük numaranın bir fazlasını (<code>-N</code>) alır. Numara serinin bütün chunk'larında aynı kalır.</p></div></div>
-    <div class="step"><div><h3>3 · Saat gelir</h3><p class="sub" style="margin:0">Uygulama <code>SetUtcTime(now)</code> çağırır. Gerçek başlangıç = <code>now</code> − başlangıçtan beri geçen monotonic süre. <code>Version</code> bir artar.</p></div></div>
+    <div class="step"><div><h3>3 · Saat gelir</h3><p class="sub" style="margin:0">Uygulama <code>SetUtcTime(now)</code> çağırır. Gerçek başlangıç = <code>now</code> − başlangıçtan beri geçen monotonic süre. <code>Version</code> bir artar. Fix çağrıdan önce alındıysa <code>SetUtcTime(fix, fixTakenAt)</code>: gerçek başlangıç = <code>fix</code> − (<code>fixTakenAt</code> − oturumun başlangıcı); <code>fixTakenAt</code> oturumun başlangıcından önce de olabilir.</p></div></div>
     <div class="step"><div><h3>4 · Kullanıcılar taşır</h3><p class="sub" style="margin:0">Her bileşen sürümün değiştiğini görür, hedef ad için yeniden <code>FindCollision()</code> çağırır ve <code>RenameSeries()</code> ile bütün chunk'larını <code>_unsynced</code> olmayan ada taşır. Dizin listelenemezse hiçbir şey değişmez; sonra yeniden denenir.</p></div></div>
     <div class="step"><div><h3>5 · Saat hiç gelmezse</h3><p class="sub" style="margin:0">Dosyalar <code>_unsynced</code> adlarıyla kalır ve okunabilir. Bir sonraki açılış aynı saatten başlarsa <code>-1</code>, <code>-2</code> ... alır.</p></div></div>
   </div>
@@ -235,7 +237,7 @@ açılış                    sys_19700101T000012Z_unsynced-1_c0000.log    &lt;-
     <div class="card dec"><span class="plus">+</span><h3>Neden oturum dosyalara dokunmuyor?</h3><div class="why"><p>Her bileşen dosyalarını kendi thread'inde yazar. Yeniden adlandırmayı da o thread yaparsa açık dosyayla yarış olmaz ve ayrı bir thread gerekmez.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden hiçbir dosyanın üzerine yazılmıyor?</h3><div class="why"><p>Kayıt kaybı istenmiyor. Ad doluysa yeni seri numara alır; yeniden adlandırma dolu bir ada rastlarsa durur ve hatayı bildirir.</p></div></div>
   </div>
-  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> bu kuralı kullanan dosya log adapter'ı (<code>RtExt/LogAdapters</code>, sıradaki iş) ve RecordManager; dosya başlıklarını okuyup seriyi birleştiren araç.</span></div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> dosya başlıklarını okuyup seriyi birleştiren araç.</span></div>
 </section>
 
 <section id="example">
