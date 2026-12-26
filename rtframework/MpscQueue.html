@@ -37,7 +37,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
   <div class="stats">
     <div class="stat"><b data-count="0">0</b><span>lock ve system call</span></div><div class="stat"><b data-count="1">0</b><span>consumer; producer sayısı serbest</span></div><div class="stat"><b data-count="8">0</b><span>byte: hücre başına sequence</span></div><div class="stat"><b data-count="0">0</b><span>heap ayırma (çalışma evresinde)</span></div>
   </div>
-  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/container/MpscQueue.hpp</code> (yalnızca başlık; <code>rt::MpscQueue&lt;T, N&gt;</code> ve <code>rt::DynamicMpscQueue&lt;T&gt;</code>), testler: <code>Src/RtBase/tests/container/MpscQueueTest.cpp</code> (sekiz gerçek producer thread'iyle yük testi dahil; ThreadSanitizer ile de çalıştırıldı). Karar: ADR 0022, madde 5.</span></div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/container/MpscQueue.hpp</code> (yalnızca başlık; <code>rt::MpscQueue&lt;T, N&gt;</code> ve <code>rt::DynamicMpscQueue&lt;T&gt;</code>), testler: <code>Src/RtBase/tests/container/MpscQueueTest.cpp</code> (sekiz gerçek producer thread'iyle yük testi dahil; ThreadSanitizer ile de çalıştırıldı).</span></div>
 </section>
 
 <section id="why">
@@ -180,14 +180,14 @@ const std::size_t capacity{events.GetCapacity()};</pre></div>
 <section id="decisions">
   <div class="eyebrow">06 · TASARIM KARARLARI</div>
   <h2>Neden böyle?</h2>
-  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0022-logger.md</code> (madde 5) ve ölçüm sayfası <code>Doc/AI/measurements/2026-12-24-logger-call-cost.md</code>.</p>
+  <p class="sub">Ölçüm sayfası: <code>Doc/AI/measurements/2026-12-24-logger-call-cost.md</code>.</p>
   <div class="grid g2">
     <div class="card dec"><span class="plus">+</span><h3>Neden sequence'lı hücre halkası?</h3><div class="why"><p>Sabit bellek, heap yok ve eleman başına bir compare-and-swap. Bağlı listeli lock-free queue'lar düğüm ayırmak ister; bizde çalışma evresinde heap yoktur. Yöntem D. Vyukov'un sınırlı queue'sudur, tek consumer'a indirgenmiş hâliyle.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden tek consumer?</h3><div class="why"><p>İhtiyaç bu: birçok thread tek bir thread'e yazar (Logger). Tek consumer <code>TryPop</code>'u compare-and-swap'sız ve sabit adımlı yapar.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden ayrılan yer tek queue'nun içinde?</h3><div class="why"><p>Önemli trafik için ikinci bir queue, iki queue'nun elemanları arasındaki sırayı kaybettirirdi. <code>TryEmplaceLeaving(reserve)</code> aynı queue'da yer bırakır; sıra korunur ve sınır, position'ı kazanan producer için tam olarak tutar.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden consumer'ı uyandıran bir şey yok?</h3><div class="why"><p>Uyandırma bir system call'dur ve çağrının en pahalı kısmıdır. Queue yalnızca veri taşır; ne zaman boşaltılacağına consumer karar verir (periyodik, ya da kendi semaphore'uyla).</p></div></div>
   </div>
-  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> elemanı queue'nun içinde doldurmak için bir "yer al, doldur, yayınla" arayüzü (Logger'ın ihtiyacına göre), interrupt'tan gönderme için ayrı bir doğrulama.</span></div>
+  <div class="pending"><b>⚠</b><span><b>Henüz yok:</b> elemanı queue'nun içinde doldurmak için bir "yer al, doldur, yayınla" arayüzü (Logger'ın ihtiyacına göre), interrupt'tan gönderme için ayrı bir doğrulama.</span></div>
 </section>
 
 <section id="example">

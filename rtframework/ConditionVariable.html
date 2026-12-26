@@ -38,7 +38,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
     <div class="stat"><b data-count="0">0</b><span>heap ayırma</span></div>
     <div class="stat"><b data-count="2">0</b><span>backend: POSIX ve Windows</span></div>
   </div>
-  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/ConditionVariable.h</code>, backend'ler: <code>Src/RtOs/src/posix/ConditionVariable.cpp</code> ve <code>src/windows/ConditionVariable.cpp</code>, testler: <code>Src/RtOs/tests/ConditionVariableTest.cpp</code> (gerçek thread'lerle). Karar: ADR 0025. Birlikte kullanıldığı kilit: <a href="Mutex.html"><code>rt::os::Mutex</code></a>. Korunacak veri yokken yalnızca haber vermek için: <a href="Semaphore.html"><code>rt::os::Semaphore</code></a>.</span></div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/ConditionVariable.h</code>, backend'ler: <code>Src/RtOs/src/posix/ConditionVariable.cpp</code> ve <code>src/windows/ConditionVariable.cpp</code>, testler: <code>Src/RtOs/tests/ConditionVariableTest.cpp</code> (gerçek thread'lerle). Birlikte kullanıldığı kilit: <a href="Mutex.html"><code>rt::os::Mutex</code></a>. Korunacak veri yokken yalnızca haber vermek için: <a href="Semaphore.html"><code>rt::os::Semaphore</code></a>.</span></div>
 </section>
 
 <section id="why">
@@ -228,9 +228,8 @@ const bool isInTime{changed.WaitFor(lock, 10_ms)};
 <section id="decisions">
   <div class="eyebrow">06 · TASARIM KARARLARI</div>
   <h2>Neden böyle?</h2>
-  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0025-condition-variable.md</code>.</p>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
   <div class="grid g2">
-    <div class="card dec"><span class="plus">+</span><h3>Neden şimdi eklendi?</h3><div class="why"><p>ADR 0012 bunu "kullanıcısı yok" diye ertelemişti. İlk kullanıcı geldi: kayıt yöneticisinin writer thread'i ve <code>flush</code> bekleyenleri mutex altındaki bir durumu bekliyor, birden çok bekleyen aynı anda uyanmalı. Bunu semaphore ile yazmak her bekleyen için ayrı sayaç tutmayı gerektirirdi.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden bekleme <code>Mutex&amp;</code> alıyor, <code>MutexLock</code> değil?</h3><div class="why"><p><code>MutexLock</code> yalnızca scope kilididir: içinde bırakma ve yeniden alma yoktur, bu sade kalır. Bekleme mutex'in kendisini alır; "bu satırda lock tutuluyor mu" sorusunun cevabı yine scope'tur, çünkü bekleme döndüğünde lock tutulur.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden <code>isReady</code> alan biçimler?</h3><div class="why"><p>Condition variable'ın en sık hatası, uyanınca koşulu yeniden denetlememektir. Koşulu alan biçimler döngüyü kendisi kurar; süreli hallerinde dönen değer doğrudan koşulun son durumudur.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden Windows'ta kendi yapımız?</h3><div class="why"><p><code>Mutex</code> Windows'ta süreli beklenebildiği için bir Win32 mutex nesnesidir; Win32'nin <code>CONDITION_VARIABLE</code>'ı ise yalnızca critical section ve slim lock ile çalışır. Bu yüzden bekleme Win32 condition variable'ı üzerinde, ona ait küçük bir iç lock ile yapılır; kullanıcının mutex'i bunun çevresinde bırakılıp alınır. <code>Mutex</code>'e dokunulmaz. Semaphore ve sayaçla kurulan ilk taslak, farklı koşulları bekleyen thread'ler birbirinin uyandırmasını tüketebildiği için bırakıldı.</p></div></div>

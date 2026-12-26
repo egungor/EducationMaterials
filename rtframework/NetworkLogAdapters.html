@@ -27,7 +27,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
   <div class="stats">
     <div class="stat"><b data-count="3">0</b><span>adapter: UDP, TCP server, TCP client</span></div><div class="stat"><b data-count="64">0</b><span>KiB: TCP buffer (varsayılan)</span></div><div class="stat"><b data-count="32">0</b><span>byte: binary header</span></div><div class="stat"><b data-count="0">0</b><span>bekleme ve heap (Write / Flush / Poll)</span></div>
   </div>
-  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/<wbr>RtExt/<wbr>LogAdapters/<wbr>include/<wbr>rt/<wbr>ext/<wbr>logadapters/<wbr></code> (<code>UdpLogAdapter.h</code>, <code>TcpServerLogAdapter.h</code>, <code>TcpClientLogAdapter.h</code>, <code>LogWire.h</code>); testler: <code>Src/<wbr>RtExt/<wbr>LogAdapters/<wbr>tests/<wbr></code>; CMake hedefi: <code>Rt::Ext::LogAdapters</code>. Kararlar: ADR 0024. Satırların geldiği yer: <a href="Logger.html">Logger</a>; kullanılan socket'ler: <a href="UdpSocket.html">UdpSocket</a>, <a href="TcpStream.html">TcpStream</a>; dosyaya yazan adapter: <a href="FileLogAdapter.html">FileLogAdapter</a>.</span></div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/<wbr>RtExt/<wbr>LogAdapters/<wbr>include/<wbr>rt/<wbr>ext/<wbr>logadapters/<wbr></code> (<code>UdpLogAdapter.h</code>, <code>TcpServerLogAdapter.h</code>, <code>TcpClientLogAdapter.h</code>, <code>LogWire.h</code>); testler: <code>Src/<wbr>RtExt/<wbr>LogAdapters/<wbr>tests/<wbr></code>; CMake hedefi: <code>Rt::Ext::LogAdapters</code>. Satırların geldiği yer: <a href="Logger.html">Logger</a>; kullanılan socket'ler: <a href="UdpSocket.html">UdpSocket</a>, <a href="TcpStream.html">TcpStream</a>; dosyaya yazan adapter: <a href="FileLogAdapter.html">FileLogAdapter</a>.</span></div>
 </section>
 
 <section id="why">
@@ -58,7 +58,7 @@ RT_TRY(logger.AddAdapter(viewers));
     <thead><tr><th>Adapter</th><th>Ne yapar?</th><th>Ne zaman?</th></tr></thead>
     <tbody>
       <tr><td><code>UdpLogAdapter</code></td><td>Her satırı bir UDP datagram'ı olarak ayarlanan adrese yollar (tek alıcı, multicast ya da broadcast). Bağlantı ve buffer yoktur.</td><td>Kayıp kabul edilebilirse; birden çok dinleyici varsa; en az iş isteniyorsa.</td></tr>
-      <tr><td><code>TcpServerLogAdapter</code></td><td>Bir portu dinler; bağlanan izleyicilere (en çok 4) satırları yollar. Her izleyici bağlandığı andan sonraki satırları görür.</td><td>Bir mühendis cihaza bağlanıp log'u canlı izleyecekse (eski sistemdeki kullanım).</td></tr>
+      <tr><td><code>TcpServerLogAdapter</code></td><td>Bir portu dinler; bağlanan izleyicilere (en çok 4) satırları yollar. Her izleyici bağlandığı andan sonraki satırları görür.</td><td>Bir mühendis cihaza bağlanıp log'u canlı izleyecekse.</td></tr>
       <tr><td><code>TcpClientLogAdapter</code></td><td>Ayarlanan log server'ına kendisi bağlanır; bağlantı yokken satırları buffer'da tutar, kopunca yeniden bağlanır.</td><td>Log'lar merkezi bir server'da toplanacaksa.</td></tr>
     </tbody></table></div>
 </section>
@@ -272,18 +272,18 @@ if (!c.IsConnected)
 <section id="decisions">
   <div class="eyebrow">06 · TASARIM KARARLARI</div>
   <h2>Neden böyle?</h2>
-  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0024-network-log-adapters.md</code>.</p>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
   <div class="grid g2">
     <div class="card dec"><span class="plus">+</span><h3>Neden üç ayrı adapter?</h3><div class="why"><p>Üç kullanımın ayarları ve davranışı farklıdır (hedef adres, dinlenen port, yeniden bağlanma). Tek sınıfta "mod" ayarı, yarısı o modda anlamsız alanlar demek olurdu. Proje hangisini istiyorsa onu ekler; birden çoğu birlikte çalışır.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden hiç beklemiyor?</h3><div class="why"><p>Logger'ın tek thread'i bütün adapter'lara hizmet eder. Bir socket'te beklerse console ve dosya da durur, queue dolar. Bu yüzden network yavaşladığında kaybeden yalnızca network adapter'ıdır, o da sayarak.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden sabit buffer ve satır atma?</h3><div class="why"><p>Bellek startup'ta bir kez alınır ve büyümez. Sınırsız kuyruk, kopuk bir kabloda belleği tüketirdi. Atılan satır sayılır ve karşı tarafa bildirilir; log'un tamamı dosya adapter'ındadır.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden bağlantı işleri Poll() içinde?</h3><div class="why"><p>Bağlanma ve kabul, satır yazılmasa da ilerlemelidir. Ayrı bir thread yerine Logger'ın thread'i her turunda <code>Poll()</code> çağırır: socket'e tek thread dokunur, kilit gerekmez.</p></div></div>
-    <div class="card dec"><span class="plus">+</span><h3>Neden iki biçim?</h3><div class="why"><p>Metin her araçla okunur (<code>nc</code>, terminal) ve varsayılandır. Binary record alanları ayrıştırmadan verir; eski sistemin araçları binary bekliyordu. Biçim ayardan seçilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden iki biçim?</h3><div class="why"><p>Metin her araçla okunur (<code>nc</code>, terminal) ve varsayılandır. Binary record alanları ayrıştırmadan verir: satırı bir program işleyecekse uygundur. Biçim ayardan seçilir.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden her record kendi başına ve 32 byte header?</h3><div class="why"><p>Bir record tek başına anlaşılır: UDP'de sıra ve bağlantı yoktur, TCP'de bir izleyici akışın ortasında bağlanır. Sabit header, uzunlukları okuyup record'u atlamayı kolaylaştırır.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden server adapter'ı izleyici yokken satır tutmuyor?</h3><div class="why"><p>Kimse bağlanmayabilir; tutulan satırlar boşuna yer kaplar ve ilk bağlanan eski bir yığınla karşılaşırdı. Client adapter'ı ise bilinen bir server'a gönderir: kısa bir kesintiyi buffer kapatır.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden adapter olaylarını Logger üzerinden bildiriyor?</h3><div class="why"><p>Bağlantı kurulamıyorsa bunu o bağlantıdan söylemek olmaz. Logger üzerinden giden satır console'da, dosyada ve diğer adapter'larda görünür.</p></div></div>
   </div>
-  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> şifreleme ve kimlik doğrulama, IPv6, binary record'ları okuyan izleme aracı, RedisServer adapter'ı.</span></div>
+  <div class="pending"><b>⚠</b><span><b>Henüz yok:</b> şifreleme ve kimlik doğrulama, IPv6, binary record'ları okuyan izleme aracı, RedisServer adapter'ı.</span></div>
 </section>
 
 <section id="example">
