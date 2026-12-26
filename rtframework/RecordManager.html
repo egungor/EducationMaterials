@@ -33,10 +33,11 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
   <div class="eyebrow">RTFRAMEWORK · RTEXT · RECORDMANAGER</div>
   <h1>Binary veri dosyada,<br><span class="grad">üreten thread beklemeden</span></h1>
   <p class="lead"><code>rt::ext::recordmanager::RecordManager</code> binary veriyi kanal kanal dosyalara kaydeder. <code>Record()</code> veriyi kanalın buffer'ına kopyalar ve döner; dosyaya tek bir writer thread yazar. Dosyalar kendini tanımlar (header, record header, CRC), chunk'lara bölünür ve adlarını programın <code>RecordSession</code>'ından alır: log dosyalarıyla aynı zaman damgası.</p>
+  <div class="tip"><b>→</b><span><b>Kullanım rehberi.</b> Adım adım kullanım, bütün fonksiyonlar, file header ve record layout'un tıklanabilir byte haritaları, compression ve encryption örnekleri, senaryo oynatıcı: <a href="RecordManagerGuide.html">RecordManager kullanım rehberi</a>.</span></div>
   <div class="stats">
     <div class="stat"><b data-count="254">0</b><span>kanal (en çok)</span></div><div class="stat"><b data-count="1">0</b><span>writer thread</span></div><div class="stat"><b data-count="256">0</b><span>filtrelenebilir record type</span></div><div class="stat"><b data-count="0">0</b><span>heap ve dosya (Record)</span></div>
   </div>
-  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/<wbr>RtExt/<wbr>RecordManager/<wbr>include/<wbr>rt/<wbr>ext/<wbr>recordmanager/<wbr>RecordManager.h</code> (ayarlar: <code>Settings.h</code>, <code>Qos.h</code>); testler: <code>Src/<wbr>RtExt/<wbr>RecordManager/<wbr>tests/</code>; CMake hedefi: <code>Rt::Ext::RecordManager</code>. Dosya formatı: <code>Doc/<wbr>AI/<wbr>RecordFileFormat.md</code>. Oturum ve ad kuralı: <a href="RecordSession.html">RecordSession</a>; aynı oturumu kullanan log dosyaları: <a href="FileLogAdapter.html">FileLogAdapter</a>. Compression ve encryption: <code>Compressor.h</code>, <code>Lz4.h</code>, <code>Cipher.h</code>, <code>Ascon.h</code>. <span class="soon">TASARIM</span> Dosyaları okuyan araçlar (dump / verify, viewer, record type generator) henüz repoda değil.</span></div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/<wbr>RtExt/<wbr>RecordManager/<wbr>include/<wbr>rt/<wbr>ext/<wbr>recordmanager/<wbr>RecordManager.h</code> (ayarlar: <code>Settings.h</code>, <code>Qos.h</code>); testler: <code>Src/<wbr>RtExt/<wbr>RecordManager/<wbr>tests/</code>; CMake hedefi: <code>Rt::Ext::RecordManager</code>. Dosya formatı (file header ve record layout, byte byte): <a href="RecordManagerGuide.html#dosyabaslik">kullanım rehberi</a>. Oturum ve ad kuralı: <a href="RecordSession.html">RecordSession</a>; aynı oturumu kullanan log dosyaları: <a href="FileLogAdapter.html">FileLogAdapter</a>. Compression ve encryption: <code>Compressor.h</code>, <code>Lz4.h</code>, <code>Cipher.h</code>, <code>Ascon.h</code>. Dosyaları okuyan araçlar: <code>Tools/<wbr>RecordTools/</code> (<a href="#tools">Araçlar</a>).</span></div>
 </section>
 
 <section id="why">
@@ -386,7 +387,7 @@ settings.Create = CreateFile::AtStart;
       <tr><td>Record'lar</td><td>Raw: yalnızca payload'lar. Framed: record header + payload + (varsa) CRC; arada loss record'lar. Sıkıştırılmış record flag Z taşır (payload: özgün boy + LZ4 verisi), şifrelenmiş record flag E (payload: nonce sayacı + ciphertext + tag); CRC dosyadaki byte'ları kapsar, yani key olmadan da denetlenir.</td></tr>
       <tr><td>Block'lar (block modu)</td><td>Header'dan sonra record'lar yerine block'lar gelir: 40 byte block header (boylar, record sayısı, flag'ler, nonce sayacı, veri CRC'si) + veri (+ tag). Bir block başka chunk'a taşmaz; güç kesilirse yarım kalan son block atılır.</td></tr>
     </tbody></table></div>
-  <div class="note" style="margin-top:16px"><b>ℹ</b><span>Format 1.0'dır ve değişmez: <code>Src/<wbr>RtExt/<wbr>RecordManager/<wbr>tests/<wbr>data/<wbr>v1.0/</code> altındaki golden file'lar testlerde yeniden üretilir. Güç kesilirse dosyada "temiz kapanış" flag'i yoktur ve sayaç alanları sıfırdır; okuyan araç record'ları baştan tarar ve yarım kalan son record'u atar. Tam tanım: <code>Doc/<wbr>AI/<wbr>RecordFileFormat.md</code>.</span></div>
+  <div class="note" style="margin-top:16px"><b>ℹ</b><span>Format 1.0'dır ve değişmez: <code>Src/<wbr>RtExt/<wbr>RecordManager/<wbr>tests/<wbr>data/<wbr>v1.0/</code> altındaki golden file'lar testlerde yeniden üretilir. Güç kesilirse dosyada "temiz kapanış" flag'i yoktur ve sayaç alanları sıfırdır; okuyan araç record'ları baştan tarar ve yarım kalan son record'u atar. File header'ın ve record'ların byte byte düzeni: <a href="RecordManagerGuide.html#dosyabaslik">kullanım rehberi</a>.</span></div>
 </section>
 
 <section id="rules">
@@ -451,7 +452,7 @@ static_assert(Validate(NavSettings, ManagerSettings).IsOk(), "nav kanalının ay
 <section id="tools">
   <div class="eyebrow">08 · ARAÇLAR</div>
   <h2>Dosyaları okumak ve record type'ları üretmek</h2>
-  <p class="lead">Araçlar <code>Tools/RecordTools/</code> altındadır ve geliştirme makinesinde çalışır, hedefte değil. Python 3 (yalnızca standard library) ve tek bir HTML sayfasıdır; paket kurmak gerekmez. Dosya formatı <code>Doc/AI/RecordFileFormat.md</code>, record model formatı <code>Doc/AI/RecordModel.md</code> dokümanındadır.</p>
+  <p class="lead">Araçlar <code>Tools/RecordTools/</code> altındadır ve geliştirme makinesinde çalışır, hedefte değil. Python 3 (yalnızca standard library) ve tek bir HTML sayfasıdır; paket kurmak gerekmez. Dosya formatı <a href="RecordManagerGuide.html#dosyabaslik">kullanım rehberinde</a> byte byte gösterilir; bir record model'in nasıl yazıldığı aynı rehberin <a href="RecordManagerGuide.html#adimlar">Üç adımda kullanım</a> bölümündedir.</p>
   <div class="tabs">
     <div class="seg"><button class="on">recdump: oku ve doğrula</button><button>recview: göz at</button><button>Record model ve recgen</button><button>recsim: test verisi</button></div>
     <div class="tab on">

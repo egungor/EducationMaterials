@@ -43,7 +43,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
 <section id="why">
   <div class="eyebrow">01 · PROBLEM</div>
   <h2>Hangi sorunu çözüyor?</h2>
-  <p class="sub">Birçok thread tek bir thread'e iş verir: log satırları, olaylar, kayıtlar. Mutex'li bir queue'da gönderenler birbirini bekler ve her gönderme alıcıyı uyandırır; ölçümde bir çağrının neredeyse tamamı uyandırmaya gidiyordu (<code>Doc/AI/measurements/2026-12-24-logger-call-cost.md</code>). <a href="SpscQueue.html"><code>rt::SpscQueue</code></a> lock-free'dir ama yalnızca tek producer'a izin verir. <code>rt::MpscQueue</code> ikisinin arasıdır: çok producer, tek consumer, lock yok, uyandırma yok.</p>
+  <p class="sub">Birçok thread tek bir thread'e iş verir: log satırları, olaylar, kayıtlar. Mutex'li bir queue'da gönderenler birbirini bekler ve her gönderme alıcıyı uyandırır; bir ölçümde böyle bir log çağrısı yaklaşık 8 µs sürdü ve neredeyse tamamı uyandırmaya gitti; lock-free bir queue ile aynı çağrı 50 – 250 ns sürdü (paylaşımlı bir sanal makine, Release build; oranlara bakın). <a href="SpscQueue.html"><code>rt::SpscQueue</code></a> lock-free'dir ama yalnızca tek producer'a izin verir. <code>rt::MpscQueue</code> ikisinin arasıdır: çok producer, tek consumer, lock yok, uyandırma yok.</p>
   <div class="grid g2">
     <div class="bad"><div class="codehead"><span>✗ Mutex'li queue, her çağrıda uyandırma</span><span>çağıran bekler</span></div>
 <pre class="hl">void Motor::Step()
@@ -180,7 +180,7 @@ const std::size_t capacity{events.GetCapacity()};</pre></div>
 <section id="decisions">
   <div class="eyebrow">06 · TASARIM KARARLARI</div>
   <h2>Neden böyle?</h2>
-  <p class="sub">Ölçüm sayfası: <code>Doc/AI/measurements/2026-12-24-logger-call-cost.md</code>.</p>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
   <div class="grid g2">
     <div class="card dec"><span class="plus">+</span><h3>Neden sequence'lı hücre halkası?</h3><div class="why"><p>Sabit bellek, heap yok ve eleman başına bir compare-and-swap. Bağlı listeli lock-free queue'lar düğüm ayırmak ister; bizde çalışma evresinde heap yoktur. Yöntem D. Vyukov'un sınırlı queue'sudur, tek consumer'a indirgenmiş hâliyle.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden tek consumer?</h3><div class="why"><p>İhtiyaç bu: birçok thread tek bir thread'e yazar (Logger). Tek consumer <code>TryPop</code>'u compare-and-swap'sız ve sabit adımlı yapar.</p></div></div>
