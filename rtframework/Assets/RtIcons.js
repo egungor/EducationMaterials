@@ -52,6 +52,7 @@
     Thread: ["busy", '<path d="M5 3c8 3-4 6 4 9s-4 6 4 9M11 3c8 3-4 6 4 9s-4 6 4 9"/>'],
     ThisThread: ["busy", '<path d="M8 3c8 3-4 6 4 9s-4 6 4 9"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/>'],
     Mutex: ["busy", '<path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3M12 14.5v2.5"/>'],
+    ConditionVariable: ["busy", '<path d="M6 12h9v8H6zM8 12V9.5a2.5 2.5 0 0 1 5 0V12"/><path d="M17.5 5.5a4 4 0 0 1 0 5M20 3.5a7 7 0 0 1 0 9"/>'],
     Semaphore: ["busy", '<rect x="8" y="2" width="8" height="20" rx="3"/><circle cx="12" cy="7" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="17" r="1.5"/>'],
     // Data between threads
     MessageQueue: ["wire", '<path d="M2 7h13v10H2zM2 7l6.5 5L15 7M17.5 12H22M20 10l2 2-2 2"/>'],

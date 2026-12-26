@@ -246,6 +246,7 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line);
 <a class="nav-item" href="#c-Mutex" data-target="c-Mutex">Mutex<span>9</span></a>
 <a class="nav-item" href="#c-MutexLock" data-target="c-MutexLock">MutexLock<span>2</span></a>
 <a class="nav-item" href="#c-MutexTryLock" data-target="c-MutexTryLock">MutexTryLock<span>4</span></a>
+<a class="nav-item" href="#c-ConditionVariable" data-target="c-ConditionVariable">ConditionVariable<span>12</span></a>
 <a class="nav-item" href="#c-MonotonicClock" data-target="c-MonotonicClock">MonotonicClock<span>1</span></a>
 <a class="nav-item" href="#c-Semaphore" data-target="c-Semaphore">Semaphore<span>11</span></a>
 <a class="nav-item" href="#c-Thread" data-target="c-Thread">Thread<span>13</span></a>
@@ -356,8 +357,8 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line);
     <h1>API <span>başvurusu</span></h1>
     <p>Bugüne kadar yazılan bütün açık tipler, işlevler ve makrolar tek sayfada: imza, ne yaptığı, ne döndürdüğü ve hangi kullanımın programcı hatası olduğu. Bir bileşenin neden böyle tasarlandığını ve adım adım kullanımını "Anlatım sayfası" bağlantıları anlatır.</p>
     <div class="facts">
-      <div class="fact"><b>149</b><span>bileşen</span></div>
-      <div class="fact"><b>1503</b><span>üye ve işlev</span></div>
+      <div class="fact"><b>150</b><span>bileşen</span></div>
+      <div class="fact"><b>1515</b><span>üye ve işlev</span></div>
       <div class="fact"><b>2</b><span>modül: RtBase, RtOs</span></div>
       <div class="fact"><b>3</b><span>platform: Linux, özel POSIX işletim sistemi, Windows</span></div>
     </div>
@@ -1596,6 +1597,32 @@ text &lt;&lt; <var>rt</var>::<em>InZone</em>(stamp, <u>3_h</u>);   <i>// UTC+3'�
 <b>const</b> <var>rt</var>::<var>os</var>::<var>MutexTryLock</var> timed{lock, <var>rt</var>::<var>Duration</var>::<em>FromMilliseconds</em>(<u>2</u>)};  <i>// en çok 2 ms bekler</i></pre></details>
 <section class="members"><h4>Kurulum<span>3</span></h4><div class="member"><code class="sig"><b>explicit</b> <em>MutexTryLock</em>(<var>Mutex</var>&amp; mutex)</code><p>Hiçbir iş parçacığı tutmuyorsa mutex'i alır; asla beklemez.</p></div><div class="member"><code class="sig"><em>MutexTryLock</em>(<var>Mutex</var>&amp; mutex, <var>Duration</var> timeout)</code><p>Mutex'i en çok timeout kadar bekler (bkz. Mutex::TryLockFor).</p></div><div class="member"><code class="sig">~<em>MutexTryLock</em>()</code><p>Bu kapsam mutex'i tutuyorsa bırakır.</p></div></section>
 <section class="members"><h4>Sorgular<span>1</span></h4><div class="member"><code class="sig"><b>bool</b> <em>IsLocked</em>() <b>const</b></code><p>Bu kapsam mutex'i tutuyorsa true. Korunan veriye dokunmadan önce denetleyin.</p></div></section>
+</article>
+<article class="comp" id="c-ConditionVariable">
+<header class="comp-head">
+  <div class="comp-title"><h3><a href="#c-ConditionVariable">rt::os::ConditionVariable</a></h3><span class="chip kind">class</span></div>
+  <div class="comp-meta"><button class="inc" type="button" title="Kopyala" data-copy="#include &lt;rt/os/ConditionVariable.h&gt;"><b>#include</b> &lt;rt/os/ConditionVariable.h&gt;</button><a class="guide" href="ConditionVariable.html" title="Açıklamalı, örnekli sayfa">Anlatım sayfası →</a></div>
+</header>
+<p class="summary">Bir thread'in, elinde mutex varken korunan veri başka bir thread tarafından değiştirilene kadar beklemesini sağlar. Bekleme mutex'i bırakır, uyur ve dönerken mutex'i yeniden alır.</p>
+<ul class="notes"><li>Bekleyen thread mutex'i tutuyor olmalıdır (RT_ASSERT). Bekleme haber verilmeden de dönebilir (spurious wake-up); koşul her beklemeden sonra yeniden denetlenir. <code>isReady</code> alan biçimler bunu kendisi yapar.</li><li>Korunacak veri olmadan tek bir olayı beklemek için rt::os::Semaphore daha basittir.</li><li>Bir condition variable tek bir mutex ile kullanılır. Süreli beklemeler monotonic clock üzerindedir ve asla erken bitmez. Interrupt handler'dan kullanılmaz.</li><li>POSIX hedeflerinde en yüksek öncelikli bekleyen önce uyanır; Windows böyle bir sıra vermez.</li><li>Programcı hataları (RT_ASSERT): StartUp() öncesi kullanım, ikinci StartUp(), mutex'i tutmadan bekleme, bir thread beklerken yok etme.</li><li>OS nesnesi bu nesnenin içindedir (heap yok): kopyalanmaz, taşınmaz.</li></ul>
+<details class="example" open><summary>Örnek</summary><pre><var>rt</var>::<var>os</var>::<var>Mutex</var> lock;                  <i>// korur: hasItem</i>
+<var>rt</var>::<var>os</var>::<var>ConditionVariable</var> changed;
+<b>bool</b> hasItem{<b>false</b>};
+
+<i>// bekleyen</i>
+<b>const</b> <var>rt</var>::<var>os</var>::<var>MutexLock</var> guard{lock};
+changed.<em>Wait</em>(lock, [&amp;] { <b>return</b> hasItem; });
+
+<i>// değiştiren</i>
+{
+    <b>const</b> <var>rt</var>::<var>os</var>::<var>MutexLock</var> guard{lock};
+    hasItem = <b>true</b>;
+}
+changed.<em>NotifyOne</em>();</pre></details>
+<section class="members"><h4>Kurulum<span>3</span></h4><div class="member"><code class="sig"><em>ConditionVariable</em>() = <b>default</b></code><p>Hiçbir şey yapmaz: OS nesnesini StartUp() oluşturur.</p></div><div class="member"><code class="sig">~<em>ConditionVariable</em>()</code><p>OS nesnesini yok eder. Bekleyen thread olmamalıdır (RT_ASSERT).</p></div><div class="member"><code class="sig"><var>Status</var> <em>StartUp</em>()</code><p>OS nesnesini oluşturur. Startup phase'de, başka bir thread kullanmadan önce bir kez çağrılır. İşletim sistemi reddederse onun hatası döner; nesne o zaman başlatılmamıştır ve StartUp() yeniden çağrılabilir.</p></div></section>
+<section class="members"><h4>Bekleme<span>6</span></h4><div class="member"><code class="sig"><b>void</b> <em>Wait</em>(<var>Mutex</var>&amp; mutex)</code><p><code>mutex</code>'i bırakır, bir haber bekler ve dönerken <code>mutex</code>'i yeniden tutar. Haber olmadan da dönebilir: koşul bir döngüde yeniden denetlenir.</p></div><div class="member"><code class="sig"><b>bool</b> <em>WaitFor</em>(<var>Mutex</var>&amp; mutex, <var>Duration</var> timeout)</code><p>Wait(mutex) gibi, en çok <code>timeout</code> kadar; bekleme asla erken bitmez. Sıfır veya negatif: beklemez ve false döner; Duration::Infinite(): sınır yok. Süre geçtiyse false; true, koşulun doğru olduğunu söylemez.</p></div><div class="member"><code class="sig"><b>bool</b> <em>WaitUntil</em>(<var>Mutex</var>&amp; mutex, <var>TimePoint</var> deadline)</code><p>Wait(mutex) gibi, en çok monotonic clock üzerindeki <code>deadline</code> anına kadar. Geçmiş bir an: beklemez ve false döner; TimePoint::Max(): sınır yok. Deadline geldiyse false; true, koşulun doğru olduğunu söylemez.</p></div><div class="member"><code class="sig"><b>template</b> &lt;<var>std</var>::predicate <var>TIsReady</var>&gt; <b>void</b> <em>Wait</em>(<var>Mutex</var>&amp; mutex, <var>TIsReady</var> isReady)</code><p><code>isReady()</code> true olana kadar bekler. <code>isReady</code>, <code>mutex</code> tutulurken çağrılır.</p></div><div class="member"><code class="sig"><b>template</b> &lt;<var>std</var>::predicate <var>TIsReady</var>&gt; <b>bool</b> <em>WaitFor</em>(<var>Mutex</var>&amp; mutex, <var>Duration</var> timeout, <var>TIsReady</var> isReady)</code><p><code>isReady()</code> true olana kadar, en çok <code>timeout</code> kadar bekler. Sıfır veya negatif: beklemeden bir kez denetler. Sondaki <code>isReady()</code> değerini döner: false, süre geçti ve koşul hâlâ sağlanmıyor demektir.</p></div><div class="member"><code class="sig"><b>template</b> &lt;<var>std</var>::predicate <var>TIsReady</var>&gt; <b>bool</b> <em>WaitUntil</em>(<var>Mutex</var>&amp; mutex, <var>TimePoint</var> deadline, <var>TIsReady</var> isReady)</code><p><code>isReady()</code> true olana kadar, en çok monotonic clock üzerindeki <code>deadline</code> anına kadar bekler. Sondaki <code>isReady()</code> değerini döner: false, deadline geldi ve koşul hâlâ sağlanmıyor demektir.</p></div></section>
+<section class="members"><h4>Haber verme<span>2</span></h4><div class="member"><code class="sig"><b>void</b> <em>NotifyOne</em>()</code><p>Bekleyen varsa bir thread'i uyandırır. Mutex tutulurken de tutulmazken de çağrılabilir.</p></div><div class="member"><code class="sig"><b>void</b> <em>NotifyAll</em>()</code><p>Bekleyen bütün thread'leri uyandırır. Mutex tutulurken de tutulmazken de çağrılabilir.</p></div></section>
+<section class="members"><h4>Sorgular<span>1</span></h4><div class="member"><code class="sig"><b>bool</b> <em>IsStarted</em>() <b>const</b></code><p>StartUp() başarılı olduktan sonra true.</p></div></section>
 </article>
 <article class="comp" id="c-MonotonicClock">
 <header class="comp-head">

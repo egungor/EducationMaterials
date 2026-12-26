@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · ConditionVariable</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 12px 0 }
+.lane { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--bg2); min-width: 0 }
+.lane h4 { margin: 0 0 8px; font: 600 12px var(--mono); color: var(--dim); letter-spacing: .04em }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 34px; align-items: center }
+.chip { border: 1px solid var(--line); border-radius: 9px; padding: 5px 10px; font: 500 12px var(--mono); color: var(--ink); background: var(--bg) }
+.chip.wait { border-color: var(--busy-line) }
+.chip.done { border-color: var(--ok-line); background: var(--ok-bg) }
+.chip.item { border-color: var(--ok-line); background: var(--ok-bg) }
+.none { font: 500 13px var(--mono); color: var(--dim) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>ConditionVariable<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · CONDITIONVARIABLE</div>
+  <h1>Lock'u bırak, uyu,<br><span class="grad">veri değişince uyan</span></h1>
+  <p class="lead"><code>rt::os::ConditionVariable</code>, bir thread'in elinde mutex varken "korunan veri şu duruma gelene kadar" beklemesini sağlar. Bekleme mutex'i bırakır, thread'i uyutur ve dönerken mutex'i yeniden alır; veriyi değiştiren thread <code>NotifyOne()</code> ya da <code>NotifyAll()</code> ile haber verir. Polling yoktur.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="3">0</b><span>bekleme biçimi: sınırsız, timeout ile, deadline'a kadar</span></div>
+    <div class="stat"><b data-count="1">0</b><span>mutex: her condition variable tek bir mutex ile kullanılır</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma</span></div>
+    <div class="stat"><b data-count="2">0</b><span>backend: POSIX ve Windows</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/ConditionVariable.h</code>, backend'ler: <code>Src/RtOs/src/posix/ConditionVariable.cpp</code> ve <code>src/windows/ConditionVariable.cpp</code>, testler: <code>Src/RtOs/tests/ConditionVariableTest.cpp</code> (gerçek thread'lerle). Karar: ADR 0025. Birlikte kullanıldığı kilit: <a href="Mutex.html"><code>rt::os::Mutex</code></a>. Korunacak veri yokken yalnızca haber vermek için: <a href="Semaphore.html"><code>rt::os::Semaphore</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bir thread, mutex ile korunan bir verinin belli bir duruma gelmesini bekliyor: queue'da iş olsun, buffer'da yer açılsın, flush bitsin. Mutex'i tutarak bekleyemez, çünkü veriyi değiştirecek thread aynı mutex'i ister. Mutex'i bırakıp arada bir bakarsa (polling) ya CPU'yu boşa harcar ya da değişikliği geç görür.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Polling</span><span>ya CPU yanar ya gecikir</span></div>
+<pre class="hl">while (true)
+{
+    {
+        const rt::os::MutexLock guard{lock};
+        if (!works.empty())
+        {
+            break;
+        }
+    }
+    Sleep(1_ms);   // 1 ms'ye kadar gecikme,
+}                  // boşken bile saniyede 1000 uyanma
+// burada lock tutulmuyor: iş bu arada alınmış olabilir</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::ConditionVariable</span><span>değişince uyanır, lock elinde</span></div>
+<pre class="hl">const rt::os::MutexLock guard{lock};
+changed.Wait(lock, [this] { return !works.empty(); });
+// koşul doğru VE lock tutuluyor: iş güvenle alınır
+static_cast&lt;void&gt;(works.TryPopFront(work));
+
+
+// Veriyi değiştiren taraf
+{
+    const rt::os::MutexLock guard{lock};
+    static_cast&lt;void&gt;(works.PushBack(work));
+}
+changed.NotifyOne();</pre></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th>Ne bekleniyor?</th><th>Doğru araç</th></tr></thead>
+    <tbody>
+      <tr><td>Tek bir olay; korunacak veri yok ("ölçüm hazır", "tick geldi")</td><td><a href="Semaphore.html"><code>Semaphore</code></a>: daha basit, interrupt'tan da verilebilir</td></tr>
+      <tr><td>Thread'ler arası mesaj</td><td><a href="MessageQueue.html"><code>MessageQueue</code></a></td></tr>
+      <tr><td>Mutex altındaki verinin bir durumu ("queue boş değil <b>ya da</b> kapandı", "en az N byte yer var")</td><td><code>ConditionVariable</code></td></tr>
+      <tr><td>Aynı değişikliği bekleyen birden çok thread, hepsi uyanmalı</td><td><code>ConditionVariable</code> ve <code>NotifyAll()</code></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Kur</button><button>Bekle ve haber ver</button><button>Timeout ile bekle</button><button>Deadline'a kadar bekle</button><button>Koşulsuz biçim</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/ConditionVariable.h&gt;
+#include &lt;rt/os/Mutex.h&gt;
+
+class WorkBox
+{
+public:
+    rt::Status StartUp()
+    {
+        RT_TRY(lock.StartUp());
+        return changed.StartUp();   // startup phase'de, başka thread kullanmadan önce
+    }
+
+private:
+    rt::os::Mutex lock;                  // korur: works
+    rt::os::ConditionVariable changed;   // "works değişti" haberi; hep bu lock ile kullanılır
+    rt::StaticQueue&lt;int, 4&gt; works;
+};
+// İşletim sistemi reddederse onun hata kodu döner; nesne "kurulmamış" kalır.</pre></div>
+    <div class="tab">
+<pre class="hl">bool WorkBox::Take(int&amp; work)                 // bekleyen thread
+{
+    const rt::os::MutexLock guard{lock};      // önce lock alınır
+    changed.Wait(lock, [this] { return !works.empty(); });
+    // Wait: koşul yanlışsa lock'u bırakır ve uyur; uyanınca lock'u alır ve koşulu yeniden dener.
+    return works.TryPopFront(work);           // koşul doğru, lock elinde
+}
+
+void WorkBox::Put(int work)                   // veriyi değiştiren thread
+{
+    {
+        const rt::os::MutexLock guard{lock};
+        static_cast&lt;void&gt;(works.PushBack(work));   // veri lock altında değişir
+    }
+    changed.NotifyOne();                      // bekleyen bir thread uyanır; bekleyen yoksa hiçbir şey olmaz
+}</pre></div>
+    <div class="tab">
+<pre class="hl">using namespace rt::literals;
+
+const rt::os::MutexLock guard{lock};
+if (!changed.WaitFor(lock, 50_ms, [this] { return isFlushed; }))
+{
+    return rt::ErrKind::Timeout;              // 50 ms geçti, koşul hâlâ yanlış
+}
+// Dönen değer koşulun son durumudur: true ise koşul doğrudur.
+// Sıfır ya da eksi süre: koşula bir kez bakar, beklemez. rt::Duration::Infinite(): sınırsız bekler.
+// Bekleme asla istenenden kısa sürmez.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/MonotonicClock.h&gt;
+
+// Writer: en geç bir sonraki flush anına kadar uyur; arada istek gelirse hemen uyanır.
+const rt::TimePoint nextFlush{rt::os::MonotonicClock::Now() + 1_s};
+const rt::os::MutexLock guard{lock};
+if (changed.WaitUntil(lock, nextFlush, [this] { return hasRequest; }))
+{
+    HandleRequest();                          // istek geldi
+}
+else
+{
+    FlushAll();                               // deadline geldi
+}
+// Geçmiş bir an: koşula bir kez bakar. rt::TimePoint::Max(): sınırsız bekler.</pre></div>
+    <div class="tab">
+<pre class="hl">// isReady almayan biçimler: döngüyü çağıran yazar.
+const rt::os::MutexLock guard{lock};
+while (!isStopRequested &amp;&amp; works.empty())   // biter: Put() ya da Stop() koşulu değiştirip haber verir
+{
+    changed.Wait(lock);                       // haber gelmeden de dönebilir (spurious wake-up)
+}
+
+// Süreli hali: false yalnızca "süre doldu" demektir; true koşulun doğru olduğunu söylemez.
+const bool isInTime{changed.WaitFor(lock, 10_ms)};
+// Sıfır ya da eksi süre: hiç beklemez, false döner.</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Önce <code>isReady</code> alan biçimleri kullan: döngüyü ve yeniden denetlemeyi onlar yapar. Koşulsuz biçim yalnızca koşul bir lambda'ya sığmadığında gerekir.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Aşağıdaki kutu <code>Take()</code> ve <code>Put()</code> ile kullanılan bir iş kutusunu gösterir. Dene: kutu boşken birkaç thread ile <code>Take()</code> çağır, sonra iş koy. İş koymadan haber verince uyanan thread koşulu yeniden dener ve tekrar uyur: koşulun her uyanışta yeniden denetlenmesinin sebebi budur. Bu model kuralları gösterir; hangi bekleyenin önce uyanacağını işletim sistemi belirler.</p>
+  <div class="card">
+    <div class="controls"><button class="btn" id="cTake">Take() çağıran bir thread</button><button class="btn pri" id="cPutOne">Put() + NotifyOne()</button><button class="btn" id="cPutAll">2 × Put() + NotifyAll()</button><button class="btn" id="cBare">Yalnızca NotifyAll() (iş yok)</button><button class="btn" id="cReset">Sıfırla</button></div>
+    <div class="lanes">
+      <div class="lane"><h4>KUTUDAKİ İŞLER (lock altında)</h4><div class="chips" id="cItems"></div></div>
+      <div class="lane"><h4>WAIT İÇİNDE UYUYAN THREAD'LER (lock bırakılmış)</h4><div class="chips" id="cWaiters"></div></div>
+      <div class="lane"><h4>İŞİNİ ALMIŞ THREAD'LER</h4><div class="chips" id="cDone"></div></div>
+    </div>
+    <div class="out" id="cInfo"></div>
+  </div>
+  <div class="steps" style="margin-top:16px">
+    <div class="step"><div><h3>Wait üç iş yapar</h3><p class="sub" style="margin:0">Mutex'i bırakır, thread'i uyutur, uyanınca mutex'i yeniden alır. İlk ikisi tek adımdır: mutex bırakıldıktan sonra ama uyumadan önce gelen bir haber kaçmaz.</p></div></div>
+    <div class="step"><div><h3>Haber saklanmaz</h3><p class="sub" style="margin:0">Bekleyen yokken verilen <code>NotifyOne()</code> ya da <code>NotifyAll()</code> hiçbir iz bırakmaz (<a href="Semaphore.html"><code>Semaphore</code></a>'dan farkı budur). Bilgi haberde değil, mutex altındaki veridedir; bu yüzden bekleyen önce koşula bakar, sonra uyur.</p></div></div>
+    <div class="step"><div><h3>Uyanmak koşulun doğru olduğunu söylemez</h3><p class="sub" style="margin:0">Uyanan thread mutex'i alana kadar başka bir thread işi almış olabilir; işletim sistemi haber olmadan da uyandırabilir (spurious wake-up). <code>isReady</code> alan biçimler koşulu her uyanışta yeniden dener.</p></div></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th></th><th>POSIX (Linux, custom OS)</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td>Alttaki nesne</td><td><code>pthread_cond_t</code>; <code>Mutex</code>'in içindeki <code>pthread_mutex_t</code> üzerinde bekler</td><td>Win32 <code>CONDITION_VARIABLE</code> ve ona ait küçük bir slim lock. <code>Mutex</code> burada bir Win32 mutex nesnesidir ve <code>CONDITION_VARIABLE</code> onunla doğrudan çalışmaz</td></tr>
+      <tr><td>Bırak ve uyu</td><td><code>pthread_cond_wait</code></td><td>İç lock alınır, <code>Mutex</code> bırakılır, <code>SleepConditionVariableSRW</code> iç lock'u bırakıp uyur. Haber veren önce iç lock'tan geçer: mutex'i bırakmış ama henüz uyumamış bir thread'i bekler</td></tr>
+      <tr><td>Süreli bekleme</td><td>Monotonic clock ile (<code>pthread_condattr_setclock</code>); C kütüphanesinde yoksa wall clock ile ve build bunu uyarıyla bildirir</td><td>Monotonic clock ile ölçülen bekleme döngüsü</td></tr>
+      <tr><td>Uyanma sırası</td><td>Real-time scheduling'de en yüksek öncelikli bekleyen önce</td><td>Sıra garantisi yok</td></tr>
+      <tr><td>Haber verme</td><td><code>pthread_cond_signal</code> / <code>pthread_cond_broadcast</code></td><td><code>WakeConditionVariable</code> / <code>WakeAllConditionVariable</code></td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:14px">İşletim sistemi nesnesi <code>ConditionVariable</code>'ın içindeki hizalanmış bir byte dizisine kurulur (<a href="Mutex.html#how"><code>Mutex</code></a> ile aynı kalıp): heap yok, public header'da işletim sistemi header'ı yok.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Beklemeden önce mutex'i al</h3><p class="sub" style="margin:0">Her bekleme, çağıran thread'in tuttuğu mutex ile çağrılır; tutmadan beklemek programcı hatasıdır (<code>RT_ASSERT</code>). Mutex yine <code>MutexLock</code> ile alınır; bekleme aynı <code>Mutex</code> nesnesini alır.</p></div></div>
+    <div class="step"><div><h3>Koşulu mutex altında değiştir</h3><p class="sub" style="margin:0">Haber veren thread veriyi mutex'i tutarken değiştirir. Mutex'siz değiştirirse bekleyen, koşula baktıktan sonra ama uyumadan önce gelen değişikliği kaçırır ve sonsuza kadar uyuyabilir.</p></div></div>
+    <div class="step"><div><h3>Haberi mutex'i bıraktıktan sonra ver</h3><p class="sub" style="margin:0"><code>NotifyOne()</code> ve <code>NotifyAll()</code> mutex tutulurken de çağrılabilir, ama uyanan thread o zaman hemen mutex'e takılır. Önce scope'u kapat, sonra haber ver.</p></div></div>
+    <div class="step"><div><h3>Bir condition variable, bir mutex</h3><p class="sub" style="margin:0">Aynı condition variable'ı iki farklı mutex ile kullanma. Bir mutex'in birden çok condition variable'ı olabilir ("yer açıldı" ve "iş geldi" ayrı ayrı).</p></div></div>
+    <div class="step"><div><h3>Emin değilsen <code>NotifyAll()</code></h3><p class="sub" style="margin:0"><code>NotifyOne()</code> yalnızca her bekleyen aynı koşulu bekliyorsa ve bir değişiklik tek bir bekleyene yetiyorsa doğrudur. Farklı koşulları bekleyenler aynı condition variable'ı paylaşıyorsa yanlış thread uyanır ve haber kaybolur.</p></div></div>
+    <div class="step"><div><h3>Sınırsız beklemeyi durdurmanın yolunu hazırla</h3><p class="sub" style="margin:0">Koşula bir "kapandı" bayrağı ekle (<code>!works.empty() || isClosed</code>); kapanışta bayrağı mutex altında değiştirip <code>NotifyAll()</code> çağır.</p></div></div>
+    <div class="step"><div><h3>Startup'ta kur, bekleyen varken yok etme</h3><p class="sub" style="margin:0"><code>StartUp()</code>'tan önce kullanmak, <code>StartUp()</code>'ı ikinci kez çağırmak ve üzerinde bekleyen thread varken yok etmek programcı hatasıdır (<code>RT_ASSERT</code>). Kopyalanmaz ve taşınmaz.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Interrupt ya da signal handler'dan hiçbir işlevi çağrılmaz, haber verme de: orada <a href="Semaphore.html"><code>Semaphore::GiveFromInterrupt()</code></a> kullanılır.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp</code></td><td class="no">✗</td><td>İşletim sistemi nesnesi kurar; yalnızca startup phase'de. Heap kullanmaz.</td></tr>
+      <tr><td><code>NotifyOne</code>, <code>NotifyAll</code></td><td class="yes">✓</td><td>Beklemez; bekleyen varsa işletim sistemi onu uyandırır. Heap kullanmaz.</td></tr>
+      <tr><td><code>WaitFor</code>, <code>WaitUntil</code></td><td class="mid">~</td><td>En çok verilen süre ya da ana kadar bekler; asla daha kısa değil. Dönerken mutex'i yeniden alır: o mutex'i tutan thread kadar da bekleyebilir.</td></tr>
+      <tr><td><code>Wait</code></td><td class="mid">~</td><td>Sınırsız bekler: yalnızca işi "koşul gerçekleşince çalışmak" olan thread'de.</td></tr>
+      <tr><td>Interrupt'tan herhangi bir çağrı</td><td class="no">✗</td><td>Interrupt bekleyemez ve bu nesnenin kilitlerine giremez.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Run phase'deki çağrılar <code>rt::Status</code> döndürmez: olağan sonuç <code>bool</code>'dur (zamanında / süre doldu). İşletim sisteminin başka her hatası <code>RT_ASSERT</code> ile durur. Priority inheritance <code>Mutex</code>'in işidir: bekleyen thread uyurken mutex'i tutmaz, bu yüzden kimsenin önceliğini yükseltmez.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0025-condition-variable.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden şimdi eklendi?</h3><div class="why"><p>ADR 0012 bunu "kullanıcısı yok" diye ertelemişti. İlk kullanıcı geldi: kayıt yöneticisinin writer thread'i ve <code>flush</code> bekleyenleri mutex altındaki bir durumu bekliyor, birden çok bekleyen aynı anda uyanmalı. Bunu semaphore ile yazmak her bekleyen için ayrı sayaç tutmayı gerektirirdi.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden bekleme <code>Mutex&amp;</code> alıyor, <code>MutexLock</code> değil?</h3><div class="why"><p><code>MutexLock</code> yalnızca scope kilididir: içinde bırakma ve yeniden alma yoktur, bu sade kalır. Bekleme mutex'in kendisini alır; "bu satırda lock tutuluyor mu" sorusunun cevabı yine scope'tur, çünkü bekleme döndüğünde lock tutulur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>isReady</code> alan biçimler?</h3><div class="why"><p>Condition variable'ın en sık hatası, uyanınca koşulu yeniden denetlememektir. Koşulu alan biçimler döngüyü kendisi kurar; süreli hallerinde dönen değer doğrudan koşulun son durumudur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden Windows'ta kendi yapımız?</h3><div class="why"><p><code>Mutex</code> Windows'ta süreli beklenebildiği için bir Win32 mutex nesnesidir; Win32'nin <code>CONDITION_VARIABLE</code>'ı ise yalnızca critical section ve slim lock ile çalışır. Bu yüzden bekleme Win32 condition variable'ı üzerinde, ona ait küçük bir iç lock ile yapılır; kullanıcının mutex'i bunun çevresinde bırakılıp alınır. <code>Mutex</code>'e dokunulmaz. Semaphore ve sayaçla kurulan ilk taslak, farklı koşulları bekleyen thread'ler birbirinin uyandırmasını tüketebildiği için bırakıldı.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Doğrulanan ve kalan:</b> POSIX-based custom OS'ta priority inheritance'lı mutex, monotonic clock'a bağlı condition variable, süreli bekleme, signal ve broadcast ayrı bir kontrol programıyla denendi ve geçti. Windows backend'i yazıldı ama bu ortamda çalıştırılamadı; Windows testi ayrıca yapılacak.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Dört iş tutan bir kutu: ana thread 1000 iş koyuyor, iki worker alıp işliyor. Kutu doluyken üretici, boşken worker'lar uyuyor. Önce boş kutuda süreli bekleme, sonda kapalı kutu deneniyor.</p>
+  <div class="codehead"><span>ConditionVariableExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Sınırlı bir iş kutusu: üretici kutu doluyken, tüketiciler kutu boşken uyur. Yoklama yok.
+#include &lt;rt/container/StaticQueue.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/ConditionVariable.h&gt;
+#include &lt;rt/os/Mutex.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;atomic&gt;
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+
+using namespace rt::literals;
+
+class WorkBox
+{
+public:
+    rt::Status StartUp()
+    {
+        RT_TRY(lock.StartUp());
+        return changed.StartUp();
+    }
+
+    // Kutuda yer açılana kadar bekler, sonra işi koyar.
+    void Put(int work)
+    {
+        {
+            const rt::os::MutexLock guard{lock};
+            changed.Wait(lock, [this] { return !works.IsFull(); }); // beklerken kilidi bırakır
+            static_cast&lt;void&gt;(works.PushBack(work));                // yer var: başarısız olamaz
+        }
+        changed.NotifyAll(); // bekleyen tüketiciler koşulu yeniden dener
+    }
+
+    // İş gelene ya da kutu kapanana kadar bekler. Kutu kapanmış ve boşsa false döner.
+    bool Take(int&amp; work)
+    {
+        {
+            const rt::os::MutexLock guard{lock};
+            changed.Wait(lock, [this] { return !works.empty() || isClosed; });
+            if (!works.TryPopFront(work))
+            {
+                return false;
+            }
+        }
+        changed.NotifyAll(); // yer açıldı: bekleyen üretici koşulu yeniden dener
+        return true;
+    }
+
+    // Take() gibi, ama en çok `timeout` kadar bekler. Süre dolduysa false döner.
+    bool TakeFor(int&amp; work, rt::Duration timeout)
+    {
+        const rt::os::MutexLock guard{lock};
+        if (!changed.WaitFor(lock, timeout, [this] { return !works.empty(); }))
+        {
+            return false;
+        }
+        return works.TryPopFront(work);
+    }
+
+    void Close()
+    {
+        {
+            const rt::os::MutexLock guard{lock};
+            isClosed = true;
+        }
+        changed.NotifyAll(); // bekleyen herkes uyanır ve kapandığını görür
+    }
+
+private:
+    rt::os::Mutex lock; // korur: works, isClosed
+    rt::os::ConditionVariable changed;
+    rt::StaticQueue&lt;int, 4&gt; works;
+    bool isClosed{false};
+};
+
+constexpr int WorkCount = 1000;
+
+WorkBox box;
+std::atomic&lt;long long&gt; sum{0};
+std::atomic&lt;int&gt; doneCount{0};
+
+void RunWorker()
+{
+    int work = 0;
+    while (box.Take(work)) // biter: kutu kapanır ve boşalır
+    {
+        sum.fetch_add(work);
+        doneCount.fetch_add(1);
+    }
+}
+
+int main()
+{
+    if (!box.StartUp().IsOk())
+    {
+        std::printf("iş kutusu kurulamadı\n");
+        return 1;
+    }
+
+    // Kutu boş ve henüz kimse iş koymuyor: süreli bekleme zaman aşımına uğrar.
+    int work = 0;
+    std::printf("boş kutudan 20 ms bekleyince: %s\n", box.TakeFor(work, 20_ms) ? "iş alındı" : "zaman aşımı");
+
+    std::thread first{&amp;RunWorker};
+    std::thread second{&amp;RunWorker};
+    for (int next = 1; next &lt;= WorkCount; ++next) // biter: WorkCount iş konur
+    {
+        box.Put(next); // kutu 4 iş tutar; doluysa işçiler yetişene kadar uyur
+    }
+    box.Close();
+    first.join();
+    second.join();
+    std::printf("işlenen iş: %d, toplam: %lld\n", doneCount.load(), sum.load());
+
+    // Kapalı ve boş kutu: Take() beklemeden false döner.
+    std::printf("kapalı kutudan: %s\n", box.Take(work) ? "iş alındı" : "iş yok");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>boş kutudan 20 ms bekleyince: zaman aşımı
+işlenen iş: 1000, toplam: 500500
+kapalı kutudan: iş yok</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Tek condition variable iki ayrı koşulu taşıyor ("yer açıldı" ve "iş geldi ya da kapandı"), bu yüzden her değişiklikte <code>NotifyAll()</code> çağrılıyor: <code>NotifyOne()</code> yanlış tarafı uyandırabilirdi. Her bekleme koşulunu lambda ile veriyor; uyanan thread koşulu yeniden deniyor. <code>Close()</code> bayrağı mutex altında değiştirip herkesi uyandırıyor: worker'ların döngüsü böyle bitiyor. Veri hep mutex altında değişiyor, haber mutex bırakıldıktan sonra veriliyor.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · ConditionVariable · kod: <code>Src/RtOs/include/rt/os/ConditionVariable.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// İş kutusu modeli: C++ örneğindeki Take()/Put() ile aynı kurallar (koşul: kutuda iş var).
+// Bekleyenlerin uyanma sırası burada "ilk bekleyen"dir; gerçekte işletim sistemi belirler.
+(function () {
+  let items = 0, waiters = [], done = [], nextThread = 1, note = "Kutu boş, bekleyen yok.";
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  function fill(id, list, className, empty) {
+    const box = document.getElementById(id); box.innerHTML = "";
+    if (list.length === 0) { box.innerHTML = '<span class="none">' + empty + "</span>"; return; }
+    list.forEach(function (text) {
+      const chip = document.createElement("span"); chip.className = "chip " + className; chip.textContent = text; box.appendChild(chip);
+    });
+  }
+  function render() {
+    const works = []; for (let index = 0; index < items; index += 1) { works.push("iş"); }
+    fill("cItems", works, "item", "boş");
+    fill("cWaiters", waiters.map(function (id) { return "thread " + id; }), "wait", "bekleyen yok");
+    fill("cDone", done.map(function (id) { return "thread " + id; }), "done", "henüz yok");
+    document.getElementById("cInfo").innerHTML = row("son işlem", note) + row("kutudaki iş", items) + row("uyuyan thread", waiters.length);
+  }
+  // Uyanan `count` thread sırayla lock'u alır ve koşulu yeniden dener.
+  function wake(count) {
+    const woken = waiters.splice(0, count); let served = 0;
+    woken.forEach(function (id) {
+      if (items > 0) { items -= 1; done.push(id); served += 1; } else { waiters.push(id); }
+    });
+    return { woken: woken.length, served: served };
+  }
+  document.getElementById("cTake").onclick = function () {
+    const id = nextThread; nextThread += 1;
+    if (items > 0) { items -= 1; done.push(id); note = "Take(): koşul zaten doğru, thread " + id + " beklemeden işi aldı."; }
+    else { waiters.push(id); note = "Take(): kutu boş, thread " + id + " lock'u bıraktı ve uyudu."; }
+    render();
+  };
+  document.getElementById("cPutOne").onclick = function () {
+    items += 1; const result = wake(1);
+    note = result.woken === 0 ? "Put() + NotifyOne(): bekleyen yok; haber saklanmaz, iş kutuda kalır."
+                              : "Put() + NotifyOne(): bir thread uyandı, koşulu denedi ve işi aldı.";
+    render();
+  };
+  document.getElementById("cPutAll").onclick = function () {
+    items += 2; const result = wake(waiters.length);
+    note = "2 × Put() + NotifyAll(): " + result.woken + " thread uyandı, " + result.served + " tanesi iş aldı" +
+           (result.woken > result.served ? "; kalanlar koşulu yanlış bulup yeniden uyudu." : ".");
+    render();
+  };
+  document.getElementById("cBare").onclick = function () {
+    const result = wake(waiters.length);
+    note = result.woken === 0 ? "NotifyAll(): bekleyen yok, hiçbir şey olmadı."
+                              : "NotifyAll(): " + result.woken + " thread uyandı, " + result.served + " tanesi iş aldı; koşulu yanlış bulanlar yeniden uyudu.";
+    render();
+  };
+  document.getElementById("cReset").onclick = function () { items = 0; waiters = []; done = []; nextThread = 1; note = "Kutu boş, bekleyen yok."; render(); };
+  render();
+})();
+</script>
+</body>
+</html>
