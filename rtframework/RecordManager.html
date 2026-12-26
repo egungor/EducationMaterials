@@ -1,0 +1,897 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · RecordManager</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: normal }
+.halves { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 10px 0 12px }
+.half { border: 1px solid var(--line); border-radius: 12px; padding: 10px; min-width: 0; background: var(--bg2) }
+.half.active { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.half.waiting { border-color: var(--ok-line) }
+.half h4 { margin: 0 0 8px; font: 600 12.5px var(--mono); color: var(--dim) }
+.cells { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px }
+.cell { border: 1px dashed var(--line); border-radius: 8px; padding: 6px 4px; text-align: center; font: 500 11.5px var(--mono); color: var(--dim); min-width: 0 }
+.cell.used { border-style: solid; border-color: var(--ok-line) }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>ext<span>::</span>recordmanager<span>::</span>RecordManager<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#channel">Kanal</a><a href="#disk">Dosya ve disk</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#tools">Araçlar</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · RECORDMANAGER</div>
+  <h1>Binary veri dosyada,<br><span class="grad">üreten thread beklemeden</span></h1>
+  <p class="lead"><code>rt::ext::recordmanager::RecordManager</code> binary veriyi kanal kanal dosyalara kaydeder. <code>Record()</code> veriyi kanalın buffer'ına kopyalar ve döner; dosyaya tek bir writer thread yazar. Dosyalar kendini tanımlar (header, record header, CRC), chunk'lara bölünür ve adlarını programın <code>RecordSession</code>'ından alır: log dosyalarıyla aynı zaman damgası.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="254">0</b><span>kanal (en çok)</span></div><div class="stat"><b data-count="1">0</b><span>writer thread</span></div><div class="stat"><b data-count="256">0</b><span>filtrelenebilir record type</span></div><div class="stat"><b data-count="0">0</b><span>heap ve dosya (Record)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/<wbr>RtExt/<wbr>RecordManager/<wbr>include/<wbr>rt/<wbr>ext/<wbr>recordmanager/<wbr>RecordManager.h</code> (ayarlar: <code>Settings.h</code>, <code>Qos.h</code>); testler: <code>Src/<wbr>RtExt/<wbr>RecordManager/<wbr>tests/</code>; CMake hedefi: <code>Rt::Ext::RecordManager</code>. Kararlar: ADR 0026; dosya formatı: <code>Doc/<wbr>AI/<wbr>RecordFileFormat.md</code>. Oturum ve ad kuralı: <a href="RecordSession.html">RecordSession</a>; aynı oturumu kullanan log dosyaları: <a href="FileLogAdapter.html">FileLogAdapter</a>. Compression ve encryption: <code>Compressor.h</code>, <code>Lz4.h</code>, <code>Cipher.h</code>, <code>Ascon.h</code>. <span class="soon">TASARIM</span> Dosyaları okuyan araçlar (dump / verify, viewer, record type generator) henüz repoda değil.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Sensör verisi, navigasyon çözümü, görüntü satırı: hepsi sonradan incelenmek üzere diske yazılmalı. Ama üreten thread çoğu zaman real-time'dır ve disk için bekleyemez. Ayrıca disk dolar, dosyalar büyür, güç kesilir, saat sonradan gelir. Her proje bunları yeniden çözmek yerine kanalını tanımlar ve <code>Record()</code> çağırır.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Üreten thread dosyaya yazıyor</span><span>disk yavaşlarsa kontrol döngüsü kaçar</span></div>
+<pre class="hl">void OnNavSolution(const NavSolution&amp; nav)
+{
+    std::fwrite(&amp;nav, sizeof(nav), 1, file);   // diski bekleyebilir
+}
+// - dosya sınırsız büyür, disk dolunca ne olacağı belli değil
+// - güç kesilirse dosyanın sonu belirsiz, okuyan araç bozuk veriyi ayıramaz
+// - hangi kayıt kayboldu, kaç tane: bilinmez
+// - saat 1970'ten başlıyorsa her açılış aynı ada yazar</pre></div>
+    <div class="good"><div class="codehead"><span>✓ RecordManager</span><span>kopyala ve dön; yazmak writer'ın işi</span></div>
+<pre class="hl">void OnNavSolution(const NavSolution&amp; nav)
+{
+    (void)recorder.Record(navChannel, NavType, AsBytes(nav));
+}
+// - Record(): kısa bir mutex altında buffer'a kopya; dosyaya dokunmaz
+// - chunk'lar, kota, disk dolunca kanal başına policy
+// - her record'da sequence / timestamp / CRC (seçilebilir)
+// - kaybolan record'lar sayılır ve dosyaya loss record olarak yazılır</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Kurulum</button><button>Kaydetme</button><button>Slot</button><button>Flush ve kapanış</button><button>Pause ve filter</button><button>Event ve sayaçlar</button><button>Thread'siz (Polled)</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/core/RecordSession.h&gt;
+#include &lt;rt/ext/recordmanager/RecordManager.h&gt;
+
+using namespace rt::ext::recordmanager;
+
+rt::core::RecordSession session;                  // programda bir tane; log dosyaları da bunu kullanır
+RT_ASSERT(session.StartUp().IsOk());
+
+static RecordManager recorder;                    // büyük nesne: static ya da bir nesnenin üyesi
+RT_ASSERT(recorder.StartUp(RecordManagerSettings{
+    .Session = &amp;session,
+    .Directory = "/data/rec",                     // yoksa oluşturulur, yazılabildiği denenir
+    .MaxChannels = 4}).IsOk());
+
+ChannelSettings navSettings;
+navSettings.Prefix = "nav";                       // dosya adı: nav_20261116T142530Z_c0000.rec
+navSettings.TypeName = "nav";
+navSettings.ChunkSize = 8 * 1024 * 1024;          // 8 MiB'lik chunk'lar
+navSettings.BufferSize = 256 * 1024;              // AddChannel() alır; iki yarıya bölünür
+navSettings.MaxRecordSize = 512;
+const rt::Result&lt;ChannelId&gt; nav{recorder.AddChannel(navSettings)};
+RT_ASSERT(nav.IsOk());                            // değilse: bozulan kuralın hatası (Err::...)
+
+RT_ASSERT(recorder.Start().IsOk());               // writer thread başlar
+// CMake: target_link_libraries(&lt;hedef&gt; PRIVATE Rt::Ext::RecordManager)</pre></div>
+    <div class="tab">
+<pre class="hl">// Her thread'den. Kopyalar ve döner; dosyaya writer thread yazar.
+const rt::Result&lt;RecordOutcome&gt; outcome{recorder.Record(*nav, NavType, payload)};   // Span&lt;const std::byte&gt;
+
+if (outcome.IsOk())
+{
+    // RecordOutcome::Accepted : buffer'da, yazılacak
+    // RecordOutcome::Filtered : bu type kapalı, atıldı (hata değil)
+    // RecordOutcome::Paused   : kanal pause'da, atıldı (hata değil)
+}
+else
+{
+    // Err::BufferFull      : iki yarı da dolu; record atıldı ve sayıldı
+    // Err::RecordTooLarge  : MaxRecordSize'dan büyük
+    // Err::ChannelFaulted  : kanal I/O hatasıyla durdu
+    // Err::DiskFull        : kanal disk dolduğu için durdu
+    // ErrKind::InvalidState: Start()'tan önce ya da RequestStop()'tan sonra
+}
+
+// Payload birkaç parçadaysa: parçalar art arda tek payload olarak kaydedilir, ara kopya gerekmez.
+const std::array&lt;IoSlice, 2&gt; pieces{IoSlice{header}, IoSlice{samples}};
+(void)recorder.Record(*nav, NavType, rt::Span&lt;const IoSlice&gt;{pieces});
+
+// Framed kanalda record'a küçük bir user header eklenebilir (ChannelSettings::MaxUserHeaderSize).
+(void)recorder.Record(*nav, NavType, payload, userHeader);</pre></div>
+    <div class="tab">
+<pre class="hl">// Payload yerinde üretilecekse (ör. bir sürücü doğrudan buffer'a yazacak): önce yer ayır.
+const rt::Result&lt;RecordSlot&gt; slot{recorder.Reserve(*image, RecordType{0}, LineSize)};
+if (slot.IsOk() &amp;&amp; !slot-&gt;IsEmpty())            // boş slot: type kapalı ya da kanal pause'da
+{
+    FillLine(slot-&gt;Data);                         // tam Data.size() byte yazılır
+    RT_TRY(recorder.Commit(*slot));               // record tamam
+}
+
+// Framed kanalda vazgeçilebilir (raw kanalda Err::NotAllowed):
+RT_TRY(recorder.Cancel(*slot));
+
+// Açık slot, bulunduğu buffer yarısının yazılmasını engeller: Reserve() ile Commit() arası kısa olmalı.
+// SlotTimeout'tan (100 ms) uzun açık kalan slot bir SlotStalled event'i üretir.
+// Bir yarıda en çok 16 slot açık olabilir; fazlası Err::CapacityExceeded.</pre></div>
+    <div class="tab">
+<pre class="hl">// Writer kendiliğinden yazar: buffer FlushThreshold'a ulaşınca (0: yarı dolunca) ve en geç FlushInterval'da (1 s).
+
+(void)recorder.Flush(*nav);                 // "şimdi yaz" isteği; hemen döner
+(void)recorder.FlushAll();
+RT_TRY(recorder.FlushAndWait(*nav, 2_s));   // writer yazana kadar bekler: ErrKind::Timeout olabilir
+
+// Kapanış: buffer'da kalan yazılır, header'lar tamamlanır, dosyalar kapanır.
+recorder.RequestStop();                     // her thread'den; bundan sonra Record() reddeder
+recorder.Join();                            // writer bitene kadar bekler
+
+// Süreli: false dönerse writer hâlâ çalışıyor; Join() ya da TryJoinFor() yeniden çağrılmalı.
+if (!recorder.TryJoinFor(5_s)) { /* ... */ }
+
+// Durdurulan manager yeniden başlatılmaz. Kayda ara vermek: Pause() / Resume().
+// Başlatılmış bir manager Join() edilmeden yok edilirse: RT_ASSERT.</pre></div>
+    <div class="tab">
+<pre class="hl">// Pause: kanal bundan sonra gelen record'ları atar; kabul ettikleri yazılır, dosyanın header'ı güncellenir.
+RT_TRY(recorder.Pause(*nav));       // Record() -&gt; RecordOutcome::Paused
+RT_TRY(recorder.Resume(*nav));      // aynı dosyada devam
+(void)recorder.PauseAll();
+(void)recorder.ResumeAll();
+
+ChannelSettings settings;
+settings.IsStartPaused = true;      // kanal kayda Resume() ile başlar
+
+// Type filter: framed kanalda 0..255 arası type'lar tek tek kapatılıp açılır.
+RT_TRY(recorder.SetTypeEnabled(*nav, DebugType, false));   // Record() -&gt; RecordOutcome::Filtered
+// Err::NotAllowed          : kanal raw ya da IsFilterable = false ("bu veri her zaman kaydedilir")
+// ErrKind::InvalidArgument : type 256 ve üstü (onlar hep geçer)
+
+// Atılan record buffer'a hiç girmez, lock almaz, sequence numarası harcamaz.</pre></div>
+    <div class="tab">
+<pre class="hl">// Event'ler writer thread'inde gelir; callback kısa olmalı ve FlushAndWait() çağırmamalı (Err::NotAllowed).
+void OnRecordEvent(const Event&amp; event, void* user)
+{
+    if (event.Type == EventType::DiskFull) { static_cast&lt;Alarm*&gt;(user)-&gt;Raise(); }
+}
+RecordManagerSettings settings{.Session = &amp;session, .Directory = "/data/rec",
+                               .OnEvent = &amp;OnRecordEvent, .User = &amp;alarm};
+// Callback olmasa da her event log'a yazılır (unit "RecordManager"):
+//   ERROR   RecordManager/Writer: record nav: no space, recording stopped; bytes available: 0
+//   INFO    RecordManager/Writer: record nav: ChunkRolled 3
+
+const rt::Result&lt;ChannelStats&gt; stats{recorder.GetStats(*nav)};      // tutarlı bir kopya; her thread'den
+stats-&gt;RecordsAccepted;  stats-&gt;RecordsWritten;  stats-&gt;RecordsDroppedOverflow;  stats-&gt;RecordsLost;
+stats-&gt;FilesCreated;     stats-&gt;ChunkIndex;      stats-&gt;BufferHighWaterMark;     stats-&gt;MaxFlushDuration;
+
+const rt::Result&lt;ChannelStatus&gt; status{recorder.GetStatus(*nav)};
+status-&gt;State;       // Configured, Recording, Paused, Faulted, DiskFull, Closed
+status-&gt;LastError;   // kanalın dosyasına son vuran hata; yoksa Ok
+
+const ManagerStats total{recorder.GetStats()};          // bütün kanalların toplamı ve writer'ın sayaçları
+const StorageInfo storage{recorder.GetStorageInfo()};   // writer'ın son ölçümü: TotalBytes, AvailableBytes, UsagePercent, State
+(void)recorder.RequestStorageRefresh();                 // "şimdi yeniden ölç"</pre></div>
+    <div class="tab">
+<pre class="hl">// Thread'i olmayan sistemler ve testler için: writer turunu uygulama çağırır.
+RecordManagerSettings settings{.Session = &amp;session, .Directory = "/data/rec",
+                               .Writer = WriterMode::Polled};
+RT_ASSERT(recorder.StartUp(settings).IsOk());
+// AddChannel() ..., Start(): thread oluşturulmaz
+
+(void)recorder.Record(*nav, NavType, payload);
+RT_TRY(recorder.Poll());            // bir writer turu, çağıran thread'de: dosya işi burada yapılır
+// FlushAndWait() turu kendisi çalıştırır. Join() dosyaları çağıran thread'de kapatır.
+// Writer thread varken Poll(): Err::NotAllowed.</pre></div>
+  </div>
+</section>
+
+<section id="channel">
+  <div class="eyebrow">03 · KANAL</div>
+  <h2>Bir kanalın ayarları</h2>
+  <p class="sub">Kanal bir record akışıdır: kendi buffer'ı, kendi dosya serisi, kendi policy'si vardır. Ayarlar <code>AddChannel()</code>'da sabitlenir. Ayarların gösterdiği metinler ve tablolar (<code>Prefix</code>, <code>TypeFields</code>, <code>UserMetadata</code>, caller'ın <code>Buffer</code>'ı) manager'dan uzun yaşamalıdır.</p>
+  <div class="grid g2">
+    <div class="card"><h3>Framed (varsayılan)</h3><p>Her record bir header taşır: uzunluk, type ve flag'ler (5 byte); istenirse sequence (4 byte), timestamp (8 byte), user header ve sonda CRC (4 byte). Record'lar farklı boyda olabilir; okuyan araç her birini ayırır, bozuk olanı CRC'den tanır, eksik olanı sequence'tan görür.</p>
+<pre class="hl">settings.RecordFraming = Framing::Framed;
+settings.Fields = RecordFields::Timestamp;      // varsayılan
+settings.HasSync = true;          // her record'un önünde sync marker
+settings.HasLossRecords = true;   // kayıplar dosyaya yazılır
+settings.MaxUserHeaderSize = 8;   // 0..255</pre></div>
+    <div class="card"><h3>Raw</h3><p>Dosyada file header'dan sonra yalnızca payload'lar vardır: record header yok. Sabit boylu örnekler (ör. görüntü satırı, ADC bloğu) için. Framed seçenekleri (sync, type fields, loss record, user header) raw kanalda reddedilir; type filter ve <code>Cancel()</code> yoktur.</p>
+<pre class="hl">settings.RecordFraming = Framing::Raw;
+settings.FixedRecordSize = 64;    // her record tam 64 byte; 0: boylar serbest
+settings.MaxRecordSize = 64;
+// Record(channel, RecordType{0}, payload): type yok sayılır</pre></div>
+  </div>
+  <h3 style="margin-top:22px">Type başına alanlar</h3>
+<pre class="hl">// Konum kayıtları sequence + timestamp + CRC taşısın; listede olmayan type'lar Fields'ı kullanır.
+static constexpr std::array&lt;TypeFields, 1&gt; NavFields{
+    TypeFields{.Type = PositionType, .Fields = RecordFields::Sequence | RecordFields::Timestamp | RecordFields::Crc}};
+settings.TypeFields = NavFields;   // en çok 64 satır (MaxTypeFields); bir type iki kez olamaz</pre>
+  <h3 style="margin-top:22px">Compression ve encryption</h3>
+  <p class="sub">İkisi de kanal başına ve isteğe bağlıdır; işi writer thread yapar, üreten thread'in maliyeti değişmez. İki mod vardır: <code>TransformMode::Record</code> seçilen type'ların record'larını tek tek işler; <code>TransformMode::Block</code> yazılan her buffer parçasını bir block olarak işler (raw kanalda da çalışır). İkisi birlikteyse önce compression, sonra encryption uygulanır.</p>
+  <div class="grid g2">
+    <div class="card"><h3>Compression (LZ4)</h3><p>Record modunda <code>RecordFields::Compress</code> isteyen type'ların, <code>MinSize</code> byte ve üstündeki payload'ları sıkıştırılır; küçülmeyen payload olduğu gibi yazılır. Block modunda her block sıkıştırılır. Varsayılan compressor modülün kendi LZ4'üdür; kendi algoritman için <code>ICompressor</code>'ı uygula.</p>
+<pre class="hl">static constexpr std::array&lt;TypeFields, 1&gt; Packed{
+    TypeFields{.Type = PositionType, .Fields = RecordFields::Crc | RecordFields::Compress}};
+settings.TypeFields = Packed;
+settings.Compression.Mode = TransformMode::Record;   // ya da Block: her şey, type seçmeden
+settings.Compression.MinSize = 64;                   // varsayılan
+
+// Sıkıştırmayı üreten thread'de yapmak (writer'ın yükünü almak) için, thread'in kendi belleğiyle:
+static std::array&lt;std::byte, Lz4Compressor::GetBound(1024) + 4&gt; output;
+static std::array&lt;std::byte, Lz4Compressor::WorkspaceSize&gt; workspace;
+recorder.RecordCompressed(*nav, PositionType, payload, CompressScratch{output, workspace});</pre></div>
+    <div class="card"><h3>Encryption (Ascon-AEAD128)</h3><p>Record modunda <code>RecordFields::Encrypt</code> isteyen type'ların payload'ları şifrelenir; record header açık kalır ama tag onu da doğrular (değişen header fark edilir). Block modunda block'un tamamı şifrelenir. Şifrelenemeyen record ya da block <b>asla açık yazılmaz</b>: atılır ve kayıp sayılır.</p>
+<pre class="hl">static const std::array&lt;std::byte, AsconCipher::KeySize&gt; key{/* 16 byte, güvenli yerden */};
+static AsconCipher cipher{key};        // manager'dan uzun yaşamalı
+static MySaltSource random;            // IRandom: Fill() her dosya için 8 byte salt verir
+
+managerSettings.Random = &amp;random;      // şifreleyen kanal varsa zorunlu
+settings.Fields = RecordFields::Timestamp | RecordFields::Encrypt;
+settings.Encryption = EncryptionSettings{
+    .Mode = TransformMode::Record, .Cipher = &amp;cipher, .KeyId = 7};   // KeyId header'a yazılır</pre></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th>Konu</th><th>Kural</th></tr></thead>
+    <tbody>
+      <tr><td>Geçerli mod çiftleri</td><td>Compression ve encryption ayrı ayrı <code>Off</code>, <code>Record</code> ya da <code>Block</code> olabilir; tek geçersiz çift block compression + record encryption'dır. Record modları raw kanalda reddedilir (raw record'un flag'i yoktur); raw kanal block modlarını kullanır.</td></tr>
+      <tr><td>Program ne sağlar?</td><td>Encryption için: bir <code>ICipher</code> (hazır olan <code>AsconCipher</code>, 16 byte key ile), okuyanın key'i bulacağı <code>KeyId</code> ve bir <code>IRandom</code>. Modül key üretmez, saklamaz, dosyaya yazmaz ve bir random kaynağı içermez.</td></tr>
+      <tr><td>Salt ve nonce</td><td>Nonce = dosyanın 8 byte salt'ı + kanalın 8 byte sayacı. Sayaç oturum boyunca sıfırlanmaz; salt her dosya için <code>IRandom::Fill()</code>'den, writer thread'inde alınır. Salt'ın tahmin edilemez olması gerekmez, ama aynı key altında <b>asla tekrar etmemelidir</b>: işletim sisteminin random kaynağı, donanım RNG'si ya da kalıcı bir sayaç olur. <code>Fill()</code> başarısızsa dosya oluşturulmaz, kanal <code>Faulted</code> olur ve writer sonra yeniden dener.</td></tr>
+      <tr><td>Bellek</td><td>Compressor'ın workspace'i (LZ4: 16 KiB) ve transform buffer <code>AddChannel()</code>'da alınır; caller kendi belleğini de verebilir (<code>Compression.Workspace</code>, <code>TransformBuffer</code>; gereken boy: <code>GetTransformBufferSize(settings)</code>). Yalnızca record encryption kullanan kanal transform buffer istemez: record yerinde şifrelenir.</td></tr>
+      <tr><td>Boylar</td><td>Şifrelenen type'ın record'u buffer'da 24 byte fazla yer tutar (<code>RecordEncryptionReserve</code>: nonce sayacı + tag). Block modunda her block 40 byte header (ve varsa tag) taşır; chunk boyu hesabına katılır. Sayaçlar (<code>PayloadBytesWritten</code>, header'daki payload byte'ları) her zaman sıkıştırma öncesi boyları sayar.</td></tr>
+      <tr><td>Hata</td><td>Compressor hata verirse record / block sıkıştırılmadan yazılır (<code>CompressionFailures</code>). Cipher hata verirse veri atılır: <code>EncryptionFailures</code>, <code>RecordsLost</code>, loss record'da neden <code>TransformFailed</code> (5) ve <code>EventType::TransformFailed</code> (<code>Value</code>: atılan record sayısı, <code>Error</code>: cipher'ın döndürdüğü hata).</td></tr>
+      <tr><td>Sayaçlar</td><td><code>ChannelStats</code>: <code>BytesBeforeCompression</code>, <code>BytesAfterCompression</code>, <code>RecordsStoredUncompressed</code> (küçülmediği için), <code>CompressionFailures</code>, <code>EncryptionFailures</code>.</td></tr>
+    </tbody></table></div>
+  <div class="warn" style="margin-top:16px"><b>⚠</b><span><b>Key yönetimi programındır.</b> Aynı key ve aynı salt ile iki dosya yazmak şifrelemeyi kırar; salt kaynağını buna göre seç. <code>AsconCipher</code> key'in kopyasını tutar ve yok edilirken siler; verdiğin dizinin silinmesi sana aittir.</span></div>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Ayar</th><th>Varsayılan</th><th>Anlamı</th></tr></thead>
+    <tbody>
+      <tr><td><code>Prefix</code>, <code>Extension</code></td><td>-, <code>"rec"</code></td><td>Dosya adının başı ve uzantısı (noktasız). İçinde <code>/</code>, <code>\</code>, <code>:</code> olamaz. İkisi birlikte her kanalda farklı olmalı.</td></tr>
+      <tr><td><code>Magic</code>, <code>FileType</code>, <code>TypeName</code>, <code>UserMetadata</code></td><td><code>DefaultFileMagic</code>, 0, boş, boş</td><td>File header'a yazılır. Okuyan araç dosyayı <code>Magic</code>'ten tanır; <code>TypeName</code> en çok 16 karakter.</td></tr>
+      <tr><td><code>Model</code>, <code>IsModelEmbedded</code></td><td><code>nullptr</code>, false</td><td>Payload'ların uyduğu record model'in kimliği (ad, sürüm, hash, type listesi); istenirse model metni de header'a gömülür.</td></tr>
+      <tr><td><code>PayloadByteOrder</code></td><td>host</td><td>Payload ve user header'daki çok byte'lı değerlerin sırası; header'a yazılır. Kütüphanenin kendi alanları her zaman little-endian'dır.</td></tr>
+      <tr><td><code>MaxRecordSize</code></td><td>4096</td><td><code>Record()</code>'un kabul ettiği en büyük payload. En büyük record (header'ı ve gerekirse bir loss record ile) buffer'ın yarısına sığmalıdır.</td></tr>
+      <tr><td><code>BufferSize</code> / <code>Buffer</code></td><td>0 / boş</td><td>Tam olarak biri verilir: manager'ın alacağı byte sayısı ya da caller'ın belleği. İki yarıya bölünür.</td></tr>
+      <tr><td><code>FlushThreshold</code>, <code>FlushInterval</code></td><td>0, 1 s</td><td>Yazmayı tetikleyen doluluk (0: yarı dolunca) ve verinin buffer'da en uzun kalma süresi (0: periyodik yazma yok).</td></tr>
+      <tr><td><code>SlotTimeout</code></td><td>100 ms</td><td>Bundan uzun açık kalan slot <code>SlotStalled</code> event'i üretir.</td></tr>
+      <tr><td><code>ChunkSize</code>, <code>MaxChunks</code></td><td>0, 0</td><td>Yeni chunk'ın açıldığı boy (0: oturum başına tek dosya) ve diskte tutulan chunk sayısı (0: hepsi).</td></tr>
+      <tr><td><code>Create</code></td><td><code>OnFirstRecord</code></td><td>Dosyanın ne zaman oluşturulduğu (bkz. Dosya ve disk).</td></tr>
+      <tr><td><code>Qos</code></td><td><code>Reliable()</code></td><td>Öncelik, overflow, sync, disk dolu policy'si, kota, yeniden deneme, preallocation.</td></tr>
+      <tr><td><code>Compression</code>, <code>Encryption</code>, <code>TransformBuffer</code></td><td><code>Off</code>, <code>Off</code>, boş</td><td>Mod, compressor (<code>nullptr</code>: LZ4), workspace, <code>MinSize</code>; mod, cipher, <code>KeyId</code>; writer'ın dönüştürdüğü veriyi koyduğu bellek (boş: <code>AddChannel()</code> alır). Bkz. Compression ve encryption.</td></tr>
+      <tr><td><code>IsFilterable</code>, <code>IsStartPaused</code></td><td>true, false</td><td>Type filter'a izin; kanalın pause'da başlaması.</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">QoS profilleri</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Alan</th><th><code>BestEffort()</code></th><th><code>Reliable()</code> (varsayılan)</th><th><code>Critical()</code></th></tr></thead>
+    <tbody>
+      <tr><td><code>Priority</code> (writer'ın hizmet sırası; büyük önce)</td><td>64</td><td>128</td><td>192</td></tr>
+      <tr><td><code>Overflow</code></td><td><code>DropNewest</code></td><td><code>DropNewest</code></td><td><code>Block</code>, <code>BlockTimeout</code> 5 ms</td></tr>
+      <tr><td><code>Sync</code></td><td><code>None</code></td><td><code>OnInterval</code></td><td><code>EveryFlush</code></td></tr>
+      <tr><td><code>DiskFull</code></td><td><code>FollowSession</code></td><td><code>FollowSession</code></td><td><code>Overwrite</code> (chunk gerekir)</td></tr>
+      <tr><td><code>QuotaBytes</code> (kanalın klasördeki bütün dosyaları, önceki oturumlar dahil), <code>IoRetries</code>, <code>IsPreallocated</code></td><td colspan="3">0 (sınırsız), 3, false</td></tr>
+    </tbody></table></div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Overflow: buffer doluysa</h3><p><code>DropNewest</code>: yeni record <code>Err::BufferFull</code> ile reddedilir ve sayılır; üreten thread hiç beklemez. <code>Block</code>: üreten thread writer bir yarıyı boşaltana kadar en çok <code>BlockTimeout</code> bekler, sonra record atılır. Policy yalnızca iki yarı da doluyken devreye girer: aktif yarı dolu ve diğeri boşsa yarılar hemen değiştirilir.</p></div>
+    <div class="card"><h3>Sync: güç kesilmesine karşı</h3><p><code>None</code>: veri ne zaman diske iner, işletim sistemi bilir. <code>OnInterval</code>: flush interval'ın tetiklediği yazmalardan sonra sync. <code>EveryFlush</code>: her yazmadan sonra. Sync pahalıdır; bedelini writer thread öder, üreten thread değil.</p></div>
+  </div>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Kayıp gizlenmez.</b> <code>HasLossRecords</code> açık bir framed kanalda atılan ya da yazılamayan record'lar type'a ve nedene göre sayılır ve akışa bir <b>loss record</b> olarak yazılır (ilk ve son kaybın zamanı, type başına adet). Atılan record sequence numarasını yine de harcar: dosyayı okuyan araç boşluğu görür ve loss record ile açıklar.</span></div>
+</section>
+
+<section id="disk">
+  <div class="eyebrow">04 · DOSYA VE DİSK</div>
+  <h2>Adlar, chunk'lar ve dolan disk</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Adlar ve saat</button><button>Chunk'lar</button><button>Disk doluyor</button><button>Dosya ne zaman açılır</button></div>
+    <div class="tab on">
+<pre class="hl">// Ad, oturumdan gelir:  &lt;prefix&gt;_&lt;zaman&gt;[_unsynced][-N][_cNNNN].&lt;extension&gt;
+//   /data/rec/nav_20261116T142530Z_c0000.rec
+//   /data/rec/img_20261116T142530Z.rec              (ChunkSize = 0: chunk parçası yok)
+// Aynı çalıştırmanın log dosyası:  /data/log/sys_20261116T142530Z_c0000.log
+
+// GPS bekleyen cihaz: oturum "saat geçerli değil" diye başlar; dosyalar _unsynced adıyla açılır.
+//   nav_ETI0004567890_unsynced_c0000.rec
+// Saat öğrenilince yalnızca oturuma yazılır (kaydediciyi tanımak gerekmez):
+session.SetUtcTime(gpsTime);                       // "şu an saat bu"
+session.SetUtcTime(fix, fixTakenAt);               // fix daha önce, fixTakenAt anında alınmıştı
+
+// Writer bunu bir sonraki turunda görür: bu oturumun bütün dosyalarının header'ını düzeltir
+// (session start, UTC geçerli flag'i) ve hepsini yeniden adlandırır. Her dosya için bir FileRenamed event'i.
+// Hedef ad doluysa seri -1, -2 ... alır. Record'ların içindeki timestamp'ler değişmez:
+// onlar oturum başından beri geçen süredir.</pre></div>
+    <div class="tab">
+<pre class="hl">settings.ChunkSize = 8 * 1024 * 1024;   // dosya bu boya ulaşmadan kapatılır, sıradaki açılır
+settings.MaxChunks = 16;                // bu oturumdan diskte en çok 16 chunk; en eskisi silinir (FileDeleted)
+
+// - Bir record iki chunk'a bölünmez; her chunk tam record'la biter ve kendi header'ını taşır
+//   (session id, chunk index, ilk sequence, record sayısı, temiz kapanış flag'i).
+// - Chunk, file header'ı ve bir buffer yarısını alacak kadar büyük olmalı: değilse Err::ChunkTooSmall.
+// - Her yeni chunk bir ChunkRolled event'idir.
+// - Qos.IsPreallocated: chunk oluşturulurken tam boyu diskte ayrılır
+//   (chunk'lı, framed ve HasSync olan kanalda; File::Preallocate() desteklenmiyorsa dosya oluşturulamaz).</pre></div>
+    <div class="tab">
+<pre class="hl">// "Dolu" üç şeyden biridir: diskin kendisi, RecordManagerSettings::MinFreeBytes, kanalın Qos.QuotaBytes'ı.
+// Kanal durur (state DiskFull, Record() -&gt; Err::DiskFull) ve bir DiskFull event'i üretir. Sonrası policy'ye bağlı:
+
+settings.Qos.DiskFull = DiskFullPolicy::FollowSession;   // varsayılan: karar oturumun
+//   session.SetOverwrite(true) denene kadar durur ve hiçbir şey silmez.
+//   Operatör "üzerine yaz" deyince kendi en eski dosyalarını siler ve devam eder (RecordingResumed).
+
+settings.Qos.DiskFull = DiskFullPolicy::Overwrite;       // her zaman kendi en eski dosyalarını siler
+//   ChunkSize gerekir (Err::OverwriteNeedsChunks).
+
+settings.Qos.DiskFull = DiskFullPolicy::Stop;            // asla silmez, oturum izin verse de
+
+// Silme sırası: önce kanalın önceki oturumlardan kalan dosyaları (en eski önce), sonra bu oturumun
+// kapalı chunk'ları. Açık dosya asla silinmez; her silme bir FileDeleted event'idir.
+// Her üçünde de: yer kendiliğinden açılırsa kanal kendiliğinden devam eder.
+// Erken uyarı: disk kullanımı UsageWarningPercent'e (%90) ulaşınca UsageWarning,
+// kanal kotasının o oranına ulaşınca QuotaWarning event'i. Ölçüm her StoragePollInterval'da (5 s) yapılır.</pre></div>
+    <div class="tab">
+<pre class="hl">settings.Create = CreateFile::OnFirstRecord;   // varsayılan
+//   Dosyayı writer thread, kanalın ilk record'u yazılırken oluşturur.
+//   Hiç record gelmeyen kanal dosya bırakmaz. Record() dosyayı beklemez.
+
+settings.Create = CreateFile::AtStart;
+//   Dosya Start() sırasında oluşturulur: boş da olsa her çalıştırmanın dosyası vardır.
+
+// Klasör sorunu her iki durumda da erken görünür: StartUp() klasörü oluşturur ve içinde
+// bir dosya açıp silerek yazılabildiğini dener. Başarısızsa StartUp() o hatayı döner.
+// Dosyası oluşturulamayan kanal Start()'ı düşürmez: kanal Faulted (ya da DiskFull) olur,
+// bunu GetStatus() ve bir event söyler; writer yeniden dener.</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">05 · NASIL ÇALIŞIR</div>
+  <h2>İki yarılı buffer ve tek writer</h2>
+  <p class="sub">Her kanalın buffer'ı iki yarıdır. Üreten thread'ler <b>aktif</b> yarıya yazar; writer dolu yarıyı alır ve dosyaya yazarken üretenler diğer yarıda devam eder. Böylece dosya yazması sürerken <code>Record()</code> beklemez. Aşağıdaki modelde bir yarı 4 record alıyor ve <code>FlushThreshold</code> 0 (yarı dolunca yaz); overflow policy <code>DropNewest</code>. Sıra, kanalın kodundaki sırayla aynıdır.</p>
+  <div class="card">
+    <div class="controls"><button class="btn pri" id="bRecord">Record()</button><button class="btn" id="bBurst">5 kez Record()</button><button class="btn pri" id="bWriter">Writer turu</button><button class="btn" id="bReset">Sıfırla</button></div>
+    <div class="halves" id="bHalves"></div>
+    <div class="out" id="bOut"></div>
+    <div class="cap">Kalın çerçeve: aktif yarı. Yeşil çerçeve: writer'ı bekleyen dolu yarı.</div>
+  </div>
+  <div class="steps" style="margin-top:16px">
+    <div class="step"><div><h3>1 · Record(): kopyala</h3><p class="sub" style="margin:0">Kanalın state'ine, pause'a ve filter'a lock almadan bakılır. Sonra kanalın mutex'i altında record header yazılır ve payload aktif yarıya kopyalanır. Dosyaya dokunulmaz, heap kullanılmaz.</p></div></div>
+    <div class="step"><div><h3>2 · Request flag'leri</h3><p class="sub" style="margin:0">Buffer eşiğe ulaştıysa, bir yarı değiştirildiyse ya da chunk dolduysa kanal bir atomic word'de bir bit set eder ve writer'ı uyandırır. Komut queue'su yoktur: aynı istek iki kez gelirse tek bittir, queue taşması olmaz.</p></div></div>
+    <div class="step"><div><h3>3 · Writer turu</h3><p class="sub" style="margin:0">Tek thread bütün kanallara bakar; işi olanları <code>Qos.Priority</code> sırasıyla (büyük önce) işler. Dolu yarıyı alır, CRC'leri hesaplar, dosyaya yazar, gerekirse sync eder, chunk değiştirir. Yazma başarısızsa <code>IoRetries</code> kez yeniden dener (<code>WriteError</code> event'i); olmazsa yarıyı bırakır, record'ları kayıp sayar ve kanal <code>Faulted</code> olur.</p></div></div>
+    <div class="step"><div><h3>4 · Bakım</h3><p class="sub" style="margin:0">Aynı turda: süresi dolan flush interval'lar, açık kalmış slot'lar, oturumun saati (rename), her <code>StoragePollInterval</code>'da boş alan ölçümü ve durmuş kanalların yeniden denenmesi. Lock almadan sayılan pause ve filter sayaçları da burada toplamlara eklenir.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">Dosyanın içi</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Bölüm</th><th>İçeriği</th></tr></thead>
+    <tbody>
+      <tr><td>Sabit header (136 byte)</td><td>Magic, format sürümü (1.0), flag'ler (temiz kapanış, UTC geçerli, chunk'lı, son chunk), file type ve type name, framing, record seçenekleri, payload byte order, session id, chunk index, session start, record sayısı, payload byte'ları, ilk sequence, header CRC'si.</td></tr>
+      <tr><td>Extension block'ları</td><td>Kaynak (system id, unit adı, yazılım sürümü: <code>RecordManagerSettings::Source</code>), varsa user metadata, record model ve gömülü model metni; compression ya da encryption açıksa transforms block'u (algoritma id'leri, modlar, <code>KeyId</code>, nonce ve tag boyları, dosyanın salt'ı). Bilinmeyen block'u okuyan araç atlar.</td></tr>
+      <tr><td>Record'lar</td><td>Raw: yalnızca payload'lar. Framed: record header + payload + (varsa) CRC; arada loss record'lar. Sıkıştırılmış record flag Z taşır (payload: özgün boy + LZ4 verisi), şifrelenmiş record flag E (payload: nonce sayacı + ciphertext + tag); CRC dosyadaki byte'ları kapsar, yani key olmadan da denetlenir.</td></tr>
+      <tr><td>Block'lar (block modu)</td><td>Header'dan sonra record'lar yerine block'lar gelir: 40 byte block header (boylar, record sayısı, flag'ler, nonce sayacı, veri CRC'si) + veri (+ tag). Bir block başka chunk'a taşmaz; güç kesilirse yarım kalan son block atılır.</td></tr>
+    </tbody></table></div>
+  <div class="note" style="margin-top:16px"><b>ℹ</b><span>Format 1.0'dır ve bu modülün port edildiği kütüphanenin formatıyla byte byte aynıdır: <code>Src/<wbr>RtExt/<wbr>RecordManager/<wbr>tests/<wbr>data/<wbr>v1.0/</code> altındaki golden file'lar testlerde yeniden üretilir. Güç kesilirse dosyada "temiz kapanış" flag'i yoktur ve sayaç alanları sıfırdır; okuyan araç record'ları baştan tarar ve yarım kalan son record'u atar. Tam tanım: <code>Doc/<wbr>AI/<wbr>RecordFileFormat.md</code>.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">06 · KURALLAR</div>
+  <h2>Sınırlar, kurallar ve sık yapılan hatalar</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Durum</th><th>Ne olur?</th></tr></thead>
+    <tbody>
+      <tr><td>Sıra</td><td><code>StartUp()</code> → her kanal için <code>AddChannel()</code> → <code>Start()</code> → <code>RequestStop()</code> + <code>Join()</code>. Sıra dışı çağrı <code>ErrKind::InvalidState</code>. Bu dördü (ve <code>TryJoinFor()</code>) manager'ın sahibi thread'e aittir; diğer her şey her thread'den çağrılabilir. Tek istisna <code>WriterMode::Polled</code>: writer <code>Poll()</code>, <code>FlushAndWait()</code> ve <code>Join()</code> içinde çalışır, bu üçü tek bir thread'den çağrılmalıdır. <code>Join()</code> / <code>TryJoinFor()</code> bir event callback'inden çağrılmaz (<code>RT_ASSERT</code>). Başarısız bir <code>StartUp()</code>, sebebi giderilince yeniden çağrılabilir.</td></tr>
+      <tr><td>Bellek</td><td>Hepsi <code>StartUp()</code> ve <code>AddChannel()</code>'da alınır; sonrasında heap kullanılmaz. Nesnenin kendisi büyüktür: stack'e değil, static'e ya da bir nesnenin üyesine konur.</td></tr>
+      <tr><td>Açık slot</td><td>Bulunduğu buffer yarısı yazılamaz. Uzun açık kalan slot, o yarı dolduğunda kanalı tıkar: <code>Reserve()</code> ile <code>Commit()</code> arasına bekleme koyma.</td></tr>
+      <tr><td>Aynı oturumda birden çok kanal</td><td>Okuyan araçlar bir serinin dosyalarını session id, <code>FileType</code> ve <code>TypeName</code> ile gruplar. Kanallara farklı <code>FileType</code> ya da <code>TypeName</code> ver; yoksa iki kanalın chunk 0'ı aynı serinin iki dosyası gibi görünür.</td></tr>
+      <tr><td>Sonradan gelen saat</td><td>Writer'ı <code>SetUtcTime()</code> uyandırmaz. Session'ın saati henüz geçerli değilken writer session'a saniyede dört kez kendisi bakar, yani ilk fix en geç 250 ms sonra görülür. Saati zaten geçerli olan bir session'a gelen daha iyi bir saat, en geç <code>StoragePollInterval</code> (5 s) sonra görülür. Disk dolduğu için bekleyen bir <code>FollowSession</code> kanalı da <code>SetOverwrite(true)</code>'yu aynı şekilde 250 ms içinde görür.</td></tr>
+      <tr><td>Event callback'i</td><td>Writer thread'inde çalışır; uzun sürerse bütün kanalların yazması gecikir. İçinden <code>FlushAndWait()</code> çağrılamaz (<code>Err::NotAllowed</code>).</td></tr>
+      <tr><td>Var olan dosya</td><td>Asla açılmaz, üzerine yazılmaz. Ad doluysa seri <code>-N</code> alır.</td></tr>
+      <tr><td>Faulted kanal</td><td><code>Record()</code> <code>Err::ChannelFaulted</code> döner. Writer yeni bir dosyada yeniden dener; başarırsa <code>ChannelRecovered</code>.</td></tr>
+      <tr><td><code>RequestStop()</code> sonrası açık slot'lar</td><td>Kapatılır: framed record geri çekilir ve kayıp sayılır; raw record olduğu gibi yazılır.</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">Ayar kuralları: derleme zamanında denetlenebilir</h3>
+<pre class="hl">constexpr RecordManagerSettings ManagerSettings{/* ... */};
+constexpr ChannelSettings NavSettings{/* ... */};
+static_assert(Validate(NavSettings, ManagerSettings).IsOk(), "nav kanalının ayarları geçersiz");
+// Çalışma zamanında aynı denetimi StartUp() ve AddChannel() yapar ve bozulan ilk kuralın hatasını döner.
+// Bütün konfigürasyon tek seferde: Validate(ManagerSettings, rt::Span&lt;const ChannelSettings&gt;{Channels})
+// (bu form manager ayarlarını da denetler, yani Session ister; ayrıca DuplicateName ve kanal sayısı).</pre>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Hata (<code>Err::</code>, hepsi <code>ErrKind::InvalidArgument</code>)</th><th>Kural</th></tr></thead>
+    <tbody>
+      <tr><td><code>SessionMissing</code>, <code>DirectoryInvalid</code>, <code>MaxChannelsInvalid</code></td><td>Oturum verilmeli; klasör boş ya da çok uzun olmamalı; <code>MaxChannels</code> 1..254.</td></tr>
+      <tr><td><code>UsageWarningPercentInvalid</code>, <code>SourceTextTooLong</code>, <code>StoragePollIntervalInvalid</code></td><td>Yüzde en çok 100; kaynak metinleri en çok 32 karakter; poll interval sıfırdan büyük.</td></tr>
+      <tr><td><code>NameInvalid</code>, <code>TypeNameTooLong</code>, <code>PathTooLong</code></td><td>Prefix / extension boş olamaz, <code>/</code> <code>\</code> <code>:</code> içeremez, extension nokta ile başlayamaz; type name en çok 16; en uzun ad path sınırına sığmalı.</td></tr>
+      <tr><td><code>BufferInvalid</code>, <code>MaxRecordSizeZero</code>, <code>RecordExceedsBuffer</code>, <code>FlushThresholdExceedsBuffer</code></td><td><code>BufferSize</code> ve <code>Buffer</code>'dan tam biri, en az 2 byte; en büyük record ve flush threshold buffer'ın yarısına sığmalı.</td></tr>
+      <tr><td><code>CompressionInvalid</code>, <code>EncryptionInvalid</code></td><td>Record modu raw kanalda olmaz; verilen LZ4 workspace'i 16 KiB'tan, verilen transform buffer gerekenden küçük olamaz; encryption cipher ve <code>RecordManagerSettings::Random</code> ister; block compression + record encryption birlikte olmaz. <code>AddChannel()</code> ayrıca kendi compressor'ının workspace boyunu ve cipher'ın nonce / tag boylarını (1..16) denetler.</td></tr>
+      <tr><td><code>ChunkTooSmall</code>, <code>MaxChunksNeedsChunks</code>, <code>OverwriteNeedsChunks</code>, <code>PreallocateNeedsSyncAndChunks</code></td><td>Chunk, file header + bir yarıyı (block modunda block header'ı ve tag ile) almalı; <code>MaxChunks</code> ve <code>Overwrite</code> chunk ister; preallocation chunk, framed ve sync ister.</td></tr>
+      <tr><td><code>FixedSizeNeedsRaw</code>, <code>FramedOptionOnRaw</code>, <code>TypeFieldsInvalid</code></td><td>Sabit boy yalnızca raw kanalda ve <code>MaxRecordSize</code>'ı aşmadan; framed seçenekleri raw'da olmaz; type fields tablosu en çok 64 satır, tekrarsız, ayrılmış type'sız.</td></tr>
+      <tr><td><code>BlockNeedsTimeout</code>, <code>DurationInvalid</code></td><td><code>Block</code> policy'si pozitif <code>BlockTimeout</code> ister; <code>FlushInterval</code> negatif, <code>SlotTimeout</code> sıfır ya da negatif olamaz.</td></tr>
+      <tr><td><code>ModelIncomplete</code>, <code>ModelFraming</code>, <code>ModelRecordExceedsMax</code>, <code>ModelByteOrder</code>, <code>EmbedNeedsModel</code></td><td>Model'in adı, 32 byte hash'i ve type listesi olmalı; raw kanalda tek type ve boyu <code>FixedRecordSize</code>; type'lar <code>MaxRecordSize</code>'a sığmalı; byte order model ile aynı; gömmek için model metni gerekir.</td></tr>
+      <tr><td><code>DuplicateName</code></td><td>İki kanal aynı prefix ve extension'ı kullanamaz. (<code>MaxChannels</code>'tan fazla kanal: <code>AddChannel()</code> <code>Err::CapacityExceeded</code> döner, kind'ı <code>NoResources</code>.)</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">07 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>Record</code>, <code>Reserve</code>, <code>Commit</code>, <code>Cancel</code> (<code>DropNewest</code>)</td><td class="yes">✓</td><td>Kanalın mutex'i (<code>rt::os::Mutex</code>: Windows dışında priority inheritance) altında header + kopya; heap yok, dosya yok. Süre payload boyuyla orantılıdır. Atılan (pause / filter) record lock bile almaz.</td></tr>
+      <tr><td><code>Record</code> (compression / encryption açık kanal)</td><td class="yes">✓</td><td>Aynı yol: record buffer'a düz kopyalanır (şifrelenecek type için 24 byte fazla yer ayrılır). Sıkıştırma ve şifreleme writer thread'inde yapılır.</td></tr>
+      <tr><td><code>RecordCompressed</code></td><td class="yes">✓</td><td>LZ4, çağıran thread'de ve lock dışında, caller'ın scratch belleğinde çalışır; heap yok. Süre payload boyuyla orantılıdır ve <code>Record()</code>'dan uzundur: bütçeye katılmalı.</td></tr>
+      <tr><td><code>Record</code>, <code>Reserve</code> (<code>OverflowPolicy::Block</code>)</td><td class="no">✗</td><td>İki yarı da doluysa <code>BlockTimeout</code> kadar bekleyebilir. Üst sınır bellidir; RT thread'de kullanılacaksa bütçeye katılmalı.</td></tr>
+      <tr><td><code>Flush</code>, <code>FlushAll</code>, <code>Pause</code>, <code>Resume</code>, <code>SetTypeEnabled</code>, <code>RequestStop</code>, <code>RequestStorageRefresh</code></td><td class="yes">✓</td><td>Atomic flag'ler ve writer'ı uyandırma; dosya işi writer'da.</td></tr>
+      <tr><td><code>GetStats</code>, <code>GetStatus</code>, <code>GetStorageInfo</code>, <code>IsRecording</code></td><td class="yes">✓</td><td>Kısa bir mutex altında kopya ya da atomic okuma.</td></tr>
+      <tr><td><code>RecordSession::SetUtcTime</code>, <code>SetOverwrite</code></td><td class="yes">✓</td><td>Yalnızca oturuma yazar; rename ve silme writer'da yapılır.</td></tr>
+      <tr><td><code>FlushAndWait</code>, <code>Join</code>, <code>TryJoinFor</code></td><td class="no">✗</td><td>Writer'ı, dolayısıyla diski bekler.</td></tr>
+      <tr><td><code>Poll</code> (<code>WriterMode::Polled</code>)</td><td class="no">✗</td><td>Dosya işinin tamamı çağıran thread'de yapılır.</td></tr>
+      <tr><td><code>StartUp</code>, <code>AddChannel</code>, <code>Start</code></td><td class="no">✗</td><td>Bellek alır, klasör ve dosya oluşturur, thread başlatır: startup evresi.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Writer thread varsayılan olarak <code>ThreadPriority::Background()</code> ile, <code>"rt-recorder"</code> adıyla çalışır (<code>ThreadName</code>, <code>ThreadPriority</code>, <code>ThreadStackSize</code> ayarları): kaydeden her thread'den düşük öncelikte olmalıdır. Disk yavaşlarsa bekleyen odur; üretenler yalnızca buffer dolarsa record kaybeder ve bu sayılır.</span></div>
+</section>
+
+<section id="tools">
+  <div class="eyebrow">08 · ARAÇLAR</div>
+  <h2>Dosyaları okumak ve record type'ları üretmek</h2>
+  <p class="lead">Araçlar <code>Tools/RecordTools/</code> altındadır ve geliştirme makinesinde çalışır, hedefte değil. Python 3 (yalnızca standard library) ve tek bir HTML sayfasıdır; paket kurmak gerekmez. Dosya formatı <code>Doc/AI/RecordFileFormat.md</code>, record model formatı <code>Doc/AI/RecordModel.md</code> dokümanındadır.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">recdump: oku ve doğrula</button><button>recview: göz at</button><button>Record model ve recgen</button><button>recsim: test verisi</button></div>
+    <div class="tab on">
+<pre class="hl"># Referans reader. Bir klasör verilirse içindeki bütün dosyalar okunur.
+python3 Tools/RecordTools/recdump/recdump.py FILE...                  # header, extension block'lar, record'lar
+python3 Tools/RecordTools/recdump/recdump.py --verify FILE...         # yalnızca denetle; sonuç exit status'ta
+python3 Tools/RecordTools/recdump/recdump.py --decode FILE            # payload'ları dosyaya gömülü model ile çöz
+python3 Tools/RecordTools/recdump/recdump.py --decode --model M FILE  # ... bir model dosyası ile
+python3 Tools/RecordTools/recdump/recdump.py --export DIR FILE...     # her payload kendi dosyasına
+python3 Tools/RecordTools/recdump/recdump.py --key-file K FILE...     # şifreli dosyalar: satır başına "&lt;key id&gt; &lt;hex key&gt;"
+
+# --verify çıktısı (bir golden file):
+#   note:    record 3: 1 lost, reported by loss records
+#   framed_all_fields.rec: ok, 4 records
+#   sequence check    gaps 1, explained 1, unexplained 0</pre>
+      <p>Header CRC'sini, record CRC'lerini, sync marker'ları, chunk serisinin bütünlüğünü ve sequence boşluklarını denetler; her boşluğun bir loss record ile açıklanıp açıklanmadığını söyler. Düzgün kapanmamış bir dosyanın yarım kalan son record'unu hasar saymaz. Key verilmeyen şifreli dosyada header'lar ve CRC'ler yine okunur. Kanal kendi <code>Magic</code> değerini kullanıyorsa <code>--magic HEX</code> verilir.</p>
+    </div>
+    <div class="tab">
+      <p><code>Tools/RecordTools/recview/index.html</code> dosyası tarayıcıda diskten açılır: server yok, network yok, dosyalar sayfadan çıkmaz. Bir dosya ya da bütün bir chunk serisi sayfaya bırakılır; bir record model <code>.json</code> dosyası da bırakılabilir.</p>
+      <ul>
+        <li>Dosya başına header alanları, flag'ler, session ve chunk, record model block'u ve <code>recdump</code>'ın raporladığı bulgular (hasar, uyarı, not).</li>
+        <li>Serinin bütün record'ları chunk sırasıyla tek tabloda: index, type, sequence, zaman, boy; sequence boşlukları işaretlenir.</li>
+        <li>Seçilen record'un payload'ı hex olarak ve record model ile çözülmüş değerleriyle.</li>
+        <li>LZ4 ve Ascon-AEAD128 sayfanın içinde çözülür; key dosyası <code>recdump --key-file</code> ile aynı formattadır ve yalnızca sayfanın belleğinde kalır.</li>
+      </ul>
+      <p>Sayfanın parser'ı (<code>format.js</code>) testlerde <code>recdump</code> ile aynı sonucu vermek zorundadır.</p>
+    </div>
+    <div class="tab">
+<pre class="hl">// Record model: payload'ları tarif eden bir JSON dosyası (kanallar, record type'lar, alanlar, enum'lar).
+// recgen ondan C++ üretir. CMake'te:
+//   include(RtGenerateRecords)
+//   rt_generate_records(app MODEL models/flight_data.json)      # build sırasında flight_data.hpp üretilir
+#include "flight_data.hpp"
+
+static std::array&lt;std::byte, 64 * 1024&gt; navBuffer;
+const rt::Result&lt;ChannelId&gt; id{recorder.AddChannel(flight_data::NavSettings(navBuffer))};   // ayarlar modelden
+const flight_data::NavChannel nav{*id};
+
+flight_data::NavSample sample;                                 // modeldeki record type; alan adları modeldeki gibi
+sample.latitude = 39.925;
+sample.longitude = 32.836;
+(void)flight_data::Record(recorder, nav, sample);              // Reserve(), slot'a serialize, Commit()
+// flight_data::Record(recorder, nav, flight_data::AdcBlock{}) derlenmez: model AdcBlock'u nav kanalında listelemiyor.</pre>
+      <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+        <thead><tr><th>Üretilen</th><th>Örnek (model <code>flight_data</code>)</th></tr></thead>
+        <tbody>
+          <tr><td>Model kimliği</td><td><code>ModelName</code>, <code>ModelVersionMajor</code> / <code>ModelVersionMinor</code>, <code>ModelHash</code> (SHA-256), <code>ModelText</code></td></tr>
+          <tr><td>Record type'lar</td><td><code>struct NavSample</code>: <code>TypeId</code>, <code>SerializedSize</code>, <code>TypeName</code> ve modeldeki alanlar; dizi ve text alanları <code>std::array</code></td></tr>
+          <tr><td>Serializer</td><td><code>Serialize&lt;ByteOrder::Little&gt;(sample, out)</code>: alanlar model sırasıyla, padding yok</td></tr>
+          <tr><td>Kanal</td><td><code>NavChannel</code> (<code>Id</code>, <code>PayloadByteOrder</code>, <code>Accepts&lt;T&gt;</code>), <code>NavChannelModel</code> (<code>RecordModelInfo</code>), <code>NavSettings(buffer)</code> (<code>ChannelSettings</code>)</td></tr>
+          <tr><td>Typed kayıt</td><td><code>Record(manager, channel, value)</code>: payload yalnızca bir kez, doğrudan buffer'a yazılır</td></tr>
+          <tr><td>Test verisi</td><td><code>FillRandom(sample, seed)</code>: aynı seed her hedefte aynı değerleri verir; heap yok</td></tr>
+        </tbody></table></div>
+      <div class="note"><b>ℹ</b><span>Modelli kanalın dosya header'ı modelin adını, versiyonunu, hash'ini ve record type tablosunu taşır; <code>IsModelEmbedded</code> ile model text'i de dosyaya girer ve <code>recdump --decode</code> başka dosya istemez. Modelin yeni bir minor versiyonu eskisinin geçerli devamı olmalıdır: <code>recgen.py check MODEL --against OLD</code> (CMake'te <code>AGAINST</code>) bunu denetler, değilse build durur. Bir record alanı <code>TypeId</code>, <code>SerializedSize</code> ya da <code>TypeName</code> adını alamaz.</span></div>
+    </div>
+    <div class="tab">
+<pre class="hl"># Bir record model'den sentetik kayıtlar: reader'ları ve sonraki işlemleri hedef olmadan denemek için.
+python3 Tools/RecordTools/recsim/recsim.py generate --model M.json --out DIR --count 1000 --seed 7
+python3 Tools/RecordTools/recsim/recsim.py generate --model M.json --out DIR --chunk-size 65536 --compression record
+
+# Hasarlı dosyalar: reader'ın hasarı nasıl raporladığını denemek için.
+python3 Tools/RecordTools/recsim/recsim.py corrupt FILE... --kind flip-payload,truncate --out DIR
+
+# Kayıtlı zamanlamayla, record başına bir JSON satırı.
+python3 Tools/RecordTools/recsim/recsim.py replay FILE... --speed 10</pre>
+      <p>Aynı <code>--seed</code> aynı dosyaları verir. Üretilen dosyalar <code>recdump --verify</code>'dan geçer (şifreli olanlar <code>--key-file</code> ile).</p>
+    </div>
+  </div>
+  <div class="note"><b>ℹ</b><span>Araçların testleri C++ testleriyle birlikte ctest altında çalışır (<code>ctest --test-dir build -R RecordTools</code>): build makinesinde Python 3 yoksa bu testler kaydedilmez, Node.js yoksa yalnızca viewer'ın testi atlanır. Golden file'ları üreten script (<code>tests/data/make_golden.py --check</code>) her çalıştırmada aynı byte'ları üretmek zorundadır.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">09 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Ayrıntı: <code>Doc/AI/decisions/0026-record-manager.md</code>.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden var olan kütüphane port edildi?</h3><div class="why"><p>Kayıt kütüphanesi testleriyle birlikte zaten vardı. Olduğu gibi kopyalamak bir programda iki hata tipi, iki span, iki OS katmanı ve iki ad kuralı demekti. Katman katman port edildi; dosya formatı ve davranış değişmedi, golden file'lar byte byte aynı çıkıyor.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden ortak RecordSession?</h3><div class="why"><p>Bir çalıştırmanın log'u ve kayıtları aynı zaman damgasını ve session id'yi taşır; GPS saati bir kez bildirilir, ikisi de yeniden adlandırılır. Kaydedicinin kendi saat ayarları ve kendi <code>SetUtcTime()</code>'ı bu yüzden yok.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden disk dolu kararı oturumda?</h3><div class="why"><p>"Eski kayıtların üzerine yaz" operatörün kararıdır ve log dosyaları için de aynı karardır: tek bir anahtar (<code>SetOverwrite</code>). Kanal yalnızca nasıl uyacağını seçer: oturumu izle, her zaman sil, asla silme.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden dosya ilk record'da açılıyor?</h3><div class="why"><p>Sürekli açık duran ama veri gelmeyen kanal boş dosya bırakmasın. Klasör hatası yine erken görünür: <code>StartUp()</code> yazmayı bir kez dener.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden yeniden başlatma yok?</h3><div class="why"><p>Oturum çalıştırma başına bir tanedir; durdurup yeniden başlatmak aynı ada ikinci bir seri demek olurdu. Ara vermek için <code>Pause()</code> / <code>Resume()</code> var ve aynı dosyada devam eder.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden komut queue'su yerine request flag'leri?</h3><div class="why"><p>Flag taşmaz, sıra tutmaz, bellek istemez: "flush istendi" bilgisinin iki kez gelmesi tek istektir. Üreten thread yalnızca bir atomic bit set eder.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden IStorage arayüzü?</h3><div class="why"><p>Testler belleğe yazan ve istenen anda hata veren bir storage verir: disk dolu, yazma hatası, yarım yazma gerçek disk olmadan denenir. Uygulama bir şey vermez: manager <code>rt::os::File</code> üzerindeki kendi <code>FileStorage</code>'ını kullanır (<code>RecordManagerSettings::Storage</code>).</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden LZ4 ve Ascon modülün içinde?</h3><div class="why"><p>İkisi de küçüktür, heap kullanmaz ve dış paket gerektirmez (hedef ortam offline). LZ4 block formatı hızlıdır ve her araç okur; Ascon-AEAD128 (NIST SP 800-232) donanım desteği olmayan işlemcide de hızlıdır ve resmi test vektörlerinin tamamı testlerde denetlenir. Başka algoritma gerekiyorsa <code>ICompressor</code> / <code>ICipher</code> (id 128..255) yeter.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden random kaynağı modülde yok?</h3><div class="why"><p>Hedeflerin ortak, güvenilir bir random kaynağı yok ve salt için gereken tek özellik tekrarsızlıktır. Hangi kaynağın (OS, donanım RNG'si, kalıcı sayaç) bunu sağladığını program bilir; modül yalnızca <code>IRandom</code>'u çağırır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden template değil?</h3><div class="why"><p>Kanal sayısı ve buffer boyları ayarlardan gelir ve bellek <code>StartUp()</code> / <code>AddChannel()</code>'da bir kez alınır: Logger ile aynı yaşam döngüsü. Caller'ın belleğini vermek yine mümkün (<code>ChannelSettings::Buffer</code>).</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Sonraya bırakıldı:</b> DMA belleğine referans veren record'lar.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">10 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Saati GPS'ten gelen bir cihaz iki kanal kaydediyor: navigasyon (framed, chunk'lı; konum kayıtları sequence + timestamp + CRC taşır) ve görüntü satırları (raw, 64 byte, slot ile yerinde üretilir). Chunk boyu küçük seçildi (1024 byte) ki örnek birkaç dosya üretsin. Program dosyaları çalıştığı klasörün altında oluşturur ve sonunda siler; çıktı zaman göstermediği için her çalıştırmada aynıdır.</p>
+  <div class="codehead"><span>RecordManagerExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// RecordManager: binary veriyi kanal kanal dosyalara kaydeder. Bu örnekte bir navigasyon kanalı (framed,
+// chunk'lı) ve bir görüntü kanalı (raw, sabit boylu) var; cihazın saati GPS'ten sonradan geliyor.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/RecordSession.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/recordmanager/RecordManager.h&gt;
+#include &lt;rt/os/DirectoryReader.h&gt;
+#include &lt;rt/os/FileSystem.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/WallTime.h&gt;
+
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstring&gt;
+
+namespace
+{
+
+using namespace rt::literals;
+using namespace rt::ext::recordmanager;
+
+constexpr rt::StringView Klasor{"RecordManagerExample.tmp"};
+constexpr RecordType Konum{1};
+constexpr RecordType Durum{2};
+constexpr std::size_t GoruntuBoyu{64};
+
+// Navigasyon kaydının payload'ı. Gerçek projede alanlar tek tek serialize edilir; örnek kısa kalsın.
+struct KonumKaydi
+{
+    std::int32_t EnlemMikroDerece{0};
+    std::int32_t BoylamMikroDerece{0};
+    std::int32_t YukseklikSantimetre{0};
+    std::uint32_t Sayac{0};
+};
+
+// Cihazın açılışlar arasında saymaya devam eden sayacı (gerçekte NVRAM'den okunur).
+class GecenSure final : public rt::core::IElapsedTime
+{
+public:
+    rt::Result&lt;std::uint64_t&gt; GetElapsedSeconds() override { return Saniye; }
+
+private:
+    static constexpr std::uint64_t Saniye{4'567'890};
+};
+
+using DosyaAdi = rt::FixedString&lt;63&gt;;
+constexpr std::size_t EnCokDosya{12};
+
+struct DosyaListesi
+{
+    std::array&lt;DosyaAdi, EnCokDosya&gt; Adlar{};
+    std::size_t Adet{0};
+};
+
+// Klasördeki dosyaların adlarını sıralı verir (dizin okuma sırası dosya sistemine aittir).
+void Listele(DosyaListesi&amp; liste)
+{
+    liste.Adet = 0;
+    rt::os::DirectoryReader okuyucu;
+    RT_ASSERT(okuyucu.StartUp(Klasor).IsOk());
+    rt::os::DirectoryEntry girdi;
+    while (liste.Adet &lt; EnCokDosya &amp;&amp; okuyucu.ReadNext(girdi).GetValueOr(false)) // ends: dizinin sonu ya da EnCokDosya
+    {
+        liste.Adlar[liste.Adet] = DosyaAdi::FromTruncated(girdi.Name.GetView());
+        ++liste.Adet;
+    }
+    std::sort(liste.Adlar.begin(), liste.Adlar.begin() + static_cast&lt;std::ptrdiff_t&gt;(liste.Adet),
+              [](const DosyaAdi&amp; sol, const DosyaAdi&amp; sag) {
+                  return std::lexicographical_compare(sol.data(), sol.data() + sol.size(), sag.data(),
+                                                      sag.data() + sag.size());
+              });
+}
+
+void ListeleVeYazdir(const char* baslik, DosyaListesi&amp; liste)
+{
+    Listele(liste);
+    std::printf("%s\n", baslik);
+    for (std::size_t i = 0; i &lt; liste.Adet; ++i) // ends: Adet
+    {
+        std::printf("  %.*s\n", static_cast&lt;int&gt;(liste.Adlar[i].size()), liste.Adlar[i].data());
+    }
+}
+
+void Temizle(DosyaListesi&amp; liste)
+{
+    Listele(liste);
+    for (std::size_t i = 0; i &lt; liste.Adet; ++i) // ends: Adet
+    {
+        static rt::FixedString&lt;rt::os::FileSystem::MaxPathLength&gt; yol;
+        yol.Clear();
+        static_cast&lt;void&gt;(yol.Append(Klasor));
+        static_cast&lt;void&gt;(yol.Append("/"));
+        static_cast&lt;void&gt;(yol.Append(liste.Adlar[i].GetView()));
+        static_cast&lt;void&gt;(rt::os::FileSystem::Remove(yol.GetView()));
+    }
+    static_cast&lt;void&gt;(rt::os::FileSystem::RemoveEmptyDirectory(Klasor));
+}
+
+// Bir tur ölçüm: sekiz konum kaydı ve bir durum kaydı. Record() kopyalar ve döner; dosyaya writer thread yazar.
+void NavigasyonKaydet(RecordManager&amp; kaydedici, ChannelId nav, std::uint32_t tur, unsigned&amp; filtrelenen)
+{
+    constexpr std::uint32_t TurBasinaKonum{8};
+    for (std::uint32_t i = 0; i &lt; TurBasinaKonum; ++i) // ends: TurBasinaKonum
+    {
+        const KonumKaydi konum{.EnlemMikroDerece = 39'925'000,
+                               .BoylamMikroDerece = 32'836'000,
+                               .YukseklikSantimetre = 93'800,
+                               .Sayac = (tur * TurBasinaKonum) + i};
+        std::array&lt;std::byte, sizeof(KonumKaydi)&gt; payload{};
+        std::memcpy(payload.data(), &amp;konum, sizeof(konum));
+        RT_ASSERT(kaydedici.Record(nav, Konum, payload).IsOk());
+    }
+    const std::array&lt;std::byte, 4&gt; durum{std::byte{1}, std::byte{0}, std::byte{0}, std::byte{0}};
+    const rt::Result&lt;RecordOutcome&gt; sonuc{kaydedici.Record(nav, Durum, durum)};
+    RT_ASSERT(sonuc.IsOk());
+    filtrelenen += sonuc.GetValue() == RecordOutcome::Filtered ? 1U : 0U;
+}
+
+// Görüntü satırı yerinde üretilir: önce buffer'da yer ayrılır, veri oraya yazılır, sonra Commit().
+void GoruntuKaydet(RecordManager&amp; kaydedici, ChannelId goruntu, std::uint8_t deger)
+{
+    const rt::Result&lt;RecordSlot&gt; yer{kaydedici.Reserve(goruntu, RecordType{0}, GoruntuBoyu)};
+    RT_ASSERT(yer.IsOk() &amp;&amp; !yer.GetValue().IsEmpty());
+    std::memset(yer.GetValue().Data.data(), deger, yer.GetValue().Data.size());
+    RT_ASSERT(kaydedici.Commit(yer.GetValue()).IsOk());
+}
+
+// Writer thread dosyaları yeniden adlandırana kadar bekler (örneğin çıktısı hep aynı olsun diye).
+void YenidenAdlandirmayiBekle(RecordManager&amp; kaydedici, ChannelId nav, ChannelId goruntu, std::size_t dosyaAdedi)
+{
+    constexpr int EnCokTur{5000};
+    for (int tur = 0; tur &lt; EnCokTur; ++tur) // ends: dosyalar yeniden adlandırıldı ya da EnCokTur
+    {
+        const std::uint64_t adet{kaydedici.GetStats(nav).GetValue().FilesRenamed +
+                                 kaydedici.GetStats(goruntu).GetValue().FilesRenamed};
+        if (adet &gt;= dosyaAdedi)
+        {
+            return;
+        }
+        rt::os::ThisThread::SleepFor(1_ms);
+    }
+}
+
+void SayaclariYazdir(const char* kanal, const ChannelStats&amp; sayac)
+{
+    const std::uint64_t kayip{sayac.RecordsLost + sayac.RecordsDroppedOverflow};
+    std::printf("%s: kabul %llu, yazilan %llu, filtrelenen %llu, kayip %llu, payload %llu byte\n", kanal,
+                static_cast&lt;unsigned long long&gt;(sayac.RecordsAccepted),
+                static_cast&lt;unsigned long long&gt;(sayac.RecordsWritten),
+                static_cast&lt;unsigned long long&gt;(sayac.RecordsFiltered), static_cast&lt;unsigned long long&gt;(kayip),
+                static_cast&lt;unsigned long long&gt;(sayac.PayloadBytesWritten));
+    std::printf("%s: dosya %llu, yeniden adlandirilan %llu\n", kanal,
+                static_cast&lt;unsigned long long&gt;(sayac.FilesCreated),
+                static_cast&lt;unsigned long long&gt;(sayac.FilesRenamed));
+}
+
+// Programın çalışan kısmı: kaydeder, saat gelir, yine kaydeder; arada dosyaların adlarını gösterir.
+void Calis(rt::core::RecordSession&amp; oturum,
+           RecordManager&amp; kaydedici,
+           ChannelId nav,
+           ChannelId goruntu,
+           DosyaListesi&amp; dosyalar)
+{
+    unsigned filtrelenen{0};
+
+    // 4) Üç tur kayıt. FlushAndWait() writer'ın o kanalı dosyaya yazmasını bekler: örnekte çıktı belirli olsun
+    //    diye var; gerçek kod beklemez, writer threshold ve FlushInterval ile kendisi yazar.
+    for (std::uint32_t tur = 0; tur &lt; 3; ++tur) // ends: üç tur
+    {
+        NavigasyonKaydet(kaydedici, nav, tur, filtrelenen);
+        GoruntuKaydet(kaydedici, goruntu, static_cast&lt;std::uint8_t&gt;(tur));
+        RT_ASSERT(kaydedici.FlushAndWait(nav, 5_s).IsOk());
+        RT_ASSERT(kaydedici.FlushAndWait(goruntu, 5_s).IsOk());
+    }
+    ListeleVeYazdir("saat gelmeden once:", dosyalar);
+
+    // 5) GPS saati bildirdi; fix, oturum başladığı anda alınmıştı. Yalnızca oturuma yazılır: writer bir sonraki
+    //    turunda dosyaların header'larını düzeltir ve hepsini yeniden adlandırır.
+    oturum.SetUtcTime(rt::WallTime::FromCalendar(rt::CalendarTime{
+                          .Year = 2026, .Month = 11, .Day = 16, .Hour = 14, .Minute = 25, .Second = 30}),
+                      oturum.GetStartTime());
+    RT_ASSERT(kaydedici.FlushAll().IsOk()); // writer'ı uyandırır
+    YenidenAdlandirmayiBekle(kaydedici, nav, goruntu, dosyalar.Adet);
+
+    // 6) Durum kayıtları kapatılır (type filter): Record() hata vermez, kaydı atar ve bunu söyler.
+    RT_ASSERT(kaydedici.SetTypeEnabled(nav, Durum, false).IsOk());
+    for (std::uint32_t tur = 3; tur &lt; 5; ++tur) // ends: iki tur
+    {
+        NavigasyonKaydet(kaydedici, nav, tur, filtrelenen);
+        RT_ASSERT(kaydedici.FlushAndWait(nav, 5_s).IsOk());
+    }
+
+    // 7) Kapanış: buffer'da kalan yazılır, header'lar tamamlanır, dosyalar kapanır.
+    kaydedici.RequestStop();
+    kaydedici.Join();
+
+    ListeleVeYazdir("saat geldikten sonra:", dosyalar);
+    SayaclariYazdir("nav", kaydedici.GetStats(nav).GetValue());
+    SayaclariYazdir("img", kaydedici.GetStats(goruntu).GetValue());
+    std::printf("Record() %u kez Filtered dedi\n", filtrelenen);
+}
+
+} // namespace
+
+int main()
+{
+    // 0) Logger: kaydedici olaylarını (chunk açıldı, dosya yeniden adlandırıldı, disk doldu ...) log'a da
+    //    yazar. Örnekte adapter eklenmedi: satırlar hiçbir yere gitmez, çıktı her çalıştırmada aynı kalır.
+    static rt::core::Logger logger;
+    RT_ASSERT(logger.StartUp(rt::core::LoggerSettings{}).IsOk());
+    RT_ASSERT(logger.Start().IsOk());
+
+    // 1) Oturum: saat henüz geçerli değil, adlar cihazın sayacından kurulsun. Log dosyaları da aynı oturumu
+    //    kullanır; böylece bir çalıştırmanın log'u ve kayıtları aynı zaman damgasını taşır.
+    GecenSure sayac;
+    static rt::core::RecordSession oturum;
+    RT_ASSERT(oturum
+                  .StartUp(rt::core::RecordSessionSettings{.IsUtcValidAtStart = false,
+                                                           .Naming = rt::core::UnsyncedNaming::ElapsedTime,
+                                                           .ElapsedTime = &amp;sayac})
+                  .IsOk());
+
+    // 2) Kaydedici: klasörü oluşturur, yazılabildiğini dener, kanal tablosunu alır. Büyük bir nesnedir:
+    //    stack'te değil, static (ya da onu taşıyan nesnenin üyesi) olarak durur.
+    static RecordManager kaydedici;
+    RT_ASSERT(
+        kaydedici.StartUp(RecordManagerSettings{.Session = &amp;oturum, .Directory = Klasor, .MaxChannels = 2}).IsOk());
+
+    // 3) Kanallar. nav: framed; konum kayıtları sequence, timestamp ve CRC taşır, diğer type'lar yalnızca
+    //    timestamp. Küçük chunk: örnek birkaç dosya üretsin. img: raw, her kayıt 64 byte, header'sız.
+    static constexpr std::array&lt;TypeFields, 1&gt; NavAlanlari{
+        TypeFields{.Type = Konum, .Fields = RecordFields::Sequence | RecordFields::Timestamp | RecordFields::Crc}};
+    constexpr std::size_t BufferBoyu{1024};
+    constexpr std::uint64_t ChunkBoyu{1024};
+    static ChannelSettings navAyar;
+    navAyar.Prefix = "nav";
+    navAyar.TypeName = "nav";
+    navAyar.TypeFields = NavAlanlari;
+    navAyar.MaxRecordSize = 64;
+    navAyar.ChunkSize = ChunkBoyu;
+    navAyar.BufferSize = BufferBoyu;
+    static ChannelSettings goruntuAyar;
+    goruntuAyar.Prefix = "img";
+    goruntuAyar.TypeName = "img";
+    goruntuAyar.RecordFraming = Framing::Raw;
+    goruntuAyar.FixedRecordSize = GoruntuBoyu;
+    goruntuAyar.MaxRecordSize = GoruntuBoyu;
+    goruntuAyar.BufferSize = BufferBoyu;
+    const rt::Result&lt;ChannelId&gt; nav{kaydedici.AddChannel(navAyar)};
+    const rt::Result&lt;ChannelId&gt; goruntu{kaydedici.AddChannel(goruntuAyar)};
+    RT_ASSERT(nav.IsOk() &amp;&amp; goruntu.IsOk());
+    RT_ASSERT(kaydedici.Start().IsOk());
+
+    static DosyaListesi dosyalar;
+    Calis(oturum, kaydedici, nav.GetValue(), goruntu.GetValue(), dosyalar);
+    Temizle(dosyalar);
+    logger.RequestStop();
+    logger.Join();
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>saat gelmeden once:
+  img_ETI0004567890_unsynced.rec
+  nav_ETI0004567890_unsynced_c0000.rec
+  nav_ETI0004567890_unsynced_c0001.rec
+saat geldikten sonra:
+  img_20261116T142530Z.rec
+  nav_20261116T142530Z_c0000.rec
+  nav_20261116T142530Z_c0001.rec
+nav: kabul 43, yazilan 43, filtrelenen 2, kayip 0, payload 652 byte
+nav: dosya 2, yeniden adlandirilan 2
+img: kabul 3, yazilan 3, filtrelenen 0, kayip 0, payload 192 byte
+img: dosya 1, yeniden adlandirilan 1
+Record() 2 kez Filtered dedi</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Kaydeden kod (<code>NavigasyonKaydet</code>, <code>GoruntuKaydet</code>) dosyayı tanımıyor; <code>SetUtcTime()</code> çağrısı da kaydediciyi tanımıyor, yalnızca oturuma yazıyor. Saat gelmeden açılan üç dosyanın üçü de yeniden adlandırıldı. nav 43 record kabul etti: 40 konum ve filter kapatılmadan önceki 3 durum kaydı; sonraki 2 durum kaydı <code>Filtered</code> döndü ve hiç yer harcamadı. 652 byte payload iki chunk'a bölündü, çünkü her record header'ıyla birlikte yer tutar ve chunk 1024 byte'ı aşamaz. <code>FlushAndWait()</code> ve <code>YenidenAdlandirmayiBekle()</code> yalnızca çıktı her seferinde aynı olsun diye var: gerçek kod beklemez.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · RecordManager · kod: <code>Src/<wbr>RtExt/<wbr>RecordManager/<wbr>include/<wbr>rt/<wbr>ext/<wbr>recordmanager/<wbr>RecordManager.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: bir kanalın iki yarılı buffer'ı (src/StagingBuffer ve src/Channel ile aynı sıra):
+// yarı 4 record alır, FlushThreshold 0, overflow DropNewest.
+(function () {
+  const HALF = 4;
+  let fill, active, pending, sequence, accepted, dropped, written, due, note;
+  function reset() { fill = [0, 0]; active = 0; pending = false; sequence = 0; accepted = 0; dropped = 0; written = 0; due = false; note = "hazır"; }
+  function other() { return 1 - active; }
+  function record() {
+    if (fill[active] === HALF) {
+      if (!pending) {            // diğer yarı boş: dolu yarı writer'a kalır, boş yarıda devam
+        pending = true; active = other(); due = true;
+      } else {                   // iki yarı da dolu
+        ++sequence; ++dropped;
+        note = "Record() → Err::BufferFull (iki yarı da dolu); sequence yine de harcandı";
+        return;
+      }
+    }
+    ++fill[active]; ++sequence; ++accepted;
+    note = "Record() → Accepted";
+    if (fill[active] === HALF) { due = true; note += "; yarı doldu: writer uyandırıldı"; }
+  }
+  function writer() {
+    if (pending) {               // önce bekleyen yarı
+      written += fill[other()]; note = "writer: bekleyen yarıyı yazdı (" + fill[other()] + " record)"; fill[other()] = 0; pending = false;
+    } else if (fill[active] > 0) {   // yoksa aktif yarı değiştirilir ve yazılır
+      const count = fill[active]; active = other(); written += count; fill[other()] = 0;
+      note = "writer: aktif yarıyı aldı ve yazdı (" + count + " record)";
+    } else { note = "writer: yazacak bir şey yok"; }
+    due = pending || fill[active] === HALF;
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const box = document.getElementById("bHalves");
+    box.innerHTML = "";
+    [0, 1].forEach(function (index) {
+      const half = document.createElement("div");
+      const isPending = pending && index !== active;
+      half.className = "half" + (index === active ? " active" : "") + (isPending ? " waiting" : "");
+      let html = "<h4>yarı " + index + (index === active ? " · aktif" : isPending ? " · writer'ı bekliyor" : " · boş") + "</h4><div class=\"cells\">";
+      for (let i = 0; i < HALF; ++i) { html += '<div class="cell' + (i < fill[index] ? " used" : "") + '">' + (i < fill[index] ? "record" : "boş") + "</div>"; }
+      half.innerHTML = html + "</div>";
+      box.appendChild(half);
+    });
+    document.getElementById("bOut").innerHTML =
+      row("son işlem", note) +
+      row("kabul · atılan · yazılan", accepted + " · " + dropped + " · " + written) +
+      row("sıradaki sequence", sequence) +
+      row("writer için istek (Due)", due ? "var" : "yok");
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("bRecord", record);
+  on("bBurst", function () { for (let i = 0; i < 5; ++i) { record(); } });
+  on("bWriter", writer);
+  on("bReset", reset);
+  reset(); record(); record(); note = "iki record kabul edildi"; render();
+})();
+</script>
+</body>
+</html>

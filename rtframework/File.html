@@ -120,7 +120,11 @@ RT_TRY(file.WriteAt(0, header));                // header'ı sonradan doldur
 RT_TRY(file.ReadExactlyAt(offset, record));     // index'ten bulunan record'u al
 
 // Crash'ten sonra yarım kalmış son record'u at.
-RT_TRY(file.Truncate(lastGoodEnd));</pre></div>
+RT_TRY(file.Truncate(lastGoodEnd));
+
+// Disk alanını baştan ayır: sonraki write'lar bu alanda "yer kalmadı" hatası almaz.
+// Dosya chunkSize byte'a uzar (sıfırlarla); desteklenmiyorsa ErrKind::NotSupported.
+RT_TRY(file.Preallocate(chunkSize));</pre></div>
     <div class="tab">
 <pre class="hl">rt::os::File log;
 RT_TRY(log.StartUp({.Path = "/var/log/myapp/app.log",
@@ -214,7 +218,7 @@ else if (!status.IsOk())
     <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
     <tbody>
       <tr><td><code>StartUp()</code>, <code>Close()</code></td><td class="no">✗</td><td>Dosya sistemi: dizin araması, metadata, disk.</td></tr>
-      <tr><td><code>Write()</code>, <code>WriteAt()</code>, <code>Truncate()</code></td><td class="no">✗</td><td>Çoğu zaman yalnızca cache'e kopyalar; ama cache doluysa ya da dosya sistemi yer ayırıyorsa disk için bekler. Üst sınır yok.</td></tr>
+      <tr><td><code>Write()</code>, <code>WriteAt()</code>, <code>Truncate()</code>, <code>Preallocate()</code></td><td class="no">✗</td><td>Çoğu zaman yalnızca cache'e kopyalar; ama cache doluysa ya da dosya sistemi yer ayırıyorsa disk için bekler. Üst sınır yok.</td></tr>
       <tr><td><code>Read()</code>, <code>ReadExactly()</code>, <code>ReadAt()</code></td><td class="no">✗</td><td>Veri cache'te değilse diskten okunur.</td></tr>
       <tr><td><code>Sync()</code></td><td class="no">✗</td><td>Disk yazana kadar bekler: milisaniyeler, kötü durumda saniyeler.</td></tr>
       <tr><td><code>GetSize()</code>, <code>SeekToEnd()</code></td><td class="no">✗</td><td>System call; çoğu zaman hızlı, ama garanti yok.</td></tr>
