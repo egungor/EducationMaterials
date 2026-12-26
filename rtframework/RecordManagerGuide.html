@@ -1,0 +1,2174 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RecordManager kullanım rehberi</title>
+<script>
+// The theme chosen on the component pages (kept by Assets/RtDoc.js) also applies here.
+(function () { try { var theme = localStorage.getItem("rt-doc-theme"); if (theme === "light" || theme === "dark") document.documentElement.setAttribute("data-theme", theme); } catch (e) { /* no storage: the system theme */ } })();
+</script>
+<style>
+  /* Layout idea: a technical manual. One reading column; the data path, the record
+     builder and the scenario player break out wide. Colours name the roles of buffer halves and files. */
+  :root {
+    --paper: #f3f6f6; --card: #ffffff; --ink: #121c1f; --muted: #56656a; --line: #d3dcdd;
+    --accent: #0b6e7a; --accent-soft: #dcf0f1; --code: #eef3f3;
+    --fill: #2f6fde; --pending: #c9820a; --writing: #1a9a6c; --file: #5b6b70; --slot: #8a56d6;
+    --good: #1f7a45; --warn: #a66300; --bad: #c0302d;
+    --display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+    --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --paper: #0f1416; --card: #171e21; --ink: #e3eaeb; --muted: #93a3a7; --line: #2a3438;
+      --accent: #5cc3cf; --accent-soft: #163a3e; --code: #131a1c;
+      --fill: #6b9cf2; --pending: #e0a13a; --writing: #3fc08f; --file: #9aaaae; --slot: #a987ea;
+      --good: #6fcf8f; --warn: #e0a13a; --bad: #f08079;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --paper: #0f1416; --card: #171e21; --ink: #e3eaeb; --muted: #93a3a7; --line: #2a3438;
+    --accent: #5cc3cf; --accent-soft: #163a3e; --code: #131a1c;
+    --fill: #6b9cf2; --pending: #e0a13a; --writing: #3fc08f; --file: #9aaaae; --slot: #a987ea;
+    --good: #6fcf8f; --warn: #e0a13a; --bad: #f08079;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: auto; }
+  main h3[id], main section { scroll-margin-top: 16px; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6 var(--body); }
+  main { max-width: 1120px; margin: 0 auto; padding: 0 20px 80px; }
+  .col { max-width: 68ch; }
+  h1, h2, h3 { font-family: var(--display); font-weight: 600; text-wrap: balance; line-height: 1.15; margin: 0; }
+  h1 { font-size: clamp(34px, 6vw, 56px); letter-spacing: -.01em; }
+  h2 { font-size: clamp(26px, 3.6vw, 34px); margin-top: 72px; }
+  h3 { font-size: 20px; margin-top: 28px; }
+  p { margin: 12px 0 0; }
+  a { color: var(--accent); }
+  code, pre, .mono { font-family: var(--mono); }
+  code { font-size: .88em; background: var(--code); border-radius: 4px; padding: 1px 5px; }
+  pre { background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin: 14px 0 0;
+        font-size: 13px; line-height: 1.55; overflow-x: auto; }
+  pre code { background: none; padding: 0; font-size: inherit; }
+  pre .c { color: var(--muted); }
+  .lede { font-size: 19px; color: var(--muted); margin-top: 16px; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+
+  header { padding: 56px 0 8px; }
+  header .tag, .tag { font-family: var(--mono); font-size: 13px; color: var(--muted); }
+  nav { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 22px; font-size: 14px; }
+  .caption { font-size: 14px; color: var(--muted); margin-top: 10px; }
+
+  /* Data path figure: producers, the two halves of the channel buffer, the writer, the files. */
+  .path { display: grid; grid-template-columns: 1fr 1.25fr 1fr 1.25fr; gap: 12px; margin-top: 26px; align-items: stretch; }
+  .stage { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex;
+           flex-direction: column; gap: 8px; position: relative; }
+  .stage h4 { margin: 0; font: 600 16px var(--display); }
+  .stage small { font: 12px var(--mono); color: var(--muted); }
+  .stage:not(:last-child)::after { content: "→"; position: absolute; right: -12px; top: 42%; color: var(--muted);
+           font: 18px var(--mono); width: 12px; text-align: center; }
+  .chip { font: 13px var(--mono); border: 1px solid var(--line); border-radius: 5px; padding: 3px 8px; background: var(--paper);
+          overflow-wrap: anywhere; }
+  .half { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px 8px; display: grid; gap: 5px; }
+  .half .name { display: flex; justify-content: space-between; font: 12px var(--mono); color: var(--muted); }
+  .half .name b { font-weight: 500; color: var(--ink); }
+  .bar { height: 14px; border-radius: 4px; background: var(--code); border: 1px solid var(--line); position: relative; overflow: hidden; }
+  .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--hue, var(--fill)); transition: width .35s; }
+  .bar .th { position: absolute; top: -2px; bottom: -2px; border-left: 2px dashed var(--ink); opacity: .55; }
+  .bar .slotmark { position: absolute; top: 0; bottom: 0; width: 8px; background: var(--slot); }
+  .role { font: 500 11px var(--mono); border-radius: 4px; padding: 1px 6px; border: 1px solid; white-space: nowrap; }
+  .role.fill { color: var(--fill); } .role.pending { color: var(--pending); } .role.writing { color: var(--writing); }
+  .role.empty { color: var(--muted); }
+  .file { font: 12.5px var(--mono); border: 1px solid var(--line); border-left: 4px solid var(--file); border-radius: 5px;
+          padding: 4px 8px; display: flex; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; transition: background .3s; }
+  .file.open { border-left-color: var(--writing); }
+  .file.changed { background: var(--accent-soft); }
+  .file.gone { text-decoration: line-through; color: var(--muted); border-left-color: var(--bad); }
+  .file span:last-child { color: var(--muted); white-space: nowrap; }
+
+  .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin-top: 18px; }
+  .fact { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+  .fact b { font: 600 17px var(--display); display: block; }
+  .fact span { color: var(--muted); font-size: 15px; }
+
+  .steps { counter-reset: step; display: grid; gap: 34px; margin-top: 8px; }
+  .step { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 0 14px; }
+  .step::before { counter-increment: step; content: counter(step); font: 600 34px var(--display); color: var(--accent);
+                  line-height: 1; padding-top: 28px; }
+  .step > div { min-width: 0; }
+  .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 22px; font: 13px var(--mono); }
+  .flow span { background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 4px 9px; }
+  .flow span.mine { border-color: var(--accent); color: var(--accent); }
+  .flow b { color: var(--muted); font-weight: 400; }
+
+  .examples { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 18px; }
+  .example { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: flex;
+             flex-direction: column; gap: 4px; }
+  .example h3 { margin: 0; font-size: 19px; }
+  .example .what { color: var(--muted); font-size: 15px; }
+  .example ol { margin: 8px 0 0; padding-left: 20px; font-size: 15px; }
+  .example ol li { margin: 3px 0; }
+  .example pre { font-size: 12px; }
+
+  .anatomy { background: var(--card); border: 1px solid var(--line); border-radius: 8px; margin-top: 18px; overflow-x: auto; }
+  .anatomy table { border-collapse: collapse; width: 100%; min-width: 680px; }
+  .anatomy th, .anatomy td { text-align: left; padding: 9px 14px; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 15px; }
+  .anatomy tr:last-child td { border-bottom: none; }
+  .anatomy th { font: 500 13px var(--mono); color: var(--muted); }
+  .anatomy td:first-child { font: 500 13px var(--mono); white-space: nowrap; }
+  .anatomy td:nth-child(3) { color: var(--muted); }
+  .anatomy.cmp td { font-variant-numeric: tabular-nums; }
+  .anatomy.cmp td:nth-child(3) { color: inherit; }
+  .group { font: 600 14px var(--display); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-top: 30px; }
+  .order { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; font: 13px var(--mono); }
+  .order span { border: 1px solid var(--line); background: var(--card); border-radius: 5px; padding: 4px 9px; }
+  .order b { color: var(--muted); font-weight: 400; }
+
+  /* Record builder */
+  #builder { background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin-top: 22px; padding: 18px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: 15px; }
+  .controls label { display: inline-flex; align-items: center; gap: 6px; }
+  .controls input[type=number] { width: 80px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); }
+  .controls select { padding: 3px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); }
+  /* The byte bar wraps onto more rows on narrow screens instead of cutting segments off. */
+  .bytes { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 16px; }
+  .seg { background: var(--hue); color: #fff; font: 500 11.5px var(--mono); padding: 6px 8px; display: flex; flex-direction: column;
+         justify-content: center; min-width: 86px; min-height: 52px; border-radius: 4px; white-space: nowrap; }
+  .seg small { font-size: 11px; opacity: .9; }
+  .seg.payload { background: var(--code); color: var(--ink); border: 1px solid var(--line); }
+  .totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 16px; }
+  .totals div { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .totals b { font: 600 26px var(--display); display: block; font-variant-numeric: tabular-nums; }
+  .totals span { color: var(--muted); font-size: 14px; }
+  #builderNote { margin-top: 12px; font-size: 15px; }
+  #builderCode { margin-top: 12px; }
+
+  /* Scenario player */
+  #player { background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin-top: 24px; padding: 18px; }
+  #player .top { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+  #player .top h3 { margin: 0; flex: 1; min-width: 240px; }
+  .ctl { display: flex; gap: 6px; }
+  .ctl button { background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; font-size: 14px; }
+  .ctl button.go { background: var(--accent); border-color: var(--accent); color: var(--card); font-weight: 600; }
+  .ctl button:disabled { opacity: .4; cursor: default; }
+  #dots { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 14px; }
+  #dots button { width: 34px; height: 30px; border-radius: 6px; border: 1px solid var(--line); background: var(--paper);
+                 font: 500 13px var(--mono); }
+  #dots button.on { background: var(--ink); color: var(--card); border-color: var(--ink); }
+  #why { margin-top: 14px; max-width: 80ch; }
+  #code { margin-top: 12px; }
+  .live { display: grid; grid-template-columns: 1.1fr 1.4fr 1fr; gap: 12px; margin-top: 16px; }
+  .live .stage::after { display: none; }
+  #events { display: grid; gap: 4px; align-content: start; }
+  .ev { font: 12.5px var(--mono); border-left: 3px solid var(--accent); padding: 2px 8px; background: var(--paper); border-radius: 3px; }
+  .ev.bad { border-left-color: var(--bad); color: var(--bad); }
+  .ev.warn { border-left-color: var(--warn); color: var(--warn); }
+  .ev.none { border-left-color: var(--line); color: var(--muted); }
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+  .stats div { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .stats b { font: 600 22px var(--display); display: block; font-variant-numeric: tabular-nums; }
+  .stats div.alert b { color: var(--bad); }
+  .stats span { color: var(--muted); font-size: 13px; }
+
+  ul.plain { padding-left: 20px; margin: 12px 0 0; }
+  ul.plain li { margin: 6px 0; }
+  footer { margin-top: 72px; border-top: 1px solid var(--line); padding-top: 18px; color: var(--muted); font-size: 14px; }
+  @media (max-width: 860px) {
+    .path, .live { grid-template-columns: 1fr; }
+    .stage:not(:last-child)::after { content: "↓"; right: auto; left: 50%; top: auto; bottom: -14px; }
+    .step { grid-template-columns: 1fr; }
+    .step::before { padding-top: 0; }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .typestrip { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 14px; }
+  .typestrip i { width: 18px; height: 26px; border-radius: 3px; background: var(--hue); }
+  .typestrip i.t1 { --hue: var(--file); opacity: .55; } .typestrip i.t2 { --hue: var(--accent); }
+  .typestrip i.t3 { --hue: var(--writing); } .typestrip i.t4 { --hue: var(--pending); } .typestrip i.t5 { --hue: var(--slot); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; font: 12.5px var(--mono); color: var(--muted); }
+  .legend span::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; background: var(--hue); }
+  .legend .t1 { --hue: var(--file); } .legend .t2 { --hue: var(--accent); } .legend .t3 { --hue: var(--writing); } .legend .t4 { --hue: var(--pending); } .legend .t5 { --hue: var(--slot); }
+  .rule { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 14px 18px; margin-top: 18px; }
+  .rule h3 { margin: 0 0 8px; font-size: 17px; }
+  .rule .calc { font: 13px var(--mono); background: var(--code); border-radius: 5px; padding: 10px 12px; margin-top: 10px; overflow-x: auto; white-space: pre; }
+  /* interactive figures */
+  .hexdump i { cursor: pointer; }
+  .zmt td:last-child { white-space: nowrap; }
+  .hexdump i.pick { outline: 2px solid var(--ink); outline-offset: -1px; }
+  .byteinfo { margin-top: 10px; font: 13px var(--mono); background: var(--code); border-radius: 6px; padding: 8px 12px; min-height: 36px; }
+  #rxList tr { cursor: pointer; }
+  #rxList tr.sel td { background: var(--accent-soft); }
+  #rxFields tr.sel td { background: var(--accent-soft); }
+  /* File header map: 9 columns, an offset label then 8 bytes per row. */
+  .hgrid { display: grid; grid-template-columns: 44px repeat(8, minmax(0, 1fr)); gap: 3px; margin-top: 14px; }
+  .hgrid .off { font: 10.5px var(--mono); color: var(--muted); align-self: center; text-align: right; padding-right: 4px; }
+  .hgrid button { background: color-mix(in srgb, var(--hue) 14%, var(--card)); color: var(--ink); text-align: left;
+                  border: 1px solid color-mix(in srgb, var(--hue) 45%, var(--line)); border-left: 4px solid var(--hue);
+                  border-radius: 5px; padding: 4px 6px; font: 500 11.5px/1.25 var(--mono); min-height: 42px; overflow: hidden; }
+  .hgrid button small { display: block; color: var(--muted); font-size: 10.5px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hgrid button.sel { background: color-mix(in srgb, var(--hue) 32%, var(--card)); outline: 2px solid var(--hue); outline-offset: 0; }
+  .hgrid button.reserved { --hue: var(--line); color: var(--muted); }
+  .hdetail { margin-top: 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; min-height: 92px; }
+  .hdetail h4 { margin: 0; font: 600 17px var(--display); }
+  .hdetail .meta { font: 12.5px var(--mono); color: var(--muted); margin-top: 2px; }
+  .hdetail p { margin: 6px 0 0; font-size: 15px; }
+  .hdetail .val { font: 13px var(--mono); margin-top: 8px; overflow-x: auto; white-space: nowrap; }
+  .hexdump { display: grid; grid-template-columns: 44px repeat(16, minmax(0, 1fr)); gap: 2px; margin-top: 10px; font: 12px var(--mono); }
+  .hexdump span { color: var(--muted); text-align: right; padding-right: 4px; }
+  .hexdump i { font-style: normal; text-align: center; border-radius: 3px; padding: 1px 0; background: color-mix(in srgb, var(--hue) 12%, transparent); }
+  .hexdump i.hl { background: var(--hue); color: #fff; }
+  @media (max-width: 640px) { .hexdump { font-size: 9.5px; } .hgrid button { font-size: 10px; padding: 3px 4px; } .hgrid button small { display: none; } }
+
+  .design-banner { background: var(--accent-soft); border: 1px solid var(--line); border-left: 5px solid var(--accent); border-radius: 10px;
+                   padding: 18px 20px 20px; margin-top: 80px; }
+  .design-banner h2 { margin-top: 8px; }
+  .badge { display: inline-block; font: 500 12px var(--mono); color: var(--warn); border: 1px solid var(--warn); border-radius: 4px;
+           padding: 1px 7px; vertical-align: middle; letter-spacing: 0; }
+  h2 .badge { font-size: 13px; margin-left: 6px; }
+  .muted { color: var(--muted); }
+  .box .controls input[type=number] { width: 96px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); }
+  .box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin-top: 20px; padding: 18px; }
+  button.small { background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; font-size: 14px; }
+  .flagbits { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; max-width: 560px; margin-top: 8px; }
+  .flagbits div { border: 1px solid var(--line); border-radius: 5px; padding: 5px 2px; text-align: center; font: 12px var(--mono);
+                  background: var(--paper); color: var(--muted); line-height: 1.3; }
+  .flagbits div b { display: block; font-size: 15px; color: var(--ink); }
+  .flagbits div.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .flagbits div.on b { color: #fff; }
+  .recs { display: grid; gap: 6px; margin-top: 18px; }
+  .rec { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 10px; align-items: center; font: 12.5px var(--mono); }
+  .rec .strip { display: flex; height: 26px; border-radius: 4px; overflow: hidden; border: 1px solid var(--line); }
+  .rec .strip i { background: var(--hue); border-right: 1px solid rgba(255,255,255,.5); }
+  .rec .strip i.pl { background: var(--code); }
+  .cells { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  .cell { min-width: 46px; height: 50px; border-radius: 6px; border: 1px solid var(--line); background: var(--paper);
+          font: 500 13px var(--mono); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 6px; }
+  .cell small { font-size: 11px; color: var(--muted); font-weight: 400; }
+  .cell.s { border-top: 4px solid var(--pending); }
+  button.cell:hover { border-color: var(--accent); }
+  .cell.dropped { background: repeating-linear-gradient(135deg, var(--paper) 0 6px, var(--code) 6px 12px); color: var(--muted); text-decoration: line-through; }
+  .cell.loss { background: var(--bad); border-color: var(--bad); color: #fff; height: auto; min-height: 50px; padding: 4px 10px; }
+  .cell.loss small { color: #fff; opacity: .9; }
+  .cell.ok { border-left: 4px solid var(--writing); }
+  .cell.lost { background: var(--bad); border-color: var(--bad); color: #fff; }
+  .cell.lost small { color: #fff; }
+  .cell.wait { border-left: 4px solid var(--pending); }
+  .check { font-size: 15px; margin: 6px 0 0; padding-left: 12px; border-left: 3px solid var(--line); }
+  .check.bad { border-left-color: var(--bad); }
+  .check.good { border-left-color: var(--good); }
+  .modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px; margin-top: 18px; }
+  .mode { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .mode h3 { margin: 0; font-size: 18px; }
+  .mode .flow { margin-top: 12px; }
+  .mode p { font-size: 15px; color: var(--muted); }
+  .mbar { display: grid; grid-template-columns: minmax(130px, 210px) minmax(0, 1fr); gap: 10px; align-items: center; margin-top: 12px; }
+  .mbar .lbl { font-size: 14px; }
+  .mbar .lbl small { display: block; color: var(--muted); font: 12px var(--mono); }
+  .mbar .track { display: flex; height: 28px; background: var(--code); border-radius: 5px; overflow: hidden; border: 1px solid var(--line); }
+  .mbar .track i { background: var(--hue); }
+  .mbar .track i.user { background: repeating-linear-gradient(135deg, var(--hue) 0 5px, transparent 5px 10px); }
+  .aad { display: flex; gap: 2px; font: 11.5px var(--mono); margin-top: 4px; }
+  .aad span { padding: 3px 8px; border-radius: 4px; border: 1px dashed var(--line); }
+  .aad .aadspan { flex: 3; color: var(--accent); border-color: var(--accent); }
+  .aad .encspan { flex: 4; color: var(--slot); border-color: var(--slot); }
+  .aad .tagspan { flex: 1.4; color: var(--bad); border-color: var(--bad); }
+  .nonce { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 3px; max-width: 640px; margin-top: 14px; }
+  .nonce i { height: 34px; border-radius: 4px; background: var(--hue); color: #fff; font: 11px var(--mono); display: flex;
+             align-items: center; justify-content: center; font-style: normal; }
+  .warnrule { border-left-color: var(--warn); }
+  .coh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font: 13px var(--mono); margin: 4px 0 10px; }
+  .coh span { background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; text-align: center; line-height: 1.25; }
+  .coh span.stale { border-color: var(--warn); color: var(--warn); }
+  .coh b { color: var(--muted); font-weight: 400; }
+  @media (max-width: 860px) {
+    .rec { grid-template-columns: 92px minmax(0, 1fr); }
+    .mbar { grid-template-columns: 1fr; gap: 4px; }
+  }
+
+  /* --- Guide shell: sidebar, one section per page, search --- */
+  body { padding-left: 272px; }
+  main { max-width: 980px; padding-top: 28px; }
+  main > section { display: none; }
+  main > section.active { display: block; animation: pagein .18s ease-out; }
+  @keyframes pagein { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  main > section > h2:first-child, main > section > h2 { margin-top: 8px; }
+  main > section > h1 { margin-top: 10px; }
+  .side { position: fixed; inset: 0 auto 0 0; width: 272px; overflow-y: auto; background: var(--card); border-right: 1px solid var(--line);
+          padding: 20px 16px 40px; z-index: 30; }
+  .back { display: block; font-size: 14px; color: var(--accent); text-decoration: none; margin-bottom: 10px; }
+  .back:hover { text-decoration: underline; }
+  .brand { display: block; font-family: var(--display); font-size: 22px; color: var(--ink); text-decoration: none; margin-bottom: 14px; }
+  .brand .mono { color: var(--accent); }
+  #q { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); font-size: 14px; }
+  #toc { display: block; margin-top: 4px; }
+  #toc[hidden] { display: none; }
+  nav.onpage { margin-top: 14px; }
+  .ngroup { margin-top: 18px; }
+  .nhead { font: 600 11px/1 var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px 8px; }
+  #toc a { display: block; padding: 5px 8px; border-radius: 6px; color: var(--ink); text-decoration: none; font-size: 14.5px; }
+  #toc a:hover { background: var(--paper); }
+  #toc a.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .results { margin-top: 10px; display: grid; gap: 4px; }
+  .results a { display: block; padding: 7px 8px; border-radius: 6px; text-decoration: none; color: var(--ink); font-size: 13.5px; line-height: 1.35; }
+  .results a:hover, .results a:focus { background: var(--paper); }
+  .results a b { display: block; color: var(--accent); font-weight: 600; }
+  .results a small { color: var(--muted); }
+  .results mark { background: var(--accent-soft); color: inherit; border-radius: 2px; }
+  .results .none { color: var(--muted); font-size: 13.5px; padding: 6px 8px; }
+  .menu { display: none; }
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 25; }
+  .crumb { font: 600 11px/1 var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .onpage { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 4px; font-size: 13px; }
+  .onpage span { color: var(--muted); margin-right: 4px; }
+  .onpage a { padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; background: var(--card); }
+  .onpage a:hover { border-color: var(--accent); }
+  .pager { display: flex; justify-content: space-between; gap: 12px; margin-top: 56px; padding-top: 18px; border-top: 1px solid var(--line); }
+  .pager a { flex: 1; max-width: 48%; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; text-decoration: none; background: var(--card); }
+  .pager a:hover { border-color: var(--accent); }
+  .pager small { display: block; color: var(--muted); font-size: 12px; }
+  .pager .next { text-align: right; margin-left: auto; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 12px; }
+  .card { display: block; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); text-decoration: none; color: var(--ink); }
+  .card:hover { border-color: var(--accent); }
+  .card b { display: block; font-family: var(--display); font-size: 18px; color: var(--accent); }
+  .card span { display: block; font-size: 14px; color: var(--muted); margin-top: 4px; }
+  .five li { margin-top: 6px; }
+  .muted { color: var(--muted); }
+  kbd { font-family: var(--mono); font-size: .85em; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: var(--card); }
+  .refgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-top: 16px; }
+  .ref { border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 14px 16px; }
+  .ref.wide { grid-column: 1 / -1; }
+  .ref h3 { margin-top: 0; font-size: 18px; }
+  .ref table { border-collapse: collapse; width: 100%; margin-top: 8px; font-size: 13.5px; }
+  .ref td { padding: 4px 6px; border-top: 1px solid var(--line); vertical-align: top; }
+  .ref table.mono td { font-size: 12.5px; }
+  .ref p { font-size: 14px; }
+  .small { font-size: 13px; }
+  @media (max-width: 900px) {
+    body { padding-left: 0; }
+    main { padding-top: 64px; }
+    .side { transform: translateX(-100%); transition: transform .2s ease; box-shadow: 0 0 30px rgba(0,0,0,.2); }
+    body.drawer .side { transform: none; }
+    .menu { display: flex; gap: 8px; align-items: center; position: fixed; top: 0; left: 0; right: 0; z-index: 20; padding: 12px 16px;
+            border: 0; border-bottom: 1px solid var(--line); background: var(--card); font-size: 15px; text-align: left; }
+    main h3[id], main section { scroll-margin-top: 64px; }
+    .pager a { max-width: none; }
+  }
+  @media print { body { padding-left: 0; } .side, .menu, .pager, .onpage { display: none !important; } main > section { display: block !important; } }
+</style>
+</head>
+<body>
+<button type="button" class="menu" id="menuBtn" aria-controls="side" aria-expanded="false">☰ <span>Bölümler</span></button>
+<aside class="side" id="side" aria-label="Rehber gezinmesi">
+  <a class="back" href="RecordManager.html">← RecordManager bileşen sayfası</a>
+  <a class="brand" href="#baslangic"><span class="mono">RecordManager</span> rehberi</a>
+  <input type="search" id="q" placeholder="Rehberde ara… (/)" aria-label="Rehberde ara" autocomplete="off">
+  <div id="results" class="results" hidden></div>
+  <nav id="toc" aria-label="Bölümler"><div class="ngroup"><div class="nhead">Başlarken</div><a href="#baslangic" data-page="baslangic">Genel bakış</a><a href="#yol" data-page="yol">Kayıt yolu</a><a href="#adimlar" data-page="adimlar">Üç adımda kullanım</a><a href="#ornekler" data-page="ornekler">Örnekler</a></div><div class="ngroup"><div class="nhead">Kullanım</div><a href="#fonksiyonlar" data-page="fonksiyonlar">Fonksiyonlar</a><a href="#qos" data-page="qos">QoS ve disk dolunca</a><a href="#sisteminizde" data-page="sisteminizde">Kendi sisteminizde</a></div><div class="ngroup"><div class="nhead">Dosya biçimi</div><a href="#dosyabaslik" data-page="dosyabaslik">Dosya header'ı</a><a href="#yapi" data-page="yapi">Bir kaydın yapısı</a><a href="#kayip" data-page="kayip">Sequence ve loss record</a><a href="#tekdosya" data-page="tekdosya">Tek dosyada sistem günlüğü</a></div><div class="ngroup"><div class="nhead">Özellikler</div><a href="#sikistirma" data-page="sikistirma">Compression</a><a href="#sifreleme" data-page="sifreleme">Encryption</a><a href="#oynatici" data-page="oynatici">Senaryo oynatıcı</a></div><div class="ngroup"><div class="nhead">Araçlar</div><a href="#okumak" data-page="okumak">Dosyaları okumak</a><a href="#basvuru" data-page="basvuru">Hızlı başvuru</a></div></nav>
+</aside>
+<div class="scrim" id="scrim" hidden></div>
+<main>
+<section id="baslangic">
+  <div class="tag">RtFramework · RtExt · rt::ext::recordmanager · <a href="RecordManager.html">bileşen sayfası</a></div>
+  <h1>Bir kaydın yolculuğu ile RecordManager</h1>
+  <p class="lede col">RecordManager, uygulamanın verdiği binary veriyi hiç beklemeden alır, düşük öncelikli bir thread'le sırasıyla diske yazar ve dosyaları sonradan her araçla okunabilecek biçimde tutar. Exception yok, StartUp aşamasından sonra heap yok. Bileşenin kısa tanıtımı, kuralları ve tam örnek programı <a href="RecordManager.html">bileşen sayfasındadır</a>; bu rehber kullanımı ve dosyanın içini adım adım gösterir.</p>
+  <h3>Ne arıyorsunuz?</h3>
+  <div class="cards">
+    <a class="card" href="#adimlar"><b>Hemen kullanmak</b><span>Model, üretilen kod, yönetici: üç adım ve repodaki örnek.</span></a>
+    <a class="card" href="#fonksiyonlar"><b>Bir fonksiyonun ne yaptığı</b><span><code>StartUp</code>'tan <code>Join</code>'e bütün çağrılar, hataları ve dikkat edilecekler.</span></a>
+    <a class="card" href="#yol"><b>Kütüphane içeride nasıl çalışır</b><span>Çift buffer, writer thread'i, dosyalar: canlı şema.</span></a>
+    <a class="card" href="#dosyabaslik"><b>Dosyanın byte'ları</b><span>136 byte'lık header, extension blokları, kayıt header'ı: tıklanabilir haritalar.</span></a>
+    <a class="card" href="#qos"><b>Veri kaybetmemek</b><span>Taşma, disk dolması, sequence ve loss record'lar.</span></a>
+    <a class="card" href="#sikistirma"><b>Compression ve encryption</b><span>LZ4 ve Ascon-AEAD128; üç compression yolu, bellek hesabı.</span></a>
+    <a class="card" href="#okumak"><b>Dosyaları okumak</b><span><code>recdump</code>, <code>recview</code>, <code>recsim</code>.</span></a>
+    <a class="card" href="#basvuru"><b>Tek sayfada özet</b><span>Çağrılar, bitler, offset'ler, bloklar: hızlı başvuru.</span></a>
+  </div>
+  <h3>Beş cümlede RecordManager</h3>
+  <ol class="col five">
+    <li>Uygulama veriyi <b>kanallara</b> yazar; her kanalın kendi dosyası, buffer'ı ve kuralları vardır.</li>
+    <li><code>Record()</code> veriyi kanalın <b>çift buffer'ından</b> birine kopyalar ve hemen döner; diske dokunmaz.</li>
+    <li>Tek bir düşük öncelikli <b>writer</b> dolan yarıyı tek seferde diske yazar, öteki yarı dolmaya devam eder.</li>
+    <li>Dosyalar kendini tanıtır: <b>header</b> sürümü, kanalı, oturumu, zamanı ve kayıt sayısını taşır; kayıtlar CRC ve sequence number taşıyabilir.</li>
+    <li>Saat geç gelirse dosya adları ve zamanlar <b>sonradan düzeltilir</b>; disk dolarsa kanalın politikası ve oturumun overwrite ayarı karar verir.</li>
+  </ol>
+  <p class="col muted">Sol menüden bölüm seçin ya da <kbd>/</kbd> ile arayın. Her bölüm tek sayfa; sonunda sonraki bölüme geçiş var.</p>
+</section>
+
+<section id="yol">
+  <h2>Kayıt yolu: buffer, writer, dosya</h2>
+  <p class="col">Her <b>kanal</b> ayrı bir kayıt akışıdır ve kendi dosyalarına yazar. Kanalın buffer'ı StartUp aşamasında ayrılır (<code>BufferSize</code>) ya da uygulama verir (<code>Buffer</code>); kütüphane onu iki yarıya böler: üreticiler biri doldururken writer diğerini diske yazar. <code>Record()</code> diske hiç dokunmaz; veriyi kopyalar ve döner.</p>
+  <div class="path" role="img" aria-label="Üreticiler kanal buffer'ına yazar, writer dolu yarıyı dosyaya yazar">
+    <div class="stage">
+      <h4>Üreticiler</h4><small>herhangi bir thread</small>
+      <div class="chip">Record(nav, type, payload)</div>
+      <div class="chip">Reserve() → doldur → Commit()</div>
+      <div class="chip">flight::Record(m, nav, sample)</div>
+    </div>
+    <div class="stage">
+      <h4>Kanal buffer'ı</h4><small>StartUp'ta ayrılır, iki yarı</small>
+      <div class="half"><div class="name"><b>A yarısı</b><span class="role fill">doluyor</span></div>
+        <div class="bar"><i style="width:62%"></i><span class="th" style="left:75%"></span></div></div>
+      <div class="half"><div class="name"><b>B yarısı</b><span class="role writing">yazılıyor</span></div>
+        <div class="bar" style="--hue: var(--writing)"><i style="width:100%; background: var(--writing)"></i></div></div>
+      <small>kesikli çizgi: FlushThreshold</small>
+    </div>
+    <div class="stage">
+      <h4>Writer</h4><small>kendi thread'i, düşük öncelik</small>
+      <div class="chip">threshold · süre · Flush() · chunk dolu</div>
+      <div class="chip">CRC, write, fsync</div>
+      <div class="chip">ad değiştirme, silme, event'ler</div>
+    </div>
+    <div class="stage">
+      <h4>Dosyalar</h4><small>önek + tarih ve saat</small>
+      <div class="file"><span>nav_20261117T081500Z_c0000.rec</span><span>4 MiB</span></div>
+      <div class="file open"><span>nav_20261117T081500Z_c0001.rec</span><span>açık</span></div>
+      <div class="file"><span>adc_20261117T081500Z.rec</span><span>açık</span></div>
+    </div>
+  </div>
+  <p class="caption">Writer bir yarıyı dört sebepten biriyle yazar: doluluk threshold'u aşıldı, <code>FlushInterval</code> geçti, uygulama <code>Flush()</code> istedi ya da chunk doldu. İki yarı birden doluysa kanalın QoS profili karar verir: yeni kaydı reddet ya da kısa bir süre bekle.</p>
+  <div class="pair">
+    <div class="fact"><b>Kanal</b><span>Bir dosya tipi, bir önek, bir buffer, bir QoS profili. Kanallar <code>Start()</code>'tan önce eklenir ve kayıt boyunca açık kalır; duraklatılabilir ama kapatılmaz.</span></div>
+    <div class="fact"><b>Oturum</b><span>Programın bir çalıştırması: <code>rt::core::RecordSession</code> nesnesi kimliğini, başlangıç zamanını ve saatini tutar; yöneticiye <code>Session</code> ayarıyla verilir. Aynı oturumun bütün dosyaları aynı session id'yi taşır. Kanal dosyasını ilk kaydı gelince açar (<code>CreateFile::OnFirstRecord</code>, varsayılan) ya da <code>Start()</code>'ta (<code>AtStart</code>); hiç kayıt almayan kanal dosya bırakmaz. Kayıt <code>Start()</code> ile başlar, <code>RequestStop()</code> ile biter ve yeniden başlatılmaz.</span></div>
+    <div class="fact"><b>Chunk</b><span><code>ChunkSize</code> verilirse dosya bu boyutta bölünür: <code>_c0000</code>, <code>_c0001</code>… <code>MaxChunks</code> verilirse oturumun son N chunk'ı tutulur, eskiler silinir.</span></div>
+    <div class="fact"><b>Writer</b><span>Diske dokunan tek yer. Kayıt yapan thread'lerin altında bir öncelikte çalışır; ister kütüphanenin thread'i (<code>WriterMode::Thread</code>), ister <code>Poll()</code> ile uygulama sürer (<code>WriterMode::Polled</code>).</span></div>
+  </div>
+  <p class="col">Kütüphane exception fırlatmaz, StartUp aşamasından sonra bellek ayırmaz ve işletim sistemine yalnızca RtOs üzerinden dokunur. Başarısız olabilen her fonksiyon <code>rt::Status</code> ya da <code>rt::Result&lt;T&gt;</code> döner.</p>
+</section>
+
+<section id="adimlar">
+  <h2>Üç adımda kullanım</h2>
+  <div class="flow"><span class="mine">sensors.json</span><b>→</b><span>recgen</span><b>→</b><span>sensors.hpp</span><b>→</b><span class="mine">main.cpp</span><b>→</b><span>RecordManager</span><b>→</b><span>imu_….rec</span></div>
+  <p class="caption">Renkli kutuları siz yazarsınız; gerisi üretilir ya da kütüphaneden gelir. Model kullanmadan da kayıt yapılabilir: o zaman ilk iki adım yoktur ve <code>Record()</code> doğrudan byte alır.</p>
+  <div class="steps">
+    <div class="step"><div>
+      <h3>Kayıt yapılarını bir modelde tanımlayın</h3>
+      <p class="col">Kayıt tipleri, alanları, birimleri ve hangi kanala gittikleri tek bir JSON dosyasında durur. Model sürümlüdür: aynı ana sürüm içinde alanlar yalnızca sona eklenir, böylece eski dosyalar yeni okuyucularla, yeni dosyalar eski okuyucularla okunur.</p>
+<pre><code>{ "model": "sensors", "version": "1.0",
+  "channels": [ { "name": "imu", "prefix": "imu", "fileType": 1,
+                  "records": ["ImuSample", "ImuStatus"] } ],
+  "records": [
+    { "name": "ImuSample", "id": 1, "fields": [
+        { "name": "acceleration", "type": "f32[3]", "unit": "m/s2" },
+        { "name": "rate",         "type": "f32[3]", "unit": "rad/s" },
+        { "name": "temperature",  "type": "i16",    "unit": "0.01 degC" } ] },
+    { "name": "ImuStatus", "id": 2, "fields": [
+        { "name": "mode", "type": "ImuMode" }, { "name": "errors", "type": "u32" } ] } ],
+  "enums": [ { "name": "ImuMode", "type": "u8",
+               "values": { "Init": 0, "Run": 1, "Fault": 2 } } ] }</code></pre>
+    </div></div>
+    <div class="step"><div>
+      <h3>Kodu ürettirin</h3>
+      <p class="col">CMake'e tek satır eklemek yeterli. Derleme sırasında <code>sensors.hpp</code> üretilir: yapılar, <code>Serialize()</code> fonksiyonları, kanal ayarları (<code>ImuSettings()</code>) ve tipli <code>Record()</code>. Model değişince dosya yeniden üretilir. <code>AGAINST</code> ile önceki model verilirse kurallara aykırı bir değişiklik derlemeyi durdurur.</p>
+<pre><code>add_executable(app main.cpp)
+target_link_libraries(app PRIVATE Rt::Ext::RecordManager)
+rt_generate_records(app MODEL sensors.json
+                    <span class="c"># AGAINST sensors_1_0.json   önceki sürümle uyum denetimi</span>)</code></pre>
+    </div></div>
+    <div class="step"><div>
+      <h3>Yöneticiyi kurun, kanalları ekleyin, kaydedin</h3>
+      <p class="col">Uygulama tarafında oturum ve yönetici bir kez kurulur, kanallar eklenir ve kayıt başlatılır. Bundan sonra her thread kayıt yapabilir. Çalışan tam program <a href="RecordManager.html#example">bileşen sayfasının sonundadır</a>.</p>
+<pre><code>using namespace rt::ext::recordmanager;
+
+static rt::core::RecordSession session;          <span class="c">// oturum: kimlik, başlangıç zamanı, saat</span>
+RT_ASSERT(session.StartUp().IsOk());
+
+static RecordManager manager;                    <span class="c">// büyük bir nesne: stack'te durmaz</span>
+RecordManagerSettings settings;
+settings.Session = &amp;session;
+settings.Directory = "/data/rec";                <span class="c">// yoksa StartUp() oluşturur ve yazmayı dener</span>
+settings.MaxChannels = 2;
+settings.Source.UnitName = "bench-unit";         <span class="c">// her dosya header'ına yazılır</span>
+RT_ASSERT(manager.StartUp(settings).IsOk());
+
+ChannelSettings adc;                             <span class="c">// model kullanmayan Raw kanal</span>
+adc.Prefix = "adc";
+adc.RecordFraming = Framing::Raw;
+adc.FixedRecordSize = sizeof(AdcFrame);
+adc.MaxRecordSize = sizeof(AdcFrame);
+adc.BufferSize = 16 * 1024;                      <span class="c">// buffer'ı AddChannel() ayırır</span>
+const ChannelId adcId{*manager.AddChannel(adc)};
+
+static std::array&lt;std::byte, 16 * 1024&gt; imuBuffer;   <span class="c">// ya da buffer'ı uygulama verir</span>
+ChannelSettings imuSettings{sensors::ImuSettings(imuBuffer)};
+imuSettings.IsModelEmbedded = true;              <span class="c">// okuyucuya başka dosya gerekmez</span>
+const sensors::ImuChannel imu{*manager.AddChannel(imuSettings)};
+
+RT_ASSERT(manager.Start().IsOk());               <span class="c">// writer başlar; dosyalar ilk kayıtla açılır</span>
+
+std::array&lt;std::byte, sizeof(AdcFrame)&gt; bytes{};
+std::memcpy(bytes.data(), &amp;frame, sizeof(frame));
+RT_ASSERT(manager.Record(adcId, RecordType{0}, bytes).IsOk());   <span class="c">// kopyalar ve döner</span>
+
+sensors::ImuSample sample;
+sample.acceleration[2] = 9.81F;
+RT_ASSERT(sensors::Record(manager, imu, sample).IsOk());         <span class="c">// doğrudan buffer'a serialize eder</span>
+
+manager.RequestStop();                           <span class="c">// kalanı yazar, dosyaları kapatır</span>
+manager.Join();</code></pre>
+    </div></div>
+  </div>
+</section>
+
+<section id="ornekler">
+  <h2>Örnekler</h2>
+  <p class="col">Repoda çalışan üç başlangıç noktası var. İlk ikisi CTest ile her derlemede çalışır; üçüncüsü hiç C++ yazmadan kayıt dosyası üretir.</p>
+  <div class="examples">
+    <div class="example">
+      <h3>RecordManagerExample</h3>
+      <div class="what">Tam program: iki kanal, geç gelen saat, tip filtresi.</div>
+      <ol>
+        <li><code>nav</code>: Framed kanal, küçük chunk'lar; konum kayıtları sequence, timestamp ve CRC taşır.</li>
+        <li><code>img</code>: Raw kanal, 64 byte'lık sabit kayıtlar; <code>Reserve()</code> ve <code>Commit()</code> ile yerinde yazılır.</li>
+        <li>Oturum saat geçerli olmadan başlar; <code>SetUtcTime()</code> gelince dosyalar yeniden adlandırılır.</li>
+        <li><code>SetTypeEnabled()</code> ile bir tip kapatılır; sonunda sayaçları basar.</li>
+      </ol>
+<pre><code>Src/RtExt/RecordManager/examples/RecordManagerExample.cpp
+ctest --test-dir build -R RtExtRecordManagerExample --output-on-failure</code></pre>
+      <p><a href="RecordManager.html#example">Kodu ve çıktısı bileşen sayfasında →</a></p>
+    </div>
+    <div class="example">
+      <h3>Modelden üretilen kod</h3>
+      <div class="what">recgen'in ürettiği header'ın gerçek yöneticiyle kullanımı.</div>
+      <ol>
+        <li><code>rt_generate_records()</code> test hedefi için <code>recgen_test.hpp</code> üretir.</li>
+        <li>Üretilen ayarlar (<code>MixedSettings()</code>, <code>NativeBlockSettings()</code>) kanalları kurar.</li>
+        <li>Tipli <code>Record()</code> kaydı doğrudan buffer'a serialize eder.</li>
+        <li>Yazılan dosyalar <code>recdump</code> ile çözülür ve denetlenir.</li>
+      </ol>
+<pre><code>Src/RtExt/RecordManager/tests/GeneratedRecordsTest.cpp
+Src/RtExt/RecordManager/tests/data/models/recgen_test.json
+ctest --test-dir build -R "GeneratedRecords|RecordTools"</code></pre>
+    </div>
+    <div class="example">
+      <h3>recsim ile örnek dosya</h3>
+      <div class="what">Bir modelden sentetik kayıt dosyaları; okuyucuları denemek için.</div>
+      <ol>
+        <li>Model: testlerin kullandığı <code>flight_data_1_2.json</code> ya da kendi modeliniz.</li>
+        <li><code>generate</code> geçerli dosyalar yazar; hız, süre, chunk boyu, compression ve encryption seçilebilir.</li>
+        <li><code>recdump --verify</code> dosyaları denetler, <code>--decode</code> modelle çözer.</li>
+        <li><code>recview</code> aynı dosyaları tarayıcıda gösterir. <a href="#okumak">Ayrıntı ↓</a></li>
+      </ol>
+<pre><code>python3 Tools/RecordTools/recsim/recsim.py generate \
+    --model Src/RtExt/RecordManager/tests/data/models/flight_data_1_2.json --out /tmp/sim
+python3 Tools/RecordTools/recdump/recdump.py --verify /tmp/sim</code></pre>
+    </div>
+  </div>
+</section>
+
+<section id="fonksiyonlar">
+  <h2>RecordManager fonksiyonları</h2>
+  <p class="col">Uygulamanın kütüphaneyle konuştuğu sınıf <code>rt::ext::recordmanager::RecordManager</code>'dır. Hiçbir fonksiyon exception fırlatmaz; başarısız olabilenler <code>rt::Status</code> ya da <code>rt::Result&lt;T&gt;</code> döner: <code>IsOk()</code>, değer için <code>*result</code> ya da <code>GetValue()</code>, hata için <code>GetError()</code>. Hata kodları <code>Err::...</code> adlarıyla karşılaştırılır; ayar kurallarının her birinin kendi kodu vardır.</p>
+
+  <div class="group">Kurulum ve yaşam döngüsü</div>
+  <div class="order"><span>StartUp()</span><b>→</b><span>AddChannel() × N</span><b>→</b><span>Start()</span><b>→</b><span>Record() …</span><b>→</b><span>RequestStop()</span><b>→</b><span>Join()</span></div>
+  <div class="anatomy"><table>
+    <thead><tr><th>Fonksiyon</th><th>Ne yapar</th><th>Dikkat</th></tr></thead>
+    <tbody>
+      <tr><td>StartUp(settings)</td><td>Ayarları ve <code>MaxChannels</code> kanal için belleği alır, kayıt klasörünü oluşturur ve içine dosya yazılabildiğini dener.</td><td><code>settings.Session</code> başlatılmış bir <code>rt::core::RecordSession</code> olmalı ve yöneticiden uzun yaşamalı. Kural ihlalinde o kuralın kodu döner (örneğin <code>Err::SessionMissing</code>, <code>Err::DirectoryInvalid</code>); klasör oluşturulamazsa depolamanın kendi hatası.</td></tr>
+      <tr><td>AddChannel(channel) → ChannelId</td><td>Bir kanal ekler ve buffer'ını alır; dönen kimlik sonraki her çağrıda kullanılır.</td><td>Yalnızca <code>StartUp()</code>'tan sonra, <code>Start()</code>'tan önce. <code>MaxChannels</code> dolarsa <code>Err::CapacityExceeded</code>; aynı önek ve extension <code>Err::DuplicateName</code>.</td></tr>
+      <tr><td>Start()</td><td>Kaydı başlatır: kanalları açar ve writer thread'ini oluşturur. Bir kez çağrılır.</td><td>Dosyalar varsayılan olarak ilk kayıtla açılır; <code>CreateFile::AtStart</code> kanalın dosyasını burada açar. Dosyası açılamayan kanal <code>Faulted</code> (ya da <code>DiskFull</code>) olur ve kendini sonra toparlar; bu <code>Start()</code>'ı başarısız yapmaz.</td></tr>
+      <tr><td>RequestStop()</td><td>Kayıt kabulünü keser; writer buffer'da kalanı yazar, header'ları tamamlar, dosyaları kapatır. Hemen döner.</td><td>Her thread'den çağrılabilir. Kayıt bundan sonra yeniden başlatılmaz.</td></tr>
+      <tr><td>Join()<br>TryJoinFor(timeout)</td><td>Writer dosyaları kapatıp bitene kadar bekler (<code>RequestStop()</code> çağrılmadıysa kendisi çağırır).</td><td><code>TryJoinFor()</code> süre dolunca <code>false</code> döner; durdurma sürer, yeniden çağrılır. Event callback'inden çağrılamaz.</td></tr>
+      <tr><td>Poll()</td><td>Bir writer turunu çağıran thread'de çalıştırır.</td><td>Yalnızca <code>WriterMode::Polled</code>: testler ve thread kullanmayan kurulumlar için. Bu modda <code>Poll()</code>, <code>FlushAndWait()</code> ve <code>Join()</code> aynı thread'den çağrılır.</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="group">Kayıt</div>
+  <div class="anatomy"><table>
+    <thead><tr><th>Fonksiyon</th><th>Ne yapar</th><th>Dikkat</th></tr></thead>
+    <tbody>
+      <tr><td>Record(ch, type, payload)<br>Record(ch, type, payload, userHeader)<br>Record(ch, type, slices)</td><td>Payload'ı kanal buffer'ına kopyalar ve döner. Parçalı payload (<code>IoSlice</code>) tek kayıt olarak saklanır. Sonuç <code>Accepted</code>, <code>Filtered</code> ya da <code>Paused</code>. Raw kanalda <code>type</code> kullanılmaz.</td><td>Her thread'den çağrılır. <code>Err::RecordTooLarge</code>, <code>Err::BufferFull</code> (kayıt düşer ve sayılır), <code>Err::ChannelFaulted</code>, <code>Err::DiskFull</code>, <code>Err::InvalidChannel</code>; kayıt çalışmıyorken <code>ErrKind::InvalidState</code>.</td></tr>
+      <tr><td>Reserve(ch, type, size) → RecordSlot</td><td>Buffer'da bir kayıtlık yer ayırır ve header'ını yazar; payload doğrudan <code>slot.Data</code>'ya yazılır.</td><td>Kayıtlar ayırma sırasıyla yazılır. Filtrelenmiş ya da duraklatılmış kanalda boş slot döner (<code>slot.IsEmpty()</code>).</td></tr>
+      <tr><td>Commit(slot)</td><td>Ayrılan kaydı tamamlar.</td><td>Hemen ve ayıran thread'den: açık slotu olan yarı yazılamaz. <code>SlotTimeout</code>'u aşan slot <code>SlotStalled</code> event'i üretir.</td></tr>
+      <tr><td>RecordCompressed(ch, type, payload, scratch)</td><td>Payload'ı çağıranın thread'inde sıkıştırıp kaydeder; küçülmeyen veri açık yazılır. Kütüphane buffer'ı yalnızca sıkışık hâli tutar.</td><td>Kanalın compression modu <code>Record</code> olmalı, yoksa <code>Err::NotAllowed</code>. <code>scratch</code> çıktı ve workspace içindir; ayrıntı <a href="#sikistirma">Compression</a>'da.</td></tr>
+      <tr><td>Cancel(slot)</td><td>Ayrılan kaydı geri çeker; dosyaya gitmez.</td><td>Yalnızca Framed kanalda; Raw kanalda <code>Err::NotAllowed</code>. Açık olmayan slot <code>Err::InvalidSlot</code>.</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="group">Akış: yazdırma, duraklatma, filtre</div>
+  <div class="anatomy"><table>
+    <thead><tr><th>Fonksiyon</th><th>Ne yapar</th><th>Dikkat</th></tr></thead>
+    <tbody>
+      <tr><td>Flush(ch) · FlushAll()</td><td>Writer'dan buffer'da olanı yazmasını ister; hemen döner.</td><td>Normalde gerekmez: threshold, süre ve chunk sonu zaten yazdırır.</td></tr>
+      <tr><td>FlushAndWait(ch, timeout)</td><td>Çağrı anında buffer'da olanı yazdırır ve writer işi bitirene kadar bekler (QoS diyorsa fsync dahil).</td><td><code>ErrKind::Timeout</code>: yazma yine olur. <code>Err::ChannelFaulted</code>: kanal arızalı. Event callback'inden çağrılamaz (<code>Err::NotAllowed</code>).</td></tr>
+      <tr><td>Pause(ch) · Resume(ch)<br>PauseAll() · ResumeAll()</td><td>Duraklatılan kanala gelen kayıtlar atılır ve sayılır; buffer'da olan yazılır, dosya tutarlı kalır.</td><td>Dosya açık kalır; <code>Resume()</code> sonrası aynı dosyaya devam edilir. <code>IsStartPaused</code> ile kanal duraklatılmış başlar.</td></tr>
+      <tr><td>SetTypeEnabled(ch, type, isEnabled)</td><td>0–255 arası kayıt tiplerini çalışırken açar ya da kapatır; kapalı tip buffer'a girmeden atılır.</td><td>Framed kanal ve <code>IsFilterable</code> gerekir, yoksa <code>Err::NotAllowed</code>. 256 ve üstü tipler hep geçer; onlar için çağrı <code>ErrKind::InvalidArgument</code> döner.</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="group">Zaman, disk ve izleme</div>
+  <div class="anatomy"><table>
+    <thead><tr><th>Fonksiyon</th><th>Ne yapar</th><th>Dikkat</th></tr></thead>
+    <tbody>
+      <tr><td>session.SetUtcTime(now)<br>session.SetUtcTime(fix, fixTakenAt)</td><td>Gerçek saat bilindi. Yöneticinin değil <code>rt::core::RecordSession</code>'ın fonksiyonudur: yalnızca oturuma yazılır. Writer bunu görünce oturumun bütün dosyalarına gerçek zamanlı adlarını verir ve header'lardaki oturum başlangıcını düzeltir.</td><td>Hemen döner. Writer, saat geçerli değilken oturuma 250 ms'de bir bakar; ilerlemeyi <code>FileRenamed</code> event'leri bildirir. İkinci biçim geç gelen bir fix içindir.</td></tr>
+      <tr><td>session.SetOverwrite(true)</td><td>Disk dolunca <code>DiskFullPolicy::FollowSession</code> kanallarının en eski dosyalarını silip devam etmesine izin verir.</td><td>Yine oturumun fonksiyonu; varsayılan kapalıdır. Ayrıntı <a href="#qos">QoS ve disk dolunca</a>'da.</td></tr>
+      <tr><td>GetStorageInfo() · RequestStorageRefresh()</td><td>Writer'ın son ölçümü: toplam ve kullanılabilir byte, doluluk yüzdesi, durum, bu yöneticinin yazdığı byte'lar.</td><td>Çağıranın thread'inde depolamaya dokunmaz; ölçümün yaşı da döner (<code>Age</code>). İlk ölçümden önce <code>IsValid</code> false'tur.</td></tr>
+      <tr><td>GetStats(ch) · GetStats()</td><td>Kanal ve yönetici sayaçları: kabul, yazılan, düşen, kayıp, yazılan loss record'lar, compression ve encryption sayaçları, flush sebepleri, dosyalar, hatalar, süreler.</td><td>Her thread'den çağrılır.</td></tr>
+      <tr><td>GetStatus(ch)</td><td>Kanal durumu ve dosyasındaki son hata.</td><td><code>Configured</code>, <code>Recording</code>, <code>Paused</code>, <code>Faulted</code>, <code>DiskFull</code>, <code>Closed</code>.</td></tr>
+      <tr><td>OnEvent(event, user)</td><td>Ayarlarda verilen callback: arıza, taşma, doluluk uyarısı, disk dolu, chunk, silme, ad değiştirme…</td><td>Writer thread'inde çalışır: kısa tutun, beklemeyin. İçinden <code>Join()</code>, <code>TryJoinFor()</code> ve <code>FlushAndWait()</code> çağrılamaz.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="dosyabaslik">
+  <h2>Dosya header'ı</h2>
+  <p class="col">Her dosya 136 byte'lık sabit bir header'la başlar; ardından extension alanı, sonra kayıtlar (ya da bloklar) gelir. Sabit header tek başına dosyayı tanıtmaya yeter: hangi sürüm, hangi kanal, kayıtlar nasıl çerçevelenmiş, oturumun hangi chunk'ı, oturum ne zaman başladı, kaç kayıt var. Aşağıdaki header örnek bir <code>nav</code> dosyasının gerçek byte'larıdır; CRC sayfada hesaplanır. Bir alana dokunun, ayrıntısı ve byte'ları görünsün; seçenekleri değiştirin, header buna göre yeniden kurulsun.</p>
+  <div class="box" id="fh">
+    <div class="hgrid" id="fhGrid" role="group" aria-label="Sabit header'ın 136 byte'ı, satır başına 8 byte"></div>
+    <div class="hdetail" id="fhDetail" aria-live="polite"></div>
+    <div class="group">136 byte, onaltılık (bir byte'a dokunun)</div>
+    <div class="hexdump" id="fhHex"></div>
+    <div class="byteinfo" id="fhByteInfo" aria-live="polite"></div>
+    <div class="group">flags (byte 24–27)</div>
+    <div class="controls" id="fhFlagControls">
+      <label><input type="checkbox" id="fh-clean" checked> düzgün kapandı</label>
+      <label><input type="checkbox" id="fh-utc" checked> UTC geçerli</label>
+      <label><input type="checkbox" id="fh-chunked" checked> chunk'lı</label>
+      <label><input type="checkbox" id="fh-last"> son chunk</label>
+      <label><input type="checkbox" id="fh-eti"> ETI geçerli</label>
+      <label><input type="checkbox" id="fh-z"> compression</label>
+      <label><input type="checkbox" id="fh-e"> encryption</label>
+    </div>
+    <div class="flagbits" id="fhFlags"></div>
+    <div class="group">kayıt seçenekleri (byte 50–51) ve extension blokları</div>
+    <div class="controls" id="fhControls">
+      <label><input type="checkbox" id="fh-sync"> sync işareti</label>
+      <label><input type="checkbox" id="fh-loss" checked> loss record'lar</label>
+      <label><input type="checkbox" id="fh-meta"> user metadata</label>
+      <label><input type="checkbox" id="fh-embed"> model gömülü</label>
+    </div>
+    <div class="group">header'ın tamamı: sabit kısım + extension alanı</div>
+    <div class="bytes" id="fhExt"></div>
+    <div class="group">seçili extension bloğunun byte'ları (şeritte bir bloğa dokunun)</div>
+    <div class="byteinfo" id="fhBlockTitle" style="background:transparent;padding:0 0 4px;min-height:0"></div>
+    <p id="fhBlockAbout" style="margin:2px 0 6px;font-size:14px;line-height:1.5;color:var(--ink)"></p>
+    <div class="bytes" id="fhBlockBytes" style="margin-top:6px"></div>
+    <div class="hexdump" id="fhBlockHex" style="margin-top:10px"></div>
+    <div class="byteinfo" id="fhBlockInfo" aria-live="polite"></div>
+    <div class="anatomy cmp" style="margin-top:8px"><table>
+      <thead><tr><th>Alan</th><th>Offset</th><th>Değer</th><th>Anlamı</th></tr></thead>
+      <tbody id="fhBlockFields"></tbody>
+    </table></div>
+    <div class="totals">
+      <div><b id="fh-size">0</b><span>header size (ilk kayıt bu offset'te)</span></div>
+      <div><b id="fh-extsize">0</b><span>extension alanı</span></div>
+      <div><b id="fh-crc">0</b><span>header CRC</span></div>
+      <div><b id="fh-flagsv">0</b><span>flags değeri</span></div>
+    </div>
+    <p id="fhNote" class="col"></p>
+  </div>
+
+  <h3>Örnek dosya header'ı</h3>
+  <p class="col">Yukarıdaki header'ın çözülmüş hâli: bir okuyucunun (<code>recdump --header</code>) dosyadan çıkardığı her değer, extension bloklarının içeriğiyle birlikte. Örnek bir uçuş kaydının <code>nav</code> kanalı; seçenekleri değiştirdikçe tablo da değişir.</p>
+  <div class="anatomy cmp"><table>
+    <thead><tr><th>Alan</th><th>Değer</th><th>Anlamı</th></tr></thead>
+    <tbody id="fhSample"></tbody>
+  </table></div>
+
+  <h3>Extension blokları</h3>
+  <p class="col">Extension alanı bloklardan oluşur. Her bloğun 16 byte'lık kendi header'ı ve CRC'si vardır, veri 8'in katına sıfırla tamamlanır. Okuyucu bilmediği tag'i atlar; bozuk bir blok yalnızca extension alanının okunmasını bitirir, kayıtlar yine okunur çünkü onları sabit header tarif eder.</p>
+  <div class="anatomy"><table>
+    <thead><tr><th>Blok header'ı</th><th>İçerik</th><th>Boyut</th></tr></thead>
+    <tbody>
+      <tr><td>0 tag</td><td>Bloğun ne tuttuğu: 1 user metadata, 2 kaynak, 3 kayıt modeli, 4 gömülü model, 5 transforms.</td><td>2</td></tr>
+      <tr><td>2 flags</td><td>Bu sürümde 0.</td><td>2</td></tr>
+      <tr><td>4 length</td><td>Veri byte'ları, dolgu hariç.</td><td>4</td></tr>
+      <tr><td>8 CRC</td><td>Blok header'ının ilk 8 byte'ı ve verinin CRC-32'si.</td><td>4</td></tr>
+      <tr><td>12 reserved</td><td></td><td>4</td></tr>
+      <tr><td>16 data</td><td>Bloğun verisi, sonra 0–7 byte sıfır dolgu.</td><td>length</td></tr>
+    </tbody>
+  </table></div>
+  <div class="anatomy"><table>
+    <thead><tr><th>Blok</th><th>Alanlar (offset · boyut)</th><th>Veri</th></tr></thead>
+    <tbody>
+      <tr><td>1 user metadata</td><td>Kayıt yapan uygulamanın verdiği serbest byte'lar (<code>ChannelSettings::UserMetadata</code>).</td><td>n</td></tr>
+      <tr><td>2 kaynak</td><td>0 system id (4) · 4 birim adı (32) · 36 yazılım sürümü (32)</td><td>68</td></tr>
+      <tr><td>3 kayıt modeli</td><td>0 model adı (32) · 32 major (2) · 34 minor (2) · 36 model hash, SHA-256 (32) · 68 tip sayısı (2) · 70 ayrılmış (2) · 72 tip tablosu: her tip için id (2), tip sürümü (2), serileştirilmiş boy (4)</td><td>72 + 8 × tip</td></tr>
+      <tr><td>4 gömülü model</td><td>Modelin JSON metni olduğu gibi (<code>IsModelEmbedded</code>); okuyucu modeli dosyanın kendisinden alır.</td><td>n</td></tr>
+      <tr><td>5 transforms</td><td>0 compressor id (1) · 1 compression modu (1) · 2 cipher id (1) · 3 encryption modu (1) · 4 key id (4) · 8 min size (4) · 12 block size (4) · 16 nonce boyu (1) · 17 tag boyu (1) · 18 ayrılmış (6) · 24 salt (8). Yalnızca compression ya da encryption açıksa.</td><td>32</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="pair">
+    <div class="fact"><b>Ne zaman yazılır?</b><span>Dosya açılırken, "düzgün kapandı" kapalı ve sayılar sıfır olarak. Kapanırken sabit kısım yeniden yazılır: sayılar, düzgün kapanma ve son chunk bitleri. Oturuma <code>SetUtcTime()</code> gelince oturum başlangıcı ve "UTC geçerli" biti düzeltilir. Extension alanı bir daha değişmez.</span></div>
+    <div class="fact"><b>Okuyucu ne denetler?</b><span>Sırayla: en az 136 byte; ilk 16 byte beklenen sihirli sayı (varsayılan ya da kanalın kendi magic'i); desteklenen major sürüm (1); header CRC'si; extension boyu 8'in katı ve header size = 136 + extension; framing 0 ya da 1; record options yalnızca bit 0–1 ve user header en çok 255.</span></div>
+    <div class="fact"><b>Seriyi ne birleştirir?</b><span>Dosya adı değil header: aynı session id, aynı file type, artan chunk index. Dosyalar yeniden adlandırılsa da seri bozulmaz.</span></div>
+  </div>
+</section>
+
+<section id="yapi">
+  <h2>Bir kaydın yapısı</h2>
+  <p class="col">Raw kanalda header yoktur, payload'lar art arda dizilir; kayıtlar sabit boyluysa <code>FixedRecordSize</code> okuyucuların onları ayırmasını sağlar. Framed bir kanalda her kayıt 5 byte'lık sabit bir parçayla başlar: <b>length</b> (2), <b>type</b> (2), <b>flags</b> (1). Flags byte'ının bitleri, ardından hangi isteğe bağlı parçaların geldiğini söyler. Böylece aynı dosyada her kayıt yalnızca ihtiyaç duyduğu parçaları taşır ve okuyucu her kaydı başka bir tabloya bakmadan kendi başına çözer. Parçaları açıp kapatın:</p>
+  <div class="box" id="hb">
+    <div class="controls" id="hbControls">
+      <label><input type="checkbox" id="hb-sync"> Sync <small class="muted">(kanal)</small></label>
+      <label><input type="checkbox" id="hb-s"> S sequence</label>
+      <label><input type="checkbox" id="hb-t" checked> T timestamp</label>
+      <label><input type="checkbox" id="hb-c"> C crc</label>
+      <label><input type="checkbox" id="hb-z"> Z sıkıştırılmış</label>
+      <label><input type="checkbox" id="hb-e"> E şifreli</label>
+      <label><input type="checkbox" id="hb-x"> X extension <small class="muted">(örnek girdi)</small></label>
+      <label>user header <input type="number" id="hb-u" min="0" max="255" value="0"> byte</label>
+      <label>payload <input type="number" id="hb-p" min="0" max="1000000" value="45"> byte</label>
+      <label id="hbRatioLabel">sıkışma oranı <input type="number" id="hb-r" min="5" max="100" value="50"> %</label>
+    </div>
+    <div class="bytes" id="hbBytes" aria-live="polite"></div>
+    <div class="group">flags byte'ı</div>
+    <div class="flagbits" id="hbFlags"></div>
+    <div class="totals">
+      <div><b id="hb-total">0</b><span>byte / kayıt (diskte)</span></div>
+      <div><b id="hb-head">0</b><span>header</span></div>
+      <div><b id="hb-old">0</b><span>kayıt / buffer yarısı (16 KiB buffer)</span></div>
+      <div><b id="hb-hex">0x00</b><span>flags değeri</span></div>
+    </div>
+    <p id="hbNote" class="col"></p>
+  </div>
+  <div class="anatomy"><table>
+    <thead><tr><th>Parça</th><th>Ne zaman var</th><th>Boyut</th></tr></thead>
+    <tbody>
+      <tr><td>Sync</td><td>Kanalda <code>HasSync = true</code> ise her kayıtta. Okuyucu flags'i okumadan önce bilmek zorunda olduğu için kayıt bazında seçilemez.</td><td>4</td></tr>
+      <tr><td>length</td><td>Her zaman. Payload 65535 byte'tan büyükse 0 yazılır ve L biti set edilir.</td><td>2</td></tr>
+      <tr><td>type</td><td>Her zaman. 0xFFF0–0xFFFF kütüphaneye ayrıldı (loss record 0xFFFF).</td><td>2</td></tr>
+      <tr><td>flags</td><td>Her zaman: S T U C L Z E X bitleri.</td><td>1</td></tr>
+      <tr><td>extension</td><td>X: ileride eklenecek kayıt bilgileri için. 1 byte boy, sonra <code>tag, boy, veri</code> girdileri. Sürüm 1 hiç girdi tanımlamıyor ve X'i set etmiyor.</td><td>1 + m</td></tr>
+      <tr><td>long length</td><td>L: payload 65535 byte'tan büyükse; kütüphane kendisi set eder. Bu durumda <code>length</code> 0 yazılır, gerçek boy buradadır.</td><td>4</td></tr>
+      <tr><td>sequence</td><td>S: tipin seçimine göre. Sayaç kanal genelinde.</td><td>4</td></tr>
+      <tr><td>timestamp</td><td>T: tipin seçimine göre.</td><td>8</td></tr>
+      <tr><td>user header</td><td>U: çağrıda user header verildiyse; 1 byte boy + n byte (1–255).</td><td>1 + n</td></tr>
+      <tr><td>crc</td><td>C: tipin seçimine göre; payload'dan sonra gelir, writer hesaplar.</td><td>4</td></tr>
+    </tbody>
+  </table></div>
+  <div class="rule">
+    <h3>Header ileride nasıl büyür?</h3>
+    <p>Flags bitleri bir major sürüm içinde sabittir: eski bir okuyucu bilmediği bir bitin ardından kaç byte geldiğini bilemez ve kaydın nerede bittiğini bulamaz. Bu yüzden son bit, <b>X</b>, kendi boyunu taşıyan bir extension'ı duyurur. Yeni kayıt bilgisi bir minor sürümde yeni bir tag olarak eklenir; eski okuyucular bilmedikleri tag'i boyuna bakıp atlar. Maliyeti sıfır: X set edilmedikçe tek byte bile eklenmez.</p>
+    <div class="calc">flags=0x82 (X|T)  extension boyu=6  [tag 1, boy 4, 4 byte veri]  timestamp  payload…
+eski okuyucu: tag 1'i bilmiyor → 6 byte'ı atlar → timestamp'ten devam eder</div>
+  </div>
+  <p class="caption">Header isteyen ama modeli olmayan veriler de Framed kanala ham payload olarak yazılabilir. Kayıtlar dosyada <a href="#dosyabaslik">dosya header'ından</a> sonra gelir.</p>
+</section>
+
+<section id="tekdosya">
+  <h2>Tek dosyada sistem günlüğü</h2>
+  <p class="col">Bir birimin başına gelen her şeyi tek ve zaman sıralı bir dosyada görmek için farklı kayıt tipleri aynı kanala yazılır. Bu bölümdeki örnek model navigasyonu, mod/durum geçişlerini, BIT sonuçlarını ve komutlarla cevaplarını böyle tutar. Birden fazla tip için kanal <code>Framed</code> olmalıdır: okuyucu her kaydın tipini header'daki <code>type</code> alanından öğrenir. Raw kanal tek tip alır.</p>
+<pre><code>{ "model": "system_log", "version": "1.0",
+  "channels": [ { "name": "system", "prefix": "sys", "fileType": 10,
+                  "qos": "critical", "chunkSize": "16MiB",
+                  "records": ["NavSample", "ModeChange", "BitResult", "Command", "Reply"] } ],
+  "records": [
+    { "name": "ModeChange", "id": 2, "fields": [
+        { "name": "fromMode", "type": "Mode" },  { "name": "fromState", "type": "State" },
+        { "name": "toMode",   "type": "Mode" },  { "name": "toState",   "type": "State" },
+        { "name": "cause",    "type": "Cause" }, { "name": "event",     "type": "u16" } ] },
+    …
+  ] }</code></pre>
+  <div class="anatomy cmp"><table>
+    <thead><tr><th>Tip</th><th>İçerik</th><th>Payload</th><th>Header'la</th></tr></thead>
+    <tbody>
+      <tr><td>1 NavSample</td><td>enlem, boylam, irtifa, hız[3], yönelim[3], fix kalitesi</td><td>45 B</td><td>58 B</td></tr>
+      <tr><td>2 ModeChange</td><td>eski mod/durum, yeni mod/durum, sebep, event</td><td>7 B</td><td>28 B</td></tr>
+      <tr><td>3 BitResult</td><td>test (PBIT, CBIT, IBIT), sonuç, hatalı öğe sayısı, hata maskesi, süre</td><td>16 B</td><td>37 B</td></tr>
+      <tr><td>4 Command</td><td>komut no, kaynak, opcode, en çok dört argüman</td><td>24 B</td><td>45 B</td></tr>
+      <tr><td>5 Reply</td><td>cevaplanan komut no, opcode, sonuç, ayrıntı, 32 karakter metin</td><td>43 B</td><td>64 B</td></tr>
+    </tbody>
+  </table></div>
+  <p class="caption">Navigasyon yalnızca zaman taşır: length 2 + type 2 + flags 1 + timestamp 8 = 13 byte header. Event'ler sequence number ve CRC de taşır: 21 byte.</p>
+
+  <h3>Tip başına header</h3>
+  <p class="col">Sequence, timestamp ve CRC kayıt tipine göre seçilir: kanalın bir varsayılanı (<code>Fields</code>) ve tip başına istisnaları (<code>TypeFields</code>) vardır. Modelde bu <code>"header"</code> key'idir; recgen ayarları üretir. User header ise çağrı başına verilir.</p>
+<pre><code>{ "name": "system", "prefix": "sys", "fileType": 10, "qos": "critical",
+  "header": ["timestamp"], "lossRecords": true,
+  "records": ["NavSample", "ModeChange", "BitResult", "Command", "Reply"] }
+
+{ "name": "ModeChange", "id": 2, "header": ["sequence", "timestamp", "crc"], "fields": [ … ] }</code></pre>
+<pre><code><span class="c">// recgen'in ürettiği ayarlar (özet)</span>
+inline constexpr std::array&lt;TypeFields, 4&gt; SystemChannelTypeFields{{
+    {.Type = ModeChange::TypeId, .Fields = RecordFields::Sequence | RecordFields::Timestamp | RecordFields::Crc},
+    {.Type = BitResult::TypeId,  .Fields = RecordFields::Sequence | RecordFields::Timestamp | RecordFields::Crc},
+    … }};
+
+settings.Fields = RecordFields::Timestamp;
+settings.TypeFields = SystemChannelTypeFields;
+settings.HasLossRecords = true;</code></pre>
+  <div class="recs" id="tbRecs" role="img" aria-label="Tiplere göre kayıt düzenleri"></div>
+  <div class="legend"><span style="--hue:var(--file)">length</span><span style="--hue:var(--fill)">type</span><span style="--hue:var(--accent)">flags</span><span style="--hue:var(--pending)">sequence</span><span style="--hue:var(--writing)">timestamp</span><span style="--hue:var(--bad)">crc</span><span style="--hue:var(--code)">payload</span></div>
+
+
+  <h3>Dosyanın içi, kaydedildiği sırayla</h3>
+  <p class="col">Örnek bir oturumun 69 kaydı, kaydedildiği sırayla; her kare bir kayıt. Navigasyon arka planda akar, event'ler araya girer. İki thread aynı kanala aynı anda yazar; kanal sayacı hepsini tek bir sıraya koyar. Navigasyon kayıtları numarasını taşımaz ama sayılır, böylece event'lerin numaraları arasındaki fark kaç kayıt olduğunu yine söyler.</p>
+  <div class="typestrip" id="typestrip" role="img" aria-label="69 kaydın tip sırası"></div>
+  <div class="legend"><span class="t1">NavSample ×50</span><span class="t2">ModeChange ×7</span><span class="t3">BitResult ×2</span><span class="t4">Command ×5</span><span class="t5">Reply ×5</span></div>
+
+  <h3>Örnek kayıtlar</h3>
+  <p class="col">Böyle bir dosyanın byte'ları: açılış, BIT, operatörün "Running" komutu ve cevabı, navigasyon örnekleri, ardından buffer dolduğu için düşen üç navigasyon kaydını bildiren bir loss record. Header'lar ve CRC'ler sayfada kurulur. Bir kayda dokunun; alanlarını, byte'larını ve her byte'ın hangi alana ait olduğunu görün.</p>
+  <div class="box" id="rx">
+    <div class="anatomy cmp" style="margin-top:0"><table>
+      <thead><tr><th>#</th><th>Tip</th><th>Seq</th><th>Zaman</th><th>Boy</th><th>Özet</th></tr></thead>
+      <tbody id="rxList"></tbody>
+    </table></div>
+    <div class="group">kaydın parçaları</div>
+    <div class="bytes" id="rxBytes"></div>
+    <div class="group">byte'lar (bir byte'a dokunun)</div>
+    <div class="hexdump" id="rxHex"></div>
+    <div class="byteinfo" id="rxByteInfo" aria-live="polite"></div>
+    <div class="group">çözülmüş alanlar</div>
+    <div class="anatomy cmp" style="margin-top:8px"><table>
+      <thead><tr><th>Alan</th><th>Tip</th><th>Offset</th><th>Değer</th></tr></thead>
+      <tbody id="rxFields"></tbody>
+    </table></div>
+    <p id="rxNote" class="col"></p>
+  </div>
+
+
+  <div class="rule">
+    <h3>MaxRecordSize ne işe yarar?</h3>
+    <p>Kanalın kabul ettiği <b>en büyük payload</b>tür. Üç iş görür:</p>
+    <ol>
+      <li><b>Sınır.</b> Daha büyük bir <code>Record()</code> ya da <code>Reserve()</code> <code>Err::RecordTooLarge</code> ile reddedilir ve sayılır; buffer'a hiç girmez.</li>
+      <li><b>Buffer denetimi.</b> Bir kayıt iki buffer yarısına bölünmez. Bu yüzden <code>MaxRecordSize</code> + kanalın yazabileceği en büyük kayıt header'ı (loss record açıksa onun boyu da) bir yarıya sığmalıdır; sığmazsa <code>AddChannel()</code> <code>Err::RecordExceedsBuffer</code> ile reddeder. Hata çalışırken değil, kurulumda çıkar.</li>
+      <li><b>Okuyucuya bilgi.</b> Dosya header'ına yazılır; okuyucu bundan büyük bir uzunluk görürse kaydın bozuk olduğunu anlar.</li>
+    </ol>
+    <p>Varsayılan 4096'dır; o zaman buffer 8 KiB'tan büyük olmalıdır. Modelden üretilen ayarlar onu kanalın <b>en büyük tipine</b> ayarlar: burada <code>NavSample</code>, 45 byte. Modele daha büyük bir tip eklenince değer kendiliğinden büyür; buffer yetmezse hata kurulumda görünür.</p>
+    <div class="calc">buffer 64 KiB  →  yarı 32 768 B
+MaxRecordSize 45 + en büyük header 21 = 66 B  ≤ 32 768 B   ✓
+bir yarıya ≈ 564 NavSample (58 B); 50 Hz'te ≈ 11,3 s</div>
+  </div>
+
+  <h3>Okurken ve çalışırken tip seçmek</h3>
+  <p class="col"><code>recdump --decode</code> hepsini sırayla basar; <code>recview</code> tip filtresiyle yalnızca örneğin <code>Command</code> ve <code>Reply</code>'ı gösterir. Kayıt sırasında bir tipi bir süre kapatmak için ayrı kanal gerekmez: <code>SetTypeEnabled(ch, RecordType{1}, false)</code> navigasyonu kapatır, diğerleri yazılmaya devam eder.</p>
+  <p class="col"><b>Ne zaman ayrı kanal?</b> Tiplerin farklı politika istediği durumlarda: örneğin aşırı yükte navigasyon örneği düşebilir ama komut düşmemeli. Bir kanalın tek QoS profili ve tek buffer'ı vardır. Çok farklı hızlar ya da ayrı dosya isteği de ayrı kanal sebebidir.</p>
+</section>
+
+<section id="kayip">
+  <h2>Sequence ve loss record</h2>
+  <p class="col">Sayaç kanal genelinde: kabul edilen, düşen, iptal edilen her kayıtta 1 artar, ama yalnızca S biti olan kayıtlara yazılır. Okuyucu iki S'li kayıt arasında farkın <b>aradaki kayıt sayısı + 1</b> olmasını bekler; fazlası kayıptır. Hangi tipten kaybolduğunu ise ancak <b>loss record</b> söyler: kütüphane kayıt düştüğü anda tipini bilir, sayar ve yer açılınca tip <code>0xFFFF</code> olan bir kayıtla yazar.</p>
+  <p class="col"><b>Deneyin:</b> aşağıda üreticinin gönderdiği 16 kayıt var; A ve B'de S biti var, C ve D'de yok. Bir kayda dokunun, buffer dolu olduğu için düşmüş olsun. Dosyaya ne yazıldığını ve okuyucunun ne bulduğunu izleyin.</p>
+  <div class="box" id="ls">
+    <div class="controls">
+      <label><input type="checkbox" id="ls-on" checked> kanalda <code>HasLossRecords</code> açık</label>
+      <button type="button" class="small" id="ls-reset">Örneğe dön</button>
+      <button type="button" class="small" id="ls-clear">Hepsini geri al</button>
+    </div>
+    <div class="group">üreticinin gönderdikleri (sayaç değeriyle)</div>
+    <div class="cells" id="lsSent"></div>
+    <div class="group">dosyada</div>
+    <div class="cells" id="lsFile"></div>
+    <div class="group">okuyucu</div>
+    <div id="lsCheck"></div>
+<pre id="lsDump"><code></code></pre>
+  </div>
+  <div class="anatomy"><table>
+    <thead><tr><th>Sebep</th><th>Ne zaman sayılır</th></tr></thead>
+    <tbody>
+      <tr><td>1 buffer full</td><td>Buffer dolu olduğu için kayıt düştü.</td></tr>
+      <tr><td>2 write error</td><td>Bir buffer yarısı yazma hatalarından sonra bırakıldı; writer içindeki kayıtları tipine göre sayar.</td></tr>
+      <tr><td>3 cancelled</td><td><code>Reserve()</code> ile ayrılan kayıt <code>Cancel()</code> ile geri çekildi.</td></tr>
+      <tr><td>4 abandoned</td><td>Kayıt durdurulurken açık kalan slot geri çekildi.</td></tr>
+      <tr><td>5 transform failed</td><td>Encryption başarısız oldu; açık veri yazılmaz.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="caption">Loss record: sebep, girdi sayısı, ilk ve son kaybın zamanı, tip başına sayı. T ve C taşır, S taşımaz. Bekleyen sayılar chunk kapanmadan ve kayıt durdurulurken yazılır; güç kesilirse o sayılar da kaybolur ve kayıp yalnızca açıklanamayan bir sequence boşluğu olarak görünür.</p>
+</section>
+
+<section id="oynatici">
+  <h2>Senaryo oynatıcı</h2>
+  <p class="col">Tek bir kanalın bir oturumu: saat bilinmeden başlar, yük altında buffer yarıları değişir, chunk dolar, GPS saati gelir, kota dolar, bir patlama buffer'ı taşırır ve oturum kapanır. Her adımda buffer'ın, dosyaların ve event'lerin ne olduğunu izleyin.</p>
+  <div id="player">
+    <div class="top">
+      <h3 id="title"></h3>
+      <div class="ctl">
+        <button type="button" id="prev">‹ Geri</button>
+        <button type="button" id="next" class="go">İleri ›</button>
+        <button type="button" id="restart">Baştan</button>
+      </div>
+    </div>
+    <div id="dots" role="group" aria-label="Adımlar"></div>
+    <p id="why"></p>
+    <pre id="code"><code></code></pre>
+    <div class="live">
+      <div class="stage"><h4>Kanal buffer'ı</h4><small>nav · 2 × 8 KiB · threshold %75</small><div id="halves"></div></div>
+      <div class="stage"><h4>Klasör</h4><small>/data/rec · ChunkSize 64 KiB · kota 192 KiB</small><div id="files"></div></div>
+      <div class="stage"><h4>Event'ler</h4><small>OnEvent, writer thread'inde</small><div id="events"></div></div>
+    </div>
+    <div class="stats" id="stats"></div>
+  </div>
+  <p class="caption">Kanal ayarları: <code>ChunkSize = 64 KiB</code>, <code>Qos = QosProfile::Critical()</code> (öncelik 192, <code>Block</code>, her flush'tan sonra fsync, disk dolunca <code>Overwrite</code>), <code>Qos.QuotaBytes = 192 KiB</code>; oturum <code>IsUtcValidAtStart = false</code> ile başlar. Sayılar senaryo içindir.</p>
+</section>
+
+<section id="qos">
+  <h2>QoS ve disk dolunca</h2>
+  <p class="col">Her kanalın bir QoS profili vardır (<code>ChannelSettings::Qos</code>). Üç hazır profilden biriyle başlayıp farklı olanı değiştirmek yeterli.</p>
+  <div class="anatomy cmp"><table>
+    <thead><tr><th>Alan</th><th>Reliable()</th><th>Critical()</th><th>BestEffort()</th></tr></thead>
+    <tbody>
+      <tr><td>Priority</td><td>128</td><td>192</td><td>64</td></tr>
+      <tr><td>Overflow</td><td>DropNewest</td><td>Block, 5 ms</td><td>DropNewest</td></tr>
+      <tr><td>Sync</td><td>OnInterval</td><td>EveryFlush</td><td>None</td></tr>
+      <tr><td>DiskFull</td><td>FollowSession</td><td>Overwrite</td><td>FollowSession</td></tr>
+      <tr><td>IoRetries</td><td>3</td><td>3</td><td>3</td></tr>
+    </tbody>
+  </table></div>
+  <div class="pair">
+    <div class="fact"><b>FollowSession</b><span>Kararı oturum verir. Kanal durur ve bir <code>DiskFull</code> event'i gelir; <code>Record()</code> <code>Err::DiskFull</code> döner. Uygulama (ya da operatör) oturumda <code>SetOverwrite(true)</code> derse kanal en eski dosyalarını silip devam eder. Overwrite kapalıyken <code>Stop</code> gibi davranır.</span></div>
+    <div class="fact"><b>Overwrite</b><span>Oturuma bakmadan kanalın en eski dosyaları silinir (önce eski oturumlar) ve kayıt sürer. <code>ChunkSize</code> gerekir.</span></div>
+    <div class="fact"><b>Stop</b><span>Oturum ne derse desin kanal durur ve hiçbir şey silinmez. Yer açılınca kendiliğinden devam eder (<code>RecordingResumed</code>).</span></div>
+  </div>
+<pre><code><span class="c">// Disk doldu, operatör eski kayıtların silinmesini onayladı:</span>
+session.SetOverwrite(true);   <span class="c">// FollowSession kanalları en eski dosyalarını silip devam eder</span></code></pre>
+  <p class="col">Disk dolu sayılır: kullanılabilir alan <code>MinFreeBytes</code>'ın altına düşünce, kanal <code>QuotaBytes</code>'a ulaşınca ya da yazma yer kalmadığı için başarısız olunca. Doluluk <code>UsageWarningPercent</code>'e (varsayılan %90) gelince önceden <code>UsageWarning</code>, kanal kotasının aynı yüzdesinde <code>QuotaWarning</code> gelir.</p>
+</section>
+
+<section id="sikistirma">
+  <h2>Compression</h2>
+  <p class="col">Compression kanal başına açılır. Algoritmayı kullanıcı verebilir (<code>ICompressor</code>); vermezse kütüphanenin <b>LZ4</b>'ü kullanılır. Üç yol var; hepsi aynı dosya biçimini yazar, okuyucu farkı görmez.</p>
+  <div class="modes">
+    <div class="mode">
+      <h3>Writer'da, kayıt bazında</h3>
+      <div class="flow"><span class="mine">Record()</span><b>→</b><span>buffer (açık)</span><b>→</b><span class="mine">writer: LZ4</span><b>→</b><span>dosya</span></div>
+      <p>Üretici hiç değişmez. Seçilen tiplerin payload'ı writer'da sıkıştırılır; <code>MinSize</code>'dan küçük ya da küçülmeyen kayıt açık yazılır.</p>
+    </div>
+    <div class="mode">
+      <h3>Üreticide: RecordCompressed()</h3>
+      <div class="flow"><span class="mine">sizin buffer'ınız</span><b>→</b><span class="mine">LZ4 (sizin thread)</span><b>→</b><span>buffer (sıkışık)</span><b>→</b><span>dosya</span></div>
+      <p>Sizin buffer'ınızdan doğrudan sıkıştırır; kütüphane buffer'ı yalnızca sıkıştırılmış veriyi tutar. Süre sizin thread'inize biner.</p>
+    </div>
+    <div class="mode">
+      <h3>Blok modu</h3>
+      <div class="flow"><span class="mine">Record()</span><b>→</b><span>buffer yarısı</span><b>→</b><span class="mine">writer: tüm yarı</span><b>→</b><span>blok</span></div>
+      <p>Writer'ın aldığı her buffer yarısı tek blok olur (chunk sınırına denk gelirse iki blok); oran daha iyi, Raw kanalda da çalışır. Çökmede son tam bloğa kadar okunur.</p>
+    </div>
+  </div>
+
+  <h3>Sıkıştırılmış kayıt</h3>
+  <div class="bytes" id="zRec"></div>
+  <p class="caption">Z biti set; payload = açılmış boy (u32) + sıkıştırılmış byte. <code>length</code> diskteki boyu tutar, CRC diskteki byte üzerindendir. Sıkışmış hâli açık hâlinden küçük değilse kayıt açık yazılır; bu yüzden diskteki kayıt buffer'dakinden asla büyük olmaz.</p>
+  <div class="pair">
+    <div class="fact"><b>Transform buffer</b><span>Writer'ın çıktısı <code>TransformBuffer</code>; gereken boyu <code>GetTransformBufferSize(channel)</code> verir. Boş bırakılırsa <code>AddChannel()</code> ayırır. Kayıt modunda bir buffer yarısı, blok modunda yarı + 2 × (40 byte blok header'ı, şifreliyse + 16 byte tag).</span></div>
+    <div class="fact"><b>Chunk sınırı</b><span>Roll noktası sıkıştırılmamış boylara göre konur, böylece <code>ChunkSize</code> asla aşılmaz. Blok düzeninde her bloğun header'ı (ve tag'i) da sınıra sayılır.</span></div>
+    <div class="fact"><b>İstatistik</b><span><code>BytesBeforeCompression</code>, <code>BytesAfterCompression</code>, <code>RecordsStoredUncompressed</code>, <code>CompressionFailures</code>. <code>PayloadBytesWritten</code> ve dosya header'ı açık boyları sayar.</span></div>
+  </div>
+
+  <h3>Hangi yol, ne kadar bellek?</h3>
+  <p class="col">Senaryo: bir sensör saniyede <b>hız</b> kadar byte üretiyor; siz her dolan <b>buffer'ı</b> (örneğin 64 KiB'lık bir ADC bloğu) tek kayıt olarak yazıyorsunuz. Writer kanalı en geç <b>flush aralığında</b> bir diske yazar. <b>Oran</b>, sıkışmış boyun açık boya oranıdır (%50 = yarıya iner); verinize bağlıdır, kendi verinizle ölçün.</p>
+  <p class="col">Hesap iki kurala dayanır: (1) kanal buffer'ı iki yarıdır ve bir yarı, writer diske yazarken öbür yarının dolmasına yetecek kadar, yani <b>bir flush aralığının verisini</b> alabilmelidir; (2) bir kayıt iki yarıya bölünmez, bu yüzden bir yarı <b>en büyük kaydı</b> da alabilmelidir. İki yol bu iki kurala farklı veri koyar: açık veri ya da sıkışık veri.</p>
+  <div class="box" id="zm">
+    <div class="controls" id="zmControls">
+      <label>hız <input type="number" id="zm-rate" min="1000" step="1000" value="256000"> B/s</label>
+      <label>buffer <input type="number" id="zm-buf" min="1" max="1024" value="64"> KiB</label>
+      <label>oran <input type="number" id="zm-ratio" min="5" max="100" value="50"> %</label>
+      <label>flush aralığı <input type="number" id="zm-int" min="0.05" max="10" step="0.05" value="1"> s</label>
+    </div>
+    <div id="zmBars"></div>
+    <div class="anatomy cmp zmt"><table>
+      <thead><tr><th>Yol · parça</th><th>Nasıl hesaplandı</th><th>Boyut</th></tr></thead>
+      <tbody id="zmTable"></tbody>
+    </table></div>
+    <p id="zmNote" class="col"></p>
+  </div>
+  <h3>Örnek 1 · Writer'da, kayıt bazında</h3>
+  <p class="col">Bir kanal hem 1 Hz durum kaydı (12 byte) hem 50 Hz ADC bloğu (4096 byte) yazıyor. Yalnızca ADC bloğu sıkıştırılsın; küçük durum kaydını sıkıştırmak kazandırmaz. Üretici kodu hiç değişmez; seçim tip başına <code>RecordFields::Compress</code> ile yapılır, işi writer yapar.</p>
+<pre><code>static constexpr std::array&lt;TypeFields, 1&gt; Types{
+    TypeFields{.Type = AdcBlock, .Fields = RecordFields::Timestamp | RecordFields::Compress}};   <span class="c">// Status seçilmedi</span>
+alignas(8) static std::array&lt;std::byte, Lz4Compressor::WorkspaceSize&gt; lz4Work;   <span class="c">// 16 KiB, writer'ın</span>
+static std::array&lt;std::byte, 64 * 1024&gt; transform;   <span class="c">// bir yarı = GetTransformBufferSize(channel)</span>
+
+channel.BufferSize = 2 * 64 * 1024;                  <span class="c">// iki yarı, açık veri</span>
+channel.TypeFields = Types;
+channel.Compression.Mode = TransformMode::Record;
+channel.Compression.Workspace = lz4Work;             <span class="c">// Compressor boş: LZ4. Workspace boşsa AddChannel() ayırır</span>
+channel.Compression.MinSize = 256;                   <span class="c">// daha kısa payload'lar denenmez</span>
+channel.TransformBuffer = transform;                 <span class="c">// boşsa AddChannel() ayırır</span>
+
+RT_ASSERT(manager.Record(ch, AdcBlock, samples).IsOk());   <span class="c">// 4096 B; writer sıkıştırır</span>
+RT_ASSERT(manager.Record(ch, Status, status).IsOk());      <span class="c">// 12 B; açık yazılır</span></code></pre>
+  <div class="group">diskte, ADC kaydı (oran %45 varsayımıyla)</div>
+  <div class="bytes">
+    <div class="seg" style="flex:2 1 70px;--hue:var(--file)">length<small>1847</small></div>
+    <div class="seg" style="flex:2 1 60px;--hue:var(--fill)">type<small>AdcBlock</small></div>
+    <div class="seg" style="flex:1 1 60px;--hue:var(--accent)">flags<small>T Z</small></div>
+    <div class="seg" style="flex:8 1 80px;--hue:var(--writing)">timestamp<small>8 B</small></div>
+    <div class="seg" style="flex:4 1 90px;--hue:var(--slot)">açılmış boy<small>4096</small></div>
+    <div class="seg payload" style="flex:30 1 160px">LZ4 verisi<small>1843 B</small></div>
+  </div>
+  <div class="group">diskte, durum kaydı: değişmedi</div>
+  <div class="bytes">
+    <div class="seg" style="flex:2 1 70px;--hue:var(--file)">length<small>12</small></div>
+    <div class="seg" style="flex:2 1 60px;--hue:var(--fill)">type<small>Status</small></div>
+    <div class="seg" style="flex:1 1 60px;--hue:var(--accent)">flags<small>T</small></div>
+    <div class="seg" style="flex:8 1 80px;--hue:var(--writing)">timestamp<small>8 B</small></div>
+    <div class="seg payload" style="flex:12 1 100px">payload<small>12 B</small></div>
+  </div>
+  <p class="caption">Buffer'da ADC kaydı açık durur (4096 B); writer yarıyı alınca seçilen tiplerin payload'ını <code>TransformBuffer</code>'a sıkıştırır ve oradan yazar. Bir blok sıkışmıyorsa (gürültülü veri) Z biti set edilmeden açık yazılır, <code>RecordsStoredUncompressed</code> artar.</p>
+
+  <h3>Örnek 2 · Üreticide: RecordCompressed()</h3>
+  <p class="col">ADC sürücüsü 64 KiB'lık bloklar veriyor ve kanal buffer'ını küçük tutmak istiyorsunuz. Blok sizin buffer'ınızdan doğrudan, sizin thread'inizde sıkıştırılır; kütüphane buffer'ına yalnızca sıkışık hâl kopyalanır. Çağrı dönünce kendi buffer'ınızı yeniden kullanabilirsiniz. Bedeli: compression süresi sizin thread'inize biner; ne kadar tuttuğu işlemcinize bağlı, kendi kartınızda ölçün.</p>
+<pre><code>alignas(8) static std::array&lt;std::byte, Lz4Compressor::WorkspaceSize&gt; myWork;       <span class="c">// bu thread'in</span>
+static std::array&lt;std::byte, Lz4Compressor::GetBound(64 * 1024) + 4&gt; myOut;         <span class="c">// sıkışmayan veri de sığar</span>
+
+channel.Compression.Mode = TransformMode::Record;   <span class="c">// RecordCompressed() bunu ister</span>
+
+const CompressScratch scratch{.Output = myOut, .Workspace = myWork};
+RT_ASSERT(manager.RecordCompressed(ch, AdcBlock, block, scratch).IsOk());   <span class="c">// dönünce block serbest</span></code></pre>
+  <div class="group">diskte: örnek 1 ile aynı biçim</div>
+  <div class="bytes">
+    <div class="seg" style="flex:2 1 70px;--hue:var(--file)">length<small>29 495</small></div>
+    <div class="seg" style="flex:2 1 60px;--hue:var(--fill)">type<small>AdcBlock</small></div>
+    <div class="seg" style="flex:1 1 60px;--hue:var(--accent)">flags<small>T Z</small></div>
+    <div class="seg" style="flex:8 1 80px;--hue:var(--writing)">timestamp<small>8 B</small></div>
+    <div class="seg" style="flex:4 1 90px;--hue:var(--slot)">açılmış boy<small>65 536</small></div>
+    <div class="seg payload" style="flex:30 1 160px">LZ4 verisi<small>29 491 B</small></div>
+  </div>
+  <p class="caption">Okuyucu bu kaydı örnek 1'deki kayıttan ayıramaz; fark yalnızca compression'ın nerede yapıldığıdır. Kanal buffer'ının bir yarısı bir flush aralığının <i>sıkışık</i> verisini ve en kötü durumda sıkışmayan bir kaydı (LZ4 sınırı + 4 byte + header) almalıdır. Aynı kanala <code>Record()</code> ile açık kayıtlar da yazılabilir.</p>
+
+  <h3>Örnek 3 · Blok modu</h3>
+  <p class="col">Bir IMU 1 kHz'te 32 byte'lık örnek üretiyor. Tek örnek sıkıştırmak için çok küçük, ama ardışık örnekler birbirine çok benzer: birlikte sıkıştırılınca oran çok daha iyi olur. Blok modunda writer aldığı buffer yarısının tamamını tek parça sıkıştırır. Raw kanalda da çalışır.</p>
+<pre><code>channel.RecordFraming = Framing::Raw;
+channel.FixedRecordSize = 32;
+channel.MaxRecordSize = 32;
+channel.BufferSize = 2 * 32 * 1024;
+channel.Compression.Mode = TransformMode::Block;   <span class="c">// Workspace ve TransformBuffer boş: AddChannel() ayırır</span>
+
+RT_ASSERT(manager.Record(ch, RecordType{0}, sample).IsOk());   <span class="c">// üretici değişmez</span></code></pre>
+  <div class="group">diskte: blok header'ı + bir yarının sıkıştırılmış hâli</div>
+  <div class="bytes">
+    <div class="seg" style="flex:4 1 60px;--hue:var(--file)">magic<small>"RECB"</small></div>
+    <div class="seg" style="flex:2 1 60px;--hue:var(--accent)">flags<small>Z</small></div>
+    <div class="seg" style="flex:4 1 80px;--hue:var(--slot)">plain size<small>32 768</small></div>
+    <div class="seg" style="flex:4 1 80px;--hue:var(--slot)">stored size<small>6 912</small></div>
+    <div class="seg" style="flex:4 1 80px;--hue:var(--pending)">kayıt sayısı<small>1024</small></div>
+    <div class="seg" style="flex:8 1 80px;--hue:var(--writing)">nonce sayacı<small>0</small></div>
+    <div class="seg" style="flex:8 1 80px;--hue:var(--bad)">CRC'ler<small>header, veri</small></div>
+    <div class="seg payload" style="flex:40 1 160px">LZ4 verisi: 1024 örnek birlikte<small>6 912 B</small></div>
+  </div>
+  <p class="caption">Blok header'ı 40 byte'tır (ayrılmış alanlarla). Okuyucu bloğu açar, çıkan 32 768 byte'ı <code>FixedRecordSize</code> ile 1024 örneğe böler. Sıkışmayan bir yarı Z biti olmadan açık saklanır. Çökmede son tam bloğa kadar okunur; yarım kalan blok atılır.</p>
+  <div class="group">framed kanalda aynı blok açılınca: kayıtlar header'larıyla</div>
+  <div class="bytes">
+    <div class="seg" style="flex:5 1 80px;--hue:var(--accent)">header<small>length type flags T</small></div>
+    <div class="seg payload" style="flex:8 1 70px">payload</div>
+    <div class="seg" style="flex:5 1 80px;--hue:var(--accent)">header</div>
+    <div class="seg payload" style="flex:8 1 70px">payload</div>
+    <div class="seg" style="flex:5 1 80px;--hue:var(--accent)">header</div>
+    <div class="seg payload" style="flex:8 1 70px">payload</div>
+    <div class="seg payload" style="flex:4 1 50px">…</div>
+  </div>
+  <p class="caption">Blok yalnızca bir kaptır: içindeki kayıtlar buffer'a nasıl yazıldıysa öyledir. Tip filtresi, sequence number'ları, loss record'lar ve CRC'ler blok açıldıktan sonra aynen kullanılır.</p>
+
+  <h3>Sık sorulanlar</h3>
+  <div class="pair">
+    <div class="fact"><b>Blok modunda kayıt header'ları da var mı?</b><span>Framed kanalda <strong>evet</strong>: her kayıt kendi header'ıyla (length, type, flags, seçilen parçalar, CRC) buffer'a yazılır ve blok bu kayıtların art arda dizilmiş hâlini sıkıştırır. Açılan blok sıradan bir kayıt dizisidir; okuyucu kayıtları tek tek çözer, tip filtresi ve sıra denetimi aynen çalışır. Blok içindeki kayıtlarda Z biti hiç set edilmez, compression'ı blok header'ının bayrağı söyler. Raw kanalda kayıt header'ı yoktur; blok yalnızca payload'ları taşır.</span></div>
+    <div class="fact"><b>Z bitinde yalnızca açılmış boy mu var?</b><span>Evet: 4 byte'lık açılmış boy ve ardından sıkıştırılmış veri. Açılmış boy, okuyucunun tam o kadar yer ayırıp açmasını ve sonucun doğru boyda çıktığını denetlemesini sağlar. LZ4 blok biçimi boyunu kendisi taşımadığı için bu alan gereklidir.</span></div>
+    <div class="fact"><b>Compression tipi kayda yazılmalı mı?</b><span>Gerek yok. Bir kanal tek bir algoritma kullanır; hangisi olduğu dosya header'ındaki <a href="#dosyabaslik">transforms bloğunda</a> bir kez yazılır (compressor id: 1 LZ4, 128–255 sizin). <code>RecordCompressed()</code> de kanalın algoritmasını kullanır. Her kayda bir byte eklemek 50 Hz'lik küçük kayıtlarda boşa yer olurdu. İleride kayıt bazında farklı algoritma gerekirse X extension'ına bir girdi eklenir; eski okuyucular bozulmaz.</span></div>
+  </div>
+
+  <h3>Kendi algoritmanız</h3>
+<pre><code><span class="c">// Kendi algoritmanız: arayüzü uygulayın, id 128..255</span>
+class MyCodec final : public ICompressor
+{
+public:
+    std::uint8_t GetId() const override { return 130; }
+    std::size_t GetWorkspaceSize() const override { return 8192; }
+    std::size_t GetMaxCompressedSize(std::size_t size) const override { return size + size / 64 + 32; }
+    rt::Result&lt;std::size_t&gt; Compress(rt::Span&lt;const std::byte&gt; in, rt::Span&lt;std::byte&gt; out,
+                                     rt::Span&lt;std::byte&gt; workspace) override;
+    rt::Result&lt;std::size_t&gt; Decompress(rt::Span&lt;const std::byte&gt; in, rt::Span&lt;std::byte&gt; out) override;
+};
+static MyCodec myCodec;
+
+channel.Compression.Compressor = &amp;myCodec;</code></pre>
+  <p class="caption">recdump ve recview LZ4'ü kendileri açar (Python ve JavaScript açıcılar). Kullanıcı algoritması için recdump'a <code>--codec-module</code> ile bir Python modülü, recview'e <b>Plug-in…</b> ile bir betik verilir.</p>
+</section>
+
+<section id="sifreleme">
+  <h2>Encryption</h2>
+  <p class="col">Encryption de kanal başına, kayıt ya da blok bazında açılır ve her zaman compression'dan <b>sonra</b> yapılır. <b>Varsayılan olarak kapalıdır</b>; açmadığınız sürece hiçbir şey istemez ve hiçbir şeyi değiştirmez. Kütüphane <b>Ascon-AEAD128</b> ile gelir: NIST'in kısıtlı cihazlar için standartlaştırdığı (SP 800-232, 2025) hafif, kimlik doğrulamalı bir cipher; 128 bit key, nonce ve tag. Resmi test vektörlerinin 1089'unu da geçer. Kendi algoritmanızı ya da SDK'nın kripto motorunu <code>ICipher</code> olarak verebilirsiniz.</p>
+  <h3>Şifreli kayıt</h3>
+  <div class="bytes" id="eRec"></div>
+  <div class="aad" aria-hidden="true"><span class="aadspan">AAD: doğrulanır, okunabilir kalır</span><span class="encspan">şifreli</span><span class="tagspan">tag</span></div>
+  <p class="caption">E biti set; payload = nonce sayacı (u64) + şifreli byte + 16 byte tag. Header parçaları (type, sequence, zaman, user header) açık kalır ama doğrulamaya katılır: biri değiştirilirse şifre çözme başarısız olur.</p>
+  <div class="pair">
+    <div class="fact"><b>Kayıt modu: yerinde</b><span>Şifrelenecek tipin kaydı buffer'a baştan şifreli hâlinin yerleşimiyle girer: önde sayaç, arkada tag için yer, toplam <strong>24 byte</strong> fazla (<code>RecordEncryptionReserve</code>). Writer onu yerinde şifreler; compression yoksa <code>TransformBuffer</code> gerekmez. <code>GetRecordSize()</code> bu payı hesaba katar.</span></div>
+    <div class="fact"><b>Blok modu</b><span>Her blok tek parça şifrelenir, bir tag taşır. Doğrulamaya blok header'ının ilk 32 byte'ı katılır. <code>TransformBuffer</code> = yarı + 2 × (40 + 16) byte.</span></div>
+  </div>
+  <h3>Nonce: asla tekrar etmemeli</h3>
+  <div class="nonce" id="nonce" role="img" aria-label="Nonce: 8 byte dosya salt'ı, 8 byte sayaç"></div>
+  <div class="legend"><span style="--hue:var(--slot)">dosya salt'ı: dosya açılırken IRandom'dan, header'da saklanır</span><span style="--hue:var(--pending)">sayaç: kanalda her encryption'da +1</span></div>
+  <p class="col">Aynı key'le aynı nonce bir kez tekrar ederse encryption kırılır. Oturum kimliği açılışlarda tekrar edebildiği için kullanılmaz; her dosya kendi salt'ını alır, sayaç da dosyalar boyunca kanalda artmaya devam eder. Key dosyaya hiç yazılmaz, yalnızca hangi key'in kullanıldığını söyleyen <code>KeyId</code> yazılır.</p>
+
+  <h3>Salt rastgele olmak zorunda değil</h3>
+  <p class="col">Gizlilik key'den gelir. Salt'ın tek görevi nonce'u tekrarsız kılmaktır; bu yüzden <b>aynı key altında tekrar etmemesi</b> yeterlidir, tahmin edilemez olması gerekmez. <code>IRandom</code>'ı şu kaynaklardan biriyle doldurabilirsiniz (kütüphane hazır bir tane vermez):</p>
+  <div class="modes">
+    <div class="mode">
+      <h3>1 · getentropy()</h3>
+      <p>OS sunuyorsa en kevent'i. POSIX'e 2024 sürümüyle (Issue 8) girdi; eski POSIX sürümlerinde yok, <code>/dev/urandom</code> ise hiç POSIX değil.</p>
+    </div>
+    <div class="mode">
+      <h3>2 · Donanım RNG</h3>
+      <p>SoC'nin ya da SDK'nın rastgele sayı üreteci. Kartın kılavuzundan doğrulayın.</p>
+    </div>
+    <div class="mode">
+      <h3>3 · Sayaç</h3>
+      <p>Cihaz kimliği (2 B) + NVRAM'deki boot sayacı (4 B) + o açılıştaki dosya sayacı (2 B). Boot sayacı kayıt başlamadan artırılıp yazılır. Aynı key'i birden fazla cihaz kullanıyorsa cihaz kimliği şarttır. NVRAM silinirse sayaç baştan başlayabilir; elde ne varsa (saat, zamanlayıcı titremesi) karıştırmak riski azaltır.</p>
+    </div>
+  </div>
+  <div class="nonce" id="saltCounter" role="img" aria-label="Sayaçlı salt örneği: 2 byte cihaz kimliği, 4 byte boot sayacı, 2 byte dosya sayacı"></div>
+  <div class="legend"><span style="--hue:var(--accent)">cihaz kimliği: 42</span><span style="--hue:var(--slot)">boot sayacı: 383</span><span style="--hue:var(--pending)">bu açılıştaki 3. dosya</span></div>
+<pre><code>static AsconCipher cipher(key);   <span class="c">// 16 byte'lık key; sizde kalır</span>
+struct MyRandom final : IRandom
+{
+    rt::Status Fill(rt::Span&lt;std::byte&gt; out) override;   <span class="c">// yukarıdaki üç kaynaktan biri</span>
+};
+static MyRandom saltSource;
+
+settings.Random = &amp;saltSource;                        <span class="c">// RecordManagerSettings</span>
+channel.Encryption = {.Mode = TransformMode::Block, .Cipher = &amp;cipher, .KeyId = 7};
+channel.Compression.Mode = TransformMode::Block;      <span class="c">// önce sıkıştır, sonra şifrele</span></code></pre>
+  <div class="anatomy cmp"><table>
+    <thead><tr><th>Compression</th><th>Encryption</th><th>Sonuç</th></tr></thead>
+    <tbody>
+      <tr><td>Record</td><td>Record</td><td>Seçilen her kayıt önce sıkıştırılır, sonra şifrelenir</td></tr>
+      <tr><td>Record</td><td>Block</td><td>Kayıtlar içeride sıkıştırılır, blok bütün olarak şifrelenir</td></tr>
+      <tr><td>Block</td><td>Block</td><td>Tek blok iki işi birden görür; küçük kayıtlar için en verimlisi</td></tr>
+      <tr><td>Block</td><td>Record</td><td><b style="color:var(--bad)">geçersiz</b>: şifreli kayıt sıkışmaz; <code>AddChannel()</code> reddeder</td></tr>
+    </tbody>
+  </table></div>
+  <div class="pair">
+    <div class="fact"><b>Key'siz okuyucu</b><span>Header'ları, zamanları, CRC denetimini ve loss record'ları görür; payload'ları "şifreli" olarak gösterir.</span></div>
+    <div class="fact"><b>Yanlış key ya da değişmiş byte</b><span>Çöp veri olarak değil, kimlik doğrulama hatası olarak raporlanır.</span></div>
+    <div class="fact"><b>Encryption hatası</b><span>Açık veri asla yazılmaz: kayıt ya da blok düşer, <code>RecordsLost</code> ve <code>EncryptionFailures</code>'a sayılır, loss record'a 5. sebep (<i>transform-failed</i>) olarak girer, <code>TransformFailed</code> event'i gelir.</span></div>
+    <div class="fact"><b>IRandom hatası</b><span>Dosya açılmaz; kanal, dosya hatalarında olduğu gibi bekleyip yeniden dener. Henüz var olmayan bir sonraki dosya için salt alınamazsa o kayıtlar düşer.</span></div>
+  </div>
+
+  <h3>SDK'nın kripto motoru</h3>
+  <p class="col">Motoru bir adaptörle <code>ICipher</code> olarak sararsınız; kütüphane değişmez.</p>
+<pre><code>class SdkAesGcm final : public ICipher
+{
+public:
+    std::uint8_t GetId() const override { return 128; }        <span class="c">// kullanıcı id'si 128..255</span>
+    std::size_t GetNonceSize() const override { return 12; }
+    std::size_t GetTagSize() const override { return 16; }
+    rt::Status Seal(rt::Span&lt;const std::byte&gt; nonce, rt::Span&lt;const std::byte&gt; aad,
+                    rt::Span&lt;std::byte&gt; data, rt::Span&lt;std::byte&gt; tag) override;   <span class="c">// işi ver, bitmesini bekle</span>
+    rt::Status Open(rt::Span&lt;const std::byte&gt; nonce, rt::Span&lt;const std::byte&gt; aad,
+                    rt::Span&lt;std::byte&gt; data, rt::Span&lt;const std::byte&gt; tag) override;
+};</code></pre>
+  <ul class="plain col">
+    <li><b>Senkron:</b> <code>Seal()</code> writer thread'inde çağrılır; asenkron motora iş verilir ve beklenir.</li>
+    <li><b>Blok modu daha uygun:</b> donanımda her işin sabit bir maliyeti vardır; blok modunda yarı başına bir iş düşer.</li>
+    <li><b>Bellek:</b> motor özel hizalanmış ya da cache'i yönetilen bellek istiyorsa buffer'ları oraya koyun ya da adaptörde ara buffer kullanın.</li>
+    <li><b>AAD:</b> motor ek doğrulanmış veriyi desteklemeli (AES-GCM ve CCM destekler); yerinde çalışamıyorsa adaptör kopyalar.</li>
+    <li><b>12 byte'lık nonce:</b> sayacın yalnızca alt 4 byte'ı kullanılır; bir dosyada 2³²'den fazla encryption olmamalı.</li>
+    <li><b>Key</b> motorun key yuvasında kalabilir; kütüphane yalnızca <code>KeyId</code>'yi görür. Motoru başkaları da kullanıyorsa adaptör kilitler.</li>
+    <li><b>Okuyucular</b> kullanıcı id'si için çözücü ister: recdump'ta <code>--codec-module</code>, recview'de <b>Plug-in…</b> düğmesi.</li>
+  </ul>
+
+  <h3>Okurken</h3>
+<pre><code><span class="c"># keys.txt: satır başına "&lt;key id&gt; &lt;hex key&gt;", # yorum</span>
+7 000102030405060708090a0b0c0d0e0f
+
+python3 Tools/RecordTools/recdump/recdump.py --key-file keys.txt --decode /data/rec</code></pre>
+  <p class="caption">recview'de aynı dosya <b>Keys…</b> düğmesiyle yüklenir ya da sayfaya bırakılır; key yalnızca sayfanın belleğinde kalır.</p>
+</section>
+
+<section id="okumak">
+  <h2>Dosyaları okumak</h2>
+  <div class="pair">
+    <div class="fact"><b>recdump</b><span>Komut satırı okuyucu. Header ve kayıtlar; <code>--verify</code> CRC, sıra boşluğu ve chunk serisini denetler; <code>--decode</code> modelle çözer; <code>--export</code> payload'ları dosyalara yazar. Sıkıştırılmış, şifreli ve blok düzenindeki dosyaları da açar: <code>--key-file</code>, <code>--codec-module</code>.</span>
+<pre><code>cd Tools/RecordTools
+python3 recdump/recdump.py --verify /data/rec
+python3 recdump/recdump.py --decode imu_20261117T081500Z.rec
+python3 recdump/recdump.py --key-file keys.txt --verify /data/rec</code></pre></div>
+    <div class="fact"><b>recview</b><span><code>Tools/RecordTools/recview/index.html</code> tarayıcıda diskten açılır, dosyalar üzerine bırakılır: header, bulgular, filtrelenebilir kayıt tablosu, hex ve çözülmüş değerler. Sunucu yok, ağ yok. <b>Keys…</b> key dosyasını, <b>Plug-in…</b> kullanıcı algoritmalarını yükler; şifreli ve doğrulanamayan kayıtlar işaretlenir.</span></div>
+    <div class="fact"><b>recmodel · recgen</b><span><code>recmodel</code> bir modeli denetler, hash'ini ve alan offset'lerini basar, önceki sürümle uyumunu sınar. <code>recgen</code> modelden C++ header'ını üretir; CMake'te <code>rt_generate_records()</code> onu çağırır.</span>
+<pre><code>python3 recmodel/recmodel.py validate sensors.json
+python3 recmodel/recmodel.py layout sensors.json
+python3 recgen/recgen.py generate sensors.json --out gen</code></pre></div>
+    <div class="fact"><b>recsim</b><span>Modelden sentetik dosyalar üretir; istenirse bilerek bozar (CRC, kesik kuyruk, eksik chunk…). Kendi okuyucularınızı sınamak için.</span>
+<pre><code>python3 recsim/recsim.py generate --model sensors.json --out sim
+python3 recsim/recsim.py corrupt sim/*.rec --kind truncate --out bad
+python3 recsim/recsim.py generate --model sensors.json --out sim --compression block --encryption block
+python3 recsim/recsim.py corrupt sim/*.rec --kind flip-ciphertext --out bad</code></pre></div>
+  </div>
+  <p class="col">Aynı oturumun dosyaları ada değil header'a göre bir araya getirilir: oturum kimliği, dosya tipi ve chunk numarası. Dosyalar yeniden adlandırılsa da seri bozulmaz.</p>
+</section>
+
+<section id="sisteminizde">
+  <h2>Kendi sisteminizde</h2>
+  <ul class="plain col">
+    <li><b>Buffer'ı boyutlandırın.</b> Bir yarı en az <code>MaxRecordSize</code> artı header kadar olmalı. Varsayılan <code>MaxRecordSize</code> 4096 olduğundan 8 KiB'den büyük bir buffer gerekir. Hedefte beklenen hızın üstüne çıkıp <code>RecordsDroppedOverflow</code>'un artmaya başladığı noktayı bulun, payla seçin.</li>
+    <li><b>Writer önceliğini ayarlayın.</b> <code>RecordManagerSettings::ThreadPriority</code> ile kayıt yapan thread'lerin altında, ama yeterince CPU alacak bir öncelik verin (varsayılan <code>Background()</code>). Kanal sayaçlarında <code>MaxBufferWait</code>, yönetici sayaçlarında <code>LongestCycle</code> izlenir.</li>
+    <li><b>Patlamalar için Block.</b> Kaybın kabul edilmediği kanalda <code>OverflowPolicy::Block</code> ve kısa bir <code>BlockTimeout</code> kullanın; üretici en fazla bu kadar bekler.</li>
+    <li><b>Ne kadar veri riske atılabilir?</b> Güç kesildiğinde kaybolan, buffer'da bekleyen ve fsync'lenmemiş veridir. Önemli kanallarda <code>SyncPolicy::EveryFlush</code> ve kısa <code>FlushInterval</code>.</li>
+    <li><b>Saat geç geliyorsa</b> oturumu <code>IsUtcValidAtStart = false</code> ile başlatın; NVRAM'de açılış sayacı varsa <code>IElapsedTime</code> ile <code>UnsyncedNaming::ElapsedTime</code>. Saat gelince <code>session.SetUtcTime()</code>.</li>
+    <li><b>Sağlığı izleyin.</b> <code>Join()</code> sonrası <code>RecordsWritten == RecordsAccepted</code> ve düşen, kaybolan kayıt sıfır olmalı. Testlerde dosyaları <code>recdump --verify --fail-on-gaps</code> ile denetleyin.</li>
+  </ul>
+</section>
+
+<section id="basvuru">
+  <h2>Hızlı başvuru</h2>
+  <p class="col">En sık bakılanlar tek sayfada. Ayrıntı için bağlantılı bölüme gidin.</p>
+  <div class="refgrid">
+    <div class="ref"><h3>Yaşam döngüsü</h3>
+      <p><code>StartUp(settings)</code> → <code>AddChannel(channel)</code> × N → <code>Start()</code> → <code>Record()</code> … → <code>RequestStop()</code> → <code>Join()</code>. Kayıt bir kez başlar, bir kez biter. Çağrılar <code>rt::Status</code> ya da <code>rt::Result&lt;T&gt;</code> döner. <a href="#fonksiyonlar">Fonksiyonlar →</a></p></div>
+    <div class="ref"><h3>Kaydetmek</h3><table>
+      <tr><td><code>Record(ch, …)</code></td><td>kopyala ve dön</td></tr>
+      <tr><td><code>Reserve</code> / <code>Commit</code></td><td>buffer'a doğrudan yaz</td></tr>
+      <tr><td><code>Cancel(slot)</code></td><td>ayrılanı geri çek</td></tr>
+      <tr><td><code>RecordCompressed</code></td><td>üreticide sıkıştır</td></tr>
+      <tr><td><code>Flush</code> · <code>FlushAndWait</code></td><td>şimdi yazdır</td></tr>
+      <tr><td><code>Pause</code> · <code>Resume</code></td><td>kanalı duraklat</td></tr>
+      <tr><td><code>SetTypeEnabled</code></td><td>tipi aç/kapat</td></tr></table></div>
+    <div class="ref"><h3>Zaman, disk, izleme</h3><table>
+      <tr><td><code>session.SetUtcTime</code></td><td>gerçek saat geldi: adlar ve header'lar düzeltilir</td></tr>
+      <tr><td><code>session.SetOverwrite</code></td><td>disk dolunca eskileri silmeye izin</td></tr>
+      <tr><td><code>GetStorageInfo()</code></td><td>son disk ölçümü</td></tr>
+      <tr><td><code>GetStats</code> · <code>GetStatus</code></td><td>sayaçlar, durum</td></tr>
+      <tr><td><code>OnEvent</code></td><td>writer'dan event'ler</td></tr></table></div>
+    <div class="ref"><h3>Dosya header'ı · 136 B</h3><table class="mono">
+      <tr><td>0</td><td>magic (16)</td><td>16</td><td>version</td></tr>
+      <tr><td>20</td><td>header size</td><td>24</td><td>flags</td></tr>
+      <tr><td>28</td><td>file type</td><td>32</td><td>type name (16)</td></tr>
+      <tr><td>48</td><td>framing · sync pol.</td><td>50</td><td>record options</td></tr>
+      <tr><td>52</td><td>max user header</td><td>54</td><td>byte order</td></tr>
+      <tr><td>56</td><td>fixed rec. size</td><td>60</td><td>max rec. size</td></tr>
+      <tr><td>64</td><td>session id</td><td>72</td><td>chunk index</td></tr>
+      <tr><td>76</td><td>elapsed s</td><td>80</td><td>chunk size limit</td></tr>
+      <tr><td>88</td><td>session start</td><td>96</td><td>chunk start</td></tr>
+      <tr><td>104</td><td>record count</td><td>112</td><td>payload bytes</td></tr>
+      <tr><td>120</td><td>first sequence</td><td>128</td><td>extension size</td></tr>
+      <tr><td>132</td><td>header CRC</td><td></td><td></td></tr></table>
+      <p><a href="#dosyabaslik">Tıklanabilir harita →</a></p></div>
+    <div class="ref"><h3>Dosya bayrakları (offset 24)</h3><table>
+      <tr><td class="mono">0 · 0x01</td><td>düzgün kapandı: sayılar geçerli</td></tr>
+      <tr><td class="mono">1 · 0x02</td><td>UTC geçerli</td></tr>
+      <tr><td class="mono">2 · 0x04</td><td>chunk'lı seri</td></tr>
+      <tr><td class="mono">3 · 0x08</td><td>son chunk</td></tr>
+      <tr><td class="mono">4 · 0x10</td><td>ETI geçerli</td></tr>
+      <tr><td class="mono">5 · 0x20</td><td>compression (algoritma: blok 5)</td></tr>
+      <tr><td class="mono">6 · 0x40</td><td>encryption (cipher: blok 5)</td></tr>
+      <tr><td class="mono">7 · 0x80</td><td>blok düzeni</td></tr></table></div>
+    <div class="ref"><h3>Extension blokları</h3><table>
+      <tr><td>1</td><td>user metadata</td><td>isteğe bağlı</td></tr>
+      <tr><td>2</td><td>kaynak</td><td>68 B</td></tr>
+      <tr><td>3</td><td>kayıt modeli</td><td>72 + 8/tip</td></tr>
+      <tr><td>4</td><td>gömülü model</td><td>JSON metni</td></tr>
+      <tr><td>5</td><td>transforms</td><td>32 B: algoritma, mod, key id, salt</td></tr></table>
+      <p>Her blok: 16 B header (tag, flags, length, CRC), veri 8'in katına tamamlanır.</p></div>
+    <div class="ref wide"><h3>Kayıt header'ı (framed)</h3>
+      <p class="mono small">[sync 4] · length 2 · type 2 · flags 1 · [X 1+m] · [L 4] · [S 4] · [T 8] · [U 1+n] · payload · [C 4]</p>
+      <table class="mono"><tr><td>S 1</td><td>sequence</td><td>T 2</td><td>timestamp</td><td>U 4</td><td>user header</td><td>C 8</td><td>CRC</td></tr>
+      <tr><td>L 16</td><td>uzun boy</td><td>Z 32</td><td>sıkıştırılmış</td><td>E 64</td><td>şifreli</td><td>X 128</td><td>extension</td></tr></table>
+      <p><a href="#yapi">Kayıt kurucusu →</a></p></div>
+    <div class="ref"><h3>Araçlar</h3><table>
+      <tr><td><code>recdump --verify</code></td><td>CRC, boşluk, seri</td></tr>
+      <tr><td><code>--decode</code></td><td>modelle çöz</td></tr>
+      <tr><td><code>--key-file</code></td><td>şifreli dosyalar</td></tr>
+      <tr><td><code>--magic HEX</code></td><td>kanalın kendi magic'i</td></tr>
+      <tr><td><code>recview</code></td><td>tarayıcıda gez</td></tr>
+      <tr><td><code>recmodel</code> · <code>recgen</code></td><td>modeli denetle, kod üret</td></tr>
+      <tr><td><code>recsim</code></td><td>üret ve boz</td></tr></table></div>
+  </div>
+</section>
+
+<footer>
+  <a href="RecordManager.html">← RecordManager bileşen sayfası</a> · Kod: <code>Src/RtExt/RecordManager/</code> · Araçlar: <code>Tools/RecordTools/</code>
+</footer>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+
+// --- Scenario player ---------------------------------------------------------------------
+const U = "nav_20261117T081500Z_unsynced";
+const S = "nav_20261117T094210Z";
+const STEPS = [
+  { title: "Kurulum", why: "Oturum, yönetici ve kanal kurulur. Henüz dosya yok, writer çalışmıyor. Gerçek saat bilinmediği için oturum <code>IsUtcValidAtStart = false</code> ile başlar.",
+    code: "RT_ASSERT(session.StartUp(rt::core::RecordSessionSettings{.IsUtcValidAtStart = false}).IsOk());\nRT_ASSERT(manager.StartUp(settings).IsOk());   // settings.Session = &session\nconst ChannelId nav{*manager.AddChannel(navSettings)};",
+    halves: [[0, "empty"], [0, "empty"]], files: [], events: [], stats: [0, 0, 0, 0] },
+  { title: "Start(): writer başlar", why: "Kayıt başlar, writer thread'i oluşturulur. Kanal dosyasını ilk kaydı gelince açar (<code>CreateFile::OnFirstRecord</code>, varsayılan); hiç kayıt almayan kanal dosya bırakmaz. <code>CreateFile::AtStart</code> ile dosya burada açılırdı.",
+    code: "RT_ASSERT(manager.Start().IsOk());",
+    halves: [[0, "fill"], [0, "empty"]], files: [],
+    events: [], stats: [0, 0, 0, 0] },
+  { title: "Record(): veri buffer'a girer, ilk dosya açılır", why: "Üreticiler kayıt yapar. Her <code>Record()</code> veriyi A yarısına kopyalar ve hemen döner. Writer ilk kayıtla kanalın ilk chunk'ını açar; adı sistem saatinden gelir ve saat doğrulanmadığı için <code>_unsynced</code> taşır. Header'a oturum kimliği ve başlangıç zamanı yazılır; kayıtlar henüz diskte değil. Kesikli çizgi doluluk threshold'udur.",
+    code: "for (const Sample& sample : samples)\n{\n    Serialize(sample, bytes);\n    RT_ASSERT(manager.Record(nav, RecordType{1}, bytes).IsOk());   // kopyalar, döner\n}",
+    halves: [[55, "fill"], [0, "empty"]], files: [[U + "_c0000.rec", "224 B", "open changed"]], events: [], stats: [180, 0, 0, 1] },
+  { title: "Threshold aşıldı: yarılar yer değiştirir", why: "A yarısı threshold'u geçince writer uyanır. Üreticiler beklemeden B yarısına devam eder; writer dolu A yarısını CRC'ler, yazar ve <code>Critical()</code> profili gereği fsync'ler.",
+    code: "// uygulama tarafında hiçbir şey yapılmaz", halves: [[100, "writing"], [20, "fill"]],
+    files: [[U + "_c0000.rec", "8.4 KiB", "open changed"]], events: [], stats: [310, 250, 0, 1] },
+  { title: "Chunk doldu: yeni dosya", why: "Dosya <code>ChunkSize</code>'a ulaşınca writer onu kapatır (sayılar header'a yazılır) ve sıradaki chunk'ı açar. Kayıtlar kesintisiz devam eder; okuyucu chunk'ları header'daki oturum kimliği ve chunk numarasıyla birleştirir.",
+    code: "// otomatik: ChunkSize = 64 * 1024", halves: [[30, "fill"], [0, "empty"]],
+    files: [[U + "_c0000.rec", "64 KiB", ""], [U + "_c0001.rec", "2.1 KiB", "open changed"]],
+    events: [["ChunkRolled", "value 1", ""]], stats: [2240, 2180, 0, 2] },
+  { title: "Kopyasız kayıt: Reserve() ve Commit()", why: "Büyük bir yapı doğrudan buffer'a serialize edilir. Slot açıkken writer o yarıyı yazamaz; <code>Commit()</code> hemen gelir. Üretilmiş tipli <code>Record()</code> bunu sizin yerinize yapar.",
+    code: "const rt::Result<RecordSlot> slot{manager.Reserve(nav, RecordType{3}, FrameSize)};\nif (slot.IsOk() && !slot->IsEmpty())\n{\n    Serialize(frame, slot->Data);\n    RT_ASSERT(manager.Commit(*slot).IsOk());\n}",
+    halves: [[48, "fill", true], [0, "empty"]],
+    files: [[U + "_c0000.rec", "64 KiB", ""], [U + "_c0001.rec", "6.0 KiB", "open"]], events: [], stats: [2390, 2300, 0, 2] },
+  { title: "GPS saati geldi: oturumda SetUtcTime()", why: "Uygulama gerçek saati oturuma verir; yöneticiye ayrıca bir şey söylenmez. Writer, saat geçerli değilken oturuma 250 ms'de bir bakar; saati görünce oturumun bütün dosyalarını, kapanmış chunk dahil, gerçek zamanlı adlarına çevirir ve her header'daki oturum başlangıcını düzeltir. Böylece önceki kayıtların timestamp'leri da gerçek zamana döner.",
+    code: "session.SetUtcTime(gpsTime);   // rt::WallTime; hemen döner",
+    halves: [[60, "fill"], [0, "empty"]],
+    files: [[S + "_c0000.rec", "64 KiB", "changed"], [S + "_c0001.rec", "7.5 KiB", "open changed"]],
+    events: [["FileRenamed", "", ""], ["FileRenamed", "", ""]], stats: [2470, 2400, 0, 2] },
+  { title: "Kota doldu: Overwrite", why: "Kanalın dosyaları <code>QuotaBytes</code>'a ulaştı; bu disk dolu sayılır. <code>Critical()</code> profilinde politika <code>Overwrite</code>: en eski chunk silinir ve kayıt durmadan devam eder. Önce <code>QuotaWarning</code> gelmişti. Politika <code>FollowSession</code> olsaydı kanal durur, oturumda <code>SetOverwrite(true)</code> denince silip devam ederdi.",
+    code: "// otomatik: Qos.DiskFull = DiskFullPolicy::Overwrite",
+    halves: [[40, "fill"], [0, "empty"]],
+    files: [[S + "_c0000.rec", "silindi", "gone changed"], [S + "_c0001.rec", "64 KiB", ""], [S + "_c0002.rec", "64 KiB", ""], [S + "_c0003.rec", "12 KiB", "open"]],
+    events: [["QuotaWarning", "", "warn"], ["FileDeleted", "65536 B", "warn"]], stats: [9100, 9050, 0, 4] },
+  { title: "Patlama: iki yarı birden dolu", why: "Üreticiler writer'ın yazabileceğinden hızlı kayıt yapıyor. A yazılırken B de doldu. <code>Block</code> politikası üreticiyi en fazla 5 ms bekletir, yer açılmazsa kayıt düşer: <code>Record()</code> <code>Err::BufferFull</code> döner, kayıt sayılır ve atladığı sequence number dosyada boşluk olarak görünür.",
+    code: "const rt::Result<RecordOutcome> result{manager.Record(nav, type, bytes)};\nif (result.HasFailed() && result.GetError() == Err::BufferFull)\n{\n    // buffer'ı büyüt ya da hızı düşür\n}",
+    halves: [[100, "writing"], [100, "pending"]],
+    files: [[S + "_c0001.rec", "64 KiB", ""], [S + "_c0002.rec", "64 KiB", ""], [S + "_c0003.rec", "40 KiB", "open changed"]],
+    events: [["OverflowStarted", "", "bad"], ["OverflowEnded", "value 37", "warn"]], stats: [9800, 9700, 37, 4] },
+  { title: "RequestStop() ve Join(): kayıt kapanır", why: "Kayıt kabulü durur, buffer'da kalan yazılır, son chunk'a <code>last-chunk</code> ve temiz kapanış bayrağı ile kayıt sayıları yazılır, writer thread'i biter. Kayıt bundan sonra yeniden başlatılmaz. <code>recdump --verify</code> seriyi denetler ve 37 kayıplık boşluğu raporlar.",
+    code: "manager.RequestStop();\nmanager.Join();\nconst ChannelStats stats{*manager.GetStats(nav)};   // RecordsAccepted 9800, RecordsWritten 9800, RecordsDroppedOverflow 37",
+    halves: [[0, "empty"], [0, "empty"]],
+    files: [[S + "_c0001.rec", "64 KiB", ""], [S + "_c0002.rec", "64 KiB", ""], [S + "_c0003.rec", "44 KiB", "changed"]],
+    events: [["(event yok)", "", "none"]], stats: [9800, 9800, 37, 4] },
+];
+const ROLE_TEXT = { fill: "doluyor", pending: "yazılmayı bekliyor", writing: "yazılıyor", empty: "boş" };
+let step = 0;
+function renderStep() {
+  const s = STEPS[step];
+  $("title").textContent = `${step + 1}. ${s.title}`;
+  $("why").innerHTML = s.why;
+  $("code").querySelector("code").textContent = s.code;
+  $("halves").innerHTML = s.halves.map(([fill, role, slot], i) => {
+    const hue = role === "writing" ? "var(--writing)" : role === "pending" ? "var(--pending)" : "var(--fill)";
+    return `<div class="half"><div class="name"><b>${i ? "B" : "A"} yarısı</b><span class="role ${role}">${ROLE_TEXT[role]}</span></div>` +
+      `<div class="bar"><i style="width:${fill}%; background:${hue}"></i><span class="th" style="left:75%"></span>` +
+      (slot ? `<span class="slotmark" style="left:${fill - 3}%" title="açık slot"></span>` : "") + `</div>` +
+      (slot ? `<small style="color:var(--slot)">açık slot: commit bekleniyor</small>` : "") + `</div>`;
+  }).join("");
+  $("files").innerHTML = s.files.length
+    ? s.files.map(([name, size, cls]) => `<div class="file ${cls}"><span>${esc(name)}</span><span>${esc(size)}</span></div>`).join("")
+    : `<div class="file"><span>(boş)</span><span></span></div>`;
+  $("events").innerHTML = s.events.length
+    ? s.events.map(([name, value, cls]) => `<div class="ev ${cls}">${esc(name)}${value ? " · " + esc(value) : ""}</div>`).join("")
+    : `<div class="ev none">(bu adımda event yok)</div>`;
+  const [accepted, written, dropped, files] = s.stats;
+  $("stats").innerHTML = [["kabul edilen", accepted], ["yazılan", written], ["düşen", dropped, dropped > 0], ["oluşturulan dosya", files]]
+    .map(([label, value, alert]) => `<div class="${alert ? "alert" : ""}"><b>${value.toLocaleString("tr-TR")}</b><span>${label}</span></div>`).join("");
+  for (const [i, b] of [...$("dots").children].entries()) {
+    b.classList.toggle("on", i === step);
+    b.setAttribute("aria-current", i === step ? "step" : "false");
+  }
+  $("prev").disabled = step === 0;
+  $("next").disabled = step === STEPS.length - 1;
+}
+STEPS.forEach((s, i) => {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = i + 1;
+  b.title = s.title;
+  b.addEventListener("click", () => { step = i; renderStep(); });
+  $("dots").append(b);
+});
+$("prev").addEventListener("click", () => { if (step > 0) { step--; renderStep(); } });
+$("next").addEventListener("click", () => { if (step < STEPS.length - 1) { step++; renderStep(); } });
+$("restart").addEventListener("click", () => { step = 0; renderStep(); });
+document.addEventListener("keydown", (e) => {
+  if (!$("player").matches(":hover, :focus-within")) return;
+  if (e.key === "ArrowRight") $("next").click();
+  if (e.key === "ArrowLeft") $("prev").click();
+});
+renderStep();
+</script>
+<script>
+(function(){var s="211111321111145211111111114521111145211111111321111145211111451111111",el=document.getElementById("typestrip");
+if(!el)return;var n=["","NavSample","ModeChange","BitResult","Command","Reply"];
+for(var i=0;i<s.length;i++){var b=document.createElement("i");b.className="t"+s[i];b.title="#"+i+" "+n[+s[i]];el.appendChild(b);}})();
+</script>
+<script>
+"use strict";
+(() => {
+  const g = (id) => document.getElementById(id);
+  const num = (id, lo, hi, def) => { const v = parseFloat(g(id).value); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def; };
+  const tr = (n) => Math.round(n).toLocaleString("tr-TR");
+  const kib = (n) => (n / 1024).toLocaleString("tr-TR", { maximumFractionDigits: 1 }) + " KiB";
+  const segHtml = (segs) => {
+    const total = segs.reduce((n, s) => n + s[1], 0);
+    return segs.map(([label, size, hue]) => {
+      const grow = Math.max(size, total * 0.06);
+      const sz = typeof size === "number" ? size.toLocaleString("tr-TR") : size;
+      return `<div class="seg${hue ? "" : " payload"}" style="flex:${grow} 1 86px;${hue ? `--hue: var(${hue})` : ""}">${label}<small>${sz} B</small></div>`;
+    }).join("");
+  };
+
+  // --- File header map ------------------------------------------------------------------
+  (function fileHeader() {
+    const H = { id: "--file", kind: "--fill", shape: "--accent", time: "--writing", count: "--pending", sum: "--bad", flags: "--slot" };
+    // offset, size, type, name, Turkish meaning, hue
+    const F = [
+      [0, 16, "bytes", "magic", "Dosyanın bir kayıt dosyası olduğunu söyler; okuyucu dosyayı bu 16 byte'la tanır. Her kanal kendininkini seçebilir (<code>ChannelSettings::Magic</code>), örneğin mevcut sistemlerin aradığı değeri; o dosyaları okuyana da aynı değer verilir (<code>recdump --magic</code>). Varsayılan <code>\\x89RECORD-FILE\\r\\n\\x1A\\n</code>: ilk byte'ın en üst biti set olduğu ve sonda CR/LF bulunduğu için metin aktarımıyla bozulmuş bir dosya hemen anlaşılır (PNG'nin yöntemi).", H.id],
+      [16, 2, "u16", "version major", "Biçimin major sürümü: 1. Okuyucu desteklemediği major sürümü reddeder.", H.id],
+      [18, 2, "u16", "version minor", "Minor sürüm: 0. Aynı major içindeki her minor sürüm okunur; bilinmeyen alanlar ve bloklar atlanır.", H.id],
+      [20, 4, "u32", "header size", "136 + extension alanı. İlk kayıt (ya da blok) bu offset'te başlar.", H.id],
+      [24, 4, "u32", "flags", "Dosyanın durumu: düzgün kapanma, UTC geçerli, chunk'lı, son chunk, ETI geçerli, compression, encryption, blok düzeni. Bitler aşağıda. Compression ve encryption bitleri yalnızca açık olduklarını söyler; hangi algoritma ve hangi mod olduğu extension alanındaki <b>transforms bloğundadır</b> (tag 5).", H.flags],
+      [28, 4, "u32", "file type", "Kanalın dosya tipi; kullanıcı seçer (<code>ChannelSettings::FileType</code>). Seri bu değerle de birleştirilir.", H.kind],
+      [32, 16, "text", "type name", "Dosya tipinin adı, 16 byte'a kadar, sonu sıfırla doldurulur.", H.kind],
+      [48, 1, "u8", "framing", "0 raw (header'sız payload'lar), 1 framed (her kaydın header'ı var).", H.shape],
+      [49, 1, "u8", "sync policy", "Bilgi amaçlı: dosya nasıl fsync'lendi. 0 hiç, 1 zamanlı flush'larda, 2 her flush'ta.", H.shape],
+      [50, 2, "u16", "record options", "Bit 0 sync işareti, bit 1 loss record'lar. Raw dosyada 0.", H.shape],
+      [52, 2, "u16", "max user header", "Bir kaydın taşıyabileceği en büyük user header, 0–255. Raw dosyada 0.", H.shape],
+      [54, 1, "u8", "byte order", "Payload'ların byte sırası: 0 belirtilmemiş, 1 little-endian, 2 big-endian. Modelden serileştirilen kayıtlar little-endian'dır.", H.shape],
+      [55, 1, "", "reserved", "Ayrılmış.", null],
+      [56, 4, "u32", "fixed record size", "Raw dosyada her kaydın boyu (ya da kayıtlar eşit değilse 0). Framed dosyada 0.", H.shape],
+      [60, 4, "u32", "max record size", "Kanalın kabul ettiği en büyük payload. Okuyucu bundan büyük bir uzunluk görürse kaydı bozuk sayar.", H.shape],
+      [64, 8, "u64", "session id", "Oturumun kimliği; aynı oturumun bütün dosyalarında aynı. Açılışlarda tekrar edebilir, o yüzden encryption nonce'unda kullanılmaz.", H.time],
+      [72, 4, "u32", "chunk index", "Dosyanın serideki sırası, 0'dan.", H.time],
+      [76, 4, "u32", "elapsed seconds", "Oturum başında kalıcı geçen süre (ETI, saniye). Yalnızca flags bit 4 set ise geçerli.", H.time],
+      [80, 8, "u64", "chunk size limit", "Kaydedicinin yeni chunk'a geçtiği boy; 0 = bölmüyor.", H.time],
+      [88, 8, "i64", "session start", "Oturumun sıfır anı, 1970'ten beri nanosaniye. Flags bit 1 set ise gerçek zaman; değilse sistem saati, yalnızca sıralama için. Kaydın gerçek zamanı = bu + kaydın timestamp'i.", H.time],
+      [96, 8, "u64", "chunk start", "Oturum başından bu dosyanın açılışına kadar nanosaniye.", H.time],
+      [104, 8, "u64", "record count", "Dosyadaki kayıt sayısı. Yalnızca düzgün kapanmışsa geçerli.", H.count],
+      [112, 8, "u64", "payload bytes", "Bu kayıtların payload boylarının toplamı, compression ve encryption'dan önce. Yalnızca düzgün kapanmışsa geçerli.", H.count],
+      [120, 8, "u64", "first sequence", "Dosyanın ilk kaydının sequence number; chunk sınırında boşluk denetimi bununla yapılır.", H.count],
+      [128, 4, "u32", "extension size", "Extension alanının boyu, 8'in katı.", H.id],
+      [132, 4, "u32", "header CRC", "0–135. byte'ların CRC-32'si; bu dört byte sıfır sayılarak.", H.sum],
+    ];
+    const MAGIC = [0x89, 0x52, 0x45, 0x43, 0x4F, 0x52, 0x44, 0x2D, 0x46, 0x49, 0x4C, 0x45, 0x0D, 0x0A, 0x1A, 0x0A];
+    const FLAGS = ["clean", "UTC", "chunk", "last", "ETI", "Z", "E", "blok"];
+    const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+    const crc32 = (b) => { let c = 0xFFFFFFFF; for (const x of b) c = crcTable[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+    const hex = (n, w) => "0x" + n.toString(16).toUpperCase().padStart(w, "0");
+    const pad8 = (n) => (n + 7) & ~7;
+    let selected = 0, pickByte = -1;
+
+    function build() {
+      const on = (id) => g(id).checked;
+      const chunked = on("fh-chunked"), clean = on("fh-clean"), z = on("fh-z"), e = on("fh-e");
+      g("fh-last").disabled = !chunked;
+      const flags = (clean ? 1 : 0) | (on("fh-utc") ? 2 : 0) | (chunked ? 4 : 0) | (chunked && on("fh-last") ? 8 : 0) |
+        (on("fh-eti") ? 16 : 0) | (z ? 32 : 0) | (e ? 64 : 0) | ((z || e) ? 128 : 0);
+      const blocks = [["kaynak", 2, 68, "--writing"], ["kayıt modeli", 3, 72 + 8 * 2, "--fill"]];
+      if (on("fh-meta")) blocks.unshift(["user metadata", 1, 22, "--warn"]);
+      if (on("fh-embed")) blocks.push(["gömülü model", 4, 1647, "--slot"]);
+      if (z || e) blocks.push(["transforms", 5, 32, "--pending"]);
+      const ext = blocks.reduce((n, b) => n + 16 + pad8(b[10]), 0);
+      const b = new Uint8Array(136), v = new DataView(b.buffer);
+      b.set(MAGIC, 0);
+      v.setUint16(16, 1, true); v.setUint16(18, 0, true); v.setUint32(20, 136 + ext, true); v.setUint32(24, flags, true);
+      v.setUint32(28, 1, true); b.set(new TextEncoder().encode("nav"), 32);
+      b[48] = 1; b[49] = 1; v.setUint16(50, (on("fh-sync") ? 1 : 0) | (on("fh-loss") ? 2 : 0), true); v.setUint16(52, 0, true); b[54] = 1;
+      v.setUint32(56, 0, true); v.setUint32(60, 29, true);
+      v.setBigUint64(64, 0x5A17C3E2904B6D11n, true);
+      v.setUint32(72, chunked ? 2 : 0, true);
+      v.setUint32(76, on("fh-eti") ? 4567890 : 0, true);
+      v.setBigUint64(80, chunked ? 67108864n : 0n, true);
+      v.setBigInt64(88, BigInt(Date.UTC(2026, 10, 17, 8, 15, 0)) * 1000000n, true);
+      v.setBigUint64(96, chunked ? 1832400000000n : 0n, true);
+      v.setBigUint64(104, clean ? 1234567n : 0n, true);
+      v.setBigUint64(112, clean ? 1234567n * 29n : 0n, true);
+      v.setBigUint64(120, chunked ? 2469134n : 0n, true);
+      v.setUint32(128, ext, true);
+      v.setUint32(132, crc32(b), true);  // bytes 132..135 are still zero here
+      return { b, v, flags, blocks, ext };
+    }
+
+    function value(h, i) {
+      const [off, size, type, name] = F[i];
+      const bytes = Array.from(h.b.slice(off, off + size), (x) => x.toString(16).toUpperCase().padStart(2, "0")).join(" ");
+      let text = "";
+      if (type === "u16") text = h.v.getUint16(off, true).toLocaleString("tr-TR");
+      else if (type === "u32") text = h.v.getUint32(off, true).toLocaleString("tr-TR");
+      else if (type === "u8") text = String(h.b[off]);
+      else if (type === "u64" || type === "i64") {
+        const n = type === "u64" ? h.v.getBigUint64(off, true) : h.v.getBigInt64(off, true);
+        text = n.toLocaleString("tr-TR");
+        if (name === "session start") text += ` ns = ${new Date(Number(n / 1000000n)).toISOString().replace(".000", "")}`;
+        if (name === "chunk start") text += " ns ≈ 30 dk 32 s";
+        if (name === "chunk size limit" && n) text += " B = 64 MiB";
+        if (name === "session id") text = "0x" + n.toString(16).toUpperCase();
+      } else if (name === "type name") text = "\"nav\"";
+      else if (name === "magic") text = "\\x89 R E C O R D - F I L E \\r \\n \\x1A \\n (varsayılan)";
+      if (name === "flags") text = hex(h.flags, 2) + " = " + (FLAGS.filter((_, k) => h.flags & (1 << k)).join(" | ") || "hiçbiri");
+      if (name === "header CRC") text = hex(h.v.getUint32(off, true), 8);
+      if (name === "byte order") text += " (little-endian)";
+      if (name === "framing") text += " (framed)";
+      if (name === "sync policy") text += " (zamanlı flush'larda)";
+      if (name === "record options") text += ` (${["yok", "sync işareti", "loss record'lar", "sync işareti + loss record'lar"][h.v.getUint16(off, true)]})`;
+      return `<b>${bytes}</b>${text ? `  →  ${text}` : ""}`;
+    }
+
+    function sampleRows(h) {
+      const v = h.v, f = h.flags, on = (id) => g(id).checked;
+      const n = (x) => x.toLocaleString("tr-TR");
+      const start = v.getBigInt64(88, true);
+      const rows = [["Sabit header (136 B)"],
+        ["magic", "89 52 45 43 4F 52 44 2D 46 49 4C 45 0D 0A 1A 0A", "\\x89RECORD-FILE\\r\\n\\x1A\\n: varsayılan; kanal kendininkini seçebilir"],
+        ["version", `${v.getUint16(16, true)}.${v.getUint16(18, true)}`, "biçim sürümü"],
+        ["header size", `${n(v.getUint32(20, true))} B`, "ilk kayıt bu offset'te"],
+        ["flags", `${hex(f, 2)}`, FLAGS.filter((_, k) => f & (1 << k)).join(", ") || "hiçbiri"],
+        ["file type", "1 · \"nav\"", "dosya tipi ve adı"],
+        ["framing", "1", "framed: her kaydın header'ı var"],
+        ["sync policy", "1", "zamanlı flush'larda fsync"],
+        ["record options", hex(v.getUint16(50, true), 4), ["yok", "sync işareti", "loss record'lar", "sync işareti, loss record'lar"][v.getUint16(50, true)]],
+        ["max user header", "0", "kayıtlar user header taşımaz"],
+        ["byte order", "1", "payload'lar little-endian"],
+        ["fixed record size", "0", "framed dosyada kullanılmaz"],
+        ["max record size", "29 B", "kanalın en büyük tipi: NavSample"],
+        ["session id", "0x5A17C3E2904B6D11", "oturumun bütün dosyalarında aynı"],
+        ["chunk index", n(v.getUint32(72, true)), f & 4 ? "serideki üçüncü dosya" : "tek dosya"],
+        ["elapsed seconds", n(v.getUint32(76, true)), f & 16 ? "oturum başında ETI ≈ 52,9 gün" : "geçersiz (bit 4 kapalı)"],
+        ["chunk size limit", f & 4 ? "67.108.864 B" : "0", f & 4 ? "64 MiB'de yeni chunk" : "bölünmüyor"],
+        ["session start", new Date(Number(start / 1000000n)).toISOString().replace(".000", ""), f & 2 ? "gerçek zaman" : "sistem saati, yalnızca sıralama için"],
+        ["chunk start", f & 4 ? "+30 dk 32,4 s" : "0", "oturum başından bu dosyanın açılışına"],
+        ["record count", f & 1 ? n(1234567) : "0", f & 1 ? "kayıt" : "geçersiz: düzgün kapanmamış"],
+        ["payload bytes", f & 1 ? `${n(1234567 * 29)} B` : "0", f & 1 ? "payload toplamı (transform'lardan önce)" : "geçersiz: düzgün kapanmamış"],
+        ["first sequence", f & 4 ? n(2469134) : "0", "dosyanın ilk kaydının sequence number"],
+        ["extension size", `${n(h.ext)} B`, `${h.blocks.length} blok`],
+        ["header CRC", hex(v.getUint32(132, true), 8), "doğru: okuyucu kabul eder"]];
+      if (on("fh-meta")) rows.push(["1 · User metadata (22 B)"], ["data", "\"mission=0042;tail=TC07\"", "uygulamanın serbest byte'ları"]);
+      rows.push(["2 · Kaynak (68 B)"],
+        ["system id", "7", "kaydı yapan sistem"],
+        ["unit name", "\"unit-A\"", "birim adı, en çok 32 karakter"],
+        ["software version", "\"fms 3.4.1\"", "kaydeden yazılımın sürümü"]);
+      rows.push(["3 · Kayıt modeli (88 B)"],
+        ["model", "\"flight_data\" 1.2", "modelin adı ve sürümü"],
+        ["model hash", "3c9f7a12…e04b (örnek)", "modelin kanonik biçiminin SHA-256'sı; okuyucunun modeliyle karşılaştırılır"],
+        ["type count", "2", "bu kanalın kayıt tipleri"],
+        ["type 1", "NavSample · sürüm 1.1 · 29 B", "id, tipin son değiştiği minor sürüm, serileştirilmiş boy"],
+        ["type 2", "GpsFix · sürüm 1.2 · 24 B", ""]);
+      if (on("fh-embed")) rows.push(["4 · Gömülü model (1.647 B)"], ["data", "flight_data.json metni", "okuyucu modeli dosyanın kendisinden alır"]);
+      if (on("fh-z") || on("fh-e")) {
+        rows.push(["5 · Transforms (32 B)"]);
+        rows.push(["compressor / mod", on("fh-z") ? "1 LZ4 · 2 blok" : "0 · 0", on("fh-z") ? "her blok LZ4 ile" : "compression yok"]);
+        rows.push(["cipher / mod", on("fh-e") ? "1 Ascon-AEAD128 · 2 blok" : "0 · 0", on("fh-e") ? "her blok şifreli" : "encryption yok"]);
+        rows.push(["key id", on("fh-e") ? "7" : "0", on("fh-e") ? "okuyucu bu key'i ister; key'in kendisi yazılmaz" : ""]);
+        rows.push(["block size", "32.768 B", "transform'dan önce en büyük blok (buffer yarısı)"]);
+        rows.push(["nonce / tag", on("fh-e") ? "16 B · 16 B" : "0 · 0", ""]);
+        rows.push(["salt", on("fh-e") ? "C4 1E 97 0B 5D A2 38 F6" : "00 × 8", on("fh-e") ? "bu dosyanın her nonce'unun ilk 8 byte'ı" : ""]);
+      }
+      return rows;
+    }
+
+    // --- Extension blocks, byte by byte ---
+    const textBytes = (t, n) => { const b = new Uint8Array(n); b.set(new TextEncoder().encode(t).slice(0, n)); return b; };
+    const HASH = Uint8Array.from({ length: 32 }, (_, k) => (0x3C + k * 0x5B + (k >> 2) * 0x11) & 255);
+    const SALT = [0xC4, 0x1E, 0x97, 0x0B, 0x5D, 0xA2, 0x38, 0xF6];
+    const EMBED = '{\n  "model": "flight_data",\n  "version": "1.2",\n  "channels": [ ... ]\n}';
+    function blockData(tag, h) {
+      const z = g("fh-z").checked, e = g("fh-e").checked;
+      // fields: [offset, size, name, meaning, value text, hue]
+      if (tag === 1) { const t = "mission=0042;tail=TC07"; return [textBytes(t, 22), [[0, 22, "data", "Uygulamanın verdiği serbest byte'lar (ChannelSettings::UserMetadata).", `"${t}"`, "--warn"]]]; }
+      if (tag === 2) {
+        const d = new Uint8Array(68); new DataView(d.buffer).setUint32(0, 7, true); d.set(textBytes("unit-A", 32), 4); d.set(textBytes("fms 3.4.1", 32), 36);
+        return [d, [[0, 4, "system id", "Kaydı yapan sistemin numarası.", "7", "--writing"], [4, 32, "unit name", "Birim adı, sonu sıfırla doldurulur.", '"unit-A"', "--fill"], [36, 32, "software version", "Kaydeden yazılımın sürümü.", '"fms 3.4.1"', "--accent"]]];
+      }
+      if (tag === 3) {
+        const d = new Uint8Array(88), v = new DataView(d.buffer);
+        d.set(textBytes("flight_data", 32), 0); v.setUint16(32, 1, true); v.setUint16(34, 2, true); d.set(HASH, 36); v.setUint16(68, 2, true);
+        v.setUint16(72, 1, true); v.setUint16(74, 1, true); v.setUint32(76, 29, true); v.setUint16(80, 2, true); v.setUint16(82, 2, true); v.setUint32(84, 24, true);
+        return [d, [[0, 32, "model name", "Modelin adı.", '"flight_data"', "--fill"], [32, 2, "major", "Model sürümü, major.", "1", "--accent"], [34, 2, "minor", "Model sürümü, minor.", "2", "--accent"],
+          [36, 32, "model hash", "Modelin kanonik biçiminin SHA-256'sı (bu örnekte uydurma). Okuyucu elindeki modelle karşılaştırır.", "3C 97 F2 …", "--bad"], [68, 2, "type count", "Tip tablosundaki girdi sayısı.", "2", "--pending"], [70, 2, "reserved", "Ayrılmış.", "0", null],
+          [72, 8, "type 1", "id (2), tipin son değiştiği minor sürüm (2), serileştirilmiş boy (4).", "NavSample · 1 · 29 B", "--writing"], [80, 8, "type 2", "id (2), tipin son değiştiği minor sürüm (2), serileştirilmiş boy (4).", "GpsFix · 2 · 24 B", "--writing"]]];
+      }
+      if (tag === 4) { const t = textBytes(EMBED, 1647); return [t, [[0, 1647, "data", "Modelin JSON metni olduğu gibi. Okuyucu modeli dosyanın kendisinden alır.", "flight_data.json, 1.647 byte", "--slot"]]]; }
+      const d = new Uint8Array(32), v = new DataView(d.buffer);
+      d[0] = z ? 1 : 0; d[1] = z ? 2 : 0; d[2] = e ? 1 : 0; d[3] = e ? 2 : 0; v.setUint32(4, e ? 7 : 0, true); v.setUint32(8, 0, true); v.setUint32(12, 32768, true);
+      d[16] = e ? 16 : 0; d[17] = e ? 16 : 0; if (e) d.set(SALT, 24);
+      return [d, [
+        [0, 1, "compressor id", "<b>Compression algoritması</b>: 0 yok, 1 LZ4, 2–127 kütüphaneye ayrılmış, 128–255 sizin algoritmanız (<code>ICompressor::GetId()</code>).", z ? "1 = LZ4" : "0 = yok", "--pending"],
+        [1, 1, "compression mode", "0 kapalı, 1 kayıt bazında (kayıtlarda Z biti), 2 blok bazında.", z ? "2 = blok" : "0 = kapalı", "--pending"],
+        [2, 1, "cipher id", "Encryption algoritması: 0 yok, 1 Ascon-AEAD128, 128–255 sizin (<code>ICipher::GetId()</code>).", e ? "1 = Ascon-AEAD128" : "0 = yok", "--bad"],
+        [3, 1, "encryption mode", "0 kapalı, 1 kayıt bazında (E biti), 2 blok bazında.", e ? "2 = blok" : "0 = kapalı", "--bad"],
+        [4, 4, "key id", "Hangi key'in kullanıldığı; key'in kendisi hiç yazılmaz.", e ? "7" : "0", "--bad"],
+        [8, 4, "min size", "Kayıt bazında compression'da bundan kısa payload'lar denenmez.", "0", "--pending"],
+        [12, 4, "block size", "Blok modunda transform'dan önceki en büyük blok (buffer yarısı).", "32.768", "--slot"],
+        [16, 1, "nonce size", "Cipher'ın nonce boyu.", e ? "16" : "0", "--bad"],
+        [17, 1, "tag size", "Cipher'ın tag boyu.", e ? "16" : "0", "--bad"],
+        [18, 6, "reserved", "Ayrılmış.", "0", null],
+        [24, 8, "salt", "Bu dosyanın salt'ı; her nonce'un ilk 8 byte'ı.", e ? SALT.map((x) => x.toString(16).toUpperCase().padStart(2, "0")).join(" ") : "0", "--writing"]]];
+    }
+    const BLOCK_ABOUT = {
+      1: "Uygulamanın kendi byte'ları (<code>ChannelSettings::UserMetadata</code>), kütüphane yorumlamadan her dosyaya kopyalar. Görev numarası, kuyruk tescili gibi dosyaya ait bilgiyi okuyucuya taşır. İsteğe bağlı.",
+      2: "Dosyayı hangi sistemin, hangi birimin ve hangi yazılım sürümünün yazdığını söyler. Her dosyada bulunur; farklı birimlerden gelen kayıtları ayırmaya ve bir hatayı yazılım sürümüne bağlamaya yarar.",
+      3: "Modelli bir kanalda kayıtların hangi modele göre serileştirildiğini söyler: model adı, sürümü, hash'i ve her tipin boyu. Okuyucu elindeki modelin bu dosyaya uyup uymadığını hash'le anlar; daha eski ya da yeni bir modelle yazılmış kayıtları tip boylarından tanır.",
+      4: "Modelin JSON metninin kendisi (<code>IsModelEmbedded = true</code>). Dosya tek başına çözülebilir hâle gelir: okuyucunun ayrıca model dosyasına ihtiyacı kalmaz. Bedeli her dosyada metnin boyu kadar yer.",
+      5: "Dosyanın hangi transform'lardan geçtiğini söyler: hangi compression algoritması ve modu, hangi cipher, hangi key (yalnızca id'si) ve nonce'ların ilk yarısı olan salt. Sabit header'daki bayrak yalnızca \"sıkıştırılmış/şifreli\" der; okuyucu nasıl açacağını bu bloktan öğrenir. Yalnızca compression ya da encryption açıkken yazılır.",
+    };
+    const BLOCK_HUE = { 1: "--warn", 2: "--writing", 3: "--fill", 4: "--slot", 5: "--pending" };
+    let blockSel = null, blockPick = -1;
+    function renderBlock(h) {
+      const tags = h.blocks.map((b) => b[1]);
+      if (!tags.includes(blockSel)) blockSel = tags.includes(5) ? 5 : 2;
+      g("fhExt").innerHTML = segHtml([["sabit header", 136, "--file"], ...h.blocks.map(([n, tag, len, hue]) => [`${tag} ${n}`, 16 + pad8(len), hue])]);
+      [...g("fhExt").children].forEach((el, k) => {
+        if (k === 0) return;
+        const tag = h.blocks[k - 1][1];
+        el.dataset.tag = tag; el.style.cursor = "pointer";
+        if (tag === blockSel) el.style.outline = "2px solid var(--ink)";
+      });
+      const [name, tag] = h.blocks[tags.indexOf(blockSel)];
+      let fileOffset = 136;
+      for (const b of h.blocks) { if (b[1] === tag) break; fileOffset += 16 + pad8(b[2]); }
+      const [data, fields] = blockData(tag, h);
+      const head = new Uint8Array(16), hv = new DataView(head.buffer);
+      hv.setUint16(0, tag, true); hv.setUint16(2, 0, true); hv.setUint32(4, data.length, true);
+      const forCrc = new Uint8Array(8 + data.length); forCrc.set(head.subarray(0, 8)); forCrc.set(data, 8);
+      hv.setUint32(8, crc32(forCrc), true);
+      const padded = pad8(data.length);
+      const all = new Uint8Array(16 + padded); all.set(head); all.set(data, 16);
+      const parts = [[0, 2, "tag", "Bloğun ne tuttuğu.", `${tag} = ${name}`, "--file"], [2, 2, "flags", "Bu sürümde 0.", "0", "--file"],
+        [4, 4, "length", "Veri byte'ları, dolgu hariç.", `${data.length}`, "--file"], [8, 4, "CRC", "Blok header'ının ilk 8 byte'ı ile verinin CRC-32'si.", "0x" + hv.getUint32(8, true).toString(16).toUpperCase().padStart(8, "0"), "--bad"],
+        [12, 4, "reserved", "Ayrılmış.", "0", null],
+        ...fields.map(([o, sz, n, m, t, hue]) => [16 + o, sz, n, m, t, hue || null])];
+      if (padded > data.length) parts.push([16 + data.length, padded - data.length, "dolgu", "Veriyi 8'in katına tamamlayan sıfırlar.", `${padded - data.length} byte`, null]);
+      const owner = new Array(all.length);
+      parts.forEach(([o, sz], k) => { for (let b = o; b < o + sz && b < all.length; b++) owner[b] = k; });
+      const shown = Math.min(all.length, 160);
+      let dump = "";
+      for (let row = 0; row < Math.ceil(shown / 16); row++) {
+        dump += `<span>${(row * 16).toString(16).toUpperCase().padStart(2, "0")}</span>`;
+        for (let c = 0; c < 16; c++) {
+          const b = row * 16 + c;
+          if (b >= shown) { dump += "<em></em>"; continue; }
+          const k = owner[b], hue = parts[k][5] || "--line";
+          dump += `<i data-b="${b}" class="${blockPick >= 0 && owner[blockPick] === k ? "hl" : ""}${b === blockPick ? " pick" : ""}" style="--hue:var(${hue})">${all[b].toString(16).toUpperCase().padStart(2, "0")}</i>`;
+        }
+      }
+      g("fhBlockTitle").innerHTML = `${tag} · ${name}: dosya offset'i ${fileOffset}, ${16 + padded} byte (16 blok header'ı + ${data.length} veri${padded > data.length ? ` + ${padded - data.length} dolgu` : ""})${all.length > shown ? `; ilk ${shown} byte gösteriliyor` : ""}`;
+      g("fhBlockHex").innerHTML = dump;
+      g("fhBlockAbout").innerHTML = `<b>Ne işe yarar?</b> ${BLOCK_ABOUT[tag]}`;
+      g("fhBlockBytes").innerHTML = segHtml(parts.map(([, sz, n, , , hue]) => [n, sz, hue || "--line"]));
+      [...g("fhBlockBytes").children].forEach((el, k) => {
+        el.dataset.k = k; el.style.cursor = "pointer";
+        if (blockPick >= 0 && owner[blockPick] === k) el.style.outline = "2px solid var(--ink)";
+      });
+      if (blockPick >= 0 && blockPick < all.length) {
+        const [o, sz, n, , t] = parts[owner[blockPick]];
+        g("fhBlockInfo").innerHTML = `byte ${blockPick} (dosyada ${fileOffset + blockPick}) = 0x${all[blockPick].toString(16).toUpperCase().padStart(2, "0")} → <b>${n}</b>, byte'lar ${o}–${o + sz - 1}, alanın ${blockPick - o + 1}. byte'ı / ${sz} · ${t}`;
+      } else {
+        g("fhBlockInfo").textContent = "Bir byte'a ya da aşağıdaki tabloda bir alana dokunun.";
+      }
+      g("fhBlockFields").innerHTML = parts.map(([o, sz, n, m, t, hue], k) =>
+        `<tr data-k="${k}" class="${blockPick >= 0 && owner[blockPick] === k ? "sel" : ""}"><td><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(${hue || "--line"});margin-right:6px"></span>${n}</td><td>${o}${sz > 1 ? `–${o + sz - 1}` : ""}</td><td>${t}</td><td>${m}</td></tr>`).join("");
+      g("fhBlockFields").dataset.parts = JSON.stringify(parts.map((p) => p[0]));
+    }
+    g("fhExt").addEventListener("click", (ev) => { const seg = ev.target.closest("[data-tag]"); if (seg) { blockSel = +seg.dataset.tag; blockPick = -1; render(); } });
+    g("fhBlockBytes").addEventListener("click", (ev) => { const seg = ev.target.closest("[data-k]"); if (seg) { blockPick = JSON.parse(g("fhBlockFields").dataset.parts)[+seg.dataset.k]; render(); } });
+    g("fhBlockHex").addEventListener("click", (ev) => { const c = ev.target.closest("i[data-b]"); if (c) { blockPick = +c.dataset.b; render(); } });
+    g("fhBlockFields").addEventListener("click", (ev) => { const tr = ev.target.closest("tr[data-k]"); if (tr) { blockPick = JSON.parse(g("fhBlockFields").dataset.parts)[+tr.dataset.k]; render(); } });
+
+    function render() {
+      const h = build();
+      // Byte map: offset labels in column 1, fields placed by offset.
+      let grid = "";
+      for (let row = 0; row < h.b.length / 8; row++) grid += `<span class="off" style="grid-row:${row + 1};grid-column:1">${hex(row * 8, 2)}</span>`;
+      F.forEach(([off, size, , name, , hue], i) => {
+        const row = Math.floor(off / 8) + 1, col = (off % 8) + 2;
+        const span = Math.min(size, 8), rows = Math.ceil(size / 8);
+        grid += `<button type="button" data-i="${i}" class="${i === selected ? "sel" : ""}${hue ? "" : " reserved"}" ` +
+          `style="grid-row:${row} / span ${rows};grid-column:${col} / span ${span};${hue ? `--hue:var(${hue})` : ""}" ` +
+          `aria-label="${name}, offset ${off}, ${size} byte">${name}<small>${off} · ${size} B</small></button>`;
+      });
+      g("fhGrid").innerHTML = grid;
+      const [off, size, type, name, meaning, hue] = F[selected];
+      g("fhDetail").innerHTML = `<h4>${name}</h4><div class="meta">offset ${off} · ${size} byte${type ? ` · ${type}` : ""}</div><p>${meaning}</p><div class="val">${value(h, selected)}</div>`;
+      // Hex dump, 16 bytes per row; each byte coloured by its field.
+      const owner = new Array(136);
+      F.forEach(([o, s], i) => { for (let k = o; k < o + s; k++) owner[k] = i; });
+      let dump = "";
+      for (let r = 0; r < Math.ceil(h.b.length / 16); r++) {
+        dump += `<span>${hex(r * 16, 2)}</span>`;
+        for (let c = 0; c < 16; c++) {
+          const k = r * 16 + c;
+          if (k >= h.b.length) { dump += "<em></em>"; continue; }
+          const i = owner[k], fh = F[i][5];
+          dump += `<i data-b="${k}" class="${i === selected ? "hl" : ""}${k === pickByte ? " pick" : ""}" style="--hue:var(${fh || "--file"})">${h.b[k].toString(16).toUpperCase().padStart(2, "0")}</i>`;
+        }
+      }
+      g("fhHex").innerHTML = dump;
+      if (pickByte >= 0) {
+        const [o, sz, type, name] = F[owner[pickByte]];
+        g("fhByteInfo").innerHTML = `byte ${pickByte} (0x${pickByte.toString(16).toUpperCase().padStart(2, "0")}) = 0x${h.b[pickByte].toString(16).toUpperCase().padStart(2, "0")} → <b>${name}</b>${type ? ` (${type})` : ""}, byte'lar ${o}–${o + sz - 1}, alanın ${pickByte - o + 1}. byte'ı / ${sz}`;
+      } else {
+        g("fhByteInfo").textContent = "Bir byte'a dokunun: hangi alana ait olduğu burada görünür ve alan yukarıda seçilir.";
+      }
+      g("fhFlags").innerHTML = FLAGS.map((n, k) => `<div class="${h.flags & (1 << k) ? "on" : ""}"><b>${n}</b>bit ${k}</div>`).join("");
+      renderBlock(h);
+      g("fh-size").textContent = `${136 + h.ext} B`;
+      g("fh-extsize").textContent = `${h.ext} B`;
+      g("fh-crc").textContent = hex(h.v.getUint32(132, true), 8);
+      g("fh-flagsv").textContent = hex(h.flags, 2);
+      let note = h.flags & 1 ? "Dosya düzgün kapanmış: kayıt sayısı ve payload toplamı geçerli. "
+        : "Düzgün kapanmamış (kayıt sürerken güç gitti ya da dosya hâlâ yazılıyor): sayılar sıfır, okuyucu kayıtları sonuna kadar tarar. ";
+      if (!(h.flags & 2)) note += "UTC geçerli değil: oturum başlangıcı sistem saatinden; oturuma <code>SetUtcTime()</code> gelince header ve dosya adı düzeltilir. ";
+      if (h.flags & 128) note += "Compression ya da encryption açık: extension alanına transforms bloğu (tag 5) eklendi; algoritma ve mod oradadır, byte'ları aşağıda. Bu örnekte blok düzeni seçili; header'dan sonra kayıtlar değil bloklar gelir. ";
+      else note += "Compression ve encryption kapalı: transforms bloğu yazılmaz. \"compression\" kutusunu işaretleyince extension alanına eklenir ve algoritma (compressor id) orada görünür. ";
+      note += "Bir seçeneği değiştirince CRC de değişir: header'ın tek bir biti bozulsa okuyucu bunu görür.";
+      g("fhNote").innerHTML = note;
+      g("fhSample").innerHTML = sampleRows(h).map((r) => r.length === 1
+        ? `<tr><th colspan="3" style="color:var(--ink);background:var(--paper)">${r[0]}</th></tr>`
+        : `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join("");
+    }
+    g("fhGrid").addEventListener("click", (ev) => {
+      const button = ev.target.closest("button[data-i]");
+      if (button) { selected = +button.dataset.i; pickByte = F[selected][0]; render(); }
+    });
+    g("fhHex").addEventListener("click", (ev) => {
+      const cell = ev.target.closest("i[data-b]");
+      if (!cell) return;
+      pickByte = +cell.dataset.b;
+      selected = F.findIndex(([o, sz]) => pickByte >= o && pickByte < o + sz);
+      render();
+    });
+    for (const el of document.querySelectorAll("#fh input")) el.addEventListener("input", render);
+    render();
+  })();
+
+  // --- Example records of the one-file system log -------------------------------------------------
+  (function exampleRecords() {
+    const ENUMS = {
+      NavFix: ["None", "Fix2D", "Fix3D", "Differential"], Mode: ["Waiting", "Running", "Maintenance", "Test", "Sanitize"],
+      State: ["Opening", "Ready", "Healthy", "Degraded", "Idle", "Ibit", "DiscreteLine", "SanitizeInProgress", "Sanitized", "SanitizeFailed"],
+      Cause: ["Startup", "Command", "BitResult", "Fault", "Timeout"], BitTest: ["Pbit", "Cbit", "Ibit"], BitStatus: ["Pass", "Fail", "Aborted"],
+      Source: ["Operator", "Remote", "Internal"], Opcode: [null, "RequestRunning", "RequestTest", "StartIbit", "RequestWaiting", "SetRate"],
+      ReplyResult: ["Ok", "Rejected", "Failed", "Timeout"],
+    };
+    const ENUM_SIZE = { NavFix: 1, Mode: 1, State: 1, Cause: 1, BitTest: 1, BitStatus: 1, Source: 1, Opcode: 2, ReplyResult: 1 };
+    const TYPES = {
+      1: ["NavSample", ["T"], [["latitude", "f64", "deg"], ["longitude", "f64", "deg"], ["altitude", "f32", "m"], ["velocity", "f32[3]", "m/s"], ["attitude", "f32[3]", "deg"], ["fix", "NavFix"]]],
+      2: ["ModeChange", ["S", "T", "C"], [["fromMode", "Mode"], ["fromState", "State"], ["toMode", "Mode"], ["toState", "State"], ["cause", "Cause"], ["event", "u16"]]],
+      3: ["BitResult", ["S", "T", "C"], [["test", "BitTest"], ["status", "BitStatus"], ["failedItems", "u16"], ["failureMask", "u64"], ["duration", "u32", "ms"]]],
+      4: ["Command", ["S", "T", "C"], [["id", "u32"], ["source", "Source"], ["opcode", "Opcode"], ["argCount", "u8"], ["args", "i32[4]"]]],
+      5: ["Reply", ["S", "T", "C"], [["commandId", "u32"], ["opcode", "Opcode"], ["result", "ReplyResult"], ["detail", "i32"], ["text", "char[32]"]]],
+      65535: ["Loss", ["T", "C"], [["cause", "u8"], ["reserved", "u8"], ["entries", "u16"], ["first", "u64", "ns"], ["last", "u64", "ns"], ["type", "u16"], ["reserved", "u16"], ["count", "u32"]]],
+    };
+    const LOSS_CAUSES = [null, "buffer-full", "write-error", "cancelled", "abandoned", "transform-failed"];
+    const s = (x) => BigInt(Math.round(x * 1e9));
+    // seq: the channel counter; written only into records whose type has S. Lost records use numbers too.
+    const RECORDS = [
+      [2, 0, s(0.120), { fromMode: 0, fromState: 0, toMode: 0, toState: 1, cause: 0, event: 1 }],
+      [3, 1, s(1.850), { test: 0, status: 0, failedItems: 0, failureMask: 0n, duration: 1730 }],
+      [1, 2, s(2.000), { latitude: 41.015137, longitude: 28.97953, altitude: 112.5, velocity: [0, 0, 0], attitude: [0.4, -1.2, 87.5], fix: 2 }],
+      [4, 3, s(2.013), { id: 1, source: 0, opcode: 1, argCount: 0, args: [0, 0, 0, 0] }],
+      [2, 4, s(2.014), { fromMode: 0, fromState: 1, toMode: 1, toState: 2, cause: 1, event: 12 }],
+      [5, 5, s(2.015), { commandId: 1, opcode: 1, result: 0, detail: 0, text: "running" }],
+      [1, 6, s(2.020), { latitude: 41.015139, longitude: 28.979534, altitude: 112.6, velocity: [12.3, -0.8, 0.1], attitude: [0.5, -1.1, 87.6], fix: 2 }],
+      [65535, null, s(2.100), { cause: 1, reserved: 0, entries: 1, first: s(2.040), last: s(2.080), type: 1, reserved2: 0, count: 3 }],
+      [4, 10, s(2.101), { id: 2, source: 1, opcode: 5, argCount: 1, args: [100, 0, 0, 0] }],
+    ];
+    const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+    const crc32 = (b) => { let c = 0xFFFFFFFF; for (const x of b) c = crcTable[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+    const HUES = ["--fill", "--writing", "--pending", "--slot", "--accent", "--warn"];
+
+    function encode([type, seq, ts, values]) {
+      const [name, parts, fields] = TYPES[type];
+      const out = [], spans = [];   // spans: [label, start, size, hue, kind, text, fieldIndex]
+      const put = (label, bytes, hue, text, kind, fi) => { spans.push([label, out.length, bytes.length, hue, kind, text, fi]); out.push(...bytes); };
+      const le = (n, size) => { const b = new Uint8Array(size), v = new DataView(b.buffer);
+        if (size === 1) v.setUint8(0, n); else if (size === 2) v.setUint16(0, n, true); else if (size === 4) v.setUint32(0, n >>> 0, true); else v.setBigUint64(0, BigInt.asUintN(64, BigInt(n)), true);
+        return Array.from(b); };
+      // Payload first, so that the header knows its length.
+      const payload = [], pspans = [];
+      fields.forEach(([fname, ftype, unit], fi) => {
+        const key = type === 65535 && fi === 6 ? "reserved2" : fname;
+        const value = values[key];
+        const start = payload.length, b = [];
+        let text;
+        if (ENUM_SIZE[ftype]) { b.push(...le(value, ENUM_SIZE[ftype])); text = `${ENUMS[ftype][value]} (${value})`; }
+        else if (ftype === "f64" || ftype === "f32" || ftype.startsWith("f32[")) {
+          const arr = Array.isArray(value) ? value : [value], size = ftype === "f64" ? 8 : 4;
+          for (const x of arr) { const t = new Uint8Array(size), v = new DataView(t.buffer); size === 8 ? v.setFloat64(0, x, true) : v.setFloat32(0, x, true); b.push(...t); }
+          text = (Array.isArray(value) ? `[${arr.join(", ")}]` : String(value)) + (unit ? ` ${unit}` : "");
+        } else if (ftype === "i32[4]") { for (const x of value) b.push(...le(x, 4)); text = `[${value.join(", ")}]`; }
+        else if (ftype === "char[32]") { const t = new Uint8Array(32); t.set(new TextEncoder().encode(value)); b.push(...t); text = `"${value}"`; }
+        else { const size = { u8: 1, u16: 2, u32: 4, i32: 4, u64: 8 }[ftype]; b.push(...le(value, size));
+          text = typeof value === "bigint" ? value.toString() : String(value);
+          if (type === 65535 && fname === "cause") text = `${LOSS_CAUSES[value]} (${value})`;
+          if (type === 65535 && fname === "type") text = `${TYPES[value][0]} (${value})`;
+          if (unit === "ns") text = `${(Number(value) / 1e9).toFixed(3)} s`;
+          else if (unit) text += ` ${unit}`; }
+        payload.push(...b);
+        pspans.push([fname, start, b.length, HUES[fi % HUES.length], ftype, text, fi]);
+      });
+      const flags = (parts.includes("S") ? 1 : 0) | (parts.includes("T") ? 2 : 0) | (parts.includes("C") ? 8 : 0);
+      put("length", le(payload.length, 2), "--file", `${payload.length} byte payload`, "u16");
+      put("type", le(type, 2), "--fill", `${type} = ${name}`, "u16");
+      put("flags", [flags], "--accent", "0x" + flags.toString(16).padStart(2, "0") + " = " + ["S", "T", "U", "C"].filter((_, k) => flags & (1 << k)).join(" | "), "u8");
+      if (flags & 1) put("sequence", le(seq, 4), "--pending", String(seq), "u32");
+      if (flags & 2) put("timestamp", le(ts, 8), "--writing", `${tr(Number(ts))} ns = ${(Number(ts) / 1e9).toFixed(3)} s`, "u64");
+      const headerSize = out.length;
+      for (const [l, st, sz, h, k, t, fi] of pspans) spans.push([l, headerSize + st, sz, h, k, t, fi]);
+      out.push(...payload);
+      if (flags & 8) { const c = crc32(out); put("crc", le(c, 4), "--bad", "0x" + c.toString(16).toUpperCase().padStart(8, "0") + " (header + payload)", "u32"); }
+      return { name, type, seq: flags & 1 ? seq : null, ts, bytes: Uint8Array.from(out), spans, headerSize, payloadSize: payload.length };
+    }
+
+    const recs = RECORDS.map(encode);
+    let sel = 3, pick = -1;
+    const summary = (r, v) => {
+      if (r.type === 1) return `${v.latitude.toFixed(5)}, ${v.longitude.toFixed(5)}, ${v.altitude} m`;
+      if (r.type === 2) return `${ENUMS.Mode[v.fromMode]}/${ENUMS.State[v.fromState]} → ${ENUMS.Mode[v.toMode]}/${ENUMS.State[v.toState]} (${ENUMS.Cause[v.cause]})`;
+      if (r.type === 3) return `${ENUMS.BitTest[v.test]} ${ENUMS.BitStatus[v.status]}, ${v.duration} ms`;
+      if (r.type === 4) return `#${v.id} ${ENUMS.Source[v.source]} ${ENUMS.Opcode[v.opcode]}${v.argCount ? ` (${v.args.slice(0, v.argCount).join(", ")})` : ""}`;
+      if (r.type === 5) return `#${v.commandId} ${ENUMS.Opcode[v.opcode]} → ${ENUMS.ReplyResult[v.result]} "${v.text}"`;
+      return `KAYIP: ${LOSS_CAUSES[v.cause]}, NavSample ×${v.count}`;
+    };
+
+    function render() {
+      g("rxList").innerHTML = recs.map((r, i) => `<tr data-i="${i}" class="${i === sel ? "sel" : ""}"><td>#${i}</td><td>${r.type === 65535 ? "0xFFFF" : r.type} ${r.name}</td><td>${r.seq ?? "–"}</td><td>${(Number(r.ts) / 1e9).toFixed(3)} s</td><td>${r.bytes.length} B</td><td>${summary(r, RECORDS[i][3])}</td></tr>`).join("");
+      const r = recs[sel];
+      g("rxBytes").innerHTML = segHtml(r.spans.map(([l, , sz, h]) => [l, sz, h]));
+      const owner = new Array(r.bytes.length);
+      r.spans.forEach(([, st, sz], k) => { for (let b = st; b < st + sz; b++) owner[b] = k; });
+      let dump = "";
+      for (let row = 0; row < Math.ceil(r.bytes.length / 16); row++) {
+        dump += `<span>${(row * 16).toString(16).toUpperCase().padStart(2, "0")}</span>`;
+        for (let c = 0; c < 16; c++) {
+          const b = row * 16 + c;
+          if (b >= r.bytes.length) { dump += "<em></em>"; continue; }
+          const k = owner[b], hl = pick >= 0 && owner[pick] === k;
+          dump += `<i data-b="${b}" class="${hl ? "hl" : ""}${b === pick ? " pick" : ""}" style="--hue:var(${r.spans[k][3]})">${r.bytes[b].toString(16).toUpperCase().padStart(2, "0")}</i>`;
+        }
+      }
+      g("rxHex").innerHTML = dump;
+      if (pick >= 0) {
+        const [l, st, sz, , kind, text] = r.spans[owner[pick]];
+        g("rxByteInfo").innerHTML = `byte ${pick} (0x${pick.toString(16).toUpperCase()}) = 0x${r.bytes[pick].toString(16).toUpperCase().padStart(2, "0")} → <b>${l}</b>${kind ? ` (${kind})` : ""}, byte'lar ${st}–${st + sz - 1}, alanın ${pick - st + 1}. byte'ı / ${sz} · ${text}`;
+      } else {
+        g("rxByteInfo").textContent = "Bir byte'a dokunun: hangi alana ait olduğu ve alanın değeri burada görünür.";
+      }
+      g("rxFields").innerHTML = r.spans.map(([l, st, sz, h, kind, text], k) =>
+        `<tr data-k="${k}" class="${pick >= 0 && owner[pick] === k ? "sel" : ""}"><td><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(${h});margin-right:6px"></span>${l}</td><td>${kind || ""}</td><td>${st}${sz > 1 ? `–${st + sz - 1}` : ""}</td><td>${text}</td></tr>`).join("");
+      let note = `Header ${r.headerSize} byte, payload ${r.payloadSize} byte, toplam ${r.bytes.length} byte. `;
+      if (r.type === 1) note += "NavSample yalnızca zaman taşır (S ve C yok): 50 Hz'te her byte'ın önemi büyük. Sequence number yazılmasa da kanal sayacı bu kaydı sayar. ";
+      else if (r.type === 65535) note += "Loss record tip 0xFFFF'tir, zaman ve CRC taşır, sequence number taşımaz. 2,040–2,080 s arasında buffer dolu olduğu için 3 NavSample düştü; sonraki Command'ın numarası 10: Reply (5) ile arada 1 kayıt (NavSample #6) var, beklenen 7 olurdu, aradaki 3 numara bu loss record'la açıklanır. ";
+      else note += "Event kayıtları sequence number, zaman ve CRC taşır. CRC header'ın ve payload'ın byte'ları üzerinden hesaplanır. ";
+      g("rxNote").innerHTML = note;
+    }
+    g("rxList").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-i]"); if (tr) { sel = +tr.dataset.i; pick = -1; render(); } });
+    g("rxHex").addEventListener("click", (e) => { const i = e.target.closest("i[data-b]"); if (i) { pick = +i.dataset.b; render(); } });
+    g("rxFields").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-k]"); if (tr) { pick = recs[sel].spans[+tr.dataset.k][1]; render(); } });
+    render();
+  })();
+
+  // --- Record header builder -------------------------------------------------------------
+  function renderHeader() {
+    const sync = g("hb-sync").checked, S = g("hb-s").checked, T = g("hb-t").checked, C = g("hb-c").checked;
+    const Z = g("hb-z").checked, E = g("hb-e").checked, X = g("hb-x").checked;
+    const u = Math.round(num("hb-u", 0, 255, 0));
+    const p = Math.round(num("hb-p", 0, 1000000, 45));
+    const ratio = num("hb-r", 5, 100, 50) / 100;
+    g("hbRatioLabel").style.display = Z ? "" : "none";
+    // The stored payload: Z form (original size + compressed data), then E wraps it (counter, ciphertext, tag).
+    const packed = Math.ceil(p * ratio);
+    const zApplied = Z && p >= 5 && 4 + packed < p;    // a payload that does not shrink is stored as it is
+    const body = zApplied ? 4 + packed : p;
+    const stored = body + (E ? 8 + 16 : 0);
+    const L = stored > 65535;
+    const xSize = X ? 1 + 2 + 4 : 0;                   // size byte, one entry: tag, size, 4 bytes
+    const segs = [];
+    if (sync) segs.push(["sync", 4, "--slot"]);
+    segs.push(["length", 2, "--file"], ["type", 2, "--fill"], ["flags", 1, "--accent"]);
+    if (X) segs.push(["extension", xSize, "--warn"]);
+    if (L) segs.push(["long length", 4, "--file"]);
+    if (S) segs.push(["sequence", 4, "--pending"]);
+    if (T) segs.push(["timestamp", 8, "--writing"]);
+    if (u) segs.push(["user hdr", 1 + u, "--warn"]);
+    const head = segs.reduce((n, sg) => n + sg[1], 0);
+    if (E) segs.push(["nonce sayacı", 8, "--slot"]);
+    if (zApplied) {
+      segs.push(["açılmış boy", 4, "--slot"], [E ? "sıkıştırılmış payload (açılmış boyla birlikte şifreli)" : "sıkıştırılmış payload", packed, null]);
+    } else {
+      segs.push([E ? "şifreli payload" : "payload", p, null]);
+    }
+    if (E) segs.push(["tag", 16, "--bad"]);
+    if (C) segs.push(["crc", 4, "--bad"]);
+    g("hbBytes").innerHTML = segHtml(segs);
+    const total = segs.reduce((n, sg) => n + sg[1], 0);
+    // In the buffer the payload is plain; an encrypted record keeps room for counter and tag.
+    const buffered = (sync ? 4 : 0) + 5 + xSize + (p + (E ? 24 : 0) > 65535 ? 4 : 0) + (S ? 4 : 0) + (T ? 8 : 0) +
+      (u ? 1 + u : 0) + p + (E ? 24 : 0) + (C ? 4 : 0);
+    const bits = [["S", S], ["T", T], ["U", u > 0], ["C", C], ["L", L], ["Z", zApplied], ["E", E], ["X", X]];
+    let value = 0;
+    bits.forEach(([, on], i) => { if (on) value |= 1 << i; });
+    g("hbFlags").innerHTML = bits.map(([name, on], i) => `<div class="${on ? "on" : ""}"><b>${name}</b>bit ${i}</div>`).join("");
+    g("hb-total").textContent = tr(total);
+    g("hb-head").textContent = `${head} B`;
+    g("hb-old").textContent = buffered <= 8192 ? tr(Math.floor(8192 / buffered)) : "sığmaz";
+    g("hb-hex").textContent = "0x" + value.toString(16).toUpperCase().padStart(2, "0");
+    let note = `Header ${head} byte; <code>length</code> diskteki payload boyunu tutar: ${tr(stored)} byte. `;
+    if (L) note += "Bu boy 65535 byte'tan büyük: <code>length</code> 0 yazılır, L biti set edilir ve gerçek boy 4 byte'lık <i>long length</i> parçasında taşınır. ";
+    if (Z && !zApplied) note += "<b>Z istendi ama uygulanmadı:</b> sıkışmış hâl (4 byte boy dahil) açık payload'dan küçük olmadığı için kayıt açık yazılır ve Z biti set edilmez. ";
+    else if (zApplied) note += `Z: payload'ın önünde açılmış boy (u32, ${tr(p)}), ardından sıkıştırılmış ${tr(packed)} byte (örnek oran %${Math.round(ratio * 100)}; gerçek oran veriye bağlı). `;
+    if (E) note += `E: payload nonce sayacı (8) + ${zApplied ? "Z biçimindeki payload'ın" : "payload'ın"} şifreli hâli + 16 byte tag. Header açık kalır ama doğrulamaya katılır; compression her zaman encryption'dan önce yapılır. `;
+    if (X) note += "X: 1 byte extension boyu (6) ve bir girdi: tag 1, boy 4, 4 byte veri. Sürüm 1 hiç girdi tanımlamaz ve X'i set etmez; bu, ileride eklenecek bir bilginin nasıl duracağını gösterir. Eski okuyucu bilmediği tag'i boyuna bakarak atlar. ";
+    if (u) note += `User header çağrıyla verildiği için U biti set; önünde 1 byte'lık boy (${u}) var. `;
+    if (C) note += "CRC diskteki byte'ların (sıkışmış ve şifreli hâlin) üzerindendir. ";
+    if (!S) note += "S yok: bu tip kayıp denetiminde sayılır ama kendi sequence number'ını taşımaz. ";
+    if (buffered !== total) note += `Buffer'da kayıt ${tr(buffered)} byte yer tutar${E ? " (şifrelenecek kayıt sayaç ve tag için 24 byte fazla ayırır)" : ""}${zApplied ? "; compression writer'da yapılır, buffer'da payload açıktır" : ""}. `;
+    if (buffered > 8192) note += `<b style="color:var(--bad)">Bu kayıt 8 KiB'lık buffer yarısına sığmıyor: <code>AddChannel()</code> reddeder; daha büyük buffer verin.</b>`;
+    g("hbNote").innerHTML = note;
+  }
+  for (const el of document.querySelectorAll("#hbControls input")) el.addEventListener("input", renderHeader);
+  renderHeader();
+
+  // --- Per-type headers (one-file system log) ------------------------------------------------------
+  (function renderTypes() {
+    const STC = ["sequence", "timestamp", "crc"];
+    const types = [
+      ["1 NavSample", 45, ["timestamp"], 50], ["2 ModeChange", 7, STC, 7], ["3 BitResult", 16, STC, 2],
+      ["4 Command", 24, STC, 5], ["5 Reply", 43, STC, 5],
+    ];
+    const size = { sequence: 4, timestamp: 8, crc: 4 };
+    const hue = { sequence: "--pending", timestamp: "--writing", crc: "--bad" };
+    const rows = types.map(([name, payload, parts]) => {
+      const head = 5 + parts.reduce((n, k) => n + size[k], 0);
+      return { name, payload, parts, total: head + payload };
+    });
+    const max = Math.max(...rows.map((r) => r.total));
+    g("tbRecs").innerHTML = rows.map((r) => {
+      const pieces = [["--file", 2], ["--fill", 2], ["--accent", 1]];
+      for (const k of ["sequence", "timestamp"]) if (r.parts.includes(k)) pieces.push([hue[k], size[k]]);
+      pieces.push([null, r.payload]);
+      if (r.parts.includes("crc")) pieces.push(["--bad", 4]);
+      const strip = pieces.map(([h, n]) => `<i class="${h ? "" : "pl"}" style="flex:${n} 0 0;${h ? `--hue:var(${h})` : ""}"></i>`).join("");
+      return `<div class="rec"><span>${r.name.split(" ")[1]}</span><div class="strip" style="width:${(100 * r.total / max).toFixed(1)}%">${strip}</div></div>`;
+    }).join("");
+
+  })();
+
+  // --- Sequence and loss records ----------------------------------------------------------
+  const LT = "ACBDCACDBCADCBAC".split("");
+  const BASE = 10;
+  const SDEFAULT = [4, 5, 11];
+  const isS = (t) => t === "A" || t === "B";
+  let dropped = new Set(SDEFAULT);
+  function renderLoss() {
+    const lossOn = g("ls-on").checked;
+    g("lsSent").innerHTML = LT.map((t, i) => {
+      const d = dropped.has(i);
+      return `<button type="button" class="cell${isS(t) ? " s" : ""}${d ? " dropped" : ""}" data-i="${i}" aria-pressed="${d}" title="${d ? "düştü: geri al" : "düşür"}">${t}<small>${BASE + i}</small></button>`;
+    }).join("");
+    const stream = [];
+    let pending = {};
+    const flush = (atStop) => {
+      const n = Object.values(pending).reduce((a, b) => a + b, 0);
+      if (lossOn && n) stream.push({ loss: pending, n, atStop });
+      pending = {};
+    };
+    LT.forEach((t, i) => {
+      if (dropped.has(i)) { pending[t] = (pending[t] || 0) + 1; return; }
+      flush(false);
+      stream.push({ t, seq: isS(t) ? BASE + i : null });
+    });
+    flush(true);
+    const lossText = (o) => Object.keys(o).sort().map((k) => `${k}:${o[k]}`).join(", ");
+    g("lsFile").innerHTML = stream.map((e) => e.loss
+      ? `<span class="cell loss">LOSS<small>{${lossText(e.loss)}}${e.atStop ? " · kapanış" : ""}</small></span>`
+      : `<span class="cell${e.seq !== null ? " s" : ""}">${e.t}<small>${e.seq !== null ? e.seq : "·"}</small></span>`).join("");
+    // Reader: sequence check with loss records.
+    let a = BASE - 1, aLabel = "dosya başı", k = 0, lossSum = 0;
+    let gaps = 0, explained = 0;
+    const byType = {};
+    const lines = [];
+    for (const e of stream) {
+      if (e.loss) { lossSum += e.n; for (const [t, n] of Object.entries(e.loss)) byType[t] = (byType[t] || 0) + n; continue; }
+      if (e.seq === null) { k++; continue; }
+      const excess = (e.seq - a) - (k + 1);
+      if (excess > 0) {
+        const ex = Math.min(excess, lossSum);
+        gaps += excess; explained += ex;
+        lines.push(`<p class="check ${ex === excess ? "good" : "bad"}">${aLabel} → ${e.t}${e.seq}: arada ${k} kayıt, beklenen fark ${k + 1}, gerçek fark ${e.seq - a} → <b>${excess} kayıp</b>. ${lossOn ? (ex === excess ? "Loss record hepsini açıklıyor." : `Loss record'la açıklanan ${ex}, açıklanamayan ${excess - ex}.`) : "Hangi tipten olduğu bilinmiyor."}</p>`);
+      }
+      a = e.seq; aLabel = `${e.t}${e.seq}`; k = 0; lossSum = 0;
+    }
+    const tail = LT.length - 1 - LT.map(isS).lastIndexOf(true);
+    const tailDropped = [...dropped].filter((i) => i > LT.map(isS).lastIndexOf(true)).length;
+    if (tailDropped) {
+      lines.push(`<p class="check ${lossOn ? "good" : "bad"}">Son S'li kayıttan sonra ${tailDropped} kayıt düştü. Bunu sequence göremez; ${lossOn ? "kayıt durdurulurken yazılan loss record bildiriyor." : "loss record kapalı olduğu için hiçbir yerde görünmüyor."}</p>`);
+    }
+    if (!lines.length) lines.push(`<p class="check good">Boşluk yok: her S'li kayıt çiftinde fark beklenene eşit.</p>`);
+    g("lsCheck").innerHTML = lines.join("");
+    const typeLine = lossOn ? (Object.keys(byType).length ? Object.keys(byType).sort().map((t) => `${t} ${byType[t]}`).join("   ") : "-") : "(loss record yok)";
+    const total = Object.values(byType).reduce((x, y) => x + y, 0);
+    g("lsDump").querySelector("code").textContent =
+      `loss by type      ${typeLine}\n` +
+      `loss by cause     ${lossOn ? `buffer-full ${total}` : "-"}\n` +
+      `sequence check    gaps ${gaps}, explained ${explained}, unexplained ${gaps - explained}`;
+    void tail;
+  }
+  g("lsSent").addEventListener("click", (ev) => {
+    const b = ev.target.closest("button[data-i]");
+    if (!b) return;
+    const i = +b.dataset.i;
+    if (dropped.has(i)) dropped.delete(i); else dropped.add(i);
+    renderLoss();
+  });
+  g("ls-on").addEventListener("input", renderLoss);
+  g("ls-reset").addEventListener("click", () => { dropped = new Set(SDEFAULT); renderLoss(); });
+  g("ls-clear").addEventListener("click", () => { dropped = new Set(); renderLoss(); });
+  renderLoss();
+
+  // --- Compressed and encrypted record strips, nonce -----------------------------------------
+  g("zRec").innerHTML = segHtml([["length", 2, "--file"], ["type", 2, "--fill"], ["flags · T Z", 1, "--accent"], ["timestamp", 8, "--writing"],
+    ["açılmış boy", 4, "--slot"], ["sıkıştırılmış", 30000, null], ["crc", 4, "--bad"]]).replace("30.000 B", "≈ 30.000 B");
+  g("eRec").innerHTML = segHtml([["length", 2, "--file"], ["type", 2, "--fill"], ["flags · S T E", 1, "--accent"], ["sequence", 4, "--pending"],
+    ["timestamp", 8, "--writing"], ["nonce sayacı", 8, "--slot"], ["şifreli payload", 48, null], ["tag", 16, "--bad"], ["crc", 4, "--bad"]]);
+  const salt = ["9F", "3A", "C1", "07", "5E", "B2", "48", "D9"], ctr = ["00", "00", "00", "00", "00", "00", "01", "2A"];
+  g("saltCounter").innerHTML = ["00", "2A"].map((b) => `<i style="--hue:var(--accent)">${b}</i>`).join("") +
+    ["00", "00", "01", "7F"].map((b) => `<i style="--hue:var(--slot)">${b}</i>`).join("") +
+    ["00", "03"].map((b) => `<i style="--hue:var(--pending)">${b}</i>`).join("");
+  g("nonce").innerHTML = salt.map((b) => `<i style="--hue:var(--slot)">${b}</i>`).join("") + ctr.map((b) => `<i style="--hue:var(--pending)">${b}</i>`).join("");
+
+  // --- Memory needed per compression site ----------------------------------------------------
+  function renderMem() {
+    const rate = num("zm-rate", 1000, 1e9, 256000), buf = num("zm-buf", 1, 1024, 64) * 1024;
+    const r = num("zm-ratio", 5, 100, 50) / 100, iv = num("zm-int", 0.05, 10, 1);
+    const hdr = 32, bound = (n) => n + Math.floor(n / 255) + 16, work = 16384;
+    const rows = [
+      ["Writer'da, kayıt bazında", "üretici: yalnızca kopya", [[2 * Math.max(rate * iv, buf + hdr), "--fill", "kanal buffer'ı (açık veri)"], [Math.max(rate * iv, buf + hdr), "--slot", "transform buffer (bir yarı)"], [work, "--pending", "LZ4 workspace"]]],
+      ["Üreticide: RecordCompressed()", "üretici: compression süresi", [[2 * Math.max(rate * r * iv, bound(buf) + 4 + hdr), "--fill", "kanal buffer'ı (sıkışık)"], [bound(buf) + 4, "--slot", "scratch"], [work, "--pending", "LZ4 workspace"]]],
+    ];
+    const max = Math.max(...rows.map(([, , parts]) => parts.reduce((n, p) => n + p[0], 0)));
+    g("zmBars").innerHTML = rows.map(([name, cost, parts]) => {
+      const lib = parts.filter((p) => !p[3]).reduce((n, p) => n + p[0], 0);
+      const user = parts.filter((p) => p[3]).reduce((n, p) => n + p[0], 0);
+      const track = parts.map(([n, h, label, u]) => `<i class="${u ? "user" : ""}" style="width:${(100 * n / max).toFixed(2)}%;--hue:var(${h})" title="${label}: ${kib(n)}"></i>`).join("");
+      return `<div class="mbar"><div class="lbl">${name}<small>kütüphane ${kib(lib)}${user ? ` + sizin ${kib(user)}` : ""} · ${cost}</small></div><div class="track">${track}</div></div>`;
+    }).join("") +
+      `<div class="legend"><span style="--hue:var(--fill)">kanal buffer'ı</span><span style="--hue:var(--slot)">transform buffer / scratch</span><span style="--hue:var(--pending)">LZ4 workspace</span></div>`;
+    const disk = rate * r;
+    const flushData = rate * iv, half1 = Math.max(flushData, buf + hdr), half2 = Math.max(rate * r * iv, bound(buf) + 4 + hdr);
+    const why = (a, b, la, lb) => a >= b ? `${la} (${kib(a)}) belirler` : `${lb} (${kib(b)}) belirler`;
+    const row = (part, how, size, head) => head ? `<tr><th colspan="3" style="color:var(--ink);background:var(--paper)">${part}</th></tr>` : `<tr><td>${part}</td><td>${how}</td><td>${kib(size)}</td></tr>`;
+    g("zmTable").innerHTML = [
+      row("1 · Writer'da, kayıt bazında", "", 0, true),
+      row("kanal buffer'ı", `2 × max(hız × flush aralığı = ${kib(flushData)}, buffer + header = ${kib(buf + hdr)}); ${why(flushData, buf + hdr, "flush aralığının verisi", "en büyük kayıt")}. Veri buffer'da açık durur.`, 2 * half1),
+      row("transform buffer", "writer sıkıştırdığı yarıyı buraya yazar; sıkışık kayıt açıktan büyük olamayacağı için bir yarı yeter", half1),
+      row("LZ4 workspace", "LZ4'ün hash tablosu, sabit 16 KiB; writer'ın tek thread'i kullanır", work),
+      row("2 · Üreticide: RecordCompressed()", "", 0, true),
+      row("kanal buffer'ı", `2 × max(hız × oran × flush aralığı = ${kib(rate * r * iv)}, en kötü kayıt = ${kib(bound(buf) + 4 + hdr)}); en kötü kayıt sıkışmayan veridir: LZ4 sınırı (n + n/255 + 16) + 4 byte boy + header`, 2 * half2),
+      row("scratch", "sizin thread'inizin compression çıktısı: LZ4 sınırı + 4 byte", bound(buf) + 4),
+      row("LZ4 workspace", "sizin thread'inizin; birden çok üretici aynı anda sıkıştırıyorsa her birine ayrı", work),
+    ].join("");
+    const libs = [2 * half1 + half1 + work, 2 * half2 + bound(buf) + 4 + work];
+    const best = libs[0] <= libs[1] ? "writer'da kayıt bazında" : "<code>RecordCompressed()</code>";
+    g("zmNote").innerHTML = `Diske giden: yaklaşık <b>${tr(disk / 1024)} KiB/s</b>, günde ${(disk * 86400 / 1e9).toLocaleString("tr-TR", { maximumFractionDigits: 1 })} GB. ` +
+      `Bir buffer ${(buf / rate * 1000).toLocaleString("tr-TR", { maximumFractionDigits: 0 })} ms'de dolar. Bu değerlerle kütüphanenin en az bellekle çalıştığı yol: <b>${best}</b> (${kib(Math.min(libs[0], libs[1]))}). ` +
+      `Seçim yalnızca bellek değildir: writer'da sıkıştırmak üreticiye yalnızca bir kopya maliyeti bindirir; <code>RecordCompressed()</code> compression süresini sizin thread'inize taşır ama kanal buffer'ı sıkışık veriyle küçülür.`;
+  }
+  for (const el of document.querySelectorAll("#zmControls input")) el.addEventListener("input", renderMem);
+  renderMem();
+
+})();
+</script>
+
+<script>
+"use strict";
+(function guideShell() {
+  const sections = [...document.querySelectorAll("main > section")];
+  const links = [...document.querySelectorAll("#toc a[data-page]")];
+  const order = links.map((a) => a.dataset.page);
+  const titleOf = (id) => (links.find((a) => a.dataset.page === id) || {}).textContent || id;
+  const groupOf = (id) => { const a = links.find((x) => x.dataset.page === id); return a ? a.closest(".ngroup").querySelector(".nhead").textContent : ""; };
+  const slug = (t) => t.toLowerCase().replace(/ı/g, "i").replace(/ğ/g, "g").replace(/ü/g, "u").replace(/ş/g, "s").replace(/ö/g, "o").replace(/ç/g, "c").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+  // Per page: breadcrumb, "on this page" chips, previous / next.
+  for (const sec of sections) {
+    const id = sec.id, k = order.indexOf(id);
+    if (id !== "baslangic") {
+      const crumb = document.createElement("div");
+      crumb.className = "crumb"; crumb.textContent = groupOf(id);
+      sec.prepend(crumb);
+    }
+    const heads = [...sec.querySelectorAll(":scope > h3, :scope > .box > h3")].filter((h) => !h.id || h.id !== "title");
+    heads.forEach((h) => { if (!h.id) h.id = id + "--" + slug(h.textContent); });
+    if (heads.length >= 3 && id !== "baslangic" && id !== "basvuru") {
+      const nav = document.createElement("nav");
+      nav.className = "onpage"; nav.setAttribute("aria-label", "Bu sayfada");
+      nav.innerHTML = "<span>Bu sayfada:</span>" + heads.map((h) => `<a href="#${h.id}">${h.textContent}</a>`).join("");
+      const h2 = sec.querySelector(":scope > h2");
+      (h2 ? h2.nextElementSibling : sec.firstElementChild).before(nav);
+    }
+    const pager = document.createElement("div");
+    pager.className = "pager";
+    const prev = order[k - 1], next = order[k + 1];
+    pager.innerHTML = (prev ? `<a class="prev" href="#${prev}"><small>← Önceki</small>${titleOf(prev)}</a>` : "") +
+      (next ? `<a class="next" href="#${next}"><small>Sonraki →</small>${titleOf(next)}</a>` : "");
+    sec.append(pager);
+  }
+
+  function show() {
+    const raw = decodeURIComponent(location.hash.slice(1)) || "baslangic";
+    let target = document.getElementById(raw);
+    let page = target ? (target.matches("main > section") ? target : target.closest("main > section")) : null;
+    if (!page) { page = document.getElementById("baslangic"); target = page; }
+    for (const sec of sections) sec.classList.toggle("active", sec === page);
+    for (const a of links) a.classList.toggle("on", a.dataset.page === page.id);
+    document.title = (page.id === "baslangic" ? "" : titleOf(page.id) + " · ") + "RecordManager rehberi";
+    closeDrawer();
+    if (target === page) window.scrollTo({ top: 0, behavior: "instant" });
+    else requestAnimationFrame(() => target.scrollIntoView({ block: "start", behavior: "instant" }));
+  }
+  window.addEventListener("hashchange", show);
+
+  // Drawer on narrow screens.
+  const body = document.body, btn = document.getElementById("menuBtn"), scrim = document.getElementById("scrim");
+  function closeDrawer() { body.classList.remove("drawer"); btn.setAttribute("aria-expanded", "false"); scrim.hidden = true; }
+  btn.addEventListener("click", () => { const open = !body.classList.contains("drawer"); body.classList.toggle("drawer", open); btn.setAttribute("aria-expanded", String(open)); scrim.hidden = !open; });
+  scrim.addEventListener("click", closeDrawer);
+
+  // Search: every page and every subheading, over its text.
+  const spaced = (el) => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let out = "", n; while ((n = w.nextNode())) out += n.nodeValue + " "; return out; };
+  const index = [];
+  for (const sec of sections) {
+    const h2 = sec.querySelector(":scope > h2, :scope > h1");
+    index.push({ href: "#" + sec.id, page: titleOf(sec.id), title: h2 ? h2.textContent : titleOf(sec.id), text: "" });
+    let current = index[index.length - 1];
+    const walk = (el) => {
+      for (const child of el.children) {
+        if (child.matches(".pager, .onpage, .crumb, script, style")) continue;
+        if (child.tagName === "H3" && child.id && child.id !== "title") {
+          current = { href: "#" + child.id, page: titleOf(sec.id), title: child.textContent, text: "" };
+          index.push(current);
+        } else if (child.querySelector("h3[id]") ) walk(child);
+        else current.text += " " + spaced(child);
+      }
+    };
+    walk(sec);
+  }
+  const norm = (t) => t.toLocaleLowerCase("tr-TR");
+  const q = document.getElementById("q"), results = document.getElementById("results"), toc = document.getElementById("toc");
+  const escHtml = (t) => t.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  function search() {
+    const term = norm(q.value.trim());
+    if (term.length < 2) { results.hidden = true; toc.hidden = false; return; }
+    const words = term.split(/\s+/);
+    const hits = [];
+    for (const e of index) {
+      const hay = norm(e.title + " " + e.text);
+      if (!words.every((w) => hay.includes(w))) continue;
+      const score = words.reduce((n, w) => n + (norm(e.title).includes(w) ? 10 : 0) + (hay.split(w).length - 1), 0);
+      const flat = e.text.replace(/\s+/g, " ");
+      const at = norm(flat).indexOf(words[0]);
+      let snip = at >= 0 ? flat.slice(Math.max(0, at - 40), at + 80) : flat.slice(0, 100);
+      snip = escHtml(snip);
+      for (const w of words) snip = snip.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), (m) => `<mark>${m}</mark>`);
+      hits.push({ e, score, snip });
+    }
+    hits.sort((a, b) => b.score - a.score);
+    results.innerHTML = hits.length ? hits.slice(0, 14).map(({ e, snip }) =>
+      `<a href="${e.href}"><b>${escHtml(e.title)}</b><small>${escHtml(e.page)}</small><br>…${snip}…</a>`).join("")
+      : `<div class="none">“${escHtml(q.value)}” için sonuç yok.</div>`;
+    results.hidden = false; toc.hidden = true;
+  }
+  q.addEventListener("input", search);
+  q.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { q.value = ""; search(); } if (ev.key === "Enter") { const a = results.querySelector("a"); if (a) a.click(); } });
+  results.addEventListener("click", (ev) => { if (ev.target.closest("a")) { q.value = ""; search(); } });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "/" && document.activeElement !== q && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { ev.preventDefault(); body.classList.add("drawer"); q.focus(); }
+  });
+  show();
+  window.addEventListener("load", () => setTimeout(show, 0));  // after the browser's own jump to the fragment
+})();
+</script>
+</body>
+</html>
