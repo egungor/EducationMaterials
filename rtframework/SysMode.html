@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · SysMode</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: normal }
+.modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 4px 0 14px }
+.mode { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0; background: var(--bg2) }
+.mode.here { border-color: var(--ok-line); outline: 2px solid var(--ok-line); outline-offset: 1px }
+.mode h4 { margin: 0 0 8px; font: 600 13.5px var(--mono); color: var(--ink) }
+.mode .st { display: flex; flex-wrap: wrap; gap: 6px }
+.st span { border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; font: 500 12px var(--mono); color: var(--dim) }
+.st span.on { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ok-ink) }
+.st span.on.Degraded { border-color: var(--busy-line); background: var(--busy-bg); color: var(--busy-ink) }
+.st span.on.Failed { border-color: var(--err-line); background: var(--err-bg); color: var(--err-ink) }
+.facts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px }
+#simLog { max-height: 260px; overflow: auto }
+#simLog .orow { font: 500 12.5px var(--mono); flex: none; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px }
+#simLog .orow span { width: auto; min-width: 0; flex: 0 1 auto }
+.grp { font: 600 12px var(--mono); color: var(--dim); min-width: 74px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>ext<span>::</span>sysmode<span>::</span>SysMode<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#table">Tablo</a><a href="#how">Nasıl çalışır</a><a href="#health">Health</a><a href="#restart">Yeniden açılış</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · SYSMODE</div>
+  <h1>Sistem hangi mode'da,<br><span class="grad">nereye geçebilir: tek tabloda</span></h1>
+  <p class="lead"><code>rt::ext::sysmode::SysMode</code> bir sistemin mode'larını (Standby, Running, Service) ve state'lerini (Healthy, Degraded, Failed) yöneten bir Active Object'tir. Proje geçiş kurallarını sabit bir tabloya yazar; SysMode her event için doğru kuralı bulur, action'ları sırayla çalıştırır, bir action hata verirse güvenli state'e girer ve her adımı yayınlar.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>thread; her event sırayla, sonuna kadar</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma (çalışma evresinde)</span></div>
+    <div class="stat"><b data-count="8">0</b><span>byte: lock-free okunan durum</span></div>
+    <div class="stat"><b data-count="32">0</b><span>mode ve 32 state (en çok)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/<wbr>RtExt/<wbr>SysMode/<wbr>include/<wbr>rt/<wbr>ext/<wbr>sysmode/</code> (<code>SysMode.h</code>, tablo: <code>Definition.h</code>, denetim: <code>Validate.h</code>, yeniden açılış: <code>StateKeeper.h</code>); testler: <code>Src/<wbr>RtExt/<wbr>SysMode/<wbr>tests/</code>; CMake hedefi: <code>Rt::Ext::SysMode</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">"Şu an hangi mode'dayız?" sorusu küçük başlar: bir <code>enum</code> ve birkaç <code>if</code>. Sonra arızalar, zaman aşımları, bakım mode'u ve "şu state'teyken çıkılamaz" kuralları gelir; kurallar bütün component'lere dağılır ve kimse hepsini birden göremez.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ dağınık kurallar</span><span>hangi geçiş eksik, kimse bilmez</span></div>
+<pre class="hl">// operatör ekranı
+if (mode == Mode::Standby &amp;&amp; !hasFault) { mode = Mode::Running; motor.On(); }
+
+// arıza izleme, başka bir thread
+hasFault = true;
+if (mode == Mode::Running) { mode = Mode::Standby; }   // motor.Off() unutuldu
+// - Service'teyken ne olacak?
+// - motor.On() hata verirse hangi mode'dayız?
+// - iki thread aynı anda yazarsa?</pre></div>
+    <div class="good"><div class="codehead"><span>✓ SysMode</span><span>bütün kurallar bir yerde, derlenirken denetlenir</span></div>
+<pre class="hl">TransitionRule{.FromMode = Standby, .Event = Start, .Guard = &amp;IsUsable, .ToMode = Running, .Policy = FromHealth},
+TransitionRule{.FromMode = Running, .Event = HealthBad, .ToMode = Standby, .ToState = Failed},
+// Motoru Running'in OnEntry / OnExit action'ı açar ve kapatır:
+// Running'den nasıl çıkılırsa çıkılsın motor kapanır.
+
+static_assert(Validate(Pump::Definition).IsOk());   // hatalı tablo derlenmez
+
+(void)sysMode.PostEvent(Pump::Start);               // herhangi bir thread'den; hemen döner
+(void)sysMode.ReportFault(Pump::MotorTooHot);</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Kurulum</button><button>Event gönder</button><button>Sonucu öğren</button><button>Değişiklikleri dinle</button><button>Arıza bildir</button><button>Action ve timer</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/sysmode/SysMode.h&gt;
+
+using namespace rt::ext::sysmode;
+
+static SysMode sysMode{Pump::Definition, {.User = &amp;hardware}};   // User: action'ların çalıştığı nesne
+sysMode.Transitions.Subscribe(display);                          // Start()'tan önce
+
+RT_TRY(sysMode.StartUp({.Thread = {.Name = "sysmode", .Priority = rt::os::ThreadPriority::Normal()},
+                        .MailboxCapacity = 32,
+                        .UrgentMailboxCapacity = 8,
+                        .TimerCapacity = SysMode::GetTimerCapacity(Pump::Definition),   // tablodan hesaplanır
+                        .PendingRequestCapacity = 0},
+                       pool));                                   // tabloyu bir daha denetler
+RT_TRY(sysMode.Start());                                         // InitialMode'a girer
+
+// Kapanış, her Active Object gibi:
+sysMode.RequestStop();
+sysMode.Join();
+// CMake: target_link_libraries(&lt;hedef&gt; PRIVATE Rt::Ext::SysMode)</pre></div>
+    <div class="tab">
+<pre class="hl">// Her thread'den. Yalnızca mailbox'a koyar; Ok "sırada" demektir, "geçiş oldu" değil.
+const rt::Status posted{sysMode.PostEvent(Pump::Start)};
+// Err::UnknownEvent     : tabloda böyle bir event yok
+// ErrKind::Busy         : mailbox dolu
+// ErrKind::NoResources  : message pool'da block yok
+// ErrKind::InvalidState : StartUp() olmadı ya da SysMode duruyor
+
+// İsteğe bağlı bir sayı, guard ve action'lara Event::Argument olarak gider.
+(void)sysMode.PostEvent(Pump::SelectLine, 3);
+
+// Urgent mı, normal mi? Gönderen seçmez: tablodaki satırı söyler.
+EventDescriptor{.Id = Stop, .Name = "Stop", .Level = EventLevel::Urgent},   // normal kuyruğu beklemez</pre></div>
+    <div class="tab">
+<pre class="hl">// Bir Active Object sorarsa: cevap kendi thread'ine message olarak gelir.
+RT_TRY(sysMode.Request(Pump::Start, MakeReplyTo&lt;RequestResult&gt;(2_s)));
+
+virtual void OnMessage(const RequestResult&amp; result) override
+{
+    if (result.Outcome != TransitionOutcome::Applied)
+    {
+        ShowRefusal(result.Reason.GetError());      // Err::GuardRejected, Err::NoRule, action'ın hatası ...
+    }
+}
+virtual void OnMessage(const rt::core::ReplyTimeout&lt;RequestResult&gt;&amp;) override { ShowNoAnswer(); }
+
+// Active Object olmayan bir thread (main, test) bekleyebilir:
+rt::core::ReplyWaiter&lt;RequestResult&gt; waiter;
+RT_TRY(waiter.StartUp());
+RT_TRY(sysMode.Request(Pump::Start, waiter.MakeReplyTo()));
+const rt::Result&lt;RequestResult&gt; result{waiter.WaitFor(2_s)};</pre></div>
+    <div class="tab">
+<pre class="hl">// Şu anki durum: her thread'den, lock-free. Mode, state ve health birbirine aittir.
+const SystemStatus status{sysMode.GetStatus()};
+if (status.Mode == Pump::Running &amp;&amp; status.Health == HealthLevel::Healthy) { /* ... */ }
+
+// Her adım: bir subscriber'ın kendi thread'ine message olarak gelir. En çok 8 subscriber.
+class Display final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;TransitionRecord&gt;&gt;
+{
+    virtual void OnMessage(const TransitionRecord&amp; record) override
+    {
+        // record.From, record.To : önceki ve sonraki durum
+        // record.Outcome         : Applied, Rejected, NoRule, FailsafeEntered, HealthChanged ...
+        // record.Reason          : Ok ya da neden
+        // record.To.Sequence     : her değişiklikte bir artar; atlama varsa bir kayıt kaçmıştır
+    }
+};</pre></div>
+    <div class="tab">
+<pre class="hl">// Arızayı bulan component yalnızca bildirir; sonucuna tablo karar verir.
+(void)sysMode.ReportFault(Pump::FilterDirty);          // tekrar bildirmek zararsız
+(void)sysMode.ReportFaultCleared(Pump::FilterDirty);   // ClearDelay kadar daha sayılır
+
+// Kilitlenen (latched) arıza geçse de sayılır; operatör onaylayınca biter.
+(void)sysMode.ResetFault(Pump::MotorTooHot);           // arıza hâlâ varsa etkisizdir
+(void)sysMode.ResetAllFaults();</pre></div>
+    <div class="tab">
+<pre class="hl">// Action SysMode'un thread'inde çalışır: kısa sürer, beklemez.
+static rt::Status BeginSelfTest(Context&amp; context, const Event&amp; event)
+{
+    context.GetUserAs&lt;Hardware&gt;().StartSelfTest();                       // projenin nesnesi
+    return context.StartTimer(SelfTestTimer, 2_s, SelfTestTimedOut);     // süre dolarsa bu event gelir
+}
+static rt::Status EndSelfTest(Context&amp; context, const Event&amp; event)
+{
+    context.CancelTimer(SelfTestTimer);                                  // artık gelmez
+    return rt::Ok();
+}
+// context.PostEvent(...)          : yeni event; bu geçiş bittikten sonra işlenir
+// context.StartPeriodicTimer(...) : her periyotta bir event
+
+// Guard yalnızca bakar: const Context alır, event gönderemez (derlenmez).
+static bool IsUsable(const Context&amp; context, const Event&amp; event)
+{
+    return context.GetStatus().State != Failed;
+}</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span><b>Uzun süren iş action'da yapılmaz.</b> Action işi başka bir component'te başlatır; o component bitince <code>PostEvent()</code> ile haber verir.</span></div>
+</section>
+
+<section id="table">
+  <div class="eyebrow">03 · TABLO</div>
+  <h2>Sistemin tanımı: <code>SystemDefinition</code></h2>
+  <p class="sub">Tanım, projenin yazdığı <code>static constexpr</code> dizilerdir. SysMode bu tabloların içeriğini bilmez; id'ler, adlar ve kurallar projenindir.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Tablo</th><th>Satırda ne var?</th></tr></thead>
+    <tbody>
+      <tr><td><code>Modes</code></td><td>İzin verilen state'ler, ilk state (<code>Initial</code>), güvenli state (<code>Failsafe</code>), giriş ve çıkış action'ları, istenirse <code>ExitStates</code>: mode'dan yalnızca bu state'lerdeyken çıkılabilir.</td></tr>
+      <tr><td><code>States</code></td><td>Ad, giriş ve çıkış action'ları. Bir state her mode'da aynı anlama gelir.</td></tr>
+      <tr><td><code>Events</code></td><td>Ad ve <code>Level</code>: <code>Normal</code> ya da <code>Urgent</code>.</td></tr>
+      <tr><td><code>Rules</code></td><td>Nereden (<code>FromMode</code>, <code>FromState</code>; yazılmazsa "hepsi"), hangi event'te, hangi guard ile, nereye (<code>ToMode</code>; yazılmazsa aynı mode), hangi action ile.</td></tr>
+      <tr><td><code>Faults</code></td><td><code>Severity</code>, <code>Recovery</code>, <code>ClearDelay</code>. Bkz. <a href="#health">Health</a>.</td></tr>
+      <tr><td><code>HealthStates</code>, <code>HealthEvents</code></td><td>Üç health seviyesinin state karşılıkları ve seviye değişince SysMode'un kendi ürettiği event'ler.</td></tr>
+      <tr><td><code>StorageEvents</code>, <code>ModeOnUnreadableRecord</code></td><td>Yeniden açılışta devam etmek için. Bkz. <a href="#restart">Yeniden açılış</a>.</td></tr>
+      <tr><td><code>InitialMode</code>, <code>TimerCount</code></td><td>Başlangıç mode'u; action'ların kullandığı timer sayısı (en çok 16).</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">Hedef state nasıl seçilir?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th><code>Policy</code></th><th>State</th><th>Ne zaman</th></tr></thead>
+    <tbody>
+      <tr><td><code>Explicit</code> (varsayılan)</td><td>kuraldaki <code>ToState</code></td><td>Hedef belli.</td></tr>
+      <tr><td><code>FromHealth</code></td><td>o anki health'in state'i</td><td>Mode değişince bir arıza gizlenmesin.</td></tr>
+      <tr><td><code>CarryOver</code></td><td>şimdiki state; hedef mode izin vermiyorsa onun <code>Initial</code>'ı</td><td>State mode'dan bağımsız.</td></tr>
+      <tr><td><code>Initial</code></td><td>hedef mode'un <code>Initial</code>'ı</td><td>Mode baştan başlasın.</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">Tablodaki hata derlenmez</h3>
+  <p class="sub"><code>Validate()</code> bir <code>static_assert</code> içinde çalışır: olmayan ya da iki kez yazılmış id, mode'un izin vermediği state, birbiriyle çelişen ya da hiç çalışamayacak kural, ulaşılamayan mode, <code>ExitStates</code>'i delen kural. Hangi satırın bozuk olduğunu bir test ya da <code>StartUp()</code>'ın log satırı söyler: <code>Validate(...).Reason</code> ve <code>.Index</code>.</p>
+</section>
+
+<section id="how">
+  <div class="eyebrow">04 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Aşağıdaki pompa, sayfanın sonundaki örneğin tablosudur; buradaki model aynı kuralları işletir. Service'teyken <b>Start</b>'a bas: istek Standby'da self test'i bekler, <b>SelfTestPassed</b> gelince kendiliğinden Running'e geçer. İki basitleştirme var: self test'i sen bitirirsin ve geçen küçük arıza beklemeden (<code>ClearDelay</code> olmadan) sayılmaz olur.</p>
+  <div class="card">
+    <div class="controls"><span class="grp">event</span><button class="btn pri" data-ev="Start">Start</button><button class="btn" data-ev="Stop">Stop</button><button class="btn" data-ev="EnterService">EnterService</button><button class="btn" data-ev="SelfTestPassed">SelfTestPassed</button></div>
+    <div class="controls"><span class="grp">arıza</span><button class="btn" id="dirty">FilterDirty (Minor)</button><button class="btn" id="hot">MotorTooHot (Critical)</button><button class="btn" id="resetFaults">ResetAllFaults</button><button class="btn sm" id="simReset">Baştan</button></div>
+    <div class="modes" id="simModes"></div>
+    <div class="facts" id="simFacts"></div>
+    <div class="out" id="simLog"></div>
+  </div>
+  <h3 style="margin-top:22px">Bir event'in yolu</h3>
+  <div class="steps">
+    <div class="step"><div><h3>Kural aranır: en özel olan kazanır</h3><p class="sub" style="margin:0">Önce mode ve state'i yazan kurallar, sonra yalnızca mode'u, sonra yalnızca state'i, en son hiçbirini yazmayanlar. Eşitler arasında tablo sırası geçerlidir; guard'ı "evet" diyen ilk kural çalışır.</p></div></div>
+    <div class="step"><div><h3>Action'lar sabit sırayla çalışır</h3><p class="sub" style="margin:0">state çıkışı → mode çıkışı → kuralın action'ı → mode girişi → state girişi. Mode değişmiyorsa mode action'ları çalışmaz; hiçbir şey değişmiyorsa yalnızca kuralın action'ı çalışır.</p></div></div>
+    <div class="step"><div><h3>Hata varsa: güvenli state</h3><p class="sub" style="margin:0">Geri alma yoktur. Kalan action'lar yine çalışır ve hedef state yerine hedef mode'un <code>Failsafe</code> state'ine girilir (<code>FailsafeEntered</code>). O da hata verirse <code>SysModeSettings::OnFailsafeFailed</code> çağrılır: projenin son savunması.</p></div></div>
+    <div class="step"><div><h3>Sonuç yayınlanır</h3><p class="sub" style="margin:0">Önce <code>GetStatus()</code>'un gördüğü durum, sonra <code>Transitions</code> topic'i, sonra isteği yapanın cevabı. Cevabı alan, <code>GetStatus()</code>'ta eski durumu göremez.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">Ara mode'dan geçen istek: <code>Via</code></h3>
+  <div class="grid g2">
+    <div class="card"><pre class="hl">// Service -&gt; Running, ama Standby'da yeni bir self test'le:
+TransitionRule{.FromMode = Service, .Event = Start,
+               .ToMode = Running,
+               .ToState = SelfTest,      // Standby'ın state'i
+               .Via = Standby},
+// Sonrası sıradan bir kural:
+TransitionRule{.FromMode = Standby, .Event = Start,
+               .Guard = &amp;IsUsable, .ToMode = Running,
+               .Policy = StatePolicy::FromHealth},</pre></div>
+    <div class="card"><p>Sistem önce ara mode'a geçer (<code>InProgress</code>), sonra aynı event oradan yeniden denenir. Girdiği state'te kaldıkça ret yalnızca "henüz değil" demektir; ara mode içindeki her geçişte yeniden denenir.</p><p>İstek şöyle biter: hedefe varınca <code>Applied</code>; başka bir state'te reddedilince ya da başka bir event ara mode'dan çıkarınca <code>Aborted</code>; yeni bir istek yerini alınca <code>Superseded</code>. Aynı anda en çok bir istek bekler.</p></div>
+  </div>
+</section>
+
+<section id="health">
+  <div class="eyebrow">05 · HEALTH</div>
+  <h2>Arızalardan tek bir health</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th><code>Severity</code></th><th>Sayıldığı sürece health</th><th>Ne zaman sayılmaz olur (<code>Recovery::FromSeverity</code>)</th></tr></thead>
+    <tbody>
+      <tr><td><code>Minor</code></td><td><code>Degraded</code></td><td>Geçtikten <code>ClearDelay</code> sonra</td></tr>
+      <tr><td><code>Major</code></td><td><code>Failed</code></td><td>Geçtikten <code>ClearDelay</code> sonra</td></tr>
+      <tr><td><code>Critical</code></td><td><code>Failed</code>, <code>IsLatched</code></td><td>Geçtikten ve <code>ResetFault()</code> çağrıldıktan sonra</td></tr>
+    </tbody></table></div>
+  <p>En kötü arıza belirler. <code>ClearDelay</code>, gelip giden bir arızanın sistemi titretmesini önler: süre dolmadan geri gelen arıza hiç geçmemiş sayılır. <code>Recovery</code> alanı satır satır değiştirilebilir (<code>Automatic</code>, <code>Latched</code>).</p>
+  <p>Seviye değişince önce bir <code>HealthChanged</code> kaydı yayınlanır, sonra <code>HealthEvents</code>'teki event tablodan geçer. Health ile state ayrı şeylerdir: health her zaman günceldir; state'in ona uyup uymayacağına kurallar karar verir. Örneğin self test sürerken gelen arıza state'i değiştirmez, ama test bitince <code>FromHealth</code> onu gösterir.</p>
+</section>
+
+<section id="restart">
+  <div class="eyebrow">06 · YENİDEN AÇILIŞ</div>
+  <h2>Yarım kalan mode'dan devam etmek</h2>
+  <p class="sub">Veri silme gibi bir iş, güç kesildi diye unutulmamalıdır. <code>ResumeAfterRestart</code> ile işaretlenen mode'lar ve kilitli arızalar bir kayıtta tutulur; sistem açılınca o mode'un <code>Initial</code> state'inden devam eder. İşaretsiz mode'lar, state'ler, timer'lar ve projenin kendi verisi saklanmaz.</p>
+<pre class="hl">// Tablo: silme, mode'a girince değil, kayıt diske inince (Stored) başlar.
+ModeDescriptor{.Id = Sanitize, .Name = "Sanitize", /* ... */ .Initial = Preparing, .ResumeAfterRestart = true},
+
+TransitionRule{.FromMode = Sanitize, .FromState = Preparing, .Event = RecordStored, .ToState = Erasing},
+TransitionRule{.FromMode = Sanitize, .FromState = Preparing, .Event = RecordFailed, .ToState = Unsafe},
+
+static constexpr SystemDefinition Definition{
+    /* ... */
+    .StorageEvents = {.Stored = RecordStored, .StoreFailed = RecordFailed},
+    .ModeOnUnreadableRecord = Sanitize,      // işaretli mode varsa zorunlu: yazılmazsa derlenmez
+};
+
+// Program: kaydı ayrı bir Active Object yazar, SysMode'un thread'i diski beklemez.
+static FileStateStore store{"/var/lib/device/sysmode.bin"};      // klasör var olmalı
+static StateKeeper keeper{store};
+static const SysModeSettings settings{.User = &amp;device, .Keeper = &amp;keeper};
+static SysMode sysMode{Device::Definition, settings};
+
+system.Add(keeper, keeperSettings);          // SysMode'dan önce: ondan önce hazır olur, ondan sonra durur
+system.Add(sysMode, sysModeSettings);
+// sysModeSettings: .TimerCapacity = SysMode::GetTimerCapacity(Device::Definition, settings),
+//                  .PendingRequestCapacity = 1</pre>
+  <h3 style="margin-top:22px">Açılışta ne bulundu?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl" style="min-width:600px">
+    <thead><tr><th><code>GetRestartOutcome()</code></th><th>Ne demek</th><th>Girilen mode</th></tr></thead>
+    <tbody>
+      <tr><td><code>FirstStart</code></td><td>Kayıt yok. Silinmiş bir dosya bundan ayırt edilemez.</td><td><code>InitialMode</code></td></tr>
+      <tr><td><code>Normal</code></td><td>Yarım kalan mode yok; kilitli arızalar yine kilitli.</td><td><code>InitialMode</code></td></tr>
+      <tr><td><code>Resumed</code></td><td>İşaretli bir mode yarım kalmış; kilitli arızalar yine kilitli.</td><td>o mode, <code>Initial</code> state'i</td></tr>
+      <tr><td><code>Unreadable</code></td><td>Kayıt bozuk, okunamıyor ya da klasörü yok. Hangi arızaların kilitli olduğu bilinmiyor.</td><td><code>ModeOnUnreadableRecord</code></td></tr>
+      <tr><td><code>NotKept</code></td><td><code>Keeper</code> verilmemiş: hiçbir şey saklanmıyor.</td><td><code>InitialMode</code></td></tr>
+    </tbody></table></div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card"><p><b><code>Stored</code></b>, işaretli mode'a her girişte bir kez gelir: artık güç kesilse de mode unutulmaz. Kayıttan devam edilen mode'da hemen gelir, çünkü kayıt zaten disktedir.</p></div>
+    <div class="card"><p><b><code>StoreFailed</code></b>, yazma başarısız olursa ya da <code>StoreTimeout</code> içinde bitmezse her girişte en çok bir kez gelir. SysMode <code>StoreRetryInterval</code> aralığıyla denemeyi sürdürür; başarınca <code>Stored</code> yine gelir.</p></div>
+  </div>
+  <div class="warn"><b>⚠</b><span><b>Kayıt hemen yazılmaz.</b> Bir arıza kilitlendikten hemen sonra güç kesilirse kilidi kaybolabilir; arıza sürüyorsa component onu açılışta yeniden bildirir. Devam edilen mode'un kendisi programı çökertiyorsa sistem her açılışta oraya döner; deneme sayısı tutulmaz.</span></div>
+  <p class="sub" style="margin-top:12px">Dosya yerine NVRAM kullanacak proje <code>IStateStore</code>'un iki fonksiyonunu yazar: <code>Load()</code> ve <code>Store()</code>. Format ve CRC <code>StateKeeper</code>'dadır.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">07 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Action beklemez</h3><p class="sub" style="margin:0">Action sürdükçe hiçbir event işlenmez, acil durdurma da. Bekleme gerekiyorsa: işi başlat, timer kur, sonucu event olarak al.</p></div></div>
+    <div class="step"><div><h3>Çıkış action'ı girişin tersidir</h3><p class="sub" style="margin:0">Girişte açılan motor, kurulan timer çıkışta kapatılır. Böylece hangi kuralla çıkılırsa çıkılsın doğru bırakılır.</p></div></div>
+    <div class="step"><div><h3>Failsafe state'in giriş action'ı basit olsun</h3><p class="sub" style="margin:0">Her şey ters giderken çalışan odur: mümkünse hata veremeyen, yalnızca çıkışları güvenli konuma alan bir action.</p></div></div>
+    <div class="step"><div><h3>User nesnesine yalnızca SysMode dokunur</h3><p class="sub" style="margin:0">Guard ve action'lar onu lock'suz kullanır. Başka bir thread'in bilmesi gereken şey bir event ya da kayıt olmalıdır.</p></div></div>
+    <div class="step"><div><h3>Urgent azdır</h3><p class="sub" style="margin:0">Yalnızca beklememesi gereken komutlar. Arıza bildirimleri her zaman normal seviyededir: arıza yağmuru acil komutun yerini kapatamaz.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span><b><code>Ok</code>, "geçiş oldu" demek değildir.</b> <code>PostEvent()</code> yalnızca sıraya koyar; kural olmayabilir, guard reddedebilir. Sonuç önemliyse <code>Request()</code> kullan ya da <code>Transitions</code>'ı dinle.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">08 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>PostEvent()</code>, <code>Request()</code></td><td class="yes">✓</td><td>Heap yok, beklemez; event satırını bulmak için event tablosunu bir kez tarar.</td></tr>
+      <tr><td><code>ReportFault()</code>, <code>ReportFaultCleared()</code>, <code>ResetFault()</code>, <code>ResetAllFaults()</code></td><td class="yes">✓</td><td>Aynı şekilde. Değişince bildir; her döngüde bildirmek mailbox'ı doldurur.</td></tr>
+      <tr><td><code>GetStatus()</code></td><td class="yes">✓</td><td>Tek bir atomic okuma.</td></tr>
+      <tr><td>Bir event'in işlenmesi (SysMode'un thread'i)</td><td class="mid">~</td><td>SysMode'un payı sınırlıdır: kural tablosu üzerinde sabit sayıda tarama, heap yok. Toplam süreyi action'lar belirler.</td></tr>
+      <tr><td><code>GetRestartOutcome()</code></td><td class="yes">✓</td><td><code>StartUp()</code>'ta bir kez yazılan bir değeri okur.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Start()</code>, <code>Join()</code></td><td class="no">✗</td><td>Bellek ayırır, thread oluşturur, bekler.</td></tr>
+      <tr><td>Interrupt içinden herhangi biri</td><td class="no">✗</td><td>Mailbox bir thread'i uyandırır; interrupt'tan message gönderilemez.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">09 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden tablo, neden sınıf hiyerarşisi değil?</h3><div class="why"><p>Tablo bir bakışta okunur, derlenirken denetlenir ve her (state, event) çifti testte tek tek gezilebilir. State başına bir sınıf kuralları dosyalara dağıtır; eksik geçiş ancak çalışırken görülür.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden iki seviye: mode ve state?</h3><div class="why"><p>"Ne yapıyor" ile "ne halde" ayrı sorulardır. Tek seviyede Running/Healthy, Running/Degraded, Standby/Healthy ... her biri ayrı bir state olur ve her health kuralı mode sayısı kadar tekrar edilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden geri alma yok?</h3><div class="why"><p>Yarım kalmış bir geçişi geri almak, hata vermiş donanıma yeniden komut göndermektir ve o da hata verebilir. Her mode'un tek ve belli bir güvenli state'i olması daha öngörülebilirdir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Seviye neden event'in satırında?</h3><div class="why"><p>Aynı event'in kimi zaman urgent, kimi zaman normal gönderilmesi sırayı öngörülemez yapar. Tabloda yazınca acil olanların listesi de bir yerde görülür.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Reddedilen event neden yayınlanıyor?</h3><div class="why"><p>"Neden geçmedi?" en sık sorulan sorudur. Ret, nedeni ile birlikte kayıttadır. İlgilenmeyen subscriber <code>Outcome</code>'a bakıp geçer.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>GetStatus() neden tek bir kelime?</h3><div class="why"><p>Mode, state, health ve sıra numarası 64 bit'e sığar: okuyan thread lock almadan, birbirine ait değerleri görür. Ayrı ayrı okunsalar mode yeni, state eski olabilirdi.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Henüz yok:</b> tabloyu bir modelden üreten araç ve görsel editör, durumu başka bir process'e yayınlamak.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">10 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir su pompası: self test, çalışma, kirli filtre, aşırı ısınan motor, bakım. Bütün satırları, sistemi tanımayan bir subscriber olan <code>Display</code> yazar.</p>
+  <div class="codehead"><span>SysModeExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Örnek: bir su pompasının çalışma modları.
+//
+//   Standby   pompa durur; açılışta önce self test yapılır
+//   Running   pompa çalışır
+//   Service   bakım; buradan Running'e ancak Standby'dan, yani yeni bir self test'ten geçerek dönülür
+//
+// Hangi mode'dan hangisine geçilebileceği kodda değil, Pump::Rules tablosundadır. Motoru yalnızca
+// action'lar açar ve kapatır: Running'den nasıl çıkılırsa çıkılsın motor durur.
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/ReplyWaiter.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/sysmode/SysMode.h&gt;
+#include &lt;rt/ext/sysmode/Validate.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::sysmode;
+
+// ---- Sistemin tanımı: tamamı sabit tablolar ----
+struct Pump
+{
+    struct Hardware // action'ların üzerinde çalıştığı nesne; yalnızca SysMode'un thread'i dokunur
+    {
+        bool IsMotorOn{false};
+    };
+
+    static constexpr ModeId Standby{0};
+    static constexpr ModeId Running{1};
+    static constexpr ModeId Service{2};
+
+    static constexpr StateId SelfTest{0};
+    static constexpr StateId Healthy{1};
+    static constexpr StateId Degraded{2};
+    static constexpr StateId Failed{3};
+
+    static constexpr EventId Start{0};
+    static constexpr EventId Stop{1};
+    static constexpr EventId EnterService{2};
+    static constexpr EventId SelfTestPassed{3};
+    static constexpr EventId HealthGood{4};
+    static constexpr EventId HealthPoor{5};
+    static constexpr EventId HealthBad{6};
+
+    static constexpr FaultId FilterDirty{0};
+    static constexpr FaultId MotorTooHot{1};
+
+    static constexpr TimerId SelfTestTimer{0};
+    static constexpr rt::Duration SelfTestTime{100_ms}; // test burada bir timer ile simüle ediliyor
+
+    // Guard: yalnızca bakar. Self test sürerken ya da arıza varken pompa çalıştırılamaz.
+    static bool IsUsable(const Context&amp; context, const Event&amp; /*event*/)
+    {
+        const StateId state{context.GetStatus().State};
+        return state == Healthy || state == Degraded;
+    }
+
+    // Action'lar: kısa sürer, beklemez. Hata dönerlerse hedef mode'un Failsafe state'ine girilir.
+    static rt::Status SwitchMotorOn(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.GetUserAs&lt;Hardware&gt;().IsMotorOn = true;
+        return rt::Ok();
+    }
+    static rt::Status SwitchMotorOff(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.GetUserAs&lt;Hardware&gt;().IsMotorOn = false;
+        return rt::Ok();
+    }
+    static rt::Status BeginSelfTest(Context&amp; context, const Event&amp; /*event*/)
+    {
+        return context.StartTimer(SelfTestTimer, SelfTestTime, SelfTestPassed);
+    }
+    static rt::Status EndSelfTest(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.CancelTimer(SelfTestTimer);
+        return rt::Ok();
+    }
+
+    static constexpr StateSet HealthStates{StateSet::Of(Healthy, Degraded, Failed)};
+
+    static constexpr std::array Modes{
+        ModeDescriptor{.Id = Standby,
+                       .Name = "Standby",
+                       .AllowedStates = HealthStates.With(SelfTest),
+                       .Initial = SelfTest,
+                       .Failsafe = Failed},
+        ModeDescriptor{.Id = Running,
+                       .Name = "Running",
+                       .AllowedStates = HealthStates,
+                       .Initial = Healthy,
+                       .Failsafe = Failed,
+                       .OnEntry = &amp;SwitchMotorOn,
+                       .OnExit = &amp;SwitchMotorOff},
+        ModeDescriptor{.Id = Service,
+                       .Name = "Service",
+                       .AllowedStates = HealthStates,
+                       .Initial = Healthy,
+                       .Failsafe = Failed},
+    };
+    static constexpr std::array States{
+        StateDescriptor{.Id = SelfTest, .Name = "SelfTest", .OnEntry = &amp;BeginSelfTest, .OnExit = &amp;EndSelfTest},
+        StateDescriptor{.Id = Healthy, .Name = "Healthy"},
+        StateDescriptor{.Id = Degraded, .Name = "Degraded"},
+        StateDescriptor{.Id = Failed, .Name = "Failed"},
+    };
+    static constexpr std::array Events{
+        EventDescriptor{.Id = Start, .Name = "Start"},
+        EventDescriptor{.Id = Stop, .Name = "Stop", .Level = EventLevel::Urgent},
+        EventDescriptor{.Id = EnterService, .Name = "EnterService"},
+        EventDescriptor{.Id = SelfTestPassed, .Name = "SelfTestPassed"},
+        EventDescriptor{.Id = HealthGood, .Name = "HealthGood"},
+        EventDescriptor{.Id = HealthPoor, .Name = "HealthPoor"},
+        EventDescriptor{.Id = HealthBad, .Name = "HealthBad"},
+    };
+    static constexpr std::array Faults{
+        FaultDescriptor{.Id = FilterDirty,
+                        .Name = "FilterDirty",
+                        .Severity = FaultSeverity::Minor,
+                        .ClearDelay = 50_ms},
+        FaultDescriptor{.Id = MotorTooHot, .Name = "MotorTooHot", .Severity = FaultSeverity::Critical},
+    };
+
+    // clang-format off
+    static constexpr std::array Rules{
+        // Self test bitince state, o anki health'e göre seçilir: bu sırada bildirilen bir arıza gizlenmez.
+        TransitionRule{.FromMode = Standby, .FromState = SelfTest, .Event = SelfTestPassed, .Policy = StatePolicy::FromHealth},
+        // Operatörün istekleri
+        TransitionRule{.FromMode = Standby, .Event = Start, .Guard = &amp;IsUsable, .ToMode = Running, .Policy = StatePolicy::FromHealth},
+        TransitionRule{.FromMode = Standby, .Event = EnterService, .ToMode = Service, .Policy = StatePolicy::FromHealth},
+        TransitionRule{.FromMode = Service, .Event = Start, .ToMode = Running, .ToState = SelfTest, .Via = Standby},
+        TransitionRule{.FromMode = Service, .Event = Stop, .ToMode = Standby, .ToState = SelfTest},
+        TransitionRule{.FromMode = Running, .Event = Stop, .ToMode = Standby, .Policy = StatePolicy::FromHealth},
+        // Health: Running'de büyük bir arıza pompayı durdurur; bu satır, altındaki genel satırlardan özeldir.
+        TransitionRule{.FromMode = Running, .Event = HealthBad, .ToMode = Standby, .ToState = Failed},
+        TransitionRule{.FromState = Healthy,  .Event = HealthPoor, .ToState = Degraded},
+        TransitionRule{.FromState = Healthy,  .Event = HealthBad,  .ToState = Failed},
+        TransitionRule{.FromState = Degraded, .Event = HealthBad,  .ToState = Failed},
+        TransitionRule{.FromState = Degraded, .Event = HealthGood, .ToState = Healthy},
+        TransitionRule{.FromState = Failed,   .Event = HealthPoor, .ToState = Degraded},
+        TransitionRule{.FromState = Failed,   .Event = HealthGood, .ToState = Healthy},
+    };
+    // clang-format on
+
+    static constexpr SystemDefinition Definition{
+        .Modes = Modes,
+        .States = States,
+        .Events = Events,
+        .Rules = Rules,
+        .Faults = Faults,
+        .InitialMode = Standby,
+        .HealthStates = {.Healthy = Healthy, .Degraded = Degraded, .Failed = Failed},
+        .HealthEvents = {.Healthy = HealthGood, .Degraded = HealthPoor, .Failed = HealthBad},
+        .TimerCount = 1,
+    };
+};
+
+static_assert(Validate(Pump::Definition).IsOk()); // tablodaki bir hata burada derlenmez
+
+// Beklenen bir şey bu sürede olmazsa örnek vazgeçer.
+struct Limits
+{
+    static constexpr rt::Duration LongestWait{5_s};
+};
+
+// ---- Display: her adımı dinleyen bir component. SysMode onu tanımaz. ----
+class Display final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;TransitionRecord&gt;&gt;
+{
+public:
+    // main() için: sistem bu state'e gelene kadar bekler.
+    void WaitUntil(StateId state)
+    {
+        while (reached.TryTakeFor(Limits::LongestWait)) // ends: with the state, or when nothing happens for so long
+        {
+            if (seen[nextSeen++ % seen.size()] == state)
+            {
+                return;
+            }
+        }
+    }
+
+private:
+    [[nodiscard]] virtual rt::Status OnInit() override { return reached.StartUp(0, seen.size()); }
+
+    virtual void OnMessage(const TransitionRecord&amp; record) override
+    {
+        const EventDescriptor* const event = FindEvent(Pump::Definition, record.Event);
+        const rt::StringView outcome{GetOutcomeName(record.Outcome)};
+        const rt::StringView mode{FindMode(Pump::Definition, record.To.Mode)-&gt;Name};
+        const rt::StringView state{FindState(Pump::Definition, record.To.State)-&gt;Name};
+        std::printf("%-15s %-14s -&gt; %s/%s\n", event != nullptr ? event-&gt;Name.data() : "-", outcome.data(), mode.data(),
+                    state.data());
+        seen[written++ % seen.size()] = record.To.State;
+        reached.Give();
+    }
+
+    rt::os::Semaphore reached;
+    std::array&lt;StateId, 64&gt; seen{}; // semaphore ile el değiştirir
+    std::size_t written{0};
+    std::size_t nextSeen{0};
+};
+
+// ---- Senaryo: operatörün ve diğer component'lerin yaptıkları ----
+rt::Status PlayScenario(SysMode&amp; sysMode, Display&amp; display, const Pump::Hardware&amp; hardware)
+{
+    // main() bir Active Object değildir: cevabı ReplyWaiter ile bekler.
+    rt::core::ReplyWaiter&lt;RequestResult&gt; waiter;
+    RT_TRY(waiter.StartUp());
+    const auto ask = [&amp;](EventId event) -&gt; rt::Result&lt;RequestResult&gt; {
+        RT_TRY(sysMode.Request(event, waiter.MakeReplyTo()));
+        return waiter.WaitFor(Limits::LongestWait);
+    };
+
+    RT_TRY_ASSIGN(const RequestResult tooEarly, ask(Pump::Start)); // self test sürüyor: reddedilir
+    display.WaitUntil(Pump::Healthy);
+    RT_TRY(ask(Pump::Start));
+
+    RT_TRY(sysMode.ReportFault(Pump::FilterDirty)); // küçük arıza: pompa çalışmaya devam eder
+    display.WaitUntil(Pump::Degraded);
+    RT_TRY(sysMode.ReportFaultCleared(Pump::FilterDirty)); // 50 ms daha sayılır, sonra Healthy
+    display.WaitUntil(Pump::Healthy);
+
+    RT_TRY(sysMode.ReportFault(Pump::MotorTooHot)); // kritik arıza: pompa durur ve arıza kilitlenir
+    RT_TRY(sysMode.ReportFaultCleared(Pump::MotorTooHot));
+    RT_TRY_ASSIGN(const RequestResult latched, ask(Pump::Start)); // geçti ama reset'lenmedi: reddedilir
+    const bool isMotorOff{!hardware.IsMotorOn};                   // cevap geldi, SysMode boşta: okunabilir
+    RT_TRY(sysMode.ResetFault(Pump::MotorTooHot));                // operatör onayladı
+
+    RT_TRY(ask(Pump::EnterService));
+    RT_TRY_ASSIGN(const RequestResult restarted, ask(Pump::Start)); // cevap, self test'ten sonra gelir
+
+    display.RequestStop(); // sıradaki satırları yazar, sonra biter
+    display.Join();
+    std::printf("\nself test sırasında Start: %s\n", GetOutcomeName(tooEarly.Outcome).data());
+    std::printf("kilitli arızayla Start:    %s, motor %s\n", GetOutcomeName(latched.Outcome).data(),
+                isMotorOff ? "kapalı" : "AÇIK");
+    std::printf("bakımdan Start:            %s, motor %s\n", GetOutcomeName(restarted.Outcome).data(),
+                hardware.IsMotorOn ? "açık" : "KAPALI");
+    return rt::Ok();
+}
+
+template &lt;typename TComponent&gt;
+void Stop(TComponent&amp; component)
+{
+    component.RequestStop();
+    if (component.IsRunning())
+    {
+        component.Join();
+    }
+}
+
+rt::Status RunPump()
+{
+    // SysMode mode değişikliklerini log'a da yazar. Bu örnekte adapter yok: satırlar hiçbir yere gitmez.
+    static rt::core::Logger logger;
+    RT_TRY(logger.StartUp(rt::core::LoggerSettings{}));
+    RT_TRY(logger.Start());
+
+    // static: component'ler büyük nesnelerdir, stack'te durmaz.
+    static rt::core::MessagePool pool;
+    RT_TRY(pool.StartUp({128, 0, 0, 0}));
+
+    static Display display;
+    RT_TRY(display.StartUp({.Thread = {.Name = "display", .Priority = rt::os::ThreadPriority::Normal()},
+                            .MailboxCapacity = 64,
+                            .UrgentMailboxCapacity = 1,
+                            .TimerCapacity = 0,
+                            .PendingRequestCapacity = 0},
+                           pool));
+
+    static Pump::Hardware hardware;
+    static SysMode sysMode{Pump::Definition, {.User = &amp;hardware}};
+    sysMode.Transitions.Subscribe(display); // Start()'tan önce
+    RT_TRY(sysMode.StartUp({.Thread = {.Name = "sysmode", .Priority = rt::os::ThreadPriority::Normal()},
+                            .MailboxCapacity = 32,
+                            .UrgentMailboxCapacity = 8,
+                            .TimerCapacity = SysMode::GetTimerCapacity(Pump::Definition),
+                            .PendingRequestCapacity = 0},
+                           pool));
+
+    rt::Status status{display.Start()};
+    if (status.IsOk())
+    {
+        status = sysMode.Start(); // Standby/SelfTest'e girer
+    }
+    if (status.IsOk())
+    {
+        status = PlayScenario(sysMode, display, hardware);
+    }
+    Stop(sysMode); // hata olsa da: çalışan bir component yok edilemez
+    Stop(display);
+    logger.RequestStop();
+    logger.Join();
+    return status;
+}
+
+int main()
+{
+    const rt::Status status{RunPump()};
+    if (status.HasFailed())
+    {
+        std::printf("hata: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>-               Applied        -&gt; Standby/SelfTest
+Start           Rejected       -&gt; Standby/SelfTest
+SelfTestPassed  Applied        -&gt; Standby/Healthy
+Start           Applied        -&gt; Running/Healthy
+-               HealthChanged  -&gt; Running/Healthy
+HealthPoor      Applied        -&gt; Running/Degraded
+-               HealthChanged  -&gt; Running/Degraded
+HealthGood      Applied        -&gt; Running/Healthy
+-               HealthChanged  -&gt; Running/Healthy
+HealthBad       Applied        -&gt; Standby/Failed
+Start           Rejected       -&gt; Standby/Failed
+-               HealthChanged  -&gt; Standby/Failed
+HealthGood      Applied        -&gt; Standby/Healthy
+EnterService    Applied        -&gt; Service/Healthy
+Start           InProgress     -&gt; Standby/SelfTest
+SelfTestPassed  Applied        -&gt; Standby/Healthy
+Start           Applied        -&gt; Running/Healthy
+
+self test sırasında Start: Rejected
+kilitli arızayla Start:    Rejected, motor kapalı
+bakımdan Start:            Applied, motor açık</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Motoru kapatan hiçbir satır senaryoda yok: <code>MotorTooHot</code> sistemi Running'den çıkarır, Running'in <code>OnExit</code>'i motoru kapatır. Arıza geçtiği halde <code>Start</code> reddedilir, çünkü kilitlidir. Bakımdan verilen <code>Start</code> önce <code>InProgress</code> olur ve self test bitince kendiliğinden tamamlanır; cevabı soran tek bir cevap alır.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · SysMode · kod: <code>Src/<wbr>RtExt/<wbr>SysMode/<wbr>include/<wbr>rt/<wbr>ext/<wbr>sysmode/<wbr>SysMode.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+
+<script>
+"use strict";
+// The pump of the example at the end of the page (Src/RtExt/SysMode/examples/SysModeExample.cpp), with the
+// same rules and the same order of steps as src/StateEngine.cpp. Two differences, both said on the page:
+// the self test ends with a button, and a cleared Minor fault stops counting at once (no clear delay).
+(function () {
+  var MODES = { Standby: ["SelfTest", "Healthy", "Degraded", "Failed"], Running: ["Healthy", "Degraded", "Failed"], Service: ["Healthy", "Degraded", "Failed"] };
+  function usable() { return s.state === "Healthy" || s.state === "Degraded"; }
+  var RULES = [
+    { m: "Standby", s: "SelfTest", e: "SelfTestPassed", health: true },
+    { m: "Standby", e: "Start", guard: usable, to: "Running", health: true },
+    { m: "Standby", e: "EnterService", to: "Service", health: true },
+    { m: "Service", e: "Start", to: "Running", st: "SelfTest", via: "Standby" },
+    { m: "Service", e: "Stop", to: "Standby", st: "SelfTest" },
+    { m: "Running", e: "Stop", to: "Standby", health: true },
+    { m: "Running", e: "HealthBad", to: "Standby", st: "Failed" },
+    { s: "Healthy", e: "HealthPoor", st: "Degraded" }, { s: "Healthy", e: "HealthBad", st: "Failed" },
+    { s: "Degraded", e: "HealthBad", st: "Failed" }, { s: "Degraded", e: "HealthGood", st: "Healthy" },
+    { s: "Failed", e: "HealthPoor", st: "Degraded" }, { s: "Failed", e: "HealthGood", st: "Healthy" }
+  ];
+  var LEVEL_EVENT = { Healthy: "HealthGood", Degraded: "HealthPoor", Failed: "HealthBad" };
+  var s, log;
+
+  function find(ev) {
+    var sources = [[s.mode, s.state], [s.mode, undefined], [undefined, s.state], [undefined, undefined]], rejected = false;
+    for (var i = 0; i < sources.length; i += 1) {
+      for (var j = 0; j < RULES.length; j += 1) {
+        var r = RULES[j];
+        if (r.e !== ev || r.m !== sources[i][0] || r.s !== sources[i][1]) { continue; }
+        if (!r.guard || r.guard()) { return { rule: r }; }
+        rejected = true;
+      }
+    }
+    return { outcome: rejected ? "Rejected" : "NoRule" };
+  }
+  function record(ev, outcome, note) { log.push({ ev: ev, outcome: outcome, at: s.mode + "/" + s.state, note: note || "" }); }
+  function apply(r) {
+    var mode = r.via || r.to || s.mode;
+    s.state = r.health ? s.health : r.st;
+    if (mode !== s.mode) {
+      if (s.mode === "Running") { s.motor = false; }
+      if (mode === "Running") { s.motor = true; }
+    }
+    s.mode = mode;
+    s.seq += 1;
+  }
+  function dispatch(ev) {
+    var f = find(ev);
+    if (!f.rule) { record(ev, f.outcome); return; }
+    var target = f.rule.via || f.rule.to || s.mode;
+    if (s.pending && (f.rule.via || target !== s.mode)) {
+      record(s.pending.ev, "Superseded", "bekleyen istek bitti");
+      s.pending = null;
+    }
+    apply(f.rule);
+    if (f.rule.via) { s.pending = { ev: ev, entered: s.state }; }
+    record(ev, f.rule.via ? "InProgress" : "Applied");
+    if (s.pending) {
+      var next = find(s.pending.ev);
+      if (next.rule) { var p = s.pending; s.pending = null; apply(next.rule); record(p.ev, "Applied", "bekleyen istek tamamlandı"); }
+      else if (s.state !== s.pending.entered) { record(s.pending.ev, "Aborted", "bekleyen istek reddedildi"); s.pending = null; }
+    }
+  }
+  function updateHealth() {
+    var latched = s.hotLatched, level = s.hot || latched ? "Failed" : s.dirty ? "Degraded" : "Healthy";
+    if (level === s.health && latched === s.latched) { return; }
+    var changed = level !== s.health;
+    s.health = level; s.latched = latched; s.seq += 1;
+    record("-", "HealthChanged", level + (latched ? " (latched)" : ""));
+    if (changed) { dispatch(LEVEL_EVENT[level]); }
+  }
+  function reset() {
+    s = { mode: "Standby", state: "SelfTest", health: "Healthy", latched: false, seq: 1, motor: false, pending: null, dirty: false, hot: false, hotLatched: false };
+    log = [];
+    record("-", "Applied", "başlangıç");
+    draw();
+  }
+  function draw() {
+    document.getElementById("simModes").innerHTML = Object.keys(MODES).map(function (m) {
+      return '<div class="mode' + (m === s.mode ? " here" : "") + '"><h4>' + m + '</h4><div class="st">' + MODES[m].map(function (st) {
+        return '<span class="' + st + (m === s.mode && st === s.state ? " on" : "") + '">' + st + "</span>";
+      }).join("") + "</div></div>";
+    }).join("");
+    var tone = { Healthy: "ok", Degraded: "busy", Failed: "err" }[s.health];
+    document.getElementById("simFacts").innerHTML = '<span class="pill ' + tone + '">Health: ' + s.health + (s.latched ? " (latched)" : "") + "</span>" +
+      '<span class="pill ' + (s.motor ? "ok" : "") + '">motor ' + (s.motor ? "açık" : "kapalı") + '</span><span class="pill">Sequence ' + s.seq + "</span>" +
+      (s.pending ? '<span class="pill info">bekleyen istek: ' + s.pending.ev + "</span>" : "");
+    document.getElementById("simLog").innerHTML = log.slice(-12).reverse().map(function (r) {
+      return '<div class="orow"><span>' + r.ev + " · " + r.outcome + (r.note ? " · " + r.note : "") + "</span><b>" + r.at + "</b></div>";
+    }).join("");
+    document.getElementById("dirty").classList.toggle("on", s.dirty);
+    document.getElementById("hot").classList.toggle("on", s.hot);
+    document.getElementById("dirty").textContent = "FilterDirty (Minor)" + (s.dirty ? ": var, geçir" : "");
+    document.getElementById("hot").textContent = "MotorTooHot (Critical)" + (s.hot ? ": var, geçir" : "");
+  }
+  document.querySelectorAll("[data-ev]").forEach(function (b) { b.onclick = function () { dispatch(b.getAttribute("data-ev")); draw(); }; });
+  document.getElementById("dirty").onclick = function () { s.dirty = !s.dirty; updateHealth(); draw(); };
+  document.getElementById("hot").onclick = function () { s.hot = !s.hot; if (s.hot) { s.hotLatched = true; } updateHealth(); draw(); };
+  document.getElementById("resetFaults").onclick = function () { if (!s.hot) { s.hotLatched = false; } updateHealth(); draw(); };
+  document.getElementById("simReset").onclick = reset;
+  reset();
+})();
+</script>
+</body>
+</html>
