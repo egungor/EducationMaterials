@@ -27,21 +27,21 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
 <div class="progress"></div>
 <nav><div class="in">
   <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>Process<small>v0.1</small></a>
-  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#attach">Attach</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
 </div></nav>
 
 <main>
 <section class="hero" id="top">
   <div class="eyebrow">RTFRAMEWORK · RTOS · PROCESS · ENVIRONMENT</div>
   <h1>Başka bir programı başlat,<br><span class="grad">izle ve durdur</span></h1>
-  <p class="lead"><code>rt::os::Process</code> bir programı child process olarak başlatır, bitip bitmediğini ve nasıl bittiğini söyler, gerektiğinde onu ve onun başlattıklarını sonlandırır. <code>rt::os::Environment</code> ise başlatılan programın, kendisine verilen environment variable'ları okumasını sağlar.</p>
+  <p class="lead"><code>rt::os::Process</code> bir programı child process olarak başlatır, bitip bitmediğini ve nasıl bittiğini söyler, gerektiğinde onu ve onun başlattıklarını sonlandırır. Kendi başlatmadığı, çalışan bir process'i de devralabilir (<code>Attach()</code>): crash edip yeniden başlayan bir starter, geride bıraktığı programları böyle bulur. <code>rt::os::Environment</code> ise başlatılan programın, kendisine verilen environment variable'ları okumasını sağlar.</p>
   <div class="stats">
     <div class="stat"><b data-count="32">0</b><span>argüman: en çok</span></div>
     <div class="stat"><b data-count="16">0</b><span>eklenen environment variable</span></div>
     <div class="stat"><b data-count="255">0</b><span>karakter: en uzun path</span></div>
     <div class="stat"><b data-count="0">0</b><span>RtOs kodunda heap ayırma</span></div>
   </div>
-  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/Process.h</code> ve <code>Environment.h</code>; ortak kısım <code>Src/RtOs/src/common/Process.cpp</code>, backend'ler <code>Src/RtOs/src/posix/ProcessNative.cpp</code> ve <code>src/windows/ProcessNative.cpp</code>; testler <code>Src/RtOs/tests/ProcessTest.cpp</code> (gerçek child process'lerle, POSIX) ve <code>ProcessSupportTest.cpp</code> (her platform). Linux'ta test edildi. Windows backend'i yazıldı ama henüz bir Windows makinesinde çalıştırılmadı; custom OS'ta gereken system call'ların varlığı henüz doğrulanmadı.</span></div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/Process.h</code> ve <code>Environment.h</code>; ortak kısım <code>Src/RtOs/src/common/Process.cpp</code>, backend'ler <code>Src/RtOs/src/posix/ProcessNative.cpp</code> ve <code>src/windows/ProcessNative.cpp</code>; testler <code>Src/RtOs/tests/ProcessTest.cpp</code> (gerçek process'lerle, POSIX), <code>tests/windows/ProcessTest.cpp</code> (Windows) ve <code>ProcessSupportTest.cpp</code> (her platform). Linux'ta test edildi. Windows backend'i ve Windows testleri yazıldı ama henüz bir Windows makinesinde çalıştırılmadı; custom OS'ta gereken system call'ların varlığı henüz doğrulanmadı.</span></div>
 </section>
 
 <section id="why">
@@ -64,7 +64,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
   <div class="eyebrow">02 · KULLANIM</div>
   <h2>En sık yapılan işler</h2>
   <div class="tabs">
-    <div class="seg"><button class="on">Başlat</button><button>Bitişi izle</button><button>Durdur</button><button>Çıktı ve ortam</button><button>Environment oku</button><button>Artık process</button></div>
+    <div class="seg"><button class="on">Başlat</button><button>Bitişi izle</button><button>Durdur</button><button>Çıktı ve ortam</button><button>Environment oku</button><button>Devral (Attach)</button><button>Artık process</button></div>
     <div class="tab on">
 <pre class="hl">#include &lt;rt/os/Process.h&gt;
 
@@ -157,12 +157,33 @@ else if (role.HasFailedWith(rt::ErrKind::NotFound))
 // Programın kendi process id'si:
 const rt::os::ProcessId self{rt::os::Process::GetCurrentId()};</pre></div>
     <div class="tab">
+<pre class="hl">// Starter, programı başlatınca id'sini ve start stamp'ini kalıcı bir yere yazar.
+rt::os::Process tracker;
+RT_TRY(tracker.StartUp({.Path = "/opt/sys/Tracker", .OutlivesStarter = true}));
+const rt::os::ProcessId id{tracker.GetId()};
+RT_TRY_ASSIGN(const rt::os::ProcessStartStamp stamp, tracker.GetStartStamp());
+// ... id ve stamp.Value dosyaya yazılır ...
+
+// Starter crash etti ve yeniden başladı. Program hâlâ çalışıyorsa yeni çalışma onu devralır:
+rt::os::Process again;
+const rt::Status attached{again.Attach(savedId, rt::os::ProcessStartStamp{.Value = savedStamp})};
+// Ok:                 again artık o programı izler: TryWait(), Kill(), destructor child'daki gibi.
+// ErrKind::NotFound:  program bitmiş, ya da id artık başka bir process'in (stamp tutmuyor).
+// ErrKind::NotSupported: bu sistemde stamp okunamıyor (/proc olmayan POSIX).
+
+// Stamp yoksa: yalnızca kim olduğunu az önce kanıtlamış bir process'e, id'si ile.
+const rt::Status byId{again.Attach(idFromHeartbeat)};
+
+// Herhangi bir process'in stamp'i (örneğin heartbeat'i gelen programınki):
+const rt::Result&lt;rt::os::ProcessStartStamp&gt; other{rt::os::Process::GetStartStampOf(idFromHeartbeat)};</pre>
+<div class="note"><b>ℹ</b><span><b><code>OutlivesStarter</code>.</b> POSIX'te bir fark yaratmaz: starter crash edince programları zaten çalışmaya devam eder. Windows'ta ise child, starter yok olunca sistem tarafından sonlandırılır; <code>OutlivesStarter = true</code> ile başlatılan child yaşamaya devam eder ve sonradan devralınabilir. Nesne yok edilirken child her iki durumda da sonlandırılır.</span></div></div>
+    <div class="tab">
 <pre class="hl">// Parent crash edip yeniden başladı: önceki çalışmasından kalan child hâlâ yaşıyor olabilir.
 // Elde bir Process nesnesi yok; yalnızca daha önce bir yere yazılmış process id var.
 const rt::Status status{rt::os::Process::KillLeftOver(savedId)};
 // ErrKind::NotFound: öyle bir process (grubu) yok; yapılacak bir şey kalmamış.
 // ErrKind::InvalidArgument: 0, 1 ya da çağıranın kendi process'i ve grubu.</pre>
-<div class="warn"><b>!</b><span><b>Tehlikeli çağrı.</b> Bir process id, şu an hangi programa ait olduğunu söylemez. Artık process bitmişse sistem aynı id'yi yeni bir process'e verebilir ve bu çağrı onu sonlandırır. Yalnızca az önce canlı olduğu görülen bir id için kullan (örneğin yalnızca o programın gönderdiği bir mesaj hâlâ geliyorsa); eski bir dosyadan okunan id için asla.</span></div></div>
+<div class="warn"><b>!</b><span><b>Tehlikeli çağrı.</b> Bir process id, şu an hangi programa ait olduğunu söylemez. Artık process bitmişse sistem aynı id'yi yeni bir process'e verebilir ve bu çağrı onu sonlandırır. Yalnızca az önce canlı olduğu görülen bir id için kullan (örneğin yalnızca o programın gönderdiği bir mesaj hâlâ geliyorsa); eski bir dosyadan okunan id için asla. Elde id ile birlikte start stamp de varsa <code>Attach(id, stamp)</code> ve <code>Kill()</code> aynı işi bu tehlike olmadan yapar.</span></div></div>
   </div>
 </section>
 
@@ -190,8 +211,8 @@ const rt::Status status{rt::os::Process::KillLeftOver(savedId)};
   <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
     <thead><tr><th>Adım</th><th>POSIX</th><th>Windows</th></tr></thead>
     <tbody>
-      <tr><td><code>StartUp()</code></td><td>Ayarlar denetlenir; argüman ve environment tabloları sabit bir alanda kurulur. Program <code>posix_spawn</code> ile başlatılır: spawn attribute'ları child'a kendi process group'unu verir, scheduling'i ve signal'leri sıfırlar; file action'lar directory'yi değiştirir, output dosyasını 1 ve 2'ye bağlar, diğer bütün descriptor'ları kapatır. Bir adım ya da programın çalıştırılması başarısız olursa hata <code>posix_spawn</code>'ın dönüş değeridir. Hemen ardından parent, child'ı kendi thread'inin CPU set'inden çıkarır.</td><td>Command line, <code>CommandLineToArgvW</code> kurallarıyla quote edilerek kurulur. Bir job object oluşturulur; process askıda yaratılır, job'a konur, sonra çalışmaya bırakılır. Handle'lar devralınmaz (output dosyası hariç).</td></tr>
-      <tr><td><code>TryWait()</code></td><td>Child bitmişse durumu okunur, grubunda kalanlar <code>SIGKILL</code> ile sonlandırılır, child toplanır.</td><td>Process handle'ına bakılır; bitmişse exit code okunur ve job kapatılır: içinde kalanlar sonlanır.</td></tr>
+      <tr><td><code>StartUp()</code></td><td>Ayarlar denetlenir; argüman ve environment tabloları sabit bir alanda kurulur. Program <code>posix_spawn</code> ile başlatılır: spawn attribute'ları child'a kendi process group'unu verir, scheduling'i ve signal'leri sıfırlar; file action'lar directory'yi değiştirir, output dosyasını 1 ve 2'ye bağlar, diğer bütün descriptor'ları kapatır. Bir adım ya da programın çalıştırılması başarısız olursa hata <code>posix_spawn</code>'ın dönüş değeridir. Hemen ardından parent, child'ı kendi thread'inin CPU set'inden çıkarır.</td><td>Command line, <code>CommandLineToArgvW</code> kurallarıyla quote edilerek kurulur. Process askıda yaratılır, bir job object'e konur, sonra çalışmaya bırakılır. Job, son handle'ı kapanınca içindekileri sonlandırır; <code>OutlivesStarter</code> ile bu limit konmaz, job'a child'ın id'si ve start stamp'inden bir ad verilir ve child'a job'un bir handle'ı kopyalanır. Handle'lar devralınmaz (output dosyası hariç).</td></tr>
+      <tr><td><code>TryWait()</code></td><td>Child bitmişse durumu okunur, grubunda kalanlar <code>SIGKILL</code> ile sonlandırılır, child toplanır.</td><td>Process handle'ına bakılır; bitmişse exit code okunur, job'da kalanlar <code>TerminateJobObject</code> ile sonlandırılır.</td></tr>
       <tr><td><code>TryWaitFor()</code></td><td>2 ms arayla (<code>PollInterval</code>) bakar: bitiş en çok bu kadar geç fark edilir.</td><td>Process handle'ında bekler.</td></tr>
       <tr><td><code>RequestTerminate()</code></td><td>Gruba <code>SIGTERM</code>.</td><td>Gruba Ctrl+Break event'i: yalnızca child ile aynı console paylaşılıyorsa ulaşır.</td></tr>
       <tr><td><code>Kill()</code></td><td>Gruba <code>SIGKILL</code>.</td><td><code>TerminateJobObject</code>: exit code <code>KilledExitCode</code> olur.</td></tr>
@@ -211,13 +232,39 @@ const rt::Status status{rt::os::Process::KillLeftOver(savedId)};
   <div class="note"><b>ℹ</b><span><b>Windows'ta "nasıl bitti?"</b> Windows'ta signal yoktur; her bitiş bir exit code'dur. Üst iki biti dolu kodlar (crash'in exception code'u, örneğin <code>0xC0000005</code>; ve <code>Kill()</code>'in verdiği <code>KilledExitCode</code>) <code>ExitKind::Killed</code>, diğerleri <code>ExitKind::Exited</code> sayılır.</span></div>
 </section>
 
+<section id="attach">
+  <div class="eyebrow">04 · ATTACH</div>
+  <h2>Çalışan bir process'i devralmak</h2>
+  <p class="sub">Starter crash ederse başlattığı programlar çalışmaya devam eder (Windows'ta yalnızca <code>OutlivesStarter</code> ile başlatılanlar). Yeniden başlayan starter, onları ikinci kez başlatmak yerine <code>Attach()</code> ile devralır. Devralınan process nesnenin child'ı değildir; çağrılar aynıdır ama bazı sonuçlar platforma göre değişir.</p>
+  <div class="grid g2">
+    <div class="card"><h3>Id yetmez: start stamp</h3><p class="sub" style="margin:0">Bir process bitince sistem id'sini yeni bir process'e verebilir. <code>ProcessStartStamp</code>, process'in başladığı andan üretilen 64 bit bir değerdir: id ile birlikte tek bir process'i gösterir. Kim okursa okusun aynıdır, makine yeniden başlayınca hiçbir process'e uymaz; bu yüzden <code>Value</code> dosyaya yazılıp sonra karşılaştırılabilir. Bir zaman değildir, sıralanmaz. <code>Value == 0</code> "stamp yok" demektir (<code>IsNone()</code>).</p></div>
+    <div class="card"><h3>Kime attach edilir?</h3><p class="sub" style="margin:0">Yalnızca kimliği bilinen bir process'e: ya az önce kendini kanıtlamış olana (yalnızca o programın gönderdiği, içinde process id'si olan bir mesaj: <code>Attach(id)</code>), ya da id'si ile birlikte stamp'i saklanmış olana (<code>Attach(id, stamp)</code>). Yalnızca eski bir dosyadan okunmuş bir id ile asla. 0, 1, çağıranın kendisi ve (POSIX) çağıranın process group lideri reddedilir: <code>InvalidArgument</code>.</p></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Devralınan process'te</th><th>Linux</th><th><code>/proc</code> olmayan POSIX</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td>Start stamp (<code>GetStartStamp()</code>, <code>GetStartStampOf()</code>)</td><td>Var: <code>/proc/&lt;id&gt;/stat</code>'taki başlangıç zamanı, id ve sistemin boot id'si.</td><td>Yok: <code>NotSupported</code>.</td><td>Var: process'in creation time'ı ve id.</td></tr>
+      <tr><td><code>Attach(id)</code></td><td>Stamp o anda okunur ve saklanır.</td><td>Stamp'siz bağlanır: nesne process'i değil, id'yi izler.</td><td>Process handle ile tutulur; stamp okunur ve saklanır.</td></tr>
+      <tr><td><code>Attach(id, stamp)</code></td><td>Id şu an o stamp'li process'e aitse bağlanır; değilse <code>NotFound</code>.</td><td><code>NotSupported</code>.</td><td>Linux'taki gibi.</td></tr>
+      <tr><td>Bitişi görmek</td><td>Process'in kendisi tutulur (<code>pidfd</code>); o yoksa her çağrıda <code>/proc</code> okunur. Bitmiş ama parent'ı tarafından toplanmamış process (zombie) bitmiş sayılır.</td><td>Id'yi taşıyan process kalmayınca. Toplanmamış bir zombie id'yi taşımaya devam eder ve çalışıyor görünür: <code>TryWait()</code> <code>WouldBlock</code> demeyi sürdürür.</td><td>Process handle'ı.</td></tr>
+      <tr><td>Nasıl bitti?</td><td colspan="2"><code>ExitKind::Unknown</code>, <code>Code</code> 0: exit status'u yalnızca parent okuyabilir.</td><td>Exit code, child'daki gibi.</td></tr>
+      <tr><td>Id başka bir process'e verildiyse</td><td><code>pidfd</code> ile olamaz. <code>/proc</code> ile: <code>TryWait()</code> <code>NotFound</code> döner (devralınan process bitmiştir; nesne boşalır), <code>Kill()</code> ve <code>RequestTerminate()</code> <code>NotFound</code> döner ve hiçbir şeye dokunmaz.</td><td>Fark edilemez.</td><td>Olamaz: handle açıkken id başkasına verilmez.</td></tr>
+      <tr><td><code>Kill()</code></td><td colspan="2">Process kendi process group'unun lideriyse (<code>Process</code> ile başlatılan her child öyledir) gruba <code>SIGKILL</code>. Lider değilse hiçbir şeye dokunmaz: <code>NotFound</code>.</td><td><code>Process</code> ile <code>OutlivesStarter</code> verilerek başlatıldıysa bütün grup (job adıyla bulunur). Başka türlü başlatılmış bir process tek başına sonlandırılır; başlattıkları çalışmaya devam eder.</td></tr>
+      <tr><td><code>RequestTerminate()</code></td><td colspan="2"><code>Kill()</code> ile aynı kural, <code>SIGTERM</code> ile.</td><td><code>NotSupported</code>: Ctrl+Break için ortak bir console gerekir.</td></tr>
+      <tr><td>Bitiş görülünce geride kalanlar</td><td colspan="2">Process'in lideri olduğu grupta kalanlar sonlandırılır.</td><td>Yalnızca job'u bulunan (yukarıdaki satır) process için.</td></tr>
+      <tr><td><code>~Process()</code></td><td colspan="3"><code>Kill()</code> gibi sonlandırır, bitişini en çok <code>AttachedEndTimeout</code> (5 s) bekler. <code>Kill()</code>'in dokunmadığı bir process olduğu gibi bırakılır ve beklenmez.</td></tr>
+    </tbody></table></div>
+  <div class="warn" style="margin-top:16px"><b>!</b><span><b><code>/proc</code> olmayan sistemde.</b> Nesne yalnızca id'yi izleyebilir. Devralınmış bir program kim olduğunu kanıtlamayı bıraktıysa (heartbeat'i kesildiyse) çağıran onu bitmiş sayar, <code>Kill()</code> çağırır ve programı yeniden başlatır; <code>TryWait()</code>'in bitişi söylemesini beklemez. Stamp'i olmayan, kendini kanıtlamayan bir programa bu sistemde hiç attach edilmez.</span></div>
+  <div class="note"><b>ℹ</b><span><b>Start stamp'in sınırı (Linux).</b> Başlangıç zamanı clock tick ile sayılır (çoğu sistemde 10 ms). Aynı id'nin aynı tick içinde iki ayrı process'e verilmesi, sistemin o sürede bütün id'leri bir kez dağıtmasını gerektirir; ancak o durumda iki process aynı stamp'i taşır.</span></div>
+</section>
+
 <section id="rules">
-  <div class="eyebrow">04 · KURALLAR</div>
+  <div class="eyebrow">05 · KURALLAR</div>
   <h2>Uyulması gerekenler</h2>
   <div class="steps">
     <div class="step"><div><h3>StartUp() real-time loop'ta çağrılmaz</h3><p class="sub" style="margin:0">Process oluşturmak işletim sisteminin işidir: program dosyası diskten okunur, bellek kurulur. Süresinin bir sınırı yoktur. Startup phase'de ya da işi programları yönetmek olan, beklemesi sorun olmayan bir thread'de çağır.</p></div></div>
-    <div class="step"><div><h3>Nesne child'ın sahibidir</h3><p class="sub" style="margin:0">Nesne yok olurken child çalışıyorsa grubu sonlandırılır ve beklenir. Bir child nesnesiz çalışmaya bırakılamaz, başka nesneye devredilemez. Child yaşasın isteniyorsa nesne de yaşamalıdır.</p></div></div>
-    <div class="step"><div><h3>Bitiş görülmeden yeniden başlatılmaz</h3><p class="sub" style="margin:0"><code>TryWait()</code> ya da <code>TryWaitFor()</code> bitişi söyledikten sonra aynı nesne ile <code>StartUp()</code> yeniden çağrılabilir. Child çalışırken <code>StartUp()</code> programcı hatasıdır (<code>RT_ASSERT</code>).</p></div></div>
+    <div class="step"><div><h3>Nesne child'ın sahibidir</h3><p class="sub" style="margin:0">Nesne yok olurken child çalışıyorsa grubu sonlandırılır ve beklenir. Düzgün kapanan bir program child'ını nesnesiz çalışmaya bırakamaz. Child yaşasın isteniyorsa nesne de yaşamalıdır. Bir child'ın nesnesiz kaldığı tek durum starter'ın crash etmesidir; onu yeni çalışma <code>Attach()</code> ile devralır.</p></div></div>
+    <div class="step"><div><h3>Bitiş görülmeden yeniden başlatılmaz</h3><p class="sub" style="margin:0"><code>TryWait()</code> ya da <code>TryWaitFor()</code> bitişi söyledikten sonra aynı nesne ile <code>StartUp()</code> ya da <code>Attach()</code> yeniden çağrılabilir. Nesnenin bir process'i varken ikisi de programcı hatasıdır (<code>RT_ASSERT</code>).</p></div></div>
     <div class="step"><div><h3>Bitişi görmek, geride kalanları da sonlandırır</h3><p class="sub" style="margin:0">Child bitmiş ama başlattığı bir yardımcı hâlâ çalışıyorsa, bitiş görüldüğü anda o da sonlandırılır. Child'dan uzun yaşaması gereken bir program child'ın değil, parent'ın işidir: onu ayrı bir <code>Process</code> ile başlat.</p></div></div>
     <div class="step"><div><h3>SIGCHLD'ye dokunma (POSIX)</h3><p class="sub" style="margin:0">Program <code>SIGCHLD</code>'yi yok sayarsa ya da child'ları toplayan bir handler kurarsa bitiş durumu kaybolur ve <code>TryWait()</code> <code>NotFound</code> döner. <code>Process</code> hiçbir signal handler kurmaz.</p></div></div>
     <div class="step"><div><h3>Bir nesneyi bir thread kullanır</h3><p class="sub" style="margin:0">Farklı nesneler farklı thread'lerden kullanılabilir; <code>StartUp()</code> çağrıları birbirini bekler. Bir process başlatılırken ya da <code>Environment::Get()</code> çağrılırken başka bir thread environment'ı değiştirmemelidir (<code>setenv</code>).</p></div></div>
@@ -257,7 +304,7 @@ public:
 </section>
 
 <section id="rt">
-  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <div class="eyebrow">06 · GERÇEK ZAMAN</div>
   <h2>Hangi çağrı RT thread'de güvenli?</h2>
   <div class="card" style="overflow:auto"><table class="tbl">
     <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
@@ -265,8 +312,10 @@ public:
       <tr><td><code>StartUp()</code></td><td class="no">✗</td><td>RtOs kodu heap kullanmaz (POSIX'te C library'nin <code>posix_spawn</code>'ı küçük bir liste ayırır; <code>fork</code> ile build'de o da yoktur); ama process oluşturur, dosya açar, diskten okur ve diğer <code>StartUp()</code> çağrılarını bekler. Süresi sınırsızdır.</td></tr>
       <tr><td><code>TryWait()</code>, <code>RequestTerminate()</code>, <code>Kill()</code></td><td class="mid">◐</td><td>Beklemez, heap kullanmaz. Birkaç system call'dur: süresi sınırlı ama sabit değil; hedefte ölçülmeli.</td></tr>
       <tr><td><code>TryWaitFor()</code></td><td class="no">✗</td><td>Verilen süre kadar bekler.</td></tr>
-      <tr><td><code>~Process()</code> (child çalışırken)</td><td class="no">✗</td><td>Child bitene kadar bekler.</td></tr>
-      <tr><td><code>IsStarted()</code>, <code>GetId()</code></td><td class="yes">✓</td><td>Nesnedeki bir alanı okur.</td></tr>
+      <tr><td><code>~Process()</code> (process çalışırken)</td><td class="no">✗</td><td>Child bitene kadar bekler; devralınmış process'i en çok <code>AttachedEndTimeout</code> kadar.</td></tr>
+      <tr><td><code>IsStarted()</code>, <code>IsAttached()</code>, <code>GetId()</code></td><td class="yes">✓</td><td>Nesnedeki bir alanı okur.</td></tr>
+      <tr><td><code>Attach()</code>, <code>GetStartStamp()</code>, <code>GetStartStampOf()</code></td><td class="no">✗</td><td>Heap kullanmaz ve beklemez; ama Linux'ta <code>/proc</code>'tan küçük dosyalar okur, Windows'ta process'i açar. Süresi için bir sınır verilmez: starter'ın açılış işidir.</td></tr>
+      <tr><td>Devralınmış process'te <code>TryWait()</code>, <code>Kill()</code>, <code>RequestTerminate()</code></td><td class="mid">◐</td><td>Beklemez, heap kullanmaz. Linux'ta <code>pidfd</code> ile birkaç system call; <code>pidfd</code> yoksa her çağrıda <code>/proc</code>'tan bir dosya okunur.</td></tr>
       <tr><td><code>Process::GetCurrentId()</code></td><td class="yes">✓</td><td>Tek, beklemeyen bir system call.</td></tr>
       <tr><td><code>Environment::Get()</code></td><td class="no">✗</td><td>Startup phase içindir: başka bir thread environment'ı değiştirirken güvenli değildir; Windows'ta sistemin bir lock'unu alabilir.</td></tr>
       <tr><td><code>Process::KillLeftOver()</code></td><td class="no">✗</td><td>Startup phase'in temizlik işidir.</td></tr>
@@ -274,13 +323,17 @@ public:
 </section>
 
 <section id="decisions">
-  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <div class="eyebrow">07 · TASARIM KARARLARI</div>
   <h2>Neden böyle?</h2>
   <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
   <div class="grid g2">
     <div class="card dec"><span class="plus">+</span><h3>Neden child hiçbir açık dosyayı devralmaz?</h3><div class="why"><p>Devralınan bir socket, parent kapattıktan sonra da child'da açık kalır: port serbest kalmaz, karşı taraf connection'ın kapandığını görmez. Hangi descriptor'ın açık olduğunu yalnızca onu açan kod bilir; bu yüzden kural tersinden kurulur: child yalnızca 0, 1 ve 2 ile başlar. RtOs'un açtığı her descriptor ayrıca close-on-exec'tir; "hepsini kapat" adımı olmayan bir C library'de child'a geçmeyenler bunlardır.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden child'ın bitişi grubunu da sonlandırır?</h3><div class="why"><p>Bitiş görüldükten sonra elde gruba ulaşmanın güvenli bir yolu kalmaz: child toplanınca id'si başka bir process'e verilebilir. Geride kalanı sonlandırmanın güvenli olduğu tek an, child'ın bittiğinin görüldüğü ama henüz toplanmadığı andır.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden destructor child'ı sonlandırır?</h3><div class="why"><p>Diğer iki seçenek daha kötü: child'ı bırakmak sahipsiz bir process ve toplanmamış bir zombie demektir; bitmesini beklemek ise bir destructor'ı sonsuza kadar bekletebilir. Sonlandırıp beklemek sınırlıdır ve arkada bir şey bırakmaz.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden id yetmez, start stamp gerekir?</h3><div class="why"><p>Process id'leri yeniden kullanılır. Dosyaya yazılmış bir id, starter yeniden başladığında bambaşka bir programa ait olabilir; ona attach edip <code>Kill()</code> çağırmak ilgisiz bir programı sonlandırır. Stamp, process'in başladığı andan ve sistemin o açılışından üretilir: id aynı kalsa da yeni process'in stamp'i farklıdır, makine yeniden başladıysa eski stamp hiçbir process'e uymaz.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden devralınan process'in bitişi POSIX'te <code>Unknown</code>?</h3><div class="why"><p>POSIX'te bir process'in exit status'unu yalnızca parent'ı okuyabilir. Devralınan process'in parent'ı crash etmiş starter'dı; artık sistemin kendisidir. Devralan, bittiğini görür ama exit code'u ya da signal'i göremez. Uydurma bir değer yerine bunu söyleyen ayrı bir <code>ExitKind</code> vardır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden grup lideri olmayan bir process'e dokunulmaz?</h3><div class="why"><p><code>Kill()</code> tek bir process'i değil, onun grubunu sonlandırır; grubun id'si liderinin id'sidir. Lider olmayan bir process'in id'si ile bir gruba signal göndermek ya hiç kimseye ya da ilgisiz bir gruba ulaşır. <code>Process</code> ile başlatılan her child kendi grubunun lideridir; öyle olmayan bir process, bu sınıfın başlattığı bir program değildir. Stamp okunamayan sistemde id'nin yanlış bir process'e ait olmasına karşı tek koruma da budur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden Windows'ta <code>OutlivesStarter</code> ayrı bir ayar?</h3><div class="why"><p>Windows'ta grup bir job object'tir ve varsayılan davranış, starter yok olunca job'un içindekileri sonlandırmasıdır: geride sahipsiz program kalmaz. Starter'ın crash'inden sonra yaşaması istenen program için bu limit kaldırılır. Yeni starter'ın grubu bulabilmesi için job'a child'a özgü bir ad verilir; ad, onu tutan son handle kapanınca yok olacağı için child'a da bir handle kopyalanır ve ad child yaşadıkça yaşar.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden hata <code>StartUp()</code>'tan döner?</h3><div class="why"><p>Program dosyasının olmaması en sık yapılan konfigürasyon hatasıdır ve "başladı, hemen bitti" ile karıştırılmamalıdır. POSIX'te <code>posix_spawn</code>, program çalıştırılamadıysa hatasını döndürür ve <code>StartUp()</code> bunu aynen iletir; bunu yapamayan bir C library için program dosyasına çağrıdan önce de bakılır.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden PATH'te arama yok?</h3><div class="why"><p>Hangi programın çalışacağı environment'a göre değişmemelidir. Path olduğu gibi kullanılır; sistem tasarımı programların yerini bilir.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden <code>posix_spawn</code>, neden <code>fork</code> da duruyor?</h3><div class="why"><p><code>fork</code> parent'ın page table'larını kopyalar; memory'sini kilitlemiş büyük bir process'te bu süre process'in boyutuyla büyür. <code>posix_spawn</code> child'ı parent'ın memory'sini kopyalamadan yaratır: maliyet parent'ın boyutuna bağlı değildir. Bedeli, birkaç işin C library'ye bağlı olması ve C library'nin küçük bir heap ayırması. Bunlardan biri kabul edilemiyorsa aynı sınıf <code>fork</code> ile build edilir; arayüz değişmez.</p></div></div>
@@ -288,12 +341,12 @@ public:
     <div class="card dec"><span class="plus">+</span><h3>Neden signal handler yok?</h3><div class="why"><p><code>SIGCHLD</code> handler'ı process'in tamamına aittir: bir kütüphane onu kurarsa uygulamanın ya da başka bir kütüphanenin handler'ı ile çakışır. Bitiş, sorulduğunda öğrenilir. Bedeli: POSIX'te süreli bekleme 2 ms arayla bakar.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden output dosyasının sonuna eklenir?</h3><div class="why"><p>Bir program çoğu zaman crash ettiği için yeniden başlatılır ve crash'in nedeni önceki çıktının son satırlarındadır. Dosyayı her başlatmada sıfırlamak tam o satırları silerdi.</p></div></div>
   </div>
-  <div class="pending"><b>⚠</b><span><b>Henüz yok:</b> child'ın standard input'una yazma ya da çıktısını pipe ile okuma; child'a ayrı bir kullanıcı, priority ya da CPU set verme; çalışan bir process'e sonradan bağlanma; output dosyasını boyuta göre döndürme. POSIX'te <code>waitid</code> olmayan bir sistemde child'ın bitişi görüldüğünde geride kalan yardımcılar sonlandırılmaz (build bunu bir uyarı ile söyler).</span></div>
+  <div class="pending"><b>⚠</b><span><b>Henüz yok:</b> child'ın standard input'una yazma ya da çıktısını pipe ile okuma; child'a ayrı bir kullanıcı, priority ya da CPU set verme; output dosyasını boyuta göre döndürme. POSIX'te <code>waitid</code> olmayan bir sistemde child'ın bitişi görüldüğünde geride kalan yardımcılar sonlandırılmaz (build bunu bir uyarı ile söyler).</span></div>
 </section>
 <section id="example">
-  <div class="eyebrow">07 · ÖRNEK</div>
+  <div class="eyebrow">08 · ÖRNEK</div>
   <h2>Baştan sona bir örnek</h2>
-  <p class="sub">Bir program iki başka programı yönetiyor: biri işini yapıp bitiyor, diğeri durdurulana kadar çalışıyor. Örnek tek dosyada kalsın diye program child olarak kendisini başlatıyor; ilk argüman child'ın rolünü söylüyor.</p>
+  <p class="sub">Bir program iki başka programı yönetiyor: biri işini yapıp bitiyor, diğeri durdurulana kadar çalışıyor. Son adımda çalışan bir program, onu başlatmamış ikinci bir nesne tarafından devralınıyor. Örnek tek dosyada kalsın diye program child olarak kendisini başlatıyor; ilk argüman child'ın rolünü söylüyor.</p>
   <div class="codehead"><span>ProcessExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
 <pre class="hl">// Bir program başka programları başlatır, bitişlerini izler ve gerektiğinde durdurur. Örnek tek
 // dosyada kalsın diye child olarak kendisini başlatır: ilk argüman child'ın ne yapacağını söyler.
@@ -351,9 +404,13 @@ void PrintExit(const char* name, const rt::os::ProcessExit&amp; exit)
     {
         std::printf("%s bitti: exit code %u\n", name, static_cast&lt;unsigned&gt;(exit.Code));
     }
-    else
+    else if (exit.Kind == rt::os::ExitKind::Killed)
     {
         std::printf("%s sonlandirildi: signal %u\n", name, static_cast&lt;unsigned&gt;(exit.Code));
+    }
+    else
+    {
+        std::printf("%s bitti: nasil bittigi okunamaz\n", name); // ExitKind::Unknown: child'ımız değil
     }
 }
 
@@ -368,6 +425,42 @@ rt::Result&lt;rt::os::ProcessExit&gt; Stop(rt::os::Process&amp; process, rt::Dur
         exit = process.TryWaitFor(rt::Duration::Infinite());
     }
     return exit;
+}
+
+// Çalışan bir programı, onu başlatmamış bir nesne devralır. Gerçek kullanımda devralan, crash edip
+// yeniden başlayan starter'dır: önceki çalışmasında id ve start stamp'i bir dosyaya yazmıştır. Örnek
+// tek programda kalsın diye burada ikisi yan yana: `starter` programı başlatan, `watcher` devralandır.
+rt::Status RunTakeOver(rt::StringView ownPath)
+{
+    const std::array&lt;rt::StringView, 1&gt; serviceArguments{"service"};
+    rt::os::Process starter;
+    // OutlivesStarter: Windows'ta program, starter crash edince onunla birlikte sonlandırılmaz.
+    RT_TRY(starter.StartUp({.Path = ownPath, .Arguments = serviceArguments, .OutlivesStarter = true}));
+    const rt::os::ProcessId id{starter.GetId()};
+    const rt::Result&lt;rt::os::ProcessStartStamp&gt; stamp{starter.GetStartStamp()}; // dosyaya yazılacak olan
+
+    rt::os::Process watcher;
+    if (stamp.IsOk())
+    {
+        // Id o günden beri başka bir process'e verildiyse stamp tutmaz: ErrKind::NotFound.
+        RT_TRY(watcher.Attach(id, stamp.GetValue()));
+    }
+    else
+    {
+        // Stamp okunamayan bir sistem (ErrKind::NotSupported): yalnızca kim olduğunu az önce
+        // kanıtlamış (örneğin heartbeat'i gelen) bir process'e, id'si ile.
+        RT_TRY(watcher.Attach(id));
+    }
+    std::printf("service devralindi: IsAttached %s, calisiyor %s\n", watcher.IsAttached() ? "true" : "false",
+                watcher.TryWait().HasFailedWith(rt::ErrKind::WouldBlock) ? "true" : "false");
+
+    RT_TRY(watcher.Kill()); // child'da olduğu gibi: program ve başlattıkları
+    // Exit status'u yalnızca parent okuyabilir; devralan, bittiğini görür.
+    RT_TRY_ASSIGN(const rt::os::ProcessExit seenByParent, starter.TryWaitFor(10_s));
+    PrintExit("starter icin service", seenByParent);
+    RT_TRY_ASSIGN(const rt::os::ProcessExit seenByWatcher, watcher.TryWaitFor(10_s));
+    PrintExit("watcher icin service", seenByWatcher);
+    return {};
 }
 
 rt::Status RunParent(rt::StringView ownPath)
@@ -399,7 +492,9 @@ rt::Status RunParent(rt::StringView ownPath)
     std::printf("olmayan program: %s, IsStarted %s\n",
                 missing.HasFailedWith(rt::ErrKind::NotFound) ? "NotFound" : "baska bir sonuc",
                 process.IsStarted() ? "true" : "false");
-    return {};
+
+    // 4) Başka bir nesnenin başlattığı, çalışan bir program devralınır.
+    return RunTakeOver(ownPath);
 }
 
 int main(int argc, char** argv)
@@ -424,8 +519,11 @@ int main(int argc, char** argv)
 worker bitti: exit code 3
 service calisiyor
 service sonlandirildi: signal 15
-olmayan program: NotFound, IsStarted false</pre>
-  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Worker, kendisini kimin başlattığını argümandan değil environment variable'dan öğrendi; aynı program elle başlatılsaydı variable olmayacaktı. Worker'ın satırı parent'ın çıktısının içinde: output dosyası verilmediği için child parent'ın standard output'una yazdı. Service kendiliğinden bitmiyordu; <code>RequestTerminate()</code> ona <code>SIGTERM</code> gönderdi ve bitiş "signal 15" olarak görüldü, <code>Kill()</code>'e gerek kalmadı. Olmayan program için hata <code>StartUp()</code>'tan döndü ve nesne başlamamış kaldı. Aynı <code>Process</code> nesnesi üç kez kullanıldı. Örnek bir signal numarası gösterdiği için POSIX içindir.</span></div>
+olmayan program: NotFound, IsStarted false
+service devralindi: IsAttached true, calisiyor true
+starter icin service sonlandirildi: signal 9
+watcher icin service bitti: nasil bittigi okunamaz</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Worker, kendisini kimin başlattığını argümandan değil environment variable'dan öğrendi; aynı program elle başlatılsaydı variable olmayacaktı. Worker'ın satırı parent'ın çıktısının içinde: output dosyası verilmediği için child parent'ın standard output'una yazdı. Service kendiliğinden bitmiyordu; <code>RequestTerminate()</code> ona <code>SIGTERM</code> gönderdi ve bitiş "signal 15" olarak görüldü, <code>Kill()</code>'e gerek kalmadı. Olmayan program için hata <code>StartUp()</code>'tan döndü ve nesne başlamamış kaldı. Aynı <code>Process</code> nesnesi üç kez kullanıldı. Son adımda service'i iki nesne izledi: parent'ı olan <code>starter</code> bitişi "signal 9" olarak okudu, devralan <code>watcher</code> yalnızca bittiğini gördü (<code>ExitKind::Unknown</code>). Örnek bir signal numarası gösterdiği için POSIX içindir.</span></div>
 </section>
 </main>
 
