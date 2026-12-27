@@ -33,6 +33,8 @@
     // Text
     FixedString: ["info", '<path d="M6 5H3v14h3M18 5h3v14h-3M9 16l3-8 3 8M10.2 13h3.6"/>'],
     TextBuilder: ["info", '<path d="M4 7h10M4 12h8M4 17h5M13 20l1-4 5-5 3 3-5 5-4 1z"/>'],
+    Parse: ["info", '<path d="M3 7h7M3 12h5M3 17h7M12 12h4M14 9.5l2.5 2.5-2.5 2.5"/><rect x="17.5" y="8" width="4" height="8" rx="1"/>'],
+    IniReader: ["info", '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 11.5h1.5M9 15h2M13 15h2M9 18h2M13 18h2"/><path d="M12.2 10.5h-.7v2h.7M14 10.5h.7v2H14"/>'],
     // Fixed-capacity data structures
     Span: ["dom", '<path d="M2 11h20v5H2zM7 11v5M12 11v5M17 11v5M7 8V6h10v2"/>'],
     StaticVector: ["dom", '<path d="M3 7h10v10H3z" fill="currentColor" fill-opacity=".28" stroke="none"/><path d="M3 7h18v10H3zM8 7v10M13 7v10"/>'],
@@ -55,7 +57,9 @@
     ThisThread: ["busy", '<path d="M8 3c8 3-4 6 4 9s-4 6 4 9"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/>'],
     Mutex: ["busy", '<path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3M12 14.5v2.5"/>'],
     ConditionVariable: ["busy", '<path d="M6 12h9v8H6zM8 12V9.5a2.5 2.5 0 0 1 5 0V12"/><path d="M17.5 5.5a4 4 0 0 1 0 5M20 3.5a7 7 0 0 1 0 9"/>'],
+    Process: ["busy", '<rect x="8" y="2.5" width="8" height="6" rx="1.5"/><rect x="2.5" y="15.5" width="7" height="6" rx="1.5"/><rect x="14.5" y="15.5" width="7" height="6" rx="1.5"/><path d="M12 8.5V12M6 15.5V12h12v3.5"/>'],
     Semaphore: ["busy", '<rect x="8" y="2" width="8" height="20" rx="3"/><circle cx="12" cy="7" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="17" r="1.5"/>'],
+    StopSignal: ["busy", '<path d="M8.3 3h7.4L21 8.3v7.4L15.7 21H8.3L3 15.7V8.3z"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor"/>'],
     // Data between threads
     MessageQueue: ["wire", '<path d="M2 7h13v10H2zM2 7l6.5 5L15 7M17.5 12H22M20 10l2 2-2 2"/>'],
     // Between processes

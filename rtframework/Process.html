@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Process</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+#how .tbl td:first-child code { white-space: nowrap }
+.life { display: grid; gap: 12px }
+.life .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.life .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px }
+.life .box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.life .box small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px }
+.life .box b { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere }
+.life .box.on { border-color: var(--ok-line); background: var(--ok-bg) }
+.life .box.on b { color: var(--ok-ink) }
+.life .box.off { border-color: var(--err-line); background: var(--err-bg) }
+.life .box.off b { color: var(--err-ink) }
+.life .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 108px; overflow-wrap: anywhere; white-space: pre-wrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>Process<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · PROCESS · ENVIRONMENT</div>
+  <h1>Başka bir programı başlat,<br><span class="grad">izle ve durdur</span></h1>
+  <p class="lead"><code>rt::os::Process</code> bir programı child process olarak başlatır, bitip bitmediğini ve nasıl bittiğini söyler, gerektiğinde onu ve onun başlattıklarını sonlandırır. <code>rt::os::Environment</code> ise başlatılan programın, kendisine verilen environment variable'ları okumasını sağlar.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="32">0</b><span>argüman: en çok</span></div>
+    <div class="stat"><b data-count="16">0</b><span>eklenen environment variable</span></div>
+    <div class="stat"><b data-count="255">0</b><span>karakter: en uzun path</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/Process.h</code> ve <code>Environment.h</code>; ortak kısım <code>Src/RtOs/src/common/Process.cpp</code>, backend'ler <code>Src/RtOs/src/posix/ProcessNative.cpp</code> ve <code>src/windows/ProcessNative.cpp</code>; testler <code>Src/RtOs/tests/ProcessTest.cpp</code> (gerçek child process'lerle, POSIX) ve <code>ProcessSupportTest.cpp</code> (her platform). Linux'ta test edildi. Windows backend'i yazıldı ama henüz bir Windows makinesinde çalıştırılmadı; custom OS'ta gereken system call'ların varlığı henüz doğrulanmadı.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bir sistem çoğu zaman birkaç programdan oluşur ve bir program diğerlerini başlatıp gözetir. Bunu doğrudan <code>fork</code>/<code>exec</code> ya da <code>CreateProcess</code> ile yazmak kolay görünür; ama gözden kaçan her ayrıntı sahada bir arıza olur.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Gözden kaçan</th><th>Sonucu</th><th><code>Process</code> ne yapar?</th></tr></thead>
+    <tbody>
+      <tr><td>Child, parent'ın açık dosya ve socket'lerini alır</td><td>Parent kapatsa da port ya da dosya açık kalır; restart edilen parent aynı portu açamaz</td><td>Child yalnızca standard input, output ve error ile başlar</td></tr>
+      <tr><td>Child, parent'ın real-time scheduling'ini alır</td><td>Sıradan bir yardımcı program RT priority ile çalışır ve RT thread'leri bekletir</td><td>Child sıradan bir process olarak başlar, CPU set'i de devralmaz</td></tr>
+      <tr><td>Child, bloke edilmiş ve yok sayılan signal'leri alır</td><td>Program <code>SIGTERM</code> ile durdurulamaz</td><td>Child'da hiçbir signal bloke değildir, hepsi default davranışındadır</td></tr>
+      <tr><td>Child kendi child'larını başlatır</td><td>Program sonlandırılır, başlattıkları çalışmaya devam eder</td><td>Child ve başlattıkları tek gruptur; grup birlikte sonlandırılır</td></tr>
+      <tr><td>Program dosyası yok ya da çalıştırılamıyor</td><td>Hata yalnızca child'ın içinde görülür; parent "başladı" sanır</td><td>Hata <code>StartUp()</code>'ın kendisinden döner</td></tr>
+      <tr><td>Biten child'ın durumu okunmaz</td><td>Zombie process birikir</td><td>Bitiş görüldüğünde child toplanır; destructor da toplar</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Başlat</button><button>Bitişi izle</button><button>Durdur</button><button>Çıktı ve ortam</button><button>Environment oku</button><button>Artık process</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/Process.h&gt;
+
+rt::os::Process tracker;
+
+const std::array&lt;rt::StringView, 2&gt; arguments{"--config", "/etc/sys/tracker.ini"};
+RT_TRY(tracker.StartUp({.Path = "/opt/sys/Tracker", .Arguments = arguments}));
+// Buraya gelindiyse program dosyası bulundu ve çalışmaya başladı.
+
+// Hatalar StartUp()'ın kendisinden döner; child oluşmaz:
+//   ErrKind::NotFound          program dosyası (ya da working directory) yok
+//   ErrKind::PermissionDenied  dosya çalıştırılamıyor
+//   ErrKind::InvalidArgument   boş ya da çok uzun path, NUL içeren text
+//   ErrKind::OutOfRange        limitlerden fazla argüman ya da variable
+
+// Path olduğu gibi kullanılır: PATH'te aranmaz. Absolute path ver.
+// Program kendi adını (argv[0]) Path olarak görür; Arguments ondan sonra gelir.</pre></div>
+    <div class="tab">
+<pre class="hl">// Beklemeden sor: her cycle'da ya da bir timer'da.
+const rt::Result&lt;rt::os::ProcessExit&gt; ended{tracker.TryWait()};
+if (ended.HasFailedWith(rt::ErrKind::WouldBlock))
+{
+    // Hâlâ çalışıyor.
+}
+else if (ended.IsOk())
+{
+    const rt::os::ProcessExit exit{ended.GetValue()};
+    if (exit.Kind == rt::os::ExitKind::Exited)
+    {
+        // Kendisi bitti: exit.Code programın exit code'u (0: başarılı).
+    }
+    else
+    {
+        // Sonlandırıldı ya da crash etti: exit.Code POSIX'te signal numarası
+        // (SIGKILL 9, SIGSEGV 11, SIGTERM 15); Windows'ta sistemin kaydettiği kod.
+    }
+    // Nesne artık başlamamış durumda: StartUp() yeniden çağrılabilir.
+}
+
+// Bekleyerek sor: en çok 500 ms. Süre dolarsa ErrKind::Timeout.
+const rt::Result&lt;rt::os::ProcessExit&gt; later{tracker.TryWaitFor(500_ms)};</pre></div>
+    <div class="tab">
+<pre class="hl">// Önce kibarca iste, süre ver, bitmezse zorla sonlandır.
+rt::Result&lt;rt::os::ProcessExit&gt; Stop(rt::os::Process&amp; process, rt::Duration grace)
+{
+    RT_TRY(process.RequestTerminate());      // POSIX: gruba SIGTERM. Program bunu yakalayıp düzgün kapanır.
+    rt::Result&lt;rt::os::ProcessExit&gt; exit{process.TryWaitFor(grace)};
+    if (exit.HasFailedWith(rt::ErrKind::Timeout))
+    {
+        RT_TRY(process.Kill());              // programı ve başlattıklarını hemen sonlandırır
+        exit = process.TryWaitFor(rt::Duration::Infinite());
+    }
+    return exit;
+}
+
+// Kill() beklemez: bitiş hemen ardından TryWait() ile görülür.
+// Child başlamamışken RequestTerminate(), Kill() ve TryWait() ErrKind::InvalidState döner.</pre></div>
+    <div class="tab">
+<pre class="hl">const std::array&lt;rt::os::EnvironmentVariable, 2&gt; variables{
+    rt::os::EnvironmentVariable{.Name = "SYS_ROLE", .Value = "tracker"},
+    rt::os::EnvironmentVariable{.Name = "SYS_INSTANCE", .Value = "2"},
+};
+
+RT_TRY(tracker.StartUp({
+    .Path = "/opt/sys/Tracker",
+    .Arguments = arguments,
+    .WorkingDirectory = "/var/sys/tracker",     // boş: parent'ınki
+    .Environment = variables,                   // parent'ın environment'ına eklenir; aynı adı değiştirir
+    .OutputPath = "/var/log/sys/tracker.out",   // stdout + stderr bu dosyanın sonuna eklenir; boş: parent'ınki
+}));
+
+// Output dosyası yoksa oluşturulur (yalnızca sahibi okur ve yazar), varsa sonuna eklenir:
+// restart edilen programın önceki çıktısı silinmez. Directory önceden vardır.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/Environment.h&gt;
+
+// Başlatılan programın içinde: starter'ın verdiği variable okunur.
+std::array&lt;char, 32&gt; buffer{};
+const rt::Result&lt;rt::StringView&gt; role{rt::os::Environment::Get("SYS_ROLE", buffer)};
+if (role.IsOk())
+{
+    // role.GetValue() buffer'ın başını gösterir: "tracker"
+}
+else if (role.HasFailedWith(rt::ErrKind::NotFound))
+{
+    // Variable yok: program elle başlatılmış.
+}
+// ErrKind::OutOfRange: değer buffer'dan uzun (hiçbir şey kopyalanmaz).
+
+// Programın kendi process id'si:
+const rt::os::ProcessId self{rt::os::Process::GetCurrentId()};</pre></div>
+    <div class="tab">
+<pre class="hl">// Parent crash edip yeniden başladı: önceki çalışmasından kalan child hâlâ yaşıyor olabilir.
+// Elde bir Process nesnesi yok; yalnızca daha önce bir yere yazılmış process id var.
+const rt::Status status{rt::os::Process::KillLeftOver(savedId)};
+// ErrKind::NotFound: öyle bir process (grubu) yok; yapılacak bir şey kalmamış.
+// ErrKind::InvalidArgument: 0, 1 ya da çağıranın kendi process'i ve grubu.</pre>
+<div class="warn"><b>!</b><span><b>Tehlikeli çağrı.</b> Bir process id, şu an hangi programa ait olduğunu söylemez. Artık process bitmişse sistem aynı id'yi yeni bir process'e verebilir ve bu çağrı onu sonlandırır. Yalnızca az önce canlı olduğu görülen bir id için kullan (örneğin yalnızca o programın gönderdiği bir mesaj hâlâ geliyorsa); eski bir dosyadan okunan id için asla.</span></div></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Bir <code>Process</code> nesnesi bir child'ın sahibidir. Aşağıdaki model nesnenin durumunu ve çağrıların sonuçlarını gösterir; <code>Src/RtOs/src/common/Process.cpp</code>'deki davranışı izler.</p>
+  <div class="card life">
+    <div class="boxes">
+      <div class="box" id="po"><small>Process nesnesi</small><b></b></div>
+      <div class="box" id="pc"><small>child process</small><b></b></div>
+      <div class="box" id="pg"><small>child'ın başlattığı yardımcı</small><b></b></div>
+    </div>
+    <div class="row">
+      <button class="btn pri" data-a="start">StartUp()</button>
+      <button class="btn" data-a="wait">TryWait()</button>
+      <button class="btn" data-a="term">RequestTerminate()</button>
+      <button class="btn" data-a="kill">Kill()</button>
+      <button class="btn" data-a="exit">Child kendisi biter (exit 0)</button>
+      <button class="btn" data-a="stubborn">Child SIGTERM'i yok sayar: <span id="ps">hayır</span></button>
+      <button class="btn" data-a="reset">Sıfırla</button>
+    </div>
+    <div class="log" id="pl"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Adım</th><th>POSIX</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp()</code></td><td>Ayarlar denetlenir; argüman ve environment tabloları sabit bir alanda kurulur. <code>fork</code>; child kendi process group'unu kurar, scheduling'i ve signal'leri sıfırlar, directory'yi değiştirir, output dosyasını 1 ve 2'ye bağlar, diğer bütün descriptor'ları kapatır, <code>execve</code> çağırır. Bir adım başarısız olursa hata kodu bir pipe ile parent'a döner.</td><td>Command line, <code>CommandLineToArgvW</code> kurallarıyla quote edilerek kurulur. Bir job object oluşturulur; process askıda yaratılır, job'a konur, sonra çalışmaya bırakılır. Handle'lar devralınmaz (output dosyası hariç).</td></tr>
+      <tr><td><code>TryWait()</code></td><td>Child bitmişse durumu okunur, grubunda kalanlar <code>SIGKILL</code> ile sonlandırılır, child toplanır.</td><td>Process handle'ına bakılır; bitmişse exit code okunur ve job kapatılır: içinde kalanlar sonlanır.</td></tr>
+      <tr><td><code>TryWaitFor()</code></td><td>2 ms arayla (<code>PollInterval</code>) bakar: bitiş en çok bu kadar geç fark edilir.</td><td>Process handle'ında bekler.</td></tr>
+      <tr><td><code>RequestTerminate()</code></td><td>Gruba <code>SIGTERM</code>.</td><td>Gruba Ctrl+Break event'i: yalnızca child ile aynı console paylaşılıyorsa ulaşır.</td></tr>
+      <tr><td><code>Kill()</code></td><td>Gruba <code>SIGKILL</code>.</td><td><code>TerminateJobObject</code>: exit code <code>KilledExitCode</code> olur.</td></tr>
+      <tr><td><code>~Process()</code></td><td colspan="2">Child hâlâ çalışıyorsa grubu sonlandırır ve bitene kadar bekler.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>Windows'ta "nasıl bitti?"</b> Windows'ta signal yoktur; her bitiş bir exit code'dur. Üst iki biti dolu kodlar (crash'in exception code'u, örneğin <code>0xC0000005</code>; ve <code>Kill()</code>'in verdiği <code>KilledExitCode</code>) <code>ExitKind::Killed</code>, diğerleri <code>ExitKind::Exited</code> sayılır.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>StartUp() real-time loop'ta çağrılmaz</h3><p class="sub" style="margin:0">Process oluşturmak işletim sisteminin işidir: program dosyası diskten okunur, bellek kurulur. Süresinin bir sınırı yoktur. Startup phase'de ya da işi programları yönetmek olan, beklemesi sorun olmayan bir thread'de çağır.</p></div></div>
+    <div class="step"><div><h3>Nesne child'ın sahibidir</h3><p class="sub" style="margin:0">Nesne yok olurken child çalışıyorsa grubu sonlandırılır ve beklenir. Bir child nesnesiz çalışmaya bırakılamaz, başka nesneye devredilemez. Child yaşasın isteniyorsa nesne de yaşamalıdır.</p></div></div>
+    <div class="step"><div><h3>Bitiş görülmeden yeniden başlatılmaz</h3><p class="sub" style="margin:0"><code>TryWait()</code> ya da <code>TryWaitFor()</code> bitişi söyledikten sonra aynı nesne ile <code>StartUp()</code> yeniden çağrılabilir. Child çalışırken <code>StartUp()</code> programcı hatasıdır (<code>RT_ASSERT</code>).</p></div></div>
+    <div class="step"><div><h3>Bitişi görmek, geride kalanları da sonlandırır</h3><p class="sub" style="margin:0">Child bitmiş ama başlattığı bir yardımcı hâlâ çalışıyorsa, bitiş görüldüğü anda o da sonlandırılır. Child'dan uzun yaşaması gereken bir program child'ın değil, parent'ın işidir: onu ayrı bir <code>Process</code> ile başlat.</p></div></div>
+    <div class="step"><div><h3>SIGCHLD'ye dokunma (POSIX)</h3><p class="sub" style="margin:0">Program <code>SIGCHLD</code>'yi yok sayarsa ya da child'ları toplayan bir handler kurarsa bitiş durumu kaybolur ve <code>TryWait()</code> <code>NotFound</code> döner. <code>Process</code> hiçbir signal handler kurmaz.</p></div></div>
+    <div class="step"><div><h3>Bir nesneyi bir thread kullanır</h3><p class="sub" style="margin:0">Farklı nesneler farklı thread'lerden kullanılabilir; <code>StartUp()</code> çağrıları birbirini bekler. Bir process başlatılırken ya da <code>Environment::Get()</code> çağrılırken başka bir thread environment'ı değiştirmemelidir (<code>setenv</code>).</p></div></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="bad"><div class="codehead"><span>✗ local nesne</span><span>child fonksiyonla birlikte biter</span></div>
+<pre class="hl">// Nesne fonksiyonun sonunda yok olur,
+// child da onunla birlikte sonlandırılır.
+rt::Status StartTracker()
+{
+    rt::os::Process tracker;
+    return tracker.StartUp({.Path = "/opt/sys/Tracker"});
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ member nesne</span><span>child nesne kadar yaşar</span></div>
+<pre class="hl">// Nesne, child'ın yaşaması gereken
+// süre boyunca yaşar.
+class Launcher
+{
+    rt::os::Process tracker;
+public:
+    rt::Status StartUp()
+    {
+        return tracker.StartUp({.Path = "/opt/sys/Tracker"});
+    }
+};</pre></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Limit</th><th>Değer</th><th>Aşılırsa</th></tr></thead>
+    <tbody>
+      <tr><td><code>MaxPathLength</code> (path, working directory, output path)</td><td>255 karakter</td><td><code>InvalidArgument</code></td></tr>
+      <tr><td><code>MaxArguments</code></td><td>32</td><td><code>OutOfRange</code></td></tr>
+      <tr><td><code>MaxArgumentsLength</code> (bütün argümanlar birlikte)</td><td>1024 karakter</td><td><code>OutOfRange</code></td></tr>
+      <tr><td><code>MaxEnvironmentVariables</code> (eklenenler)</td><td>16</td><td><code>OutOfRange</code></td></tr>
+      <tr><td><code>MaxEnvironmentLength</code> (eklenen adlar ve değerler birlikte)</td><td>1024 karakter</td><td><code>OutOfRange</code></td></tr>
+      <tr><td>Parent'ın kendi environment'ı</td><td>POSIX: 1024 variable; Windows: 32767 karakter</td><td><code>NoResources</code></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp()</code></td><td class="no">✗</td><td>Heap kullanmaz; ama process oluşturur, dosya açar, diskten okur ve diğer <code>StartUp()</code> çağrılarını bekler. Süresi sınırsızdır.</td></tr>
+      <tr><td><code>TryWait()</code>, <code>RequestTerminate()</code>, <code>Kill()</code></td><td class="mid">◐</td><td>Beklemez, heap kullanmaz. Birkaç system call'dur: süresi sınırlı ama sabit değil; hedefte ölçülmeli.</td></tr>
+      <tr><td><code>TryWaitFor()</code></td><td class="no">✗</td><td>Verilen süre kadar bekler.</td></tr>
+      <tr><td><code>~Process()</code> (child çalışırken)</td><td class="no">✗</td><td>Child bitene kadar bekler.</td></tr>
+      <tr><td><code>IsStarted()</code>, <code>GetId()</code></td><td class="yes">✓</td><td>Nesnedeki bir alanı okur.</td></tr>
+      <tr><td><code>Process::GetCurrentId()</code></td><td class="yes">✓</td><td>Tek, beklemeyen bir system call.</td></tr>
+      <tr><td><code>Environment::Get()</code></td><td class="no">✗</td><td>Startup phase içindir: başka bir thread environment'ı değiştirirken güvenli değildir; Windows'ta sistemin bir lock'unu alabilir.</td></tr>
+      <tr><td><code>Process::KillLeftOver()</code></td><td class="no">✗</td><td>Startup phase'in temizlik işidir.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden child hiçbir açık dosyayı devralmaz?</h3><div class="why"><p>Devralınan bir socket, parent kapattıktan sonra da child'da açık kalır: port serbest kalmaz, karşı taraf connection'ın kapandığını görmez. Hangi descriptor'ın açık olduğunu yalnızca onu açan kod bilir; bu yüzden kural tersinden kurulur: child yalnızca 0, 1 ve 2 ile başlar. RtOs'un açtığı her descriptor ayrıca close-on-exec'tir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden child'ın bitişi grubunu da sonlandırır?</h3><div class="why"><p>Bitiş görüldükten sonra elde gruba ulaşmanın güvenli bir yolu kalmaz: child toplanınca id'si başka bir process'e verilebilir. Geride kalanı sonlandırmanın güvenli olduğu tek an, child'ın bittiğinin görüldüğü ama henüz toplanmadığı andır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden destructor child'ı sonlandırır?</h3><div class="why"><p>Diğer iki seçenek daha kötü: child'ı bırakmak sahipsiz bir process ve toplanmamış bir zombie demektir; bitmesini beklemek ise bir destructor'ı sonsuza kadar bekletebilir. Sonlandırıp beklemek sınırlıdır ve arkada bir şey bırakmaz.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden hata <code>StartUp()</code>'tan döner?</h3><div class="why"><p>Program dosyasının olmaması en sık yapılan konfigürasyon hatasıdır ve "başladı, hemen bitti" ile karıştırılmamalıdır. POSIX'te child, <code>execve</code> başarısız olursa hata kodunu parent'a bir pipe ile gönderir; parent bunu okuyana kadar <code>StartUp()</code> dönmez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden PATH'te arama yok?</h3><div class="why"><p>Hangi programın çalışacağı environment'a göre değişmemelidir. Path olduğu gibi kullanılır; sistem tasarımı programların yerini bilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden sabit limitler?</h3><div class="why"><p>Argüman ve environment tabloları heap'te değil, sabit bir alanda kurulur. Bu alan büyük olduğu için nesnede değil, bir kez ve statik olarak durur: <code>Process</code> nesnesi birkaç alan kadar küçüktür, karşılığında <code>StartUp()</code> çağrıları sırayla çalışır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden signal handler yok?</h3><div class="why"><p><code>SIGCHLD</code> handler'ı process'in tamamına aittir: bir kütüphane onu kurarsa uygulamanın ya da başka bir kütüphanenin handler'ı ile çakışır. Bitiş, sorulduğunda öğrenilir. Bedeli: POSIX'te süreli bekleme 2 ms arayla bakar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden output dosyasının sonuna eklenir?</h3><div class="why"><p>Bir program çoğu zaman crash ettiği için yeniden başlatılır ve crash'in nedeni önceki çıktının son satırlarındadır. Dosyayı her başlatmada sıfırlamak tam o satırları silerdi.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Henüz yok:</b> child'ın standard input'una yazma ya da çıktısını pipe ile okuma; child'a ayrı bir kullanıcı, priority ya da CPU set verme; çalışan bir process'e sonradan bağlanma; output dosyasını boyuta göre döndürme. POSIX'te <code>waitid</code> olmayan bir sistemde child'ın bitişi görüldüğünde geride kalan yardımcılar sonlandırılmaz (build bunu bir uyarı ile söyler).</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir program iki başka programı yönetiyor: biri işini yapıp bitiyor, diğeri durdurulana kadar çalışıyor. Örnek tek dosyada kalsın diye program child olarak kendisini başlatıyor; ilk argüman child'ın rolünü söylüyor.</p>
+  <div class="codehead"><span>ProcessExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir program başka programları başlatır, bitişlerini izler ve gerektiğinde durdurur. Örnek tek
+// dosyada kalsın diye child olarak kendisini başlatır: ilk argüman child'ın ne yapacağını söyler.
+// StartUp() ve TryWaitFor() bounded-time değildir: bu kod bir thread'in run phase'inde değil,
+// startup phase'de ya da işi programları yönetmek olan ayrı bir thread'de çalışır.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Environment.h&gt;
+#include &lt;rt/os/Process.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstring&gt;
+
+using namespace rt::literals;
+
+constexpr rt::StringView StarterVariable{"RT_EXAMPLE_STARTER"};
+
+// ---- child tarafı ---------------------------------------------------------------------------------
+
+// Kendisini kimin başlattığını environment variable'dan öğrenir, bir satır yazar, exit code 3 ile biter.
+int RunWorker()
+{
+    std::array&lt;char, 32&gt; buffer{};
+    const rt::Result&lt;rt::StringView&gt; starter{rt::os::Environment::Get(StarterVariable, buffer)};
+    if (starter.IsOk())
+    {
+        std::printf("  worker: beni %.*s baslatti\n", static_cast&lt;int&gt;(starter.GetValue().size()),
+                    starter.GetValue().data());
+    }
+    else
+    {
+        std::printf("  worker: elle baslatildim\n"); // variable yok: ErrKind::NotFound
+    }
+    return 3;
+}
+
+// Kendiliğinden bitmeyen bir program.
+int RunService()
+{
+    rt::os::ThisThread::SleepFor(60_s);
+    return 0;
+}
+
+// ---- parent tarafı --------------------------------------------------------------------------------
+
+void PrintExit(const char* name, const rt::os::ProcessExit&amp; exit)
+{
+    if (exit.Kind == rt::os::ExitKind::Exited)
+    {
+        std::printf("%s bitti: exit code %u\n", name, static_cast&lt;unsigned&gt;(exit.Code));
+    }
+    else
+    {
+        std::printf("%s sonlandirildi: signal %u\n", name, static_cast&lt;unsigned&gt;(exit.Code));
+    }
+}
+
+// Önce kibarca ister; program süresinde bitmezse onu ve başlattıklarını zorla sonlandırır.
+rt::Result&lt;rt::os::ProcessExit&gt; Stop(rt::os::Process&amp; process, rt::Duration grace)
+{
+    RT_TRY(process.RequestTerminate());
+    rt::Result&lt;rt::os::ProcessExit&gt; exit{process.TryWaitFor(grace)};
+    if (exit.HasFailedWith(rt::ErrKind::Timeout))
+    {
+        RT_TRY(process.Kill());
+        exit = process.TryWaitFor(rt::Duration::Infinite());
+    }
+    return exit;
+}
+
+rt::Status RunParent(rt::StringView ownPath)
+{
+    rt::os::Process process; // aynı nesne, child'ın bitişi görüldükten sonra yeniden başlatılabilir
+
+    // 1) Biten bir program: argüman ve environment variable verilir, exit code okunur.
+    const std::array&lt;rt::StringView, 1&gt; workerArguments{"worker"};
+    const std::array&lt;rt::os::EnvironmentVariable, 1&gt; variables{
+        rt::os::EnvironmentVariable{.Name = StarterVariable, .Value = "supervisor"}};
+    std::printf("worker baslatiliyor\n");
+    std::fflush(stdout); // child aynı çıktıya yazacak: sıra karışmasın
+    RT_TRY(process.StartUp({.Path = ownPath, .Arguments = workerArguments, .Environment = variables}));
+    RT_TRY_ASSIGN(const rt::os::ProcessExit workerExit, process.TryWaitFor(10_s));
+    PrintExit("worker", workerExit);
+
+    // 2) Bitmeyen bir program: çalıştığı görülür, sonra durdurulur.
+    const std::array&lt;rt::StringView, 1&gt; serviceArguments{"service"};
+    RT_TRY(process.StartUp({.Path = ownPath, .Arguments = serviceArguments}));
+    if (process.TryWait().HasFailedWith(rt::ErrKind::WouldBlock))
+    {
+        std::printf("service calisiyor\n");
+    }
+    RT_TRY_ASSIGN(const rt::os::ProcessExit serviceExit, Stop(process, 2_s));
+    PrintExit("service", serviceExit);
+
+    // 3) Olmayan bir program: hata StartUp()'ın kendisinden döner, child oluşmaz.
+    const rt::Status missing{process.StartUp({.Path = "/yok/boyle/bir/program"})};
+    std::printf("olmayan program: %s, IsStarted %s\n",
+                missing.HasFailedWith(rt::ErrKind::NotFound) ? "NotFound" : "baska bir sonuc",
+                process.IsStarted() ? "true" : "false");
+    return {};
+}
+
+int main(int argc, char** argv)
+{
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic): argv, main'in arayüzü
+    const char* const role{argc &gt; 1 ? argv[1] : ""};
+    if (std::strcmp(role, "worker") == 0)
+    {
+        return RunWorker();
+    }
+    if (std::strcmp(role, "service") == 0)
+    {
+        return RunService();
+    }
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic): argv, main'in arayüzü
+    const rt::Status status{RunParent(rt::StringView{argv[0], std::strlen(argv[0])})};
+    return status.IsOk() ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>worker baslatiliyor
+  worker: beni supervisor baslatti
+worker bitti: exit code 3
+service calisiyor
+service sonlandirildi: signal 15
+olmayan program: NotFound, IsStarted false</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Worker, kendisini kimin başlattığını argümandan değil environment variable'dan öğrendi; aynı program elle başlatılsaydı variable olmayacaktı. Worker'ın satırı parent'ın çıktısının içinde: output dosyası verilmediği için child parent'ın standard output'una yazdı. Service kendiliğinden bitmiyordu; <code>RequestTerminate()</code> ona <code>SIGTERM</code> gönderdi ve bitiş "signal 15" olarak görüldü, <code>Kill()</code>'e gerek kalmadı. Olmayan program için hata <code>StartUp()</code>'tan döndü ve nesne başlamamış kaldı. Aynı <code>Process</code> nesnesi üç kez kullanıldı. Örnek bir signal numarası gösterdiği için POSIX içindir.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Process · kod: <code>Src/RtOs/include/rt/os/Process.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// The page's own model of one Process object and its child. It follows Process::StartUp(), TryWait(),
+// RequestTerminate() and Kill() in src/common/Process.cpp, with the POSIX results (signal numbers).
+(function () {
+  let started = false, child = "none", helper = false, stubborn = false, lines = [];
+  // child: "none" | "running" | "exited" (ended, not seen yet) with `how`
+  let how = "";
+  const po = document.getElementById("po"), pc = document.getElementById("pc"), pg = document.getElementById("pg");
+  const pl = document.getElementById("pl"), ps = document.getElementById("ps");
+  function log(text) { lines.push(text); if (lines.length > 5) lines.shift(); }
+  function draw() {
+    po.querySelector("b").textContent = started ? "IsStarted() true" : "IsStarted() false";
+    po.className = "box" + (started ? " on" : "");
+    pc.querySelector("b").textContent = child === "none" ? "yok" : child === "running" ? "çalışıyor" : "bitti, henüz görülmedi";
+    pc.className = "box" + (child === "running" ? " on" : child === "exited" ? " off" : "");
+    pg.querySelector("b").textContent = helper ? "çalışıyor" : "yok";
+    pg.className = "box" + (helper ? " on" : "");
+    ps.textContent = stubborn ? "evet" : "hayır";
+    pl.textContent = lines.join("\n");
+  }
+  function act(a) {
+    if (a === "reset") { started = false; child = "none"; helper = false; stubborn = false; lines = []; }
+    else if (a === "stubborn") { stubborn = !stubborn; }
+    else if (a === "start") {
+      if (started) log("StartUp() → programcı hatası (RT_ASSERT): child'ın bitişi henüz görülmedi");
+      else { started = true; child = "running"; helper = true; log("StartUp() → Ok: child çalışıyor ve bir yardımcı başlattı"); }
+    }
+    else if (a === "exit") {
+      if (child !== "running") log("çalışan child yok");
+      else { child = "exited"; how = "Exited, Code 0"; log("child kendisi bitti; yardımcısı hâlâ çalışıyor"); }
+    }
+    else if (a === "term") {
+      if (!started) log("RequestTerminate() → ErrKind::InvalidState");
+      else if (child !== "running") { helper = stubborn && helper; log("RequestTerminate() → Ok: gruba SIGTERM (child zaten bitmişti)"); }
+      else if (stubborn) log("RequestTerminate() → Ok: gruba SIGTERM; child yok saydı, çalışıyor");
+      else { child = "exited"; helper = false; how = "Killed, Code 15 (SIGTERM)"; log("RequestTerminate() → Ok: gruba SIGTERM; child ve yardımcısı bitti"); }
+    }
+    else if (a === "kill") {
+      if (!started) log("Kill() → ErrKind::InvalidState");
+      else {
+        if (child === "running") { child = "exited"; how = "Killed, Code 9 (SIGKILL)"; }
+        helper = false;
+        log("Kill() → Ok: gruba SIGKILL; child ve yardımcısı bitti");
+      }
+    }
+    else if (a === "wait") {
+      if (!started) log("TryWait() → ErrKind::InvalidState");
+      else if (child === "running") log("TryWait() → ErrKind::WouldBlock: child çalışıyor");
+      else {
+        const left = helper;
+        started = false; child = "none"; helper = false;
+        log("TryWait() → " + how + (left ? "; geride kalan yardımcı sonlandırıldı" : "") + ". Nesne yeniden başlatılabilir");
+      }
+    }
+    draw();
+  }
+  document.querySelectorAll(".life button").forEach(function (b) { b.addEventListener("click", function () { act(b.dataset.a); }); });
+  draw();
+})();
+</script>
+</body>
+</html>
