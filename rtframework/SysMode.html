@@ -223,7 +223,7 @@ static bool IsUsable(const Context&amp; context, const Event&amp; event)
   <div class="steps">
     <div class="step"><div><h3>Kural aranır: en özel olan kazanır</h3><p class="sub" style="margin:0">Önce mode ve state'i yazan kurallar, sonra yalnızca mode'u, sonra yalnızca state'i, en son hiçbirini yazmayanlar. Eşitler arasında tablo sırası geçerlidir; guard'ı "evet" diyen ilk kural çalışır.</p></div></div>
     <div class="step"><div><h3>Action'lar sabit sırayla çalışır</h3><p class="sub" style="margin:0">state çıkışı → mode çıkışı → kuralın action'ı → mode girişi → state girişi. Mode değişmiyorsa mode action'ları çalışmaz; hiçbir şey değişmiyorsa yalnızca kuralın action'ı çalışır.</p></div></div>
-    <div class="step"><div><h3>Hata varsa: güvenli state</h3><p class="sub" style="margin:0">Geri alma yoktur. Kalan action'lar yine çalışır ve hedef state yerine hedef mode'un <code>Failsafe</code> state'ine girilir (<code>FailsafeEntered</code>). O da hata verirse <code>SysModeSettings::OnFailsafeFailed</code> çağrılır: projenin son savunması.</p></div></div>
+    <div class="step"><div><h3>Hata varsa: güvenli state</h3><p class="sub" style="margin:0">Geri alma yoktur. Kalan action'lar yine çalışır ve hedef state yerine hedef mode'un <code>Failsafe</code> state'ine girilir (<code>FailsafeEntered</code>). O da hata verirse <code>SysModeSettings::OnFailsafeFailed</code> çağrılır: projenin son savunması. Yerinde kalan bir kuralın action'ı hata verirse state'in çıkış action'ı yine çalışır, sonra failsafe state'e girilir; sistem zaten failsafe state'teyse orada kalır, giriş action'ı ikinci kez çalışmaz.</p></div></div>
     <div class="step"><div><h3>Sonuç yayınlanır</h3><p class="sub" style="margin:0">Önce <code>GetStatus()</code>'un gördüğü durum, sonra <code>Transitions</code> topic'i, sonra isteği yapanın cevabı. Cevabı alan, <code>GetStatus()</code>'ta eski durumu göremez.</p></div></div>
   </div>
   <h3 style="margin-top:22px">Ara mode'dan geçen istek: <code>Via</code></h3>
@@ -237,7 +237,7 @@ TransitionRule{.FromMode = Service, .Event = Start,
 TransitionRule{.FromMode = Standby, .Event = Start,
                .Guard = &amp;IsUsable, .ToMode = Running,
                .Policy = StatePolicy::FromHealth},</pre></div>
-    <div class="card"><p>Sistem önce ara mode'a geçer (<code>InProgress</code>), sonra aynı event oradan yeniden denenir. Girdiği state'te kaldıkça ret yalnızca "henüz değil" demektir; ara mode içindeki her geçişte yeniden denenir.</p><p>İstek şöyle biter: hedefe varınca <code>Applied</code>; başka bir state'te reddedilince ya da başka bir event ara mode'dan çıkarınca <code>Aborted</code>; yeni bir istek yerini alınca <code>Superseded</code>. Aynı anda en çok bir istek bekler.</p></div>
+    <div class="card"><p>Sistem önce ara mode'a geçer (<code>InProgress</code>), sonra aynı event oradan yeniden denenir. Girdiği state'te kaldıkça ret yalnızca "henüz değil" demektir; ara mode içindeki her geçişte yeniden denenir.</p><p>İstek şöyle biter: hedef mode'a varınca <code>Applied</code>, oraya kendi kuralı da götürse, ara mode'daki başka bir kural da; başka bir state'te reddedilince ya da başka bir event ara mode'dan hedef olmayan bir mode'a çıkarınca <code>Aborted</code>; yeni bir istek yerini alınca <code>Superseded</code>. Aynı anda en çok bir istek bekler.</p></div>
   </div>
 </section>
 
@@ -261,18 +261,20 @@ TransitionRule{.FromMode = Standby, .Event = Start,
   <p class="sub">Veri silme gibi bir iş, güç kesildi diye unutulmamalıdır. <code>ResumeAfterRestart</code> ile işaretlenen mode'lar ve kilitli arızalar bir kayıtta tutulur; sistem açılınca o mode'un <code>Initial</code> state'inden devam eder. İşaretsiz mode'lar, state'ler, timer'lar ve projenin kendi verisi saklanmaz.</p>
 <pre class="hl">// Tablo: silme, mode'a girince değil, kayıt diske inince (Stored) başlar.
 ModeDescriptor{.Id = Sanitize, .Name = "Sanitize", /* ... */ .Initial = Preparing, .ResumeAfterRestart = true},
+ModeDescriptor{.Id = Locked,   .Name = "Locked",   /* ... */ .Initial = Ready,     .ResumeAfterRestart = true},
 
 TransitionRule{.FromMode = Sanitize, .FromState = Preparing, .Event = RecordStored, .ToState = Erasing},
 TransitionRule{.FromMode = Sanitize, .FromState = Preparing, .Event = RecordFailed, .ToState = Unsafe},
+TransitionRule{.FromMode = Locked, .Event = Unlock, .ToMode = Idle, .Policy = StatePolicy::Initial},   // operatör
 
 static constexpr SystemDefinition Definition{
     /* ... */
     .StorageEvents = {.Stored = RecordStored, .StoreFailed = RecordFailed},
-    .ModeOnUnreadableRecord = Sanitize,      // işaretli mode varsa zorunlu: yazılmazsa derlenmez
+    .ModeOnUnreadableRecord = Locked,        // işaretli mode varsa zorunlu: yazılmazsa derlenmez
 };
 
 // Program: kaydı ayrı bir Active Object yazar, SysMode'un thread'i diski beklemez.
-static FileStateStore store{"/var/lib/device/sysmode.bin"};      // klasör var olmalı
+static FileStateStore store{"/data/sysmode.bin", "/data/.mounted"};   // dosya ve marker: aşağıda
 static StateKeeper keeper{store};
 static const SysModeSettings settings{.User = &amp;device, .Keeper = &amp;keeper};
 static SysMode sysMode{Device::Definition, settings};
@@ -281,6 +283,7 @@ system.Add(keeper, keeperSettings);          // SysMode'dan önce: ondan önce h
 system.Add(sysMode, sysModeSettings);
 // sysModeSettings: .TimerCapacity = SysMode::GetTimerCapacity(Device::Definition, settings),
 //                  .PendingRequestCapacity = 1</pre>
+  <p class="sub" style="margin-top:12px"><b>Okunamayan kayıt için ayrı, kilitli bir mode.</b> Kayıt okunamıyorsa neyin yarım kaldığı bilinmez. <code>ModeOnUnreadableRecord</code> olarak silme mode'unun kendisini yazmak, okunamayan her kayıtta <code>RecordStored</code> gelir gelmez silmeyi yeniden başlatır: bozuk bir dosya veri sildirir. Yukarıdaki <code>Locked</code> hiçbir şey yapmaz, yalnızca operatörün <code>Unlock</code>'unu bekler; kendisi de işaretlidir, yani kapatıp açmak onu atlatmaz.</p>
   <h3 style="margin-top:22px">Açılışta ne bulundu?</h3>
   <div class="card" style="overflow:auto"><table class="tbl" style="min-width:600px">
     <thead><tr><th><code>GetRestartOutcome()</code></th><th>Ne demek</th><th>Girilen mode</th></tr></thead>
@@ -288,7 +291,7 @@ system.Add(sysMode, sysModeSettings);
       <tr><td><code>FirstStart</code></td><td>Kayıt yok. Silinmiş bir dosya bundan ayırt edilemez.</td><td><code>InitialMode</code></td></tr>
       <tr><td><code>Normal</code></td><td>Yarım kalan mode yok; kilitli arızalar yine kilitli.</td><td><code>InitialMode</code></td></tr>
       <tr><td><code>Resumed</code></td><td>İşaretli bir mode yarım kalmış; kilitli arızalar yine kilitli.</td><td>o mode, <code>Initial</code> state'i</td></tr>
-      <tr><td><code>Unreadable</code></td><td>Kayıt bozuk, okunamıyor ya da klasörü yok. Hangi arızaların kilitli olduğu bilinmiyor.</td><td><code>ModeOnUnreadableRecord</code></td></tr>
+      <tr><td><code>Unreadable</code></td><td>Kayıt bozuk, ya da store cevap vermedi: klasör ya da marker yok, okuma hatası. Hangi arızaların kilitli olduğu bilinmiyor.</td><td><code>ModeOnUnreadableRecord</code></td></tr>
       <tr><td><code>NotKept</code></td><td><code>Keeper</code> verilmemiş: hiçbir şey saklanmıyor.</td><td><code>InitialMode</code></td></tr>
     </tbody></table></div>
   <div class="grid g2" style="margin-top:14px">
@@ -296,7 +299,13 @@ system.Add(sysMode, sysModeSettings);
     <div class="card"><p><b><code>StoreFailed</code></b>, yazma başarısız olursa ya da <code>StoreTimeout</code> içinde bitmezse her girişte en çok bir kez gelir. SysMode <code>StoreRetryInterval</code> aralığıyla denemeyi sürdürür; başarınca <code>Stored</code> yine gelir.</p></div>
   </div>
   <div class="warn"><b>⚠</b><span><b>Kayıt hemen yazılmaz.</b> Bir arıza kilitlendikten hemen sonra güç kesilirse kilidi kaybolabilir; arıza sürüyorsa component onu açılışta yeniden bildirir. Devam edilen mode'un kendisi programı çökertiyorsa sistem her açılışta oraya döner; deneme sayısı tutulmaz.</span></div>
+  <h3 style="margin-top:22px">Disk yerinde değilse</h3>
+  <div class="grid g2">
+    <div class="card"><p><b>"Kayıt yok" ile "disk yok" karışmamalı.</b> Kayıt bulunamazsa sistem ilk açılış gibi başlar. <code>FileStateStore</code> tek argümanla yalnızca dosyanın klasörünün var olduğuna bakar. Bu, diskle birlikte gelen bir klasörü yakalar; mount point'i yakalamaz, çünkü <code>/data</code> klasörü disk mount edilmemişken de sistem diskinde durur ve kayıt orada aranır, sonra oraya yazılır.</p><p>İki çözümden biri seçilir: kayıt yalnızca veri diskinde bulunan bir alt klasörde tutulur (<code>/data/sysmode/state.bin</code>), ya da ikinci argüman olarak bir marker verilir: projenin veri diskine bir kez koyduğu dosya ya da klasör. Marker yokken <code>Load()</code> de <code>Store()</code> da <code>Err::RecordFolderMissing</code> döner ve hiçbir şeye dokunmaz.</p></div>
+    <div class="card"><p><b>Okunamayan kaydın üstüne yazılmaz.</b> Açılışta store cevap vermediyse (bozuk kayıt ya da "kayıt yok" değil, başka bir hata) kayıt sağlam olabilir. Sistem <code>ModeOnUnreadableRecord</code>'da başlar, ama keeper her yazmadan önce kaydı yeniden okur ve okuyamadıkça yazmaz: işaretli bir mode'da bu <code>StoreFailed</code> demektir, deneme <code>StoreRetryInterval</code> ile sürer.</p><p>Store cevap verince o kayıttaki kilitli arızalar çalışan sistemde yeniden kilitlenir (<code>HealthChanged</code>) ve yeni kayda da yazılır. Mode değişmez: sistem seçtiği mode'da kalır, kayıttaki yarım kalmış mode yalnızca log'a yazılır. <code>GetRestartOutcome()</code> <code>Unreadable</code> olarak kalır.</p></div>
+  </div>
   <p class="sub" style="margin-top:12px">Dosya yerine NVRAM kullanacak proje <code>IStateStore</code>'un iki fonksiyonunu yazar: <code>Load()</code> ve <code>Store()</code>. Format ve CRC <code>StateKeeper</code>'dadır.</p>
+  <p class="sub" style="margin-top:12px">Güç kesilmesi ve yeniden açılış, baştan sona çalışan bir programla <a href="#example2">sayfanın sonundaki ikinci örnekte</a>.</p>
 </section>
 
 <section id="rules">
@@ -681,6 +690,349 @@ self test sırasında Start: Rejected
 kilitli arızayla Start:    Rejected, motor kapalı
 bakımdan Start:            Applied, motor açık</pre>
   <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Motoru kapatan hiçbir satır senaryoda yok: <code>MotorTooHot</code> sistemi Running'den çıkarır, Running'in <code>OnExit</code>'i motoru kapatır. Arıza geçtiği halde <code>Start</code> reddedilir, çünkü kilitlidir. Bakımdan verilen <code>Start</code> önce <code>InProgress</code> olur ve self test bitince kendiliğinden tamamlanır; cevabı soran tek bir cevap alır.</span></div>
+  <h3 id="example2" style="margin-top:26px">İkinci örnek: güç gider, program yeniden açılır</h3>
+  <p class="sub">Program aynı dosyayla iki kez çalışır. İlkinde bir arıza kilitlenir ve silme başlar; ikincisinde sistem <code>Sanitize</code>'dan devam eder, arıza hâlâ kilitlidir.</p>
+  <div class="codehead"><span>SysModeRestartExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Örnek: güç kesilince yarım kalan bir veri silme işi ve kilitli bir arıza.
+//
+//   Idle      cihaz bekler
+//   Sanitize  veri silinir; yarım kalırsa açılışta buradan devam edilir (ResumeAfterRestart)
+//   Locked    önceki çalışmanın kaydı okunamadı: ne yarım kaldı bilinmiyor, operatör karar verir
+//
+// Program iki kez "çalışır": ilkinde silme başlar ve güç gider, ikincisinde aynı dosyadan devam edilir.
+// Silme, Sanitize'a girince değil, kayıt diske inince (RecordStored) başlar.
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/sysmode/FileStateStore.h&gt;
+#include &lt;rt/ext/sysmode/StateKeeper.h&gt;
+#include &lt;rt/ext/sysmode/SysMode.h&gt;
+#include &lt;rt/ext/sysmode/Validate.h&gt;
+#include &lt;rt/os/FileSystem.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::sysmode;
+
+// ---- Sistemin tanımı ----
+struct Device
+{
+    static constexpr ModeId Idle{0};
+    static constexpr ModeId Sanitize{1};
+    static constexpr ModeId Locked{2};
+
+    static constexpr StateId Ready{0};
+    static constexpr StateId Preparing{1}; // kayıt diske inene kadar: henüz hiçbir şey silinmedi
+    static constexpr StateId Erasing{2};
+    static constexpr StateId Unsafe{3}; // kayıt yazılamadı: silme başlamaz
+
+    static constexpr EventId EraseCommand{1};
+    static constexpr EventId EraseDone{2};
+    static constexpr EventId Unlock{3};
+    static constexpr EventId RecordStored{4};
+    static constexpr EventId RecordFailed{5};
+
+    static constexpr FaultId SealBroken{1};
+
+    static constexpr std::array Modes{
+        ModeDescriptor{.Id = Idle,
+                       .Name = "Idle",
+                       .AllowedStates = StateSet::Of(Ready),
+                       .Initial = Ready,
+                       .Failsafe = Ready},
+        ModeDescriptor{.Id = Sanitize,
+                       .Name = "Sanitize",
+                       .AllowedStates = StateSet::Of(Preparing, Erasing, Unsafe),
+                       .Initial = Preparing,
+                       .Failsafe = Unsafe,
+                       .ResumeAfterRestart = true},
+        // Kendisi de işaretli: kapatıp açmak kilidi kaldırmaz.
+        ModeDescriptor{.Id = Locked,
+                       .Name = "Locked",
+                       .AllowedStates = StateSet::Of(Ready),
+                       .Initial = Ready,
+                       .Failsafe = Ready,
+                       .ResumeAfterRestart = true},
+    };
+    static constexpr std::array States{
+        StateDescriptor{.Id = Ready, .Name = "Ready"},
+        StateDescriptor{.Id = Preparing, .Name = "Preparing"},
+        StateDescriptor{.Id = Erasing, .Name = "Erasing"},
+        StateDescriptor{.Id = Unsafe, .Name = "Unsafe"},
+    };
+    static constexpr std::array Events{
+        EventDescriptor{.Id = EraseCommand, .Name = "EraseCommand"},
+        EventDescriptor{.Id = EraseDone, .Name = "EraseDone"},
+        EventDescriptor{.Id = Unlock, .Name = "Unlock"},
+        EventDescriptor{.Id = RecordStored, .Name = "RecordStored"},
+        EventDescriptor{.Id = RecordFailed, .Name = "RecordFailed"},
+    };
+    static constexpr std::array Rules{
+        TransitionRule{.FromMode = Idle, .Event = EraseCommand, .ToMode = Sanitize, .Policy = StatePolicy::Initial},
+        TransitionRule{.FromMode = Sanitize, .FromState = Preparing, .Event = RecordStored, .ToState = Erasing},
+        TransitionRule{.FromMode = Sanitize, .FromState = Preparing, .Event = RecordFailed, .ToState = Unsafe},
+        TransitionRule{.FromMode = Sanitize, .FromState = Unsafe, .Event = RecordStored, .ToState = Erasing},
+        TransitionRule{.FromMode = Sanitize,
+                       .FromState = Erasing,
+                       .Event = EraseDone,
+                       .ToMode = Idle,
+                       .Policy = StatePolicy::Initial},
+        TransitionRule{.FromMode = Locked, .Event = Unlock, .ToMode = Idle, .Policy = StatePolicy::Initial},
+    };
+    static constexpr std::array Faults{
+        FaultDescriptor{.Id = SealBroken, .Name = "SealBroken", .Recovery = FaultRecovery::Latched},
+    };
+    static constexpr SystemDefinition Definition{
+        .Modes = Modes,
+        .States = States,
+        .Events = Events,
+        .Rules = Rules,
+        .Faults = Faults,
+        .InitialMode = Idle,
+        .StorageEvents = {.Stored = RecordStored, .StoreFailed = RecordFailed},
+        // Okunamayan kayıt silmeyi yeniden başlatmaz: ayrı, kilitli bir mode operatörü bekler.
+        .ModeOnUnreadableRecord = Locked,
+    };
+};
+
+static_assert(Validate(Device::Definition).IsOk());
+
+// Gerçek cihazda: yalnızca veri diskinde bulunan bir alt klasör, ya da FileStateStore'a bir marker.
+constexpr rt::StringView Folder{"SysModeRestartExample.tmp"};
+constexpr rt::StringView RecordFile{"SysModeRestartExample.tmp/sysmode.bin"};
+
+struct Limits
+{
+    static constexpr rt::Duration LongestWait{5_s};
+};
+
+rt::core::ActiveObjectSettings MakeSettings(const char* name, std::size_t timerCapacity, std::size_t requestCapacity)
+{
+    return {.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+            .MailboxCapacity = 16,
+            .UrgentMailboxCapacity = 1,
+            .TimerCapacity = timerCapacity,
+            .PendingRequestCapacity = requestCapacity};
+}
+
+// ---- Display: her adımı yazar ve main()'in bir durumu beklemesini sağlar ----
+class Display final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;TransitionRecord&gt;&gt;
+{
+public:
+    void WaitUntil(StateId state, bool isLatched)
+    {
+        while (reached.TryTakeFor(Limits::LongestWait)) // ends: with the status, or when nothing happens for so long
+        {
+            const SystemStatus&amp; status{seen[nextSeen++ % seen.size()]};
+            if (status.State == state &amp;&amp; status.IsLatched == isLatched)
+            {
+                return;
+            }
+        }
+    }
+
+private:
+    static constexpr std::uint32_t SeenCount{32};
+
+    [[nodiscard]] virtual rt::Status OnInit() override { return reached.StartUp(0, SeenCount); }
+
+    virtual void OnMessage(const TransitionRecord&amp; record) override
+    {
+        const EventDescriptor* const event = FindEvent(Device::Definition, record.Event);
+        std::printf("  %-13s %-13s -&gt; %s/%s, %s%s\n", event != nullptr ? event-&gt;Name.data() : "-",
+                    GetOutcomeName(record.Outcome).data(), FindMode(Device::Definition, record.To.Mode)-&gt;Name.data(),
+                    FindState(Device::Definition, record.To.State)-&gt;Name.data(),
+                    GetHealthLevelName(record.To.Health).data(), record.To.IsLatched ? " (latched)" : "");
+        seen[written++ % seen.size()] = record.To;
+        reached.Give();
+    }
+
+    rt::os::Semaphore reached;
+    std::array&lt;SystemStatus, SeenCount&gt; seen{}; // semaphore ile el değiştirir
+    std::size_t written{0};
+    std::size_t nextSeen{0};
+};
+
+// ---- Programın bir çalışması: açılıştan kapanışa ----
+class Run final
+{
+public:
+    explicit Run(IStateStore&amp; store) :
+        keeper(store)
+    { }
+
+    [[nodiscard]] rt::Status Start()
+    {
+        RT_TRY(pool.StartUp({64, 8, 0, 0}));
+        RT_TRY(display.StartUp(MakeSettings("display", 0, 0), pool));
+        RT_TRY(keeper.StartUp(MakeSettings("keeper", 0, 0), pool)); // SysMode'dan önce
+        sysMode.Transitions.Subscribe(display);
+        RT_TRY(
+            sysMode.StartUp(MakeSettings("sysmode", SysMode::GetTimerCapacity(Device::Definition, settings), 1), pool));
+        std::printf("açılışta bulunan: %s\n", GetName(sysMode.GetRestartOutcome()));
+        RT_TRY(display.Start());
+        RT_TRY(keeper.Start());
+        return sysMode.Start();
+    }
+
+    // SysMode önce durur ve son durumu keeper'a bırakır; keeper onu yazıp durur.
+    void Stop()
+    {
+        StopOne(sysMode);
+        StopOne(keeper);
+        StopOne(display);
+    }
+
+    SysMode&amp; GetSysMode() { return sysMode; }
+    Display&amp; GetDisplay() { return display; }
+
+private:
+    static const char* GetName(RestartOutcome outcome)
+    {
+        switch (outcome)
+        {
+        case RestartOutcome::FirstStart:
+            return "FirstStart";
+        case RestartOutcome::Normal:
+            return "Normal";
+        case RestartOutcome::Resumed:
+            return "Resumed";
+        case RestartOutcome::Unreadable:
+            return "Unreadable";
+        case RestartOutcome::NotKept:
+            break;
+        }
+        return "NotKept";
+    }
+
+    template &lt;typename TComponent&gt;
+    static void StopOne(TComponent&amp; component)
+    {
+        component.RequestStop();
+        if (component.IsRunning())
+        {
+            component.Join();
+        }
+    }
+
+    rt::core::MessagePool pool;
+    Display display;
+    StateKeeper keeper;
+    SysModeSettings settings{.Keeper = &amp;keeper};
+    SysMode sysMode{Device::Definition, settings};
+};
+
+// İlk çalışma: mühür arızası kilitlenir, silme başlar, güç gider.
+rt::Status RunUntilThePowerFails(Run&amp; run)
+{
+    std::printf("--- 1. çalışma ---\n");
+    rt::Status status{run.Start()};
+    if (status.IsOk())
+    {
+        status = run.GetSysMode().ReportFault(Device::SealBroken);
+    }
+    if (status.IsOk())
+    {
+        status = run.GetSysMode().PostEvent(Device::EraseCommand);
+    }
+    if (status.IsOk())
+    {
+        run.GetDisplay().WaitUntil(Device::Erasing, true); // kayıt diskte: artık güç gidebilir
+    }
+    run.Stop(); // hata olsa da: çalışan bir component yok edilemez
+    return status;
+}
+
+// İkinci çalışma: aynı dosya. Silme baştan başlar, arıza hâlâ kilitlidir.
+rt::Status RunAfterThePowerIsBack(Run&amp; run)
+{
+    std::printf("--- 2. çalışma ---\n");
+    rt::Status status{run.Start()};
+    if (status.IsOk())
+    {
+        run.GetDisplay().WaitUntil(Device::Erasing, true);
+        status = run.GetSysMode().PostEvent(Device::EraseDone);
+    }
+    if (status.IsOk())
+    {
+        status = run.GetSysMode().ResetFault(Device::SealBroken); // operatör onayladı
+    }
+    if (status.IsOk())
+    {
+        run.GetDisplay().WaitUntil(Device::Ready, false);
+    }
+    run.Stop();
+    return status;
+}
+
+void RemoveFiles()
+{
+    static_cast&lt;void&gt;(rt::os::FileSystem::Remove(RecordFile));
+    static_cast&lt;void&gt;(rt::os::FileSystem::Remove("SysModeRestartExample.tmp/sysmode.bin.tmp"));
+    static_cast&lt;void&gt;(rt::os::FileSystem::RemoveEmptyDirectory(Folder));
+}
+
+rt::Status RunDevice()
+{
+    // SysMode ve keeper log'a da yazar. Bu örnekte adapter yok: satırlar hiçbir yere gitmez.
+    static rt::core::Logger logger;
+    RT_TRY(logger.StartUp(rt::core::LoggerSettings{}));
+    RT_TRY(logger.Start());
+
+    RemoveFiles(); // yarıda kesilmiş bir denemeden kalan olabilir
+    rt::Status status{rt::os::FileSystem::MakeDirectory(Folder)};
+
+    // static: component'ler büyük nesnelerdir, stack'te durmaz. Dosya iki çalışmanın ortak tek şeyidir.
+    static FileStateStore store{RecordFile};
+    static Run first{store};
+    static Run second{store};
+    if (status.IsOk())
+    {
+        status = RunUntilThePowerFails(first);
+    }
+    if (status.IsOk())
+    {
+        status = RunAfterThePowerIsBack(second);
+    }
+    RemoveFiles();
+    logger.RequestStop();
+    logger.Join();
+    return status;
+}
+
+int main()
+{
+    const rt::Status status{RunDevice()};
+    if (status.HasFailed())
+    {
+        std::printf("hata: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>--- 1. çalışma ---
+açılışta bulunan: FirstStart
+  -             Applied       -&gt; Idle/Ready, Healthy
+  -             HealthChanged -&gt; Idle/Ready, Degraded (latched)
+  EraseCommand  Applied       -&gt; Sanitize/Preparing, Degraded (latched)
+  RecordStored  Applied       -&gt; Sanitize/Erasing, Degraded (latched)
+--- 2. çalışma ---
+açılışta bulunan: Resumed
+  -             Applied       -&gt; Sanitize/Preparing, Healthy
+  -             HealthChanged -&gt; Sanitize/Preparing, Degraded (latched)
+  RecordStored  Applied       -&gt; Sanitize/Erasing, Degraded (latched)
+  EraseDone     Applied       -&gt; Idle/Ready, Degraded (latched)
+  -             HealthChanged -&gt; Idle/Ready, Healthy</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> İkinci çalışmada <code>Sanitize</code>'a kimse komut vermedi: kayıt oraya götürdü, <code>Initial</code> state'inden. <code>RecordStored</code> bu kez hemen geldi, çünkü kayıt zaten diskte. Arıza ilk satırda henüz görünmez: mode'a girilir, sonra kayıttaki kilit health'e işlenir. <code>ModeOnUnreadableRecord</code> silme mode'u değil <code>Locked</code>'dır: okunamayan bir kayıt hiçbir şeyi sildirmez.</span></div>
 </section>
 </main>
 
@@ -736,13 +1088,15 @@ bakımdan Start:            Applied, motor açık</pre>
     var f = find(ev);
     if (!f.rule) { record(ev, f.outcome); return; }
     var target = f.rule.via || f.rule.to || s.mode;
-    if (s.pending && (f.rule.via || target !== s.mode)) {
+    var arriving = s.pending && !f.rule.via && target === s.pending.to;
+    if (s.pending && !arriving && (f.rule.via || target !== s.mode)) {
       record(s.pending.ev, "Superseded", "bekleyen istek bitti");
       s.pending = null;
     }
     apply(f.rule);
-    if (f.rule.via) { s.pending = { ev: ev, entered: s.state }; }
+    if (f.rule.via) { s.pending = { ev: ev, entered: s.state, to: f.rule.to }; }
     record(ev, f.rule.via ? "InProgress" : "Applied");
+    if (arriving) { record(s.pending.ev, "Applied", "bekleyen istek de hedefe vardı"); s.pending = null; }
     if (s.pending) {
       var next = find(s.pending.ev);
       if (next.rule) { var p = s.pending; s.pending = null; apply(next.rule); record(p.ev, "Applied", "bekleyen istek tamamlandı"); }
