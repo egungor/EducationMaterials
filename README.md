@@ -37,6 +37,12 @@ Bileşen başlıklarına ayrılmıştır, bileşenler konularına göre gruplanm
 üstüne kaynaktaki index.html'i kopyalama. Yeni bir bileşen sayfası gelince kartını `rtframework/index.html`
 içinde uyan gruba ekle; kökteki `index.html` artık bileşen listelemez.
 
+`rtframework/Tasarim/` bu sitenindir, RtFramework deposundan gelmez: ana sayfanın açık / koyu düğmesinin yanındaki
+menüden seçilen tasarımları (Halkalar, Bağlantılar, Rota, Komut satırı, Periyodik tablo) çizer. Bileşenleri
+`index.html` içindeki kartlardan okur, yeni kart bütün tasarımlarda görünür. Hangi bileşenin neye dayandığı
+`Tasarim/Iliski.js` içindedir ve elle eklenir. Bu klasörde bir dosya değişince `index.html` içindeki `?v=` sayısını ve
+`Tasarim.js` içindeki `SURUM` değerini artır. Yazı tipleri SIL OFL 1.1 lisanslıdır.
+
 ## Yayın
 
 GitHub Pages, depo kökünü yayınlar: ana sayfa kökte, EW Lab `ew-lab-pwa/` altında, dokümanlar
