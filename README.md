@@ -48,7 +48,8 @@ menüden seçilen tasarımları (Halkalar, Bağlantılar, Rota, Komut satırı, 
 
 Supervisor programının kullanım dokümanıdır. Biçimini ve betiğini `rtframework/Assets/` klasöründen alır; o klasör
 yenilenince bu sayfaya da bakın. Ayar tabloları, örnek program ve çıktısı Supervisor deposundandır
-(`Doc/Design/SettingsGuide.html`, `Src/Supervisor/examples/`, `Examples/demo.ini`): orada değişirse burada da değiştirin.
+(`Doc/Design/SettingsGuide.html`, `Src/Supervisor/examples/`, `Examples/demo.ini`), şemalar ve simülasyon
+`Doc/Design/SupervisorDesign.html` sayfasındandır: orada değişirse burada da değiştirin.
 
 ## Yayın
 
