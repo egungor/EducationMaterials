@@ -30,7 +30,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
 <div class="progress"></div>
 <nav><div class="in">
   <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>ext<span>::</span>sysmode<span>::</span>SysMode<small>v0.1</small></a>
-  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#table">Tablo</a><a href="#how">Nasıl çalışır</a><a href="#health">Health</a><a href="#restart">Yeniden açılış</a><a href="#engine">Engine</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#table">Tablo</a><a href="#ready">Hazır parçalar</a><a href="#how">Nasıl çalışır</a><a href="#health">Health</a><a href="#restart">Yeniden açılış</a><a href="#engine">Engine</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
 </div></nav>
 
 <main>
@@ -208,8 +208,64 @@ static bool IsUsable(const Context&amp; context, const Event&amp; event)
   <p class="sub"><code>Validate()</code> bir <code>static_assert</code> içinde çalışır: olmayan ya da iki kez yazılmış id, mode'un izin vermediği state, birbiriyle çelişen ya da hiç çalışamayacak kural, ulaşılamayan mode, <code>ExitStates</code>'i delen kural. Hangi satırın bozuk olduğunu bir test ya da <code>StartUp()</code>'ın log satırı söyler: <code>Validate(...).Reason</code> ve <code>.Index</code>.</p>
 </section>
 
+<section id="ready">
+  <div class="eyebrow">04 · HAZIR PARÇALAR</div>
+  <h2>Her projede aynı olan satırlar</h2>
+  <p class="sub">Startup, Standby, Maintenance gibi mode'lar ve "health değişince state de değişsin" kuralları çoğu sistemde aynıdır. SysMode bunları hazır verir; proje kendi satırlarıyla <code>JoinRows()</code> ile derlenirken birleştirir. Tablo yine projenindir: <code>Validate()</code> birleşmiş tabloyu denetler ve hiçbir parçayı kullanmak zorunlu değildir.</p>
+<pre class="hl">struct Device
+{
+    static constexpr ModeId Calibrate{CommonMode::FirstProjectMode};           // projenin mode'ları 8'den
+    static constexpr StateId Measuring{CommonHealth::FirstProjectState};       // state'leri 3'ten
+    static constexpr EventId StartCommand{0};                                  // event'leri 0'dan başlar
+
+    static constexpr std::array Modes{
+        ModeDescriptor{.Id = CommonMode::Standby,
+                       .Name = GetCommonModeName(CommonMode::Standby),
+                       .AllowedStates = CommonHealth::AllStates,
+                       .Initial = CommonHealth::Healthy,
+                       .Failsafe = CommonHealth::Failed},
+        // ...
+    };
+    static constexpr std::array States{JoinRows(CommonHealth::States, OwnStates)};
+    static constexpr std::array Events{JoinRows(CommonHealth::Events, OwnEvents)};
+    static constexpr std::array Rules{JoinRows(CommonHealth::Rules, OwnRules)};   // altı health kuralı + projeninkiler
+
+    static constexpr SystemDefinition Definition{.Modes = Modes, .States = States, .Events = Events, .Rules = Rules,
+                                                 .InitialMode = CommonMode::Standby,
+                                                 .HealthStates = CommonHealth::StateMap,
+                                                 .HealthEvents = CommonHealth::EventMap};
+};
+static_assert(Validate(Device::Definition).IsOk());   // iki kez kullanılan id derlenmez</pre>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl" style="min-width:600px">
+    <thead><tr><th>Parça</th><th>İçinde ne var?</th><th>Projeye kalan numaralar</th></tr></thead>
+    <tbody>
+      <tr><td><code>CommonMode</code></td><td>Startup 1, Standby 2, Operational 3, Maintenance 4, Test 5, Sanitize 6, Shutdown 7 ve adları (<code>GetCommonModeName()</code>).</td><td>8 … 252</td></tr>
+      <tr><td><code>CommonHealth::<wbr>States</code></td><td>Healthy 0, Degraded 1, Failed 2.</td><td>3 … 31</td></tr>
+      <tr><td><code>CommonHealth::<wbr>Events</code></td><td>HealthRecovered, HealthDegraded, HealthFailed: SysMode level değişince kendisi üretir.</td><td>0 … 0xFEFF</td></tr>
+      <tr><td><code>CommonHealth::<wbr>Rules</code></td><td>Her level'ın state'inden ötekilere altı kural; mode değişmez.</td><td>—</td></tr>
+    </tbody></table></div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Hazır kural ezilebilir</h3><p>Hazır kurallar hiçbir mode'un adını vermez. "Bu mode'da Degraded da kabul edilmez" diyen, mode'u adıyla yazan bir proje kuralı onlardan daha özeldir ve önce gelir.</p></div>
+    <div class="card"><h3>Üç health state'i birlikte</h3><p>Bir mode <code>CommonHealth::AllStates</code>'e izin verir ya da hiçbirine. Yalnızca birine izin veren mode'u <code>Validate()</code> reddeder: kural onu, izin verilmeyen bir state'e götürürdü.</p></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Hazır geçiş yoktur.</b> Hangi mode'dan hangisine, hangi koşulla geçileceği sistemden sisteme değişen kısımdır ve projenin tablosunda durur. Yedi ortak mode'un hepsini kullanan tam program <a href="#example-common">sayfanın sonunda</a>.</span></div>
+  <h3 style="margin-top:22px">Mode değişince haber almak: <code>Listener</code></h3>
+  <p class="sub">Mode'u ve health'i başka bir yere aktarmak için ayrı bir component gerekmez. <code>SysModeSettings::Listener</code>'a verilen nesne, açılıştaki mode için ve sonra mode, health level'ı ya da kilidi her değiştiğinde SysMode'un kendi thread'inde çağrılır. Arada mailbox olmadığı için hiçbir değişiklik kaçmaz; buna karşılık listener beklemez ve kısa sürer.</p>
+<pre class="hl">class Panel final : public ISysModeListener
+{
+    virtual void OnStatusChanged(const SystemStatus&amp; status, rt::StringView modeName) override
+    {
+        shownMode.store(status.Mode, std::memory_order_relaxed);   // kısa iş: beklemez
+    }
+    // ...
+};
+
+static SysMode sysMode{Device::Definition, {.User = &amp;device, .Listener = &amp;panel}};</pre>
+  <p class="sub" style="margin-top:12px">Program bir Supervisor'a durum bildiriyorsa listener da hazırdır: <a href="HealthClient.html"><code>rt::ext::supervision::SysModeReporter</code></a> mode'u ve health'i <code>HealthClient</code>'a yazar. Yalnızca state'in değişmesiyle ya da reddedilen event'lerle de ilgilenen component <code>Transitions</code>'a abone olur.</p>
+</section>
+
 <section id="how">
-  <div class="eyebrow">04 · İÇ YAPI</div>
+  <div class="eyebrow">05 · İÇ YAPI</div>
   <h2>Nasıl çalışır?</h2>
   <p class="sub">Aşağıdaki pompa, sayfanın sonundaki örneğin tablosudur; buradaki model aynı kuralları işletir. Service'teyken <b>Start</b>'a bas: istek Standby'da self test'i bekler, <b>SelfTestPassed</b> gelince kendiliğinden Running'e geçer. İki basitleştirme var: self test'i sen bitirirsin ve geçen küçük arıza beklemeden (<code>ClearDelay</code> olmadan) sayılmaz olur.</p>
   <div class="card">
@@ -242,7 +298,7 @@ TransitionRule{.FromMode = Standby, .Event = Start,
 </section>
 
 <section id="health">
-  <div class="eyebrow">05 · HEALTH</div>
+  <div class="eyebrow">06 · HEALTH</div>
   <h2>Arızalardan tek bir health</h2>
   <div class="card" style="overflow:auto"><table class="tbl">
     <thead><tr><th><code>Severity</code></th><th>Sayıldığı sürece health</th><th>Ne zaman sayılmaz olur (<code>Recovery::FromSeverity</code>)</th></tr></thead>
@@ -256,7 +312,7 @@ TransitionRule{.FromMode = Standby, .Event = Start,
 </section>
 
 <section id="restart">
-  <div class="eyebrow">06 · YENİDEN AÇILIŞ</div>
+  <div class="eyebrow">07 · YENİDEN AÇILIŞ</div>
   <h2>Yarım kalan mode'dan devam etmek</h2>
   <p class="sub">Veri silme gibi bir iş, güç kesildi diye unutulmamalıdır. <code>ResumeAfterRestart</code> ile işaretlenen mode'lar ve kilitli arızalar bir kayıtta tutulur; sistem açılınca o mode'un <code>Initial</code> state'inden devam eder. İşaretsiz mode'lar, state'ler, timer'lar ve projenin kendi verisi saklanmaz.</p>
 <pre class="hl">// Tablo: silme, mode'a girince değil, kayıt diske inince (Stored) başlar.
@@ -309,7 +365,7 @@ system.Add(sysMode, sysModeSettings);
 </section>
 
 <section id="engine">
-  <div class="eyebrow">07 · ENGINE</div>
+  <div class="eyebrow">08 · ENGINE</div>
   <h2>Tek thread'de çok sayıda state machine: <code>StateEngine</code></h2>
   <p class="sub"><code>SysMode</code> bir Active Object'tir: bir thread, bir mailbox, timer'lar. İzlenen her program, her kanal ya da her cihaz için aynı tabloyla ayrı bir state machine gerekiyorsa, her birine bir <code>SysMode</code> vermek her birine bir thread vermek demektir. <code>StateEngine</code>, <code>SysMode</code>'un içindeki motorun kendisidir: thread'i, queue'su ve saati yoktur, bellek ayırmaz, yaklaşık yüz byte'tır. İstenen sayıda engine aynı tabloyu paylaşır ve hepsini sahibinin tek thread'i yürütür.</p>
 <pre class="hl">static_assert(rt::ext::sysmode::Validate(Pump::Definition).IsOk());
@@ -344,7 +400,7 @@ const rt::ext::sysmode::SystemStatus&amp; status = engine.GetStatus();</pre>
 </section>
 
 <section id="rules">
-  <div class="eyebrow">08 · KURALLAR</div>
+  <div class="eyebrow">09 · KURALLAR</div>
   <h2>Uyulması gerekenler</h2>
   <div class="steps">
     <div class="step"><div><h3>Action beklemez</h3><p class="sub" style="margin:0">Action sürdükçe hiçbir event işlenmez, acil durdurma da. Bekleme gerekiyorsa: işi başlat, timer kur, sonucu event olarak al.</p></div></div>
@@ -357,7 +413,7 @@ const rt::ext::sysmode::SystemStatus&amp; status = engine.GetStatus();</pre>
 </section>
 
 <section id="rt">
-  <div class="eyebrow">09 · GERÇEK ZAMAN</div>
+  <div class="eyebrow">10 · GERÇEK ZAMAN</div>
   <h2>Hangi çağrı RT thread'de güvenli?</h2>
   <div class="card" style="overflow:auto"><table class="tbl">
     <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
@@ -373,7 +429,7 @@ const rt::ext::sysmode::SystemStatus&amp; status = engine.GetStatus();</pre>
 </section>
 
 <section id="decisions">
-  <div class="eyebrow">10 · TASARIM KARARLARI</div>
+  <div class="eyebrow">11 · TASARIM KARARLARI</div>
   <h2>Neden böyle?</h2>
   <div class="grid g2">
     <div class="card dec"><span class="plus">+</span><h3>Neden tablo, neden sınıf hiyerarşisi değil?</h3><div class="why"><p>Tablo bir bakışta okunur, derlenirken denetlenir ve her (state, event) çifti testte tek tek gezilebilir. State başına bir sınıf kuralları dosyalara dağıtır; eksik geçiş ancak çalışırken görülür.</p></div></div>
@@ -387,7 +443,7 @@ const rt::ext::sysmode::SystemStatus&amp; status = engine.GetStatus();</pre>
 </section>
 
 <section id="example">
-  <div class="eyebrow">11 · ÖRNEK</div>
+  <div class="eyebrow">12 · ÖRNEK</div>
   <h2>Baştan sona bir örnek</h2>
   <p class="sub">Bir su pompası: self test, çalışma, kirli filtre, aşırı ısınan motor, bakım. Bütün satırları, sistemi tanımayan bir subscriber olan <code>Display</code> yazar.</p>
   <div class="codehead"><span>SysModeExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
@@ -1330,6 +1386,438 @@ Pump1: On/Running, motor açık
 Pump2: Off/Faulted, motor kapalı
 Pump3: Off/Idle, motor kapalı</pre>
   <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Pump2'nin motorunu kapatan bir satır yok: <code>StartTimedOut</code> onu <code>On</code>'dan çıkarır, <code>On</code>'un <code>OnExit</code>'i motoru kapatır. Pump1'in timer'ı ise <code>Starting</code>'den çıkarken iptal edildiği için beş saniye dolduğunda ona event gelmez. Bir pompanın event'i ötekilerin durumuna dokunmaz.</span></div>
+  <h3 id="example-common" style="margin-top:26px">Dördüncü örnek: hazır parçalarla yedi mode'lu bir cihaz</h3>
+  <p class="sub">Bir veri kayıt cihazı: self test, bekleme, kayıt, test sinyali, bakım, silme ve kapanış. Mode'lar, health state'leri ve kuralları hazır parçalardan gelir; geçişler cihazındır. Silme sürerken güç gider ve ikinci çalışma silmeden devam eder.</p>
+  <div class="codehead"><span>SysModeCommonExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Örnek: hazır parçalarla kurulan bir veri kayıt cihazı. Yedi ortak mode'un hepsi kullanılır.
+//
+//   Startup      self test
+//   Standby      hazır, bekler
+//   Operational  kayıt yapar
+//   Maintenance  bakım; önceki çalışmanın kaydı okunamazsa da burada açılır
+//   Test         test sinyali üretir
+//   Sanitize     kayıtları siler; bitmeden çıkılamaz, güç kesilirse açılışta devam edilir
+//   Shutdown     silme bitti ya da kapatıldı: gücü kesilebilir
+//
+// Hazır olanlar: mode numaraları ve adları (CommonMode), health state'leri, event'leri ve kuralları
+// (CommonHealth). Mode'lar arası geçişler hazır değildir: onları bu cihazın tablosu yazar.
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/ReplyWaiter.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/sysmode/CommonHealth.h&gt;
+#include &lt;rt/ext/sysmode/CommonMode.h&gt;
+#include &lt;rt/ext/sysmode/IStateStore.h&gt;
+#include &lt;rt/ext/sysmode/ISysModeListener.h&gt;
+#include &lt;rt/ext/sysmode/JoinRows.hpp&gt;
+#include &lt;rt/ext/sysmode/StateKeeper.h&gt;
+#include &lt;rt/ext/sysmode/SysMode.h&gt;
+#include &lt;rt/ext/sysmode/Validate.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::sysmode;
+
+// ---- Tablonun sık geçen satırları (ayrı bir struct'ta: tablo derlenirken hazır olmalılar) ----
+struct Rows
+{
+    // Health state'leri olan bir mode: üçüne birden izin verir.
+    static constexpr ModeDescriptor MakeWorkingMode(ModeId mode)
+    {
+        return {.Id = mode,
+                .Name = GetCommonModeName(mode),
+                .AllowedStates = CommonHealth::AllStates,
+                .Initial = CommonHealth::Healthy,
+                .Failsafe = CommonHealth::Failed};
+    }
+
+    // Tek state'i olan bir mode.
+    static constexpr ModeDescriptor MakeSimpleMode(ModeId mode, StateId state)
+    {
+        return {.Id = mode,
+                .Name = GetCommonModeName(mode),
+                .AllowedStates = StateSet::Of(state),
+                .Initial = state,
+                .Failsafe = state};
+    }
+
+    static constexpr ModeDescriptor MakeMaintenance()
+    {
+        ModeDescriptor mode{MakeWorkingMode(CommonMode::Maintenance)};
+        mode.ResumeAfterRestart = true; // kapatıp açmak bakımı bitirmez
+        return mode;
+    }
+
+    // Bir mode'dan ötekine, health'e uyan state ile.
+    static constexpr TransitionRule Lead(ModeId from, EventId event, ModeId to)
+    {
+        return {.FromMode = from, .Event = event, .ToMode = to, .Policy = StatePolicy::FromHealth};
+    }
+
+    // Tek state'li ya da kendi başlangıcı olan bir mode'a.
+    static constexpr TransitionRule LeadToInitial(ModeId from, EventId event, ModeId to)
+    {
+        return {.FromMode = from, .Event = event, .ToMode = to, .Policy = StatePolicy::Initial};
+    }
+
+    // Sanitize'ın içinde.
+    static constexpr TransitionRule Erase(StateId from, EventId event, StateId to)
+    {
+        return {.FromMode = CommonMode::Sanitize, .FromState = from, .Event = event, .ToState = to};
+    }
+};
+
+// ---- Sistemin tanımı ----
+struct Recorder
+{
+    // Action'ların çalıştırdığı donanım. Silme işini başka bir component yapar; burada main() onun yerindedir.
+    struct Hardware
+    {
+        rt::os::Semaphore EraseStarted;
+        rt::os::Semaphore MayPowerOff;
+    };
+
+    // Projenin state'leri 3'ten başlar: 0, 1 ve 2 hazır health state'leridir.
+    static constexpr StateId SelfTest{CommonHealth::FirstProjectState};
+    static constexpr StateId Generating{4};
+    static constexpr StateId Preparing{5}; // "siliniyordu" kaydı diske inene kadar: henüz hiçbir şey silinmedi
+    static constexpr StateId Erasing{6};
+    static constexpr StateId Erased{7};
+    static constexpr StateId EraseBlocked{8}; // kayıt yazılamadı ya da silme başlatılamadı
+    static constexpr StateId Closed{9};
+
+    static constexpr EventId SelfTestPassed{0};
+    static constexpr EventId StartRecording{1};
+    static constexpr EventId StopRecording{2};
+    static constexpr EventId StartTest{3};
+    static constexpr EventId TestDone{4};
+    static constexpr EventId EnterService{5};
+    static constexpr EventId LeaveService{6};
+    static constexpr EventId EraseCommand{7};
+    static constexpr EventId RecordStored{8};
+    static constexpr EventId RecordFailed{9};
+    static constexpr EventId EraseDone{10};
+    static constexpr EventId TurnOff{11};
+
+    static constexpr FaultId DiskSlow{0};
+
+    static rt::Status StartErasing(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.GetUserAs&lt;Hardware&gt;().EraseStarted.Give();
+        return rt::Ok();
+    }
+
+    // Silme bitince cihaz kendiliğinden kapanır.
+    static rt::Status EnterErased(Context&amp; context, const Event&amp; /*event*/) { return context.PostEvent(TurnOff); }
+
+    static rt::Status EnterClosed(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.GetUserAs&lt;Hardware&gt;().MayPowerOff.Give();
+        return rt::Ok();
+    }
+
+    static constexpr std::array Modes{
+        Rows::MakeSimpleMode(CommonMode::Startup, SelfTest),
+        Rows::MakeWorkingMode(CommonMode::Standby),
+        Rows::MakeWorkingMode(CommonMode::Operational),
+        Rows::MakeMaintenance(),
+        Rows::MakeSimpleMode(CommonMode::Test, Generating),
+        ModeDescriptor{.Id = CommonMode::Sanitize,
+                       .Name = GetCommonModeName(CommonMode::Sanitize),
+                       .AllowedStates = StateSet::Of(Preparing, Erasing, Erased, EraseBlocked),
+                       .Initial = Preparing,
+                       .Failsafe = EraseBlocked,
+                       .ExitStates = StateSet::Of(Erased), // yarım silmeyle çıkan bir kural derlenmez
+                       .ResumeAfterRestart = true},
+        Rows::MakeSimpleMode(CommonMode::Shutdown, Closed),
+    };
+    static constexpr std::array OwnStates{
+        StateDescriptor{.Id = SelfTest, .Name = "SelfTest"},
+        StateDescriptor{.Id = Generating, .Name = "Generating"},
+        StateDescriptor{.Id = Preparing, .Name = "Preparing"},
+        StateDescriptor{.Id = Erasing, .Name = "Erasing", .OnEntry = &amp;StartErasing},
+        StateDescriptor{.Id = Erased, .Name = "Erased", .OnEntry = &amp;EnterErased},
+        StateDescriptor{.Id = EraseBlocked, .Name = "EraseBlocked"},
+        StateDescriptor{.Id = Closed, .Name = "Closed", .OnEntry = &amp;EnterClosed},
+    };
+    static constexpr std::array OwnEvents{
+        EventDescriptor{.Id = SelfTestPassed, .Name = "SelfTestPassed"},
+        EventDescriptor{.Id = StartRecording, .Name = "StartRecording"},
+        EventDescriptor{.Id = StopRecording, .Name = "StopRecording"},
+        EventDescriptor{.Id = StartTest, .Name = "StartTest"},
+        EventDescriptor{.Id = TestDone, .Name = "TestDone"},
+        EventDescriptor{.Id = EnterService, .Name = "EnterService"},
+        EventDescriptor{.Id = LeaveService, .Name = "LeaveService"},
+        EventDescriptor{.Id = EraseCommand, .Name = "EraseCommand"},
+        EventDescriptor{.Id = RecordStored, .Name = "RecordStored"},
+        EventDescriptor{.Id = RecordFailed, .Name = "RecordFailed"},
+        EventDescriptor{.Id = EraseDone, .Name = "EraseDone"},
+        EventDescriptor{.Id = TurnOff, .Name = "TurnOff"},
+    };
+
+    static constexpr std::array OwnRules{
+        Rows::Lead(CommonMode::Startup, SelfTestPassed, CommonMode::Standby),
+        Rows::Lead(CommonMode::Standby, StartRecording, CommonMode::Operational),
+        Rows::Lead(CommonMode::Operational, StopRecording, CommonMode::Standby),
+        Rows::LeadToInitial(CommonMode::Standby, StartTest, CommonMode::Test),
+        Rows::Lead(CommonMode::Test, TestDone, CommonMode::Standby),
+        Rows::Lead(CommonMode::Standby, EnterService, CommonMode::Maintenance),
+        Rows::Lead(CommonMode::Maintenance, LeaveService, CommonMode::Standby),
+        Rows::LeadToInitial(CommonMode::Standby, TurnOff, CommonMode::Shutdown),
+
+        // Silme komutu yalnızca bakımda geçerlidir.
+        Rows::LeadToInitial(CommonMode::Maintenance, EraseCommand, CommonMode::Sanitize),
+        Rows::Erase(Preparing, RecordStored, Erasing),
+        Rows::Erase(Preparing, RecordFailed, EraseBlocked),
+        Rows::Erase(EraseBlocked, RecordStored, Erasing),
+        Rows::Erase(Erasing, EraseDone, Erased),
+        TransitionRule{.FromMode = CommonMode::Sanitize,
+                       .FromState = Erased,
+                       .Event = TurnOff,
+                       .ToMode = CommonMode::Shutdown,
+                       .ToState = Closed},
+    };
+
+    // Hazır satırlar ve projenin satırları derlenirken tek tabloda birleşir.
+    static constexpr std::array States{JoinRows(CommonHealth::States, OwnStates)};
+    static constexpr std::array Events{JoinRows(CommonHealth::Events, OwnEvents)};
+    static constexpr std::array Rules{JoinRows(CommonHealth::Rules, OwnRules)};
+    static constexpr std::array Faults{
+        FaultDescriptor{.Id = DiskSlow, .Name = "DiskSlow", .Severity = FaultSeverity::Minor},
+    };
+    static constexpr SystemDefinition Definition{
+        .Modes = Modes,
+        .States = States,
+        .Events = Events,
+        .Rules = Rules,
+        .Faults = Faults,
+        .InitialMode = CommonMode::Startup,
+        .HealthStates = CommonHealth::StateMap,
+        .HealthEvents = CommonHealth::EventMap,
+        .StorageEvents = {.Stored = RecordStored, .StoreFailed = RecordFailed},
+        .ModeOnUnreadableRecord = CommonMode::Maintenance, // silme değil: operatör karar verir
+    };
+};
+
+static_assert(Validate(Recorder::Definition).IsOk());
+
+struct Limits
+{
+    static constexpr rt::Duration LongestWait{5_s};
+};
+
+// ---- Panel: mode ya da health değişince haber alır, SysMode'un kendi thread'inde ----
+class Panel final : public ISysModeListener
+{
+public:
+    virtual void OnStatusChanged(const SystemStatus&amp; status, rt::StringView modeName) override
+    {
+        std::printf("  [panel] mode %d %-12s %s\n", static_cast&lt;int&gt;(status.Mode), modeName.data(),
+                    GetHealthLevelName(status.Health).data());
+    }
+};
+
+// ---- Güç kesilince silinmeyen bellek (gerçek cihazda: NVRAM ya da FileStateStore ile bir dosya) ----
+class Nvram final : public IStateStore
+{
+public:
+    [[nodiscard]] virtual rt::Result&lt;std::size_t&gt; Load(rt::Span&lt;std::byte&gt; buffer) override
+    {
+        if (size == 0)
+        {
+            return rt::ErrKind::NotFound;
+        }
+        std::copy_n(bytes.begin(), size, buffer.begin());
+        return size;
+    }
+
+    [[nodiscard]] virtual rt::Status Store(rt::Span&lt;const std::byte&gt; record) override
+    {
+        if (record.size() &gt; bytes.size())
+        {
+            return rt::ErrKind::NoResources;
+        }
+        std::copy_n(record.begin(), record.size(), bytes.begin());
+        size = record.size();
+        return rt::Ok();
+    }
+
+private:
+    std::array&lt;std::byte, 128&gt; bytes{};
+    std::size_t size{0};
+};
+
+// ---- Programın bir çalışması: açılıştan kapanışa ----
+class Run final
+{
+public:
+    explicit Run(IStateStore&amp; store) :
+        keeper(store)
+    { }
+
+    [[nodiscard]] rt::Status Start()
+    {
+        RT_TRY(hardware.EraseStarted.StartUp(0, 1));
+        RT_TRY(hardware.MayPowerOff.StartUp(0, 1));
+        RT_TRY(waiter.StartUp());
+        RT_TRY(pool.StartUp({64, 8, 0, 0}));
+        RT_TRY(keeper.StartUp(MakeSettings("keeper", 0, 0), pool)); // SysMode'dan önce
+        RT_TRY(sysMode.StartUp(MakeSettings("sysmode", SysMode::GetTimerCapacity(Recorder::Definition, settings), 1),
+                               pool));
+        RT_TRY(keeper.Start());
+        return sysMode.Start();
+    }
+
+    void Stop()
+    {
+        StopOne(sysMode);
+        StopOne(keeper);
+    }
+
+    // Event'i gönderir, sonucunu bekler ve yazar.
+    [[nodiscard]] rt::Status Ask(EventId event)
+    {
+        RT_TRY(sysMode.Request(event, waiter.MakeReplyTo()));
+        RT_TRY_ASSIGN(const RequestResult result, waiter.WaitFor(Limits::LongestWait));
+        std::printf("%-15s %s\n", FindEvent(Recorder::Definition, event)-&gt;Name.data(),
+                    GetOutcomeName(result.Outcome).data());
+        return rt::Ok();
+    }
+
+    SysMode&amp; GetSysMode() { return sysMode; }
+    Recorder::Hardware&amp; GetHardware() { return hardware; }
+
+private:
+    static rt::core::ActiveObjectSettings MakeSettings(const char* name,
+                                                       std::size_t timerCapacity,
+                                                       std::size_t requestCapacity)
+    {
+        return {.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+                .MailboxCapacity = 16,
+                .UrgentMailboxCapacity = 1,
+                .TimerCapacity = timerCapacity,
+                .PendingRequestCapacity = requestCapacity};
+    }
+
+    template &lt;typename TComponent&gt;
+    static void StopOne(TComponent&amp; component)
+    {
+        component.RequestStop();
+        if (component.IsRunning())
+        {
+            component.Join();
+        }
+    }
+
+    Recorder::Hardware hardware;
+    Panel panel;
+    rt::core::MessagePool pool;
+    rt::core::ReplyWaiter&lt;RequestResult&gt; waiter;
+    StateKeeper keeper;
+    SysModeSettings settings{.User = &amp;hardware, .Keeper = &amp;keeper, .Listener = &amp;panel};
+    SysMode sysMode{Recorder::Definition, settings};
+};
+
+rt::Status WaitFor(rt::os::Semaphore&amp; semaphore)
+{
+    return semaphore.TryTakeFor(Limits::LongestWait) ? rt::Ok() : rt::Status{rt::ErrKind::Timeout};
+}
+
+// İlk çalışma: bir iş günü, sonra bakımda silme komutu. Silme bitmeden güç gider.
+rt::Status PlayFirstRun(Run&amp; run)
+{
+    RT_TRY(run.Start());
+    RT_TRY(run.Ask(Recorder::EraseCommand)); // Startup'ta kuralı yok
+    RT_TRY(run.Ask(Recorder::SelfTestPassed));
+    RT_TRY(run.Ask(Recorder::StartTest));
+    RT_TRY(run.Ask(Recorder::TestDone));
+    RT_TRY(run.Ask(Recorder::StartRecording));
+    RT_TRY(run.GetSysMode().ReportFault(Recorder::DiskSlow)); // state'i hazır kurallar değiştirir
+    RT_TRY(run.Ask(Recorder::StopRecording));
+    RT_TRY(run.GetSysMode().ReportFaultCleared(Recorder::DiskSlow));
+    RT_TRY(run.Ask(Recorder::EnterService));
+    RT_TRY(run.Ask(Recorder::EraseCommand));
+    RT_TRY(WaitFor(run.GetHardware().EraseStarted)); // "siliniyordu" kaydı artık kalıcı
+    return run.Ask(Recorder::TurnOff);               // silme bitmedi: reddedilir
+}
+
+// İkinci çalışma: Startup'ta değil, Sanitize'da açılır; silme baştan başlar ve bu kez biter.
+rt::Status PlaySecondRun(Run&amp; run)
+{
+    RT_TRY(run.Start());
+    RT_TRY(WaitFor(run.GetHardware().EraseStarted));
+    RT_TRY(run.GetSysMode().PostEvent(Recorder::EraseDone));
+    return WaitFor(run.GetHardware().MayPowerOff);
+}
+
+rt::Status RunRecorder()
+{
+    // SysMode ve keeper log'a da yazar. Bu örnekte adapter yok: satırlar hiçbir yere gitmez.
+    static rt::core::Logger logger;
+    RT_TRY(logger.StartUp(rt::core::LoggerSettings{}));
+    RT_TRY(logger.Start());
+
+    // static: component'ler büyük nesnelerdir, stack'te durmaz. Nvram iki çalışmanın ortak tek şeyidir.
+    static Nvram nvram;
+    static Run first{nvram};
+    static Run second{nvram};
+
+    std::printf("--- 1. çalışma ---\n");
+    rt::Status status{PlayFirstRun(first)};
+    first.Stop(); // hata olsa da: çalışan bir component yok edilemez
+    if (status.IsOk())
+    {
+        std::printf("--- güç gitti ve geldi: 2. çalışma ---\n");
+        status = PlaySecondRun(second);
+        second.Stop();
+    }
+    logger.RequestStop();
+    logger.Join();
+    return status;
+}
+
+int main()
+{
+    const rt::Status status{RunRecorder()};
+    if (status.HasFailed())
+    {
+        std::printf("hata: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>--- 1. çalışma ---
+  [panel] mode 1 Startup      Healthy
+EraseCommand    NoRule
+  [panel] mode 2 Standby      Healthy
+SelfTestPassed  Applied
+  [panel] mode 5 Test         Healthy
+StartTest       Applied
+  [panel] mode 2 Standby      Healthy
+TestDone        Applied
+  [panel] mode 3 Operational  Healthy
+StartRecording  Applied
+  [panel] mode 3 Operational  Degraded
+  [panel] mode 2 Standby      Degraded
+StopRecording   Applied
+  [panel] mode 2 Standby      Healthy
+  [panel] mode 4 Maintenance  Healthy
+EnterService    Applied
+  [panel] mode 6 Sanitize     Healthy
+EraseCommand    Applied
+TurnOff         NoRule
+--- güç gitti ve geldi: 2. çalışma ---
+  [panel] mode 6 Sanitize     Healthy
+  [panel] mode 7 Shutdown     Healthy</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Kayıt sürerken gelen arıza panelde <code>Degraded</code> olarak görünür, mode değişince de korunur; bunun için cihazın tablosunda tek satır yoktur. Silme sürerken <code>TurnOff</code> reddedilir: <code>Sanitize</code>'dan yalnızca <code>Erased</code> state'inden çıkılır. İkinci çalışma <code>Startup</code>'ta değil <code>Sanitize</code>'da açılır, çünkü mode <code>ResumeAfterRestart</code> ile işaretlidir.</span></div>
 </section>
 </main>
 
