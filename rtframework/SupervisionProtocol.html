@@ -68,7 +68,7 @@ main :not(pre) > code, footer code { overflow-wrap: anywhere; white-space: norma
   <div class="card" style="overflow:auto"><table class="tbl">
     <thead><tr><th style="text-align:left">Kopya</th><th style="text-align:left">Socket</th><th style="text-align:left">Ne için</th></tr></thead>
     <tbody>
-      <tr><td style="text-align:left">Makine içi</td><td style="text-align:left;white-space:normal">127.0.0.1'e bind edilir; <code>IP_MULTICAST_IF</code> = 127.0.0.1. Gönderen adresi 127.0.0.1 olur.</td><td style="text-align:left;white-space:normal">Supervisor yalnız bununla karar verir. StopMessage bu socket'e gelir.</td></tr>
+      <tr><td style="text-align:left">Makine içi</td><td style="text-align:left;white-space:normal">127.0.0.1'e bind edilir; <code>IP_MULTICAST_IF</code> = 127.0.0.1. Gönderen adresi 127.0.0.1 olur.</td><td style="text-align:left;white-space:normal">Supervisor yalnız bununla karar verir. Supervisor'ın programa gönderdiği iki mesaj (StopMessage ve programın kendi SupervisorStatus satırı) bu socket'e gelir.</td></tr>
       <tr><td style="text-align:left">Network</td><td style="text-align:left;white-space:normal">Network interface'inin adresine bind edilir; <code>IP_MULTICAST_IF</code> = o adres, TTL = <code>RT_SUPERVISOR_HEALTH_TTL</code> (varsayılan 1), <code>IP_MULTICAST_LOOP</code> açık.</td><td style="text-align:left;white-space:normal">Başka makineden izlemek. Interface yoksa gönderilmez; bu bir hata değildir.</td></tr>
     </tbody></table></div>
   <p class="sub" style="margin-top:14px">Hedef bir grup değil de tek bir makinenin adresiyse makine içi kopya <code>127.0.0.1</code>'in aynı port'una gider. Dinleyen, gönderen adresi 127.0.0.0/8 içindeyse kopyanın makine içinden geldiğini bilir; iki kopyayı (launch id, sequence) çiftiyle tekilleştirir.</p>
@@ -90,7 +90,7 @@ main :not(pre) > code, footer code { overflow-wrap: anywhere; white-space: norma
       <tr><td>36</td><td>1</td><td>u8</td><td><code>beat kind</code></td><td>1 alive (beat), 2 stalled (bir checkpoint sessiz). Başka değer geçersizdir.</td></tr>
       <tr><td>37</td><td>1</td><td>u8</td><td><code>flags</code></td><td>bit 0: ready. bit 1: restart isteği. bit 2–7 reserved: 0 gönderilir, okunmaz.</td></tr>
       <tr><td>38</td><td>1</td><td>u8</td><td><code>health level</code></td><td>0 healthy, 1 degraded, 2 failed. Başka değer geçersizdir.</td></tr>
-      <tr><td>39</td><td>1</td><td>u8</td><td><code>mode number</code></td><td>Sistemin ortak numaralamasındaki mode; 255: mode bildirilmiyor.</td></tr>
+      <tr><td>39</td><td>1</td><td>u8</td><td><code>mode number</code></td><td>Ortak numaralamadaki mode (aşağıdaki tablo); 255: mode bildirilmiyor. 0 gönderilmez.</td></tr>
       <tr><td>40</td><td>32</td><td>text</td><td><code>application name</code></td><td>Programın adı, en çok 31 karakter.</td></tr>
       <tr><td>72</td><td>16</td><td>text</td><td><code>mode name</code></td><td>Mode'un gösterim adı, en çok 15 karakter; boş olabilir.</td></tr>
       <tr><td>88</td><td>32</td><td>text</td><td><code>silent checkpoint</code></td><td>beat kind 2 iken sessiz checkpoint'in adı, en çok 31 karakter; beat'te boş.</td></tr>
@@ -98,12 +98,29 @@ main :not(pre) > code, footer code { overflow-wrap: anywhere; white-space: norma
     </tbody></table></div>
   <div class="note"><b>ℹ</b><span><b>Beat ve stalled.</b> Program işini yaptığı sürece beat kind 1 gönderir. Kendi içinde bir yerin takıldığını görürse mesajı kesmez: beat kind 2 gönderir ve takılan yerin adını <code>silent checkpoint</code>'e yazar. Supervisor için "mesaj yok" process'in gittiği, "stalled" process'in yaşadığı ama çalışmadığı anlamına gelir. Ready, health level, mode ve restart isteği her iki tür mesajda da geçerlidir.</span></div>
   <div class="note"><b>ℹ</b><span><b>Restart isteği.</b> Program bit 1'i set eder ve nedeni yazar; bundan sonraki her mesajda yineler. Kendisi kapanmaz: Supervisor StopMessage gönderir, program kapanır, Supervisor onu yeniden başlatır.</span></div>
+
+  <h3>Ortak mode numaraları</h3>
+  <p class="sub">Her program kendi mode'unu kendisi yönetir; <code>mode number</code> ise bütün programlarda aynı anlamı taşıyan sayıdır. Supervisor programları tanımadan bu sayıya göre gösterir ve karşılaştırır. <code>mode name</code> yalnız gösterim içindir.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Sayı</th><th style="text-align:left">Ad</th><th style="text-align:left">Anlamı</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td style="text-align:left">—</td><td style="text-align:left;white-space:normal">Bir mode değildir: gönderilmez. Alıcı görürse "bilinmiyor" sayar.</td></tr>
+      <tr><td>1</td><td style="text-align:left"><code>Startup</code></td><td style="text-align:left;white-space:normal">Açılıyor: henüz iş yapmaya hazır değil.</td></tr>
+      <tr><td>2</td><td style="text-align:left"><code>Standby</code></td><td style="text-align:left;white-space:normal">Hazır, göreve alınmayı bekliyor.</td></tr>
+      <tr><td>3</td><td style="text-align:left"><code>Operational</code></td><td style="text-align:left;white-space:normal">İşini yapıyor.</td></tr>
+      <tr><td>4</td><td style="text-align:left"><code>Maintenance</code></td><td style="text-align:left;white-space:normal">Bakım için görevden alınmış.</td></tr>
+      <tr><td>5</td><td style="text-align:left"><code>Test</code></td><td style="text-align:left;white-space:normal">Kendini test ediyor ya da test ediliyor.</td></tr>
+      <tr><td>6</td><td style="text-align:left"><code>Sanitize</code></td><td style="text-align:left;white-space:normal">Kalmaması gereken veriyi siliyor.</td></tr>
+      <tr><td>7</td><td style="text-align:left"><code>Shutdown</code></td><td style="text-align:left;white-space:normal">Kapanıyor.</td></tr>
+      <tr><td>8 … 254</td><td style="text-align:left">projeye ait</td><td style="text-align:left;white-space:normal">Projenin kendi mode'ları; anlamları sistem tasarımında yazılır.</td></tr>
+      <tr><td>255</td><td style="text-align:left">—</td><td style="text-align:left;white-space:normal">Program mode bildirmiyor.</td></tr>
+    </tbody></table></div>
 </section>
 
 <section id="stop">
   <div class="eyebrow">03 · SUPERVISOR → PROGRAM</div>
   <h2>StopMessage (kind 2, 24 byte)</h2>
-  <p class="sub">Supervisor'ın bir programa gönderdiği tek mesaj: "kapan". Programın makine içi HealthMessage'ının geldiği adrese ve port'a gönderilir ve process bitene kadar yinelenir.</p>
+  <p class="sub">Supervisor'ın bir programa "kapan" dediği mesaj. Programın makine içi HealthMessage'ının geldiği adrese ve port'a gönderilir ve process bitene kadar yinelenir.</p>
   <div class="card" style="overflow:auto"><table class="tbl">
     <thead><tr><th>Offset</th><th>Boyut</th><th>Tip</th><th>Alan</th><th>Anlamı</th></tr></thead>
     <tbody>
@@ -115,15 +132,15 @@ main :not(pre) > code, footer code { overflow-wrap: anywhere; white-space: norma
 </section>
 
 <section id="status">
-  <div class="eyebrow">04 · SUPERVISOR → İZLEYENLER</div>
+  <div class="eyebrow">04 · SUPERVISOR → İZLEYENLER VE PROGRAM</div>
   <h2>SupervisorStatus (kind 3, 92 byte)</h2>
-  <p class="sub">Supervisor baktığı her program için bir mesaj yayınlar; aynı gruba, aynı iki yoldan. Program başına bir mesaj olduğu için boyut program sayısından bağımsızdır ve kaybolan bir datagram tablonun yalnız bir satırını eksiltir. Programlar bu mesajı okumak zorunda değildir.</p>
+  <p class="sub">Supervisor baktığı her program için bir mesaj yayınlar; aynı gruba, aynı iki yoldan. Program başına bir mesaj olduğu için boyut program sayısından bağımsızdır ve kaybolan bir datagram tablonun yalnız bir satırını eksiltir. Çalışan her programa kendi satırı ayrıca doğrudan gönderilir: program Supervisor'ın yaşadığını bundan anlar (aşağıda).</p>
   <div class="card" style="overflow:auto"><table class="tbl">
     <thead><tr><th>Offset</th><th>Boyut</th><th>Tip</th><th>Alan</th><th>Anlamı</th></tr></thead>
     <tbody>
       <tr><td>0</td><td>12</td><td></td><td><code>header</code></td><td>kind 3, length 92.</td></tr>
       <tr><td>12</td><td>4</td><td>u32</td><td><code>system id</code></td><td>Supervisor'ın sistemi.</td></tr>
-      <tr><td>16</td><td>4</td><td>u32</td><td><code>sequence</code></td><td>Supervisor'ın mesaj sayacı, 1'den başlar, her mesajda 1 artar.</td></tr>
+      <tr><td>16</td><td>4</td><td>u32</td><td><code>sequence</code></td><td>Supervisor'ın mesaj sayacı, 1'den başlar, her mesajda 1 artar. Alıcı artmasını şart koşmaz; bir öncekinden küçük gelmesi Supervisor'ın yeniden başladığını gösterir.</td></tr>
       <tr><td>20</td><td>2</td><td>u16</td><td><code>application index</code></td><td>Bu programın Supervisor'ın listesindeki sırası, 0'dan başlar.</td></tr>
       <tr><td>22</td><td>2</td><td>u16</td><td><code>application count</code></td><td>Listedeki program sayısı.</td></tr>
       <tr><td>24</td><td>8</td><td>u64</td><td><code>launch id</code></td><td>Programın şimdiki başlatmasının launch id'si; 0: başlatılmamış.</td></tr>
@@ -132,10 +149,20 @@ main :not(pre) > code, footer code { overflow-wrap: anywhere; white-space: norma
       <tr><td>40</td><td>1</td><td>u8</td><td><code>state</code></td><td>0 not started, 1 starting, 2 running, 3 stalled, 4 stopping, 5 exited, 6 failed. Başka değer geçersizdir.</td></tr>
       <tr><td>41</td><td>1</td><td>u8</td><td><code>flags</code></td><td>bit 0: ready. bit 1–7 reserved.</td></tr>
       <tr><td>42</td><td>1</td><td>u8</td><td><code>health level</code></td><td>Programın son bildirdiği level: 0, 1 ya da 2.</td></tr>
-      <tr><td>43</td><td>1</td><td>u8</td><td><code>mode number</code></td><td>Programın son bildirdiği mode; 255: yok.</td></tr>
+      <tr><td>43</td><td>1</td><td>u8</td><td><code>mode number</code></td><td>Programın son bildirdiği mode (ortak numaralama); 255: yok.</td></tr>
       <tr><td>44</td><td>32</td><td>text</td><td><code>application name</code></td><td>Programın adı, en çok 31 karakter.</td></tr>
       <tr><td>76</td><td>16</td><td>text</td><td><code>mode name</code></td><td>Programın son bildirdiği mode adı, en çok 15 karakter.</td></tr>
     </tbody></table></div>
+
+  <h3>Programa giden satır: Supervisor'ın hayat işareti</h3>
+  <p class="sub">Supervisor, çalıştırdığı her programa o programın kendi satırını yaklaşık saniyede bir, StopMessage gibi programın makine içi HealthMessage'ının geldiği adrese ve port'a (127.0.0.1) gönderir. Mesaj aynı mesajdır; programın gruba katılması gerekmez. Program bu satırı dinleyerek Supervisor'ın kaybını fark eder; Supervisor kaybolunca <b>kapanmaz</b>, çalışmaya ve HealthMessage göndermeye devam eder, yeniden açılan Supervisor onu sahiplenir.</p>
+  <div class="steps">
+    <div class="step"><div><h3>Hangi mesaj sayılır?</h3><p class="sub" style="margin:0">Bütün denetimlerden geçen, gönderen adresi 127.0.0.0/8 içinde olan ve <code>launch id</code>'si programın kendi launch id'si olan SupervisorStatus. Diğer alanlara bakmak gerekmez.</p></div></div>
+    <div class="step"><div><h3>Kayıp</h3><p class="sub" style="margin:0">İlk mesaj geldikten sonra <code>RT_SUPERVISOR_TIMEOUT_MS</code> (varsayılan 5000) boyunca mesaj gelmezse Supervisor kayıp sayılır; program bunu bir kez hata olarak loglar. İlk mesajdan önce kayıp aranmaz. Sessizliğe beat başına bir kez bakmak yeterlidir.</p></div></div>
+    <div class="step"><div><h3>Geri dönüş</h3><p class="sub" style="margin:0">Kayıptan sonra gelen ilk mesaj "Supervisor geri geldi" demektir; bir kez bilgi olarak loglanır.</p></div></div>
+    <div class="step"><div><h3>Sequence küçülürse</h3><p class="sub" style="margin:0">Mesaj reddedilmez: yeniden başlayan Supervisor saymaya 1'den başlar. Kayıp yokken sequence bir öncekinden küçük gelirse Supervisor timeout dolmadan yeniden başlamıştır; program bunu bir kez hata olarak loglar. Aynı kesinti için kayıp zaten loglandıysa ikinci bir hata yazılmaz, yalnız geri dönüş bilgisi. Sequence'ın 1'er artması beklenmez: Supervisor her mesajını saydığı için bir program numaraları atlayarak görür.</p></div></div>
+  </div>
+  <div class="note"><b>ℹ</b><span>Makine içi kopyasını göndermeyen bir programın dinlediği socket de yoktur: ne StopMessage'ı ne de kendi satırını alır, Supervisor'ın kaybını fark edemez. Supervisor bu kopyayı hiçbir program için kapatmaz.</span></div>
 </section>
 
 <section id="env">
@@ -153,8 +180,9 @@ main :not(pre) > code, footer code { overflow-wrap: anywhere; white-space: norma
       <tr><td style="text-align:left"><code>RT_SUPERVISOR_HEALTH_ADDRESS</code></td><td style="text-align:left;white-space:normal">Hedef, <code>a.b.c.d:port</code> biçiminde: <code>239.255.77.9:47110</code>.</td><td style="text-align:left"><code>239.255.77.9:47110</code></td></tr>
       <tr><td style="text-align:left"><code>RT_SUPERVISOR_HEALTH_INTERFACE</code></td><td style="text-align:left;white-space:normal">Network kopyasının çıkacağı interface'in adresi: <code>192.168.1.10</code>.</td><td style="text-align:left">işletim sistemi seçer</td></tr>
       <tr><td style="text-align:left"><code>RT_SUPERVISOR_HEALTH_TTL</code></td><td style="text-align:left;white-space:normal">Network kopyasının geçebileceği router sayısı: 1 … 255.</td><td style="text-align:left">1</td></tr>
-      <tr><td style="text-align:left"><code>RT_SUPERVISOR_HEALTH_LOCAL</code></td><td style="text-align:left;white-space:normal"><code>1</code>: makine içi kopya gönderilir; <code>0</code>: gönderilmez.</td><td style="text-align:left">1</td></tr>
+      <tr><td style="text-align:left"><code>RT_SUPERVISOR_HEALTH_LOCAL</code></td><td style="text-align:left;white-space:normal"><code>1</code>: makine içi kopya gönderilir; <code>0</code>: gönderilmez. Supervisor <code>0</code> vermez: kararını bu kopyayla verir ve programa bu yoldan ulaşır.</td><td style="text-align:left">1</td></tr>
       <tr><td style="text-align:left"><code>RT_SUPERVISOR_BEAT_PERIOD_MS</code></td><td style="text-align:left;white-space:normal">Beat period, milisaniye: 10 … 60000.</td><td style="text-align:left">200</td></tr>
+      <tr><td style="text-align:left"><code>RT_SUPERVISOR_TIMEOUT_MS</code></td><td style="text-align:left;white-space:normal">Programın, Supervisor'ı kayıp saymadan önce kendi SupervisorStatus satırını bekleyeceği süre, milisaniye: 1 … 2<sup>32</sup>−1.</td><td style="text-align:left">5000</td></tr>
     </tbody></table></div>
   <div class="note"><b>ℹ</b><span>Supervisor bir değeri verdiyse programın kendi değerinin yerine o geçer. Okunamayan bir değer (sayı yerine metin, sınırın dışı) bir konfigürasyon hatasıdır: program bunu görmezden gelmez, başlarken hata verir.</span></div>
 </section>
@@ -164,9 +192,10 @@ main :not(pre) > code, footer code { overflow-wrap: anywhere; white-space: norma
   <h2>Supervise edilmek için ne yapmak gerekir?</h2>
   <div class="steps">
     <div class="step"><div><h3>Launch id'yi oku</h3><p class="sub" style="margin:0"><code>RT_SUPERVISOR_LAUNCH_ID</code> yoksa hiçbir şey yapma: program elle başlatılmıştır ve her zamanki gibi çalışır.</p></div></div>
-    <div class="step"><div><h3>Bir UDP socket aç, 127.0.0.1'e bind et</h3><p class="sub" style="margin:0">Port'u işletim sistemi seçsin. <code>IP_MULTICAST_IF</code>'i 127.0.0.1 yap. Bu socket hem gönderir hem StopMessage'ı alır.</p></div></div>
+    <div class="step"><div><h3>Bir UDP socket aç, 127.0.0.1'e bind et</h3><p class="sub" style="margin:0">Port'u işletim sistemi seçsin. <code>IP_MULTICAST_IF</code>'i 127.0.0.1 yap. Bu socket hem gönderir hem Supervisor'ın programa gönderdiği mesajları alır.</p></div></div>
     <div class="step"><div><h3>Her beat period'da bir HealthMessage gönder</h3><p class="sub" style="margin:0">Sequence 1'den başlar ve her mesajda artar. Hazır olunca ready bit'ini set et. Mesajı, işi yapan döngüden değil, ayrı bir thread'den ya da timer'dan göndermek ve döngü takılınca beat kind 2'ye geçmek en doğrusudur.</p></div></div>
     <div class="step"><div><h3>Aynı socket'te StopMessage'ı dinle</h3><p class="sub" style="margin:0">Denetimlerden geçen, 127.0.0.0/8'den gelen ve kendi launch id'ni taşıyan mesaj gelince düzgün kapan.</p></div></div>
+    <div class="step"><div><h3>İstersen: Supervisor'ın kaybını izle</h3><p class="sub" style="margin:0">Aynı socket'e gelen, kendi launch id'ni taşıyan SupervisorStatus'un zamanını ve sequence'ını tut. Timeout boyunca gelmezse logla ve çalışmaya devam et; kapanma.</p></div></div>
     <div class="step"><div><h3>İstersen: network kopyası</h3><p class="sub" style="margin:0">İkinci bir socket'i <code>RT_SUPERVISOR_HEALTH_INTERFACE</code> adresine bind et ve aynı byte'ları oradan da gönder. Supervisor'ın kararı için gerekli değildir; başka makinedeki izleyiciler içindir.</p></div></div>
   </div>
 </section>
@@ -174,19 +203,19 @@ main :not(pre) > code, footer code { overflow-wrap: anywhere; white-space: norma
 <section id="samples">
   <div class="eyebrow">07 · ÖRNEK MESAJLAR</div>
   <h2>Test için hazır byte'lar</h2>
-  <p class="sub">Kendi encoder ve decoder'ını yazan, aşağıdaki mesajlarla dener: byte'ları çözünce açıklamadaki değerler çıkmalı, o değerleri kodlayınca aynı byte'lar çıkmalıdır. Her mesajın offset 8'deki 4 byte'ı CRC'sidir.</p>
+  <p class="sub">Kendi encoder ve decoder'ını yazan, aşağıdaki mesajlarla dener: byte'ları çözünce açıklamadaki değerler çıkmalı, o değerleri kodlayınca aynı byte'lar çıkmalıdır. Her mesajın offset 8'deki 4 byte'ı CRC'sidir. Son mesaj, Supervisor'ın launch id'si 81985529216486895 olan programa hayat işareti olarak da gönderdiği satırdır.</p>
   <div class="codehead"><span>SampleMessages.txt</span><span>Src/RtExt/Supervision/examples/</span></div>
 <pre class="hl"># Supervision protokolü, sürüm 1: örnek mesajlar. Byte'lar hex, gönderildikleri sırayla.
 # "#" ile başlayan satır açıklamadır; boş satır mesajı bitirir.
 
 # HealthMessage, 184 byte: bir beat. system id 7, launch id 81985529216486895, process id 4321,
-# sequence 42, beat period 200 ms, alive, ready, healthy, mode 3 "Operate", application "Tracker"
-52 54 53 56 01 01 b8 00 1a dd ad 7e 07 00 00 00
+# sequence 42, beat period 200 ms, alive, ready, healthy, mode 3 "Operational", application "Tracker"
+52 54 53 56 01 01 b8 00 a2 20 7d c1 07 00 00 00
 ef cd ab 89 67 45 23 01 e1 10 00 00 2a 00 00 00
 c8 00 00 00 01 01 00 03 54 72 61 63 6b 65 72 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 4f 70 65 72 61 74 65 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 4f 70 65 72 61 74 69 6f
+6e 61 6c 00 00 00 00 00 00 00 00 00 00 00 00 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
@@ -196,12 +225,12 @@ c8 00 00 00 01 01 00 03 54 72 61 63 6b 65 72 00
 
 # HealthMessage, 184 byte: stalled ve restart isteği. Yukarıdakiyle aynı; farkları: sequence 43,
 # degraded, susan checkpoint "Cycle", restart nedeni "configuration changed"
-52 54 53 56 01 01 b8 00 ab aa 94 84 07 00 00 00
+52 54 53 56 01 01 b8 00 13 57 44 3b 07 00 00 00
 ef cd ab 89 67 45 23 01 e1 10 00 00 2b 00 00 00
 c8 00 00 00 02 03 01 03 54 72 61 63 6b 65 72 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 4f 70 65 72 61 74 65 00
-00 00 00 00 00 00 00 00 43 79 63 6c 65 00 00 00
+00 00 00 00 00 00 00 00 4f 70 65 72 61 74 69 6f
+6e 61 6c 00 00 00 00 00 43 79 63 6c 65 00 00 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 00 00 00 00 00 00 00 00 63 6f 6e 66 69 67 75 72
 61 74 69 6f 6e 20 63 68 61 6e 67 65 64 00 00 00
@@ -214,19 +243,19 @@ c8 00 00 00 02 03 01 03 54 72 61 63 6b 65 72 00
 ef cd ab 89 67 45 23 01
 
 # SupervisorStatus, 92 byte: system id 7, sequence 9, 4 programdan index 1, launch id 81985529216486895,
-# process id 4321, restart count 2, running, ready, healthy, mode 3 "Operate", application "Tracker"
-52 54 53 56 01 03 5c 00 4d 29 58 7c 07 00 00 00
+# process id 4321, restart count 2, running, ready, healthy, mode 3 "Operational", application "Tracker"
+52 54 53 56 01 03 5c 00 4f bd 28 72 07 00 00 00
 09 00 00 00 01 00 04 00 ef cd ab 89 67 45 23 01
 e1 10 00 00 02 00 00 00 02 01 00 03 54 72 61 63
 6b 65 72 00 00 00 00 00 00 00 00 00 00 00 00 00
 00 00 00 00 00 00 00 00 00 00 00 00 4f 70 65 72
-61 74 65 00 00 00 00 00 00 00 00 00</pre>
+61 74 69 6f 6e 61 6c 00 00 00 00 00</pre>
 </section>
 
 <section id="example">
   <div class="eyebrow">08 · C ÖRNEĞİ</div>
   <h2>Framework'süz, tek dosyalık bir client</h2>
-  <p class="sub">Düz C99 ve POSIX socket; RtFramework'ten hiçbir şey kullanmaz. Environment variable'ları okur, makine içi kopyayı gönderir ve stop gelince çıkar. Bir başlangıç noktasıdır: beat'i ana thread'den gönderdiği için takılmayı bildiremez, network kopyasını göndermez.</p>
+  <p class="sub">Düz C99 ve POSIX socket; RtFramework'ten hiçbir şey kullanmaz. Environment variable'ları okur, makine içi kopyayı gönderir, stop gelince çıkar; kendi SupervisorStatus satırı kesilirse Supervisor'ın kaybını, yeniden gelince dönüşünü yazar ve çalışmaya devam eder. Bir başlangıç noktasıdır: beat'i ana thread'den gönderdiği için takılmayı bildiremez, network kopyasını göndermez.</p>
   <div class="codehead"><span>SupervisionClient.c</span><span>Src/RtExt/Supervision/examples/c/</span></div>
 <pre class="hl">/*
  * Supervision protokolü, sürüm 1: RtFramework kullanmayan bir program için en küçük client.
@@ -235,6 +264,10 @@ e1 10 00 00 02 00 00 00 02 01 00 03 54 72 61 63
  * Supervisor'ın verdiği environment variable'ları okur, her beat period'da bir HealthMessage'ı makine
  * içinden (127.0.0.1) gönderir ve kendi launch id'sini taşıyan StopMessage gelince çıkar.
  * Supervisor yoksa (launch id verilmemişse) hiçbir şey göndermez.
+ *
+ * Supervisor'ın bu programa gönderdiği SupervisorStatus'u da dinler: bir kez duyduktan sonra timeout
+ * boyunca gelmezse "kayip", yeniden gelince "geri geldi" yazar; program çalışmaya ve beat göndermeye
+ * devam eder.
  *
  * Bu örnek yalnız makine içi kopyayı gönderir; Supervisor kararını o kopyaya göre verir. Ağ kopyası
  * için ikinci bir socket açılır, aynı byte'lar network interface'inden aynı adrese gönderilir.
@@ -256,7 +289,8 @@ e1 10 00 00 02 00 00 00 02 01 00 03 54 72 61 63
 enum
 {
     HEALTH_MESSAGE_SIZE = 184,
-    STOP_MESSAGE_SIZE = 24
+    STOP_MESSAGE_SIZE = 24,
+    SUPERVISOR_STATUS_SIZE = 92
 };
 
 /* CRC-32: polinom 0xEDB88320 (reflected), başlangıç 0xFFFFFFFF, son xor 0xFFFFFFFF. */
@@ -325,19 +359,28 @@ static void BuildHealthMessage(unsigned char* message,
     Seal(message, 1, HEALTH_MESSAGE_SIZE);
 }
 
-/* Stop yalnız bu makineden (127.0.0.0/8) ve kendi launch id'mizle gelirse geçerlidir. */
-static int IsStopForMe(const unsigned char* message, long size, const struct sockaddr_in* sender, uint64_t launchId)
+/*
+ * Supervisor'dan gelen iki mesaj (StopMessage: kind 2, launch id offset 16; SupervisorStatus: kind 3,
+ * launch id offset 24) yalnız bu makineden (127.0.0.0/8) ve kendi launch id'mizle gelirse geçerlidir.
+ */
+static int IsForMe(const unsigned char* message,
+                   long size,
+                   const struct sockaddr_in* sender,
+                   unsigned char kind,
+                   long kindSize,
+                   int launchIdOffset,
+                   uint64_t launchId)
 {
-    unsigned char copy[STOP_MESSAGE_SIZE];
-    if (size != STOP_MESSAGE_SIZE || (ntohl(sender-&gt;sin_addr.s_addr) &gt;&gt; 24) != 127)
+    unsigned char copy[SUPERVISOR_STATUS_SIZE];
+    if (size != kindSize || (ntohl(sender-&gt;sin_addr.s_addr) &gt;&gt; 24) != 127)
     {
         return 0;
     }
-    memcpy(copy, message, STOP_MESSAGE_SIZE);
+    memcpy(copy, message, (size_t)size);
     PutLe(copy + 8, 0, 4);
-    return memcmp(message, "RTSV", 4) == 0 &amp;&amp; message[4] == 1 &amp;&amp; message[5] == 2 &amp;&amp;
-           GetLe(message + 6, 2) == STOP_MESSAGE_SIZE &amp;&amp; GetLe(message + 8, 4) == Crc32(copy, STOP_MESSAGE_SIZE) &amp;&amp;
-           GetLe(message + 16, 8) == launchId;
+    return memcmp(message, "RTSV", 4) == 0 &amp;&amp; message[4] == 1 &amp;&amp; message[5] == kind &amp;&amp;
+           GetLe(message + 6, 2) == (uint64_t)size &amp;&amp; GetLe(message + 8, 4) == Crc32(copy, (size_t)size) &amp;&amp;
+           GetLe(message + launchIdOffset, 8) == launchId;
 }
 
 static const char* GetOr(const char* name, const char* fallback)
@@ -365,6 +408,7 @@ int main(void)
     const uint32_t systemId = (uint32_t)strtoul(GetOr("RT_SUPERVISOR_SYSTEM_ID", "0"), NULL, 10);
     const uint32_t periodMsec = (uint32_t)strtoul(GetOr("RT_SUPERVISOR_BEAT_PERIOD_MS", "200"), NULL, 10);
     const char* application = GetOr("RT_SUPERVISOR_APPLICATION", "CClient");
+    const double supervisorTimeout = strtod(GetOr("RT_SUPERVISOR_TIMEOUT_MS", "5000"), NULL) / 1000.0;
 
     /* Hedef "a.b.c.d:port". Multicast grup değilse makine içi kopya 127.0.0.1'in aynı port'una gider. */
     char address[64];
@@ -391,7 +435,7 @@ int main(void)
         destination.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     }
 
-    /* Socket 127.0.0.1'e bağlanır: gönderen adresi 127.0.0.1 olur, StopMessage da bu socket'e gelir. */
+    /* Socket 127.0.0.1'e bağlanır: gönderen adresi 127.0.0.1 olur; Supervisor'ın mesajları da bu socket'e gelir. */
     const int handle = socket(AF_INET, SOCK_DGRAM, 0);
     struct sockaddr_in local;
     memset(&amp;local, 0, sizeof(local));
@@ -405,12 +449,23 @@ int main(void)
     }
 
     unsigned char message[HEALTH_MESSAGE_SIZE];
+    int isSupervisorHeard = 0; /* ilk SupervisorStatus gelene kadar kayıp aranmaz */
+    int isSupervisorLost = 0;
+    double lastStatusTime = 0.0;
+    uint32_t lastStatusSequence = 0;
     for (uint32_t sequence = 1;; ++sequence)
     {
         BuildHealthMessage(message, systemId, launchId, sequence, periodMsec, application);
         sendto(handle, message, sizeof(message), 0, (const struct sockaddr*)&amp;destination, sizeof(destination));
 
-        /* Sonraki beat'e kadar StopMessage beklenir. */
+        /* Supervisor sustu mu? Beat başına bir kez bakılır; kayıp bir kez yazılır, program devam eder. */
+        if (isSupervisorHeard &amp;&amp; !isSupervisorLost &amp;&amp; NowSeconds() - lastStatusTime &gt; supervisorTimeout)
+        {
+            isSupervisorLost = 1;
+            printf("supervisor kayip: program calismaya devam ediyor\n");
+        }
+
+        /* Sonraki beat'e kadar Supervisor'ın mesajları beklenir. */
         const double deadline = NowSeconds() + periodMsec / 1000.0;
         for (double left = deadline - NowSeconds(); left &gt; 0.0; left = deadline - NowSeconds())
         {
@@ -427,11 +482,28 @@ int main(void)
                 socklen_t senderSize = sizeof(sender);
                 const long size =
                     (long)recvfrom(handle, received, sizeof(received), 0, (struct sockaddr*)&amp;sender, &amp;senderSize);
-                if (IsStopForMe(received, size, &amp;sender, launchId))
+                if (IsForMe(received, size, &amp;sender, 2, STOP_MESSAGE_SIZE, 16, launchId))
                 {
                     printf("stop istegi alindi: program kapaniyor\n");
                     close(handle);
                     return 0;
+                }
+                if (IsForMe(received, size, &amp;sender, 3, SUPERVISOR_STATUS_SIZE, 24, launchId))
+                {
+                    /* Sequence'ın artması şart değil; küçülmesi Supervisor'ın yeniden başladığını gösterir. */
+                    const uint32_t statusSequence = (uint32_t)GetLe(received + 16, 4);
+                    if (isSupervisorLost)
+                    {
+                        printf("supervisor geri geldi\n");
+                    }
+                    else if (isSupervisorHeard &amp;&amp; statusSequence &lt; lastStatusSequence)
+                    {
+                        printf("supervisor yeniden basladi\n");
+                    }
+                    isSupervisorHeard = 1;
+                    isSupervisorLost = 0;
+                    lastStatusTime = NowSeconds();
+                    lastStatusSequence = statusSequence;
                 }
             }
         }
@@ -445,7 +517,7 @@ supervisor yok: health mesaji gonderilmiyor
 
 RT_SUPERVISOR_LAUNCH_ID=4711 RT_SUPERVISOR_APPLICATION=Legacy ./SupervisionClient
 (239.255.77.9:47110 grubuna 200 ms'de bir HealthMessage gonderir; StopMessage gelince cikar)</pre>
-  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> CRC, alanı sıfırken hesaplanıp en son yazılıyor. Socket 127.0.0.1'e bind edildiği için gönderen adresi 127.0.0.1 oluyor: Supervisor kopyanın makine içinden geldiğini buradan anlar ve stop'u bu adrese gönderir. Örnek POSIX içindir; Windows'ta aynı adımlar Winsock ile yapılır. Repodaki testler bu programı environment variable'larla başlatır, gönderdiği mesajı çözer ve bir StopMessage ile kapatır.</span></div>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> CRC, alanı sıfırken hesaplanıp en son yazılıyor. Socket 127.0.0.1'e bind edildiği için gönderen adresi 127.0.0.1 oluyor: Supervisor kopyanın makine içinden geldiğini buradan anlar ve stop'u bu adrese gönderir. Örnek POSIX içindir; Windows'ta aynı adımlar Winsock ile yapılır. Repodaki testler bu programı environment variable'larla başlatır, gönderdiği mesajı çözer, SupervisorStatus gönderip keserek kayıp ve geri dönüş satırlarını okur ve bir StopMessage ile kapatır.</span></div>
 </section>
 </main>
 
