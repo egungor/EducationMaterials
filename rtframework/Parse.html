@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Parse</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.textin { flex: 1 1 180px; min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.pick { border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 13.5px var(--mono); padding: 8px 10px }
+.tries { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>Parse<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · PARSE</div>
+  <h1>Metinden değere,<br><span class="grad">yarım okumadan</span></h1>
+  <p class="lead"><code>rt::ParseInteger</code>, <code>ParseBool</code>, <code>ParseDuration</code>, <code>ParseDouble</code> ve <code>ParseChoice</code> bir <code>rt::StringView</code>'ı değere çevirir: ayar dosyasındaki bir değer, bir command line argümanı, console'dan gelen bir satır. Metnin tamamı değer olmak zorundadır ve değer tipe sığmak zorundadır; aksi halde çağıran bir hata görür. Heap ve locale kullanılmaz.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma</span></div>
+    <div class="stat"><b data-count="5">0</b><span>değer türü: tam sayı, bool, süre, ondalık, kelime</span></div>
+    <div class="stat"><b data-count="2">0</b><span>hata: değer değil · tipe sığmıyor</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/text/Parse.h&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/text/Parse.h</code> (yalnızca başlık), testler: <code>Src/RtBase/tests/text/ParseTest.cpp</code>. Ters yön, yani değerden metne: <a href="TextBuilder.html"><code>rt::TextBuilder</code></a>. Bölüm ve anahtarlarıyla bütün bir ayar metni: <a href="IniReader.html"><code>rt::IniReader</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">İnsanın yazdığı metin yanlış olabilir: <code>5OO</code>, <code>70000</code>, <code>100</code> (neyin 100'ü?). C'nin çevirme fonksiyonları bu hataları kolayca kaçırır; <code>std::stoi</code> ise exception atar ve burada kullanılamaz.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ atoi / strtol</span><span>hata sessizce geçer</span></div>
+<pre class="hl">int port = std::atoi(text);
+// "5OO"   -&gt; 5    (harf O: gerisi atıldı)
+// "abc"   -&gt; 0    (hata mı, sıfır mı?)
+// "70000" -&gt; 70000, uint16_t'ye atanınca 4464
+
+char* end{nullptr};
+long value = std::strtol(text, &amp;end, 10);
+// end, errno ve aralık: üçü de elle
+// denetlenmeli; biri hep unutulur</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::ParseInteger</span><span>ya değer ya hata</span></div>
+<pre class="hl">RT_TRY_ASSIGN(const std::uint16_t port,
+              rt::ParseInteger&lt;std::uint16_t&gt;(text));
+
+// "5OO"   -&gt; ErrKind::InvalidArgument
+// "abc"   -&gt; ErrKind::InvalidArgument
+// "70000" -&gt; ErrKind::OutOfRange
+// "47110" -&gt; 47110
+
+// metnin '\0' ile bitmesi gerekmez</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Tam sayı</button><button>Evet / hayır</button><button>Süre</button><button>Ondalık sayı</button><button>Kelime listesi</button><button>Tek ad: Parse&lt;T&gt;</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/text/Parse.h&gt;
+
+rt::ParseInteger&lt;int&gt;("42");                 // 42
+rt::ParseInteger&lt;int&gt;("-7");                 // -7
+rt::ParseInteger&lt;int&gt;("+7");                 // 7
+rt::ParseInteger&lt;int&gt;("007");                // 7: octal yok
+rt::ParseInteger&lt;std::uint32_t&gt;("0x1F");     // 31: hexadecimal, 0x ile
+rt::ParseInteger&lt;int&gt;("  42\t");             // 42: baştaki ve sondaki blank sayılmaz
+
+rt::ParseInteger&lt;std::uint8_t&gt;("256");       // ErrKind::OutOfRange
+rt::ParseInteger&lt;std::uint32_t&gt;("-1");       // ErrKind::OutOfRange
+rt::ParseInteger&lt;int&gt;("12a");                // ErrKind::InvalidArgument
+rt::ParseInteger&lt;int&gt;("1.5");                // ErrKind::InvalidArgument
+rt::ParseInteger&lt;int&gt;("");                   // ErrKind::InvalidArgument</pre>
+<div class="tip"><b>✓</b><span>Tip, aralığı da söyler: <code>std::uint16_t</code> isteyen bir port numarası için ayrıca "65535'ten büyük mü" denetimi yazılmaz.</span></div></div>
+    <div class="tab">
+<pre class="hl">rt::ParseBool("yes");     // true
+rt::ParseBool("on");      // true
+rt::ParseBool("True");    // true: harfin büyüğü küçüğü fark etmez
+rt::ParseBool("1");       // true
+
+rt::ParseBool("no");      // false
+rt::ParseBool("OFF");     // false
+rt::ParseBool("false");   // false
+rt::ParseBool("0");       // false
+
+rt::ParseBool("y");       // ErrKind::InvalidArgument: listede yok
+rt::ParseBool("2");       // ErrKind::InvalidArgument</pre></div>
+    <div class="tab">
+<pre class="hl">rt::ParseDuration("100ms");    // 100 milisaniye
+rt::ParseDuration("5s");       // 5 saniye
+rt::ParseDuration("250us");    // birimler: ns, us, ms, s, min, h
+rt::ParseDuration("1.5ms");    // 1500 mikrosaniye: kesir tam nanosaniyeye denk gelmeli
+rt::ParseDuration("100 ms");   // sayı ile birim arasında blank olabilir
+rt::ParseDuration("-3ms");     // eksi süre
+rt::ParseDuration("inf");      // rt::Duration::Infinite()
+
+rt::ParseDuration("100");      // ErrKind::InvalidArgument: birim yok
+rt::ParseDuration("5 sec");    // ErrKind::InvalidArgument: böyle bir birim yok
+rt::ParseDuration("0.5ns");    // ErrKind::InvalidArgument: nanosaniyeden ince
+rt::ParseDuration("9999999999999h");   // ErrKind::OutOfRange</pre>
+<div class="tip"><b>✓</b><span><a href="TextBuilder.html"><code>rt::TextBuilder</code></a>'ın bir <a href="Duration.html"><code>rt::Duration</code></a> için yazdığı her metin (<code>1.5ms</code>, <code>-3ms</code>, <code>inf</code>) aynı değere geri okunur.</span></div></div>
+    <div class="tab">
+<pre class="hl">rt::ParseDouble("3.25");      // 3.25
+rt::ParseDouble("-0.5");      // -0.5
+rt::ParseDouble("1e-3");      // 0.001
+rt::ParseDouble("42");        // 42.0
+
+rt::ParseDouble("1,5");       // ErrKind::InvalidArgument: ondalık işareti her makinede nokta
+rt::ParseDouble("nan");       // ErrKind::InvalidArgument: inf ve nan sayı değildir
+rt::ParseDouble("1e999");     // ErrKind::OutOfRange</pre>
+<div class="warn"><b>!</b><span><code>ParseDouble</code> en yakın <code>double</code>'ı verir: <code>0.1</code> tam olarak tutulamaz. Süre için <code>ParseDuration</code>, sayaç için <code>ParseInteger</code> kullan; ikisi de tamdır.</span></div></div>
+    <div class="tab">
+<pre class="hl">enum class Restart : std::uint8_t { Never, OnFailure, Always };
+
+static constexpr std::array Restarts{
+    rt::Choice&lt;Restart&gt;{"Never", Restart::Never},
+    rt::Choice&lt;Restart&gt;{"OnFailure", Restart::OnFailure},
+    rt::Choice&lt;Restart&gt;{"Always", Restart::Always},
+};
+
+rt::ParseChoice("OnFailure", Restarts);   // Restart::OnFailure
+rt::ParseChoice("always", Restarts);      // Restart::Always: büyük küçük harf fark etmez
+rt::ParseChoice("Sometimes", Restarts);   // ErrKind::InvalidArgument</pre>
+<div class="tip"><b>✓</b><span>Bir <code>enum class</code> ayarı için: kelimeler ve değerleri tek tabloda durur. Tablo <code>std::array</code> ya da <code>rt::Span</code> olabilir.</span></div></div>
+    <div class="tab">
+<pre class="hl">// Kendisi template olan kod için: tip ne ise onun fonksiyonu çağrılır.
+template &lt;typename T&gt;
+rt::Result&lt;T&gt; ReadArgument(rt::StringView text)
+{
+    return rt::Parse&lt;T&gt;(text);
+}
+
+rt::Parse&lt;std::uint16_t&gt;("47110");   // ParseInteger&lt;std::uint16_t&gt;
+rt::Parse&lt;bool&gt;("yes");              // ParseBool
+rt::Parse&lt;rt::Duration&gt;("5s");       // ParseDuration
+rt::Parse&lt;double&gt;("0.5");            // ParseDouble
+rt::Parse&lt;rt::StringView&gt;(" a b ");  // metnin kendisi, blank'leriyle; hata vermez
+
+rt::Parse&lt;float&gt;("0.5");             // DERLENMEZ: bu tip için fonksiyon yok
+
+rt::TrimBlanks("  a b\t");           // "a b": yalnızca kırpma</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Her fonksiyon aynı üç adımı izler: blank'leri kırp, metnin tamamını oku, değeri tipin sınırıyla karşılaştır. Aşağıya bir metin yaz ve tipi seç; sonuç C++ koduyla aynıdır (<code>ParseDouble</code> burada yok).</p>
+  <div class="card">
+    <div class="controls"><input class="textin" id="pText" value="0x1F" aria-label="Okunacak metin"><select class="pick" id="pType" aria-label="Tip">
+      <option value="i8">std::int8_t</option><option value="u8">std::uint8_t</option><option value="i16">std::int16_t</option><option value="u16" selected>std::uint16_t</option><option value="i32">std::int32_t</option><option value="u32">std::uint32_t</option><option value="i64">std::int64_t</option><option value="u64">std::uint64_t</option><option value="bool">bool</option><option value="dur">rt::Duration</option></select></div>
+    <div class="out" id="pOut"></div>
+    <div class="tries" id="pTries"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Taşma nasıl yakalanır?</h3>
+      <p class="sub" style="margin:0">Rakamlar 64 bit işaretsiz bir sayıda toplanır. Her rakamdan önce "bu rakam eklenince sınır aşılır mı" diye sorulur; soru, taşmayan bir bölmeyle yazılmıştır. Sınır, istenen tipin en büyük değeridir (eksi sayıda en küçüğünün büyüklüğü).</p></div>
+    <div class="card"><h3>Süre neden tam?</h3>
+      <p class="sub" style="margin:0"><code>1.5ms</code> floating point'e hiç çevrilmez: tam kısım ve kesir ayrı ayrı nanosaniyeye çevrilip toplanır. Kesrin her basamağı birimin onda biri, yüzde biri… kadardır; nanosaniyenin altına inen basamak sıfır değilse hatadır.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Dönen <code>Result</code> sınanır</h3><p class="sub" style="margin:0"><code>RT_TRY_ASSIGN</code> ile yukarı ver ya da <code>HasFailed()</code> ile kendin ele al. İnsanın yazdığı metinde hata olağandır: kullanıcıya hangi değerin yanlış olduğunu söyle.</p></div></div>
+    <div class="step"><div><h3>Tipi değerin aralığına göre seç</h3><p class="sub" style="margin:0">Port için <code>std::uint16_t</code>, sayaç için işaretsiz bir tip. Fonksiyon tipin aralığını denetler; daha dar bir aralık (1 ile 32 arası gibi) çağıranın işidir.</p></div></div>
+    <div class="step"><div><h3>Süre birimiyle yazılır</h3><p class="sub" style="margin:0">Ayar dosyasında <code>Timeout = 5</code> yazılamaz; <code>5s</code> ya da <code>5ms</code> yazılır. Birimler küçük harftir: <code>ms</code>, <code>MS</code> değil.</p></div></div>
+    <div class="step"><div><h3>Blank yalnızca space ve tab'dır</h3><p class="sub" style="margin:0">Satır sonu (<code>\n</code>, <code>\r</code>) kırpılmaz ve hata sayılır: satırı ayırmak, metni veren kodun işidir.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>ParseInteger</code>, <code>ParseBool</code>, <code>ParseDuration</code>, <code>TrimBlanks</code></td><td class="yes">✓</td><td>Metnin boyu kadar adım; heap, lock ve sistem çağrısı yok. Derleme zamanında da çalışır.</td></tr>
+      <tr><td><code>ParseChoice</code></td><td class="yes">✓</td><td>Tablodaki kelime sayısı kadar karşılaştırma.</td></tr>
+      <tr><td><code>ParseDouble</code></td><td class="yes">✓</td><td>Standart kütüphanenin <code>std::from_chars</code>'ı: heap ve locale kullanmaz. Süresi metnin boyuna bağlıdır; derleme zamanında çalışmaz.</td></tr>
+      <tr><td>Aynı metni birkaç thread'den okumak</td><td class="yes">✓</td><td>Fonksiyonlar yalnızca okur ve ortak bir durum tutmaz.</td></tr>
+    </tbody></table></div>
+  <div class="note" style="margin-top:14px"><b>ℹ</b><span>Ayar metni çoğunlukla startup phase'de okunur. Run phase'de okunan metin (bir komut satırı gibi) için de fonksiyonlar güvenlidir; metnin boyunu sınırlamak çağıranın işidir.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden iki ayrı hata?</h3><div class="why"><p><code>InvalidArgument</code> "bu bir sayı değil", <code>OutOfRange</code> "sayı ama sığmıyor" demektir. Kullanıcıya verilecek mesaj farklıdır: biri yazım hatası, diğeri yanlış değer.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden hiçbir şey kesilmiyor ya da yuvarlanmıyor?</h3><div class="why"><p><code>70000</code>'i sessizce <code>65535</code>'e çekmek ya da <code>0.5ns</code>'yi sıfır yapmak, yanlış bir ayarın doğru gibi çalışmasına yol açar. Sorun sahada, başka bir yerde ortaya çıkar. Hata, yazıldığı yerde görülmelidir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden birimsiz süre hata?</h3><div class="why"><p><code>Timeout = 5</code>: saniye mi, milisaniye mi? Okuyan ile yazan farklı düşünürse sistem bin kat yanlış bir süreyle çalışır. Birim metnin içinde olunca soru kalmaz. <code>0</code> da birimsiz yazılamaz: kural tek ve istisnasız olsun diye.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden octal yok?</h3><div class="why"><p><code>007</code> yazan kişi yediyi kasteder; <code>010</code>'un sekiz çıkması bir tuzaktır. Baştaki sıfırlar sayılmaz, sayı decimal okunur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden locale kullanılmıyor?</h3><div class="why"><p>Locale'e bakan bir çevirme, dili Türkçe olan bir makinede <code>1.5</code>'i <code>1</code> okuyabilir. Aynı ayar dosyası her makinede aynı değeri vermelidir: ondalık işareti her zaman noktadır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>bool</code> için birkaç kelime?</h3><div class="why"><p>Elle yazılan dosyalarda <code>yes</code>, <code>true</code>, <code>on</code> ve <code>1</code> hepsi görülür. Dört çift kabul edilir, gerisi hatadır: <code>y</code> ya da <code>enable</code> gibi tahmine dayalı kısaltmalar kabul edilmez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>float</code> yok?</h3><div class="why"><p>Bir ayar değeri için <code>double</code> yeter; <code>float</code>'a çevirmek çağıranın bir satırıdır. Daha az tip, daha az kural demektir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden serbest fonksiyonlar?</h3><div class="why"><p>Okunacak bir durum yoktur: metin girer, değer çıkar. <code>rt::Dec()</code> ve <code>rt::Hex()</code> gibi, yazma tarafındaki eşleriyle aynı biçimdedir.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir bağlantının dört ayarı metin olarak geliyor: port, periyot, açık mı, çıkınca ne olsun. Dördü de tipine çevriliyor; biri yanlışsa ayarın tamamı reddediliyor.</p>
+  <div class="codehead"><span>ParseExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Elle yazılmış ayar metinlerini değerlere çevir; yanlış yazılan metin sessizce geçmesin, hata olsun.
+#include &lt;rt/text/Parse.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+namespace
+{
+
+enum class Restart : std::uint8_t
+{
+    Never,
+    OnFailure,
+    Always,
+};
+
+// Bir enum ayarının yazılabileceği kelimeler.
+constexpr std::array Restarts{
+    rt::Choice&lt;Restart&gt;{"Never", Restart::Never},
+    rt::Choice&lt;Restart&gt;{"OnFailure", Restart::OnFailure},
+    rt::Choice&lt;Restart&gt;{"Always", Restart::Always},
+};
+
+struct LinkSettings
+{
+    std::uint16_t Port{0};
+    rt::Duration Period;
+    bool IsEnabled{false};
+    Restart OnExit{Restart::Never};
+};
+
+// Dört metin, dört tip. İlk hata yukarı döner; yarım doldurulmuş bir ayar kullanılmaz.
+rt::Result&lt;LinkSettings&gt; ReadSettings(rt::StringView port,
+                                      rt::StringView period,
+                                      rt::StringView enabled,
+                                      rt::StringView restart)
+{
+    LinkSettings settings;
+    RT_TRY_ASSIGN(settings.Port, rt::ParseInteger&lt;std::uint16_t&gt;(port));
+    RT_TRY_ASSIGN(settings.Period, rt::ParseDuration(period));
+    RT_TRY_ASSIGN(settings.IsEnabled, rt::ParseBool(enabled));
+    RT_TRY_ASSIGN(settings.OnExit, rt::ParseChoice(restart, Restarts));
+    return settings;
+}
+
+void Show(const char* label, const rt::Result&lt;LinkSettings&gt;&amp; result)
+{
+    if (result.HasFailed())
+    {
+        const rt::StringView kind{rt::GetKindName(result.GetError().GetKind())};
+        std::printf("%s: hata, %.*s\n", label, static_cast&lt;int&gt;(kind.size()), kind.data());
+        return;
+    }
+    std::printf("%s: port %u, periyot %lld us, açık: %s, yeniden başlatma: %d\n", label,
+                static_cast&lt;unsigned&gt;(result-&gt;Port), static_cast&lt;long long&gt;(result-&gt;Period.GetMicroseconds()),
+                result-&gt;IsEnabled ? "evet" : "hayır", static_cast&lt;int&gt;(result-&gt;OnExit));
+}
+
+} // namespace
+
+int main()
+{
+    Show("doğru yazılmış", ReadSettings("47110", "100ms", "yes", "OnFailure"));
+    Show("boşluklu, büyük harfli", ReadSettings(" 0xB806 ", "1.5 ms", "ON", "always"));
+    Show("port tipe sığmıyor", ReadSettings("70000", "100ms", "yes", "OnFailure"));
+    Show("süre birimsiz", ReadSettings("47110", "100", "yes", "OnFailure"));
+    Show("sayıdan sonra harf", ReadSettings("47110x", "100ms", "yes", "OnFailure"));
+    Show("listede olmayan kelime", ReadSettings("47110", "100ms", "yes", "Sometimes"));
+
+    // Şablon kodu için tek ad: tip ne ise onun işlevi çağrılır.
+    const rt::Result&lt;std::int32_t&gt; offset{rt::Parse&lt;std::int32_t&gt;("-250")};
+    const rt::Result&lt;double&gt; gain{rt::Parse&lt;double&gt;("0.75")};
+    if (offset.IsOk() &amp;&amp; gain.IsOk())
+    {
+        std::printf("ofset %d, kazanç %.2f\n", *offset, *gain);
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>doğru yazılmış: port 47110, periyot 100000 us, açık: evet, yeniden başlatma: 1
+boşluklu, büyük harfli: port 47110, periyot 1500 us, açık: evet, yeniden başlatma: 2
+port tipe sığmıyor: hata, OutOfRange
+süre birimsiz: hata, InvalidArgument
+sayıdan sonra harf: hata, InvalidArgument
+listede olmayan kelime: hata, InvalidArgument
+ofset -250, kazanç 0.75</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>0xB806</code> ile <code>47110</code> aynı porttur; <code>ON</code> ve <code>always</code> büyük küçük harf ayrımı olmadan okunur. <code>70000</code> bir sayıdır ama <code>std::uint16_t</code>'ye sığmaz: <code>OutOfRange</code>. Birimsiz <code>100</code>, <code>47110x</code> ve listede olmayan kelime birer yazım hatasıdır: <code>InvalidArgument</code>. Hiçbirinde yarım doldurulmuş bir ayar dönmez.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Parse · kod: <code>Src/RtBase/include/rt/text/Parse.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: rt::ParseInteger, rt::ParseBool, rt::ParseDuration. Parse.h ve detail/ParseOps.h ile aynı sonuçlar.
+(function () {
+  const INVALID = "ErrKind::InvalidArgument", RANGE = "ErrKind::OutOfRange";
+  const UNITS = { ns: 1n, us: 1000n, ms: 1000000n, s: 1000000000n, min: 60000000000n, h: 3600000000000n };
+  const LARGEST = (1n << 63n) - 2n;      // Duration::Max() "sonsuz" demektir; en büyük sonlu süre bir eksiği
+
+  function isBlank(c) { return c === " " || c === "\t"; }
+  function trim(text) {                  // ParseOps::Trim
+    let first = 0, last = text.length;
+    while (first < last && isBlank(text[first])) { ++first; }
+    while (last > first && isBlank(text[last - 1])) { --last; }
+    return text.slice(first, last);
+  }
+  function digitValue(c, base) {         // ParseOps::GetDigitValue
+    if (c >= "0" && c <= "9") { return c.charCodeAt(0) - 48; }
+    if (base === 16 && c >= "a" && c <= "f") { return c.charCodeAt(0) - 87; }
+    if (base === 16 && c >= "A" && c <= "F") { return c.charCodeAt(0) - 55; }
+    return base;
+  }
+  function readMagnitude(digits, base, limit) {   // ParseOps::ReadMagnitude
+    if (digits.length === 0) { return INVALID; }
+    let value = 0n, tooLarge = false;
+    for (const c of digits) {
+      const digit = digitValue(c, base);
+      if (digit >= base) { return INVALID; }
+      const d = BigInt(digit), b = BigInt(base);
+      if (tooLarge || d > limit || value > (limit - d) / b) { tooLarge = true; }
+      else { value = value * b + d; }
+    }
+    return tooLarge ? RANGE : value;
+  }
+  function parseInteger(text, bits, isSigned) {   // rt::ParseInteger
+    let rest = trim(text), negative = false, base = 10;
+    if (rest.length > 0 && (rest[0] === "-" || rest[0] === "+")) { negative = rest[0] === "-"; rest = rest.slice(1); }
+    if (rest.length > 1 && rest[0] === "0" && (rest[1] === "x" || rest[1] === "X")) { base = 16; rest = rest.slice(2); }
+    const positiveLimit = isSigned ? (1n << BigInt(bits - 1)) - 1n : (1n << BigInt(bits)) - 1n;
+    const limit = negative ? (isSigned ? positiveLimit + 1n : 0n) : positiveLimit;
+    const magnitude = readMagnitude(rest, base, limit);
+    if (typeof magnitude === "string") { return magnitude; }
+    return (negative ? -magnitude : magnitude).toString();
+  }
+  function parseBool(text) {             // rt::ParseBool
+    const word = trim(text).replace(/[A-Z]/g, function (c) { return c.toLowerCase(); });
+    if (["true", "yes", "on", "1"].includes(word)) { return "true"; }
+    if (["false", "no", "off", "0"].includes(word)) { return "false"; }
+    return INVALID;
+  }
+  function countDigits(text) { let n = 0; while (n < text.length && text[n] >= "0" && text[n] <= "9") { ++n; } return n; }
+  function parseDuration(text) {         // rt::ParseDuration
+    let rest = trim(text), negative = false;
+    if (rest.length > 0 && (rest[0] === "-" || rest[0] === "+")) { negative = rest[0] === "-"; rest = rest.slice(1); }
+    if (rest === "inf") { return negative ? "Duration::Min()" : "Duration::Max(): sonsuz"; }
+    const wholeLength = countDigits(rest);
+    const whole = rest.slice(0, wholeLength);
+    rest = rest.slice(wholeLength);
+    let fraction = "";
+    if (rest.length > 0 && rest[0] === ".") {
+      rest = rest.slice(1);
+      const fractionLength = countDigits(rest);
+      if (fractionLength === 0) { return INVALID; }
+      fraction = rest.slice(0, fractionLength);
+      rest = rest.slice(fractionLength);
+    }
+    if (wholeLength === 0) { return INVALID; }
+    const suffix = trim(rest);
+    if (!Object.prototype.hasOwnProperty.call(UNITS, suffix)) { return INVALID; }
+    const unit = UNITS[suffix];
+    const count = readMagnitude(whole, 10, LARGEST / unit);
+    if (typeof count === "string") { return count; }
+    let part = 0n, place = unit, below = false;
+    for (const c of fraction) {
+      const digit = BigInt(c.charCodeAt(0) - 48);
+      if (!below && place % 10n !== 0n) { below = true; }
+      if (below) { if (digit !== 0n) { return INVALID; } }
+      else { place /= 10n; part += digit * place; }
+    }
+    const total = count * unit + part;
+    if (total > LARGEST) { return RANGE; }
+    return (negative ? -total : total).toString() + " ns";
+  }
+
+  const TYPES = { i8: [8, true], u8: [8, false], i16: [16, true], u16: [16, false], i32: [32, true], u32: [32, false], i64: [64, true], u64: [64, false] };
+  const TRIES = [["0x1F", "u16"], ["70000", "u16"], ["-128", "i8"], ["12a", "i32"], ["-1", "u32"], ["Yes", "bool"], ["1.5ms", "dur"], ["100", "dur"], ["0.5ns", "dur"], [" 2 h ", "dur"]];
+  const input = document.getElementById("pText"), pick = document.getElementById("pType");
+
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function escape(text) { const span = document.createElement("span"); span.textContent = text; return span.innerHTML; }
+  function render() {
+    const text = input.value, type = pick.value;
+    let call = "", result = "";
+    if (type === "bool") { call = "rt::ParseBool"; result = parseBool(text); }
+    else if (type === "dur") { call = "rt::ParseDuration"; result = parseDuration(text); }
+    else { call = "rt::ParseInteger&lt;" + pick.options[pick.selectedIndex].text + "&gt;"; result = parseInteger(text, TYPES[type][0], TYPES[type][1]); }
+    const failed = result.startsWith("ErrKind");
+    document.getElementById("pOut").innerHTML =
+      row("çağrı", call + '("' + escape(text) + '")') +
+      row("kırpılmış metin", '"' + escape(trim(text)) + '"') +
+      row(failed ? "hata" : "değer", result);
+  }
+  let html = "";
+  TRIES.forEach(function (entry, index) { html += '<button class="btn sm" data-try="' + index + '">' + escape(entry[0]) + "</button>"; });
+  document.getElementById("pTries").innerHTML = html;
+  document.getElementById("pTries").onclick = function (event) {
+    const index = event.target.getAttribute("data-try");
+    if (index === null) { return; }
+    input.value = TRIES[index][0]; pick.value = TRIES[index][1]; render();
+  };
+  input.oninput = render; pick.onchange = render;
+  render();
+})();
+</script>
+</body>
+</html>

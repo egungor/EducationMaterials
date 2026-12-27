@@ -30,7 +30,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
 <div class="progress"></div>
 <nav><div class="in">
   <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>ext<span>::</span>sysmode<span>::</span>SysMode<small>v0.1</small></a>
-  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#table">Tablo</a><a href="#how">Nasıl çalışır</a><a href="#health">Health</a><a href="#restart">Yeniden açılış</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#table">Tablo</a><a href="#how">Nasıl çalışır</a><a href="#health">Health</a><a href="#restart">Yeniden açılış</a><a href="#engine">Engine</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
 </div></nav>
 
 <main>
@@ -192,7 +192,7 @@ static bool IsUsable(const Context&amp; context, const Event&amp; event)
       <tr><td><code>Rules</code></td><td>Nereden (<code>FromMode</code>, <code>FromState</code>; yazılmazsa "hepsi"), hangi event'te, hangi guard ile, nereye (<code>ToMode</code>; yazılmazsa aynı mode), hangi action ile.</td></tr>
       <tr><td><code>Faults</code></td><td><code>Severity</code>, <code>Recovery</code>, <code>ClearDelay</code>. Bkz. <a href="#health">Health</a>.</td></tr>
       <tr><td><code>HealthStates</code>, <code>HealthEvents</code></td><td>Üç health seviyesinin state karşılıkları ve seviye değişince SysMode'un kendi ürettiği event'ler.</td></tr>
-      <tr><td><code>StorageEvents</code>, <code>ModeOnUnreadableRecord</code></td><td>Yeniden açılışta devam etmek için. Bkz. <a href="#restart">Yeniden açılış</a>.</td></tr>
+      <tr><td><code>StorageEvents</code>, <code>ModeOnUnreadableRecord</code></td><td>Yeniden açılışta devam etmek için. Bkz. <a href="#restart">Yeniden açılış</a><a href="#engine">Engine</a>.</td></tr>
       <tr><td><code>InitialMode</code>, <code>TimerCount</code></td><td>Başlangıç mode'u; action'ların kullandığı timer sayısı (en çok 16).</td></tr>
     </tbody></table></div>
   <h3 style="margin-top:22px">Hedef state nasıl seçilir?</h3>
@@ -308,8 +308,43 @@ system.Add(sysMode, sysModeSettings);
   <p class="sub" style="margin-top:12px">Güç kesilmesi ve yeniden açılış, baştan sona çalışan bir programla <a href="#example2">sayfanın sonundaki ikinci örnekte</a>.</p>
 </section>
 
+<section id="engine">
+  <div class="eyebrow">07 · ENGINE</div>
+  <h2>Tek thread'de çok sayıda state machine: <code>StateEngine</code></h2>
+  <p class="sub"><code>SysMode</code> bir Active Object'tir: bir thread, bir mailbox, timer'lar. İzlenen her program, her kanal ya da her cihaz için aynı tabloyla ayrı bir state machine gerekiyorsa, her birine bir <code>SysMode</code> vermek her birine bir thread vermek demektir. <code>StateEngine</code>, <code>SysMode</code>'un içindeki motorun kendisidir: thread'i, queue'su ve saati yoktur, bellek ayırmaz, yaklaşık yüz byte'tır. İstenen sayıda engine aynı tabloyu paylaşır ve hepsini sahibinin tek thread'i yürütür.</p>
+<pre class="hl">static_assert(rt::ext::sysmode::Validate(Pump::Definition).IsOk());
+
+PumpHost host;                                             // IEngineHost'u uygular: timer, post, kayıt
+rt::ext::sysmode::StateEngine engine{Pump::Definition, &amp;hardware, host};
+
+engine.Start(now);                                         // InitialMode'a girer
+engine.Dispatch({.Id = Pump::Start}, now);                 // sonucu host.OnRecord() duyar
+const rt::ext::sysmode::SystemStatus&amp; status = engine.GetStatus();</pre>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><p><b>Tablo aynıdır.</b> Mode'lar, state'ler, kurallar, guard ve action'lar, failsafe state, <code>Via</code> ve <code>Validate()</code> denetimi <code>SysMode</code>'dakiyle birebir aynıdır; action'lar yine <code>Context</code> üzerinden timer kurar ve event post eder. Sistemin bütününün mode'u için <code>SysMode</code>, aynı tablodan çok sayıda küçük state machine için engine kullanılır.</p></div>
+    <div class="card"><p><b>Engine'in yapmadıkları sahibindedir.</b> Timer'ları tutmak, post edilen event'i saklayıp sonra geri vermek, "şimdi"nin ne olduğuna karar vermek ve olanı log'lamak ya da yayınlamak host'un işidir. Health'i de engine hesaplamaz: sahibi <code>SetHealth()</code> ile verir. Arızalar, kilitleri ve yeniden açılış kaydı yalnızca <code>SysMode</code>'dadır.</p></div>
+  </div>
+  <h3 style="margin-top:22px">Host ne yapar?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl" style="min-width:600px">
+    <thead><tr><th><code>IEngineHost</code></th><th>Ne zaman çağrılır</th><th>Yapması gereken</th></tr></thead>
+    <tbody>
+      <tr><td><code>QueueEvent()</code></td><td>Bir action <code>PostEvent()</code> çağırdı.</td><td>Event'i saklar; çağrı döndükten sonra, en eskisi önce, <code>Dispatch()</code>'e verir. Yer yoksa hata döner, action o hatayı görür.</td></tr>
+      <tr><td><code>ArmTimer()</code></td><td>Bir action <code>StartTimer()</code> ya da <code>StartPeriodicTimer()</code> çağırdı.</td><td>Event'in ne zaman geleceğini hatırlar; aynı id'li çalışan timer'ın yerine geçer. Süresi dolunca event'i <code>Dispatch()</code>'e verir.</td></tr>
+      <tr><td><code>DisarmTimer()</code></td><td>Bir action <code>CancelTimer()</code> çağırdı.</td><td>O timer'ı unutur. Çalışmayan timer hata değildir.</td></tr>
+      <tr><td><code>OnRecord()</code></td><td>Her event işlendiğinde, reddedilse de.</td><td>Log'lar, yayınlar, bir isteği cevaplar. Olayların sırasıyla gelir.</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">Kullanım kuralları</h3>
+  <div class="steps">
+    <div class="step"><div><h3>Tek thread</h3><p class="sub" style="margin:0">Bir engine'in bütün çağrıları aynı thread'den gelir, ya da sahibinin lock'u altında birer birer. Engine'in kendi lock'u yoktur.</p></div></div>
+    <div class="step"><div><h3>Host engine'i çağırmaz</h3><p class="sub" style="margin:0"><code>OnRecord()</code>, <code>QueueEvent()</code> ve timer fonksiyonları bir <code>Dispatch()</code>'in içinde çalışır. Oradan <code>Dispatch()</code>, <code>SetHealth()</code> ya da <code>Abort()</code> çağrılmaz: aldığını sakla, çağrı dönünce ver.</p></div></div>
+    <div class="step"><div><h3>Zaman argümandır</h3><p class="sub" style="margin:0"><code>now</code> yalnızca kaydın <code>Time</code> alanı olur. Bu yüzden her senaryo, gerçek zamanı beklemeden, saat elle ilerletilerek test edilir.</p></div></div>
+    <div class="step"><div><h3>Her engine'e kendi host'u ve kendi nesnesi</h3><p class="sub" style="margin:0">Host'a hangi engine'in çağırdığı söylenmez; action'lar timer ya da post kullanıyorsa host paylaşılmaz. <code>user</code> pointer'ı da her engine için ayrı bir nesneyi gösterir.</p></div></div>
+  </div>
+  <p class="sub" style="margin-top:12px">Üç pompayı tek tabloyla ve tek thread'de yürüten program <a href="#example3">sayfanın sonundaki üçüncü örnekte</a>.</p>
+</section>
+
 <section id="rules">
-  <div class="eyebrow">07 · KURALLAR</div>
+  <div class="eyebrow">08 · KURALLAR</div>
   <h2>Uyulması gerekenler</h2>
   <div class="steps">
     <div class="step"><div><h3>Action beklemez</h3><p class="sub" style="margin:0">Action sürdükçe hiçbir event işlenmez, acil durdurma da. Bekleme gerekiyorsa: işi başlat, timer kur, sonucu event olarak al.</p></div></div>
@@ -322,7 +357,7 @@ system.Add(sysMode, sysModeSettings);
 </section>
 
 <section id="rt">
-  <div class="eyebrow">08 · GERÇEK ZAMAN</div>
+  <div class="eyebrow">09 · GERÇEK ZAMAN</div>
   <h2>Hangi çağrı RT thread'de güvenli?</h2>
   <div class="card" style="overflow:auto"><table class="tbl">
     <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
@@ -338,7 +373,7 @@ system.Add(sysMode, sysModeSettings);
 </section>
 
 <section id="decisions">
-  <div class="eyebrow">09 · TASARIM KARARLARI</div>
+  <div class="eyebrow">10 · TASARIM KARARLARI</div>
   <h2>Neden böyle?</h2>
   <div class="grid g2">
     <div class="card dec"><span class="plus">+</span><h3>Neden tablo, neden sınıf hiyerarşisi değil?</h3><div class="why"><p>Tablo bir bakışta okunur, derlenirken denetlenir ve her (state, event) çifti testte tek tek gezilebilir. State başına bir sınıf kuralları dosyalara dağıtır; eksik geçiş ancak çalışırken görülür.</p></div></div>
@@ -352,7 +387,7 @@ system.Add(sysMode, sysModeSettings);
 </section>
 
 <section id="example">
-  <div class="eyebrow">10 · ÖRNEK</div>
+  <div class="eyebrow">11 · ÖRNEK</div>
   <h2>Baştan sona bir örnek</h2>
   <p class="sub">Bir su pompası: self test, çalışma, kirli filtre, aşırı ısınan motor, bakım. Bütün satırları, sistemi tanımayan bir subscriber olan <code>Display</code> yazar.</p>
   <div class="codehead"><span>SysModeExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
@@ -1033,6 +1068,268 @@ açılışta bulunan: Resumed
   EraseDone     Applied       -&gt; Idle/Ready, Degraded (latched)
   -             HealthChanged -&gt; Idle/Ready, Healthy</pre>
   <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> İkinci çalışmada <code>Sanitize</code>'a kimse komut vermedi: kayıt oraya götürdü, <code>Initial</code> state'inden. <code>RecordStored</code> bu kez hemen geldi, çünkü kayıt zaten diskte. Arıza ilk satırda henüz görünmez: mode'a girilir, sonra kayıttaki kilit health'e işlenir. <code>ModeOnUnreadableRecord</code> silme mode'u değil <code>Locked</code>'dır: okunamayan bir kayıt hiçbir şeyi sildirmez.</span></div>
+  <h3 id="example3" style="margin-top:26px">Üçüncü örnek: üç pompa, tek tablo, tek thread</h3>
+  <p class="sub">Her pompanın kendi <code>StateEngine</code>'i ve kendi host'u vardır; thread yoktur. Saat elle ilerletilir: Pump2'nin başlama süresi, beş saniye beklenmeden dolar.</p>
+  <div class="codehead"><span>SysModeEngineExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Örnek: üç pompa, tek tablo, tek thread. Her pompanın kendi StateEngine'i vardır; thread'i yoktur.
+//
+//   Off/Idle  --Start--&gt;  On/Starting  --Started--&gt;  On/Running  --Stop--&gt;  Off/Idle
+//                         On/Starting  --StartTimedOut (StartLimit)--&gt;  Off/Faulted
+//
+// Engine'in saati ve queue'su yoktur: timer'ı ve post edilen event'leri sahibi (burada PumpHost) tutar,
+// zamanı da o verir. Bu yüzden örnek gerçek zamanı beklemeden, saati elle ilerleterek çalışır.
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/sysmode/Context.h&gt;
+#include &lt;rt/ext/sysmode/Definition.h&gt;
+#include &lt;rt/ext/sysmode/StateEngine.h&gt;
+#include &lt;rt/ext/sysmode/Types.h&gt;
+#include &lt;rt/ext/sysmode/Validate.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::sysmode;
+
+// ---- Bir pompanın tanımı: bütün pompalar bu tek tabloyu kullanır ----
+struct Pump
+{
+    // Action'ların üzerinde çalıştığı nesne: her pompanın kendisininki.
+    struct Hardware
+    {
+        const char* Name{""};
+        bool IsMotorOn{false};
+    };
+
+    static constexpr ModeId Off{0};
+    static constexpr ModeId On{1};
+
+    static constexpr StateId Idle{0};
+    static constexpr StateId Starting{1};
+    static constexpr StateId Running{2};
+    static constexpr StateId Faulted{3};
+
+    static constexpr EventId Start{1};
+    static constexpr EventId Started{2};
+    static constexpr EventId StartTimedOut{3};
+    static constexpr EventId Stop{4};
+
+    static constexpr TimerId StartTimer{0};
+    static constexpr rt::Duration StartLimit{rt::Duration::FromSeconds(5)}; // bu sürede hazır olmayan pompa arızalıdır
+
+    static rt::Status MotorOn(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.GetUserAs&lt;Hardware&gt;().IsMotorOn = true;
+        return rt::Ok();
+    }
+
+    static rt::Status MotorOff(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.GetUserAs&lt;Hardware&gt;().IsMotorOn = false;
+        return rt::Ok();
+    }
+
+    // Giriş timer'ı kurar, çıkış iptal eder: Starting'den nasıl çıkılırsa çıkılsın timer geride kalmaz.
+    static rt::Status EnterStarting(Context&amp; context, const Event&amp; /*event*/)
+    {
+        return context.StartTimer(StartTimer, StartLimit, StartTimedOut);
+    }
+
+    static rt::Status LeaveStarting(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.CancelTimer(StartTimer);
+        return rt::Ok();
+    }
+
+    static constexpr std::array Modes{
+        ModeDescriptor{.Id = Off,
+                       .Name = "Off",
+                       .AllowedStates = StateSet::Of(Idle, Faulted),
+                       .Initial = Idle,
+                       .Failsafe = Faulted},
+        ModeDescriptor{.Id = On,
+                       .Name = "On",
+                       .AllowedStates = StateSet::Of(Starting, Running, Faulted),
+                       .Initial = Starting,
+                       .Failsafe = Faulted,
+                       .OnEntry = &amp;MotorOn,
+                       .OnExit = &amp;MotorOff},
+    };
+    static constexpr std::array States{
+        StateDescriptor{.Id = Idle, .Name = "Idle"},
+        StateDescriptor{.Id = Starting, .Name = "Starting", .OnEntry = &amp;EnterStarting, .OnExit = &amp;LeaveStarting},
+        StateDescriptor{.Id = Running, .Name = "Running"},
+        StateDescriptor{.Id = Faulted, .Name = "Faulted"},
+    };
+    static constexpr std::array Events{
+        EventDescriptor{.Id = Start, .Name = "Start"},
+        EventDescriptor{.Id = Started, .Name = "Started"},
+        EventDescriptor{.Id = StartTimedOut, .Name = "StartTimedOut"},
+        EventDescriptor{.Id = Stop, .Name = "Stop"},
+    };
+    static constexpr std::array Rules{
+        TransitionRule{.FromMode = Off,
+                       .FromState = Idle,
+                       .Event = Start,
+                       .ToMode = On,
+                       .Policy = StatePolicy::Initial},
+        TransitionRule{.FromMode = On, .FromState = Starting, .Event = Started, .ToState = Running},
+        TransitionRule{.FromMode = On,
+                       .FromState = Starting,
+                       .Event = StartTimedOut,
+                       .ToMode = Off,
+                       .ToState = Faulted},
+        TransitionRule{.FromMode = On, .Event = Stop, .ToMode = Off, .Policy = StatePolicy::Initial},
+    };
+    static constexpr SystemDefinition Definition{.Modes = Modes,
+                                                 .States = States,
+                                                 .Events = Events,
+                                                 .Rules = Rules,
+                                                 .InitialMode = Off,
+                                                 .TimerCount = 1};
+};
+
+// Tablodaki hata derleme hatasıdır: SysMode için olduğu gibi.
+static_assert(Validate(Pump::Definition).IsOk());
+
+// ---- Engine'in sahibi: action'ların istediği servisler ve olanı duyan taraf ----
+// Bu tablo event post etmez ve tek timer kullanır; host da o kadar küçüktür.
+class PumpHost final : public IEngineHost
+{
+public:
+    explicit PumpHost(const char* name) :
+        name(name)
+    { }
+
+    // Bu tablonun action'ları event post etmez: yer ayırmaya gerek yok.
+    [[nodiscard]] virtual rt::Status QueueEvent(EventId /*event*/, std::uint64_t /*argument*/) override
+    {
+        return rt::ErrKind::NotSupported;
+    }
+
+    [[nodiscard]] virtual rt::Status ArmTimer(TimerId /*timer*/,
+                                              rt::Duration interval,
+                                              bool /*isPeriodic*/,
+                                              EventId event,
+                                              std::uint64_t /*argument*/) override
+    {
+        isTimerRunning = true;
+        timerDue = Now + interval;
+        timerEvent = event;
+        return rt::Ok();
+    }
+
+    virtual void DisarmTimer(TimerId /*timer*/) override { isTimerRunning = false; }
+
+    // Her event için bir kayıt gelir, reddedilenler dahil. Buradan engine çağrılmaz.
+    virtual void OnRecord(const TransitionRecord&amp; record) override
+    {
+        const EventDescriptor* const event{FindEvent(Pump::Definition, record.Event)};
+        std::printf("%-6s %-14s %-9s -&gt; %s/%s\n", name, event != nullptr ? event-&gt;Name.data() : "-",
+                    GetOutcomeName(record.Outcome).data(), FindMode(Pump::Definition, record.To.Mode)-&gt;Name.data(),
+                    FindState(Pump::Definition, record.To.State)-&gt;Name.data());
+    }
+
+    // Sahibin döngüsü her turda çağırır: süresi dolan timer'ın event'ini engine'e verir.
+    void Poll(StateEngine&amp; engine, rt::TimePoint now)
+    {
+        Now = now;
+        if (isTimerRunning &amp;&amp; timerDue &lt;= now)
+        {
+            isTimerRunning = false;
+            engine.Dispatch(Event{.Id = timerEvent}, now);
+        }
+    }
+
+    rt::TimePoint Now; // action bir timer kurduğunda "şimdi" budur
+
+private:
+    const char* name;
+    bool isTimerRunning{false};
+    rt::TimePoint timerDue;
+    EventId timerEvent{EventId::None};
+};
+
+// Bir pompa: donanımı, host'u ve engine'i. Tablo hepsinde aynıdır.
+struct Station
+{
+    explicit Station(const char* name) :
+        Hardware{.Name = name},
+        Host{name}
+    { }
+
+    void Send(EventId event, rt::TimePoint now)
+    {
+        Host.Now = now;
+        Engine.Dispatch(Event{.Id = event}, now);
+    }
+
+    Pump::Hardware Hardware;
+    PumpHost Host;
+    StateEngine Engine{Pump::Definition, &amp;Hardware, Host};
+};
+
+int main()
+{
+    std::array stations{Station{"Pump1"}, Station{"Pump2"}, Station{"Pump3"}};
+    rt::TimePoint now; // örneğin saati: sıfırdan başlar, elle ilerletilir
+
+    for (Station&amp; station : stations) // biter: üç pompa
+    {
+        station.Host.Now = now;
+        station.Engine.Start(now);
+    }
+
+    std::printf("\n-- Pump1 ve Pump2 başlatılır, Pump1 hazır olur --\n");
+    stations[0].Send(Pump::Start, now);
+    stations[1].Send(Pump::Start, now);
+    now += 1_s;
+    stations[0].Send(Pump::Started, now);
+
+    std::printf("\n-- 5 saniye geçer: Pump2 hâlâ hazır değil --\n");
+    now += 4_s;
+    for (Station&amp; station : stations) // biter: üç pompa
+    {
+        station.Host.Poll(station.Engine, now);
+    }
+
+    std::printf("\n-- Pump3 çalışmıyorken Stop: kural yok --\n");
+    stations[2].Send(Pump::Stop, now);
+
+    std::printf("\n");
+    for (const Station&amp; station : stations) // biter: üç pompa
+    {
+        const SystemStatus&amp; status{station.Engine.GetStatus()};
+        std::printf(
+            "%s: %s/%s, motor %s\n", station.Hardware.Name, FindMode(Pump::Definition, status.Mode)-&gt;Name.data(),
+            FindState(Pump::Definition, status.State)-&gt;Name.data(), station.Hardware.IsMotorOn ? "açık" : "kapalı");
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>Pump1  -              Applied   -&gt; Off/Idle
+Pump2  -              Applied   -&gt; Off/Idle
+Pump3  -              Applied   -&gt; Off/Idle
+
+-- Pump1 ve Pump2 başlatılır, Pump1 hazır olur --
+Pump1  Start          Applied   -&gt; On/Starting
+Pump2  Start          Applied   -&gt; On/Starting
+Pump1  Started        Applied   -&gt; On/Running
+
+-- 5 saniye geçer: Pump2 hâlâ hazır değil --
+Pump2  StartTimedOut  Applied   -&gt; Off/Faulted
+
+-- Pump3 çalışmıyorken Stop: kural yok --
+Pump3  Stop           NoRule    -&gt; Off/Idle
+
+Pump1: On/Running, motor açık
+Pump2: Off/Faulted, motor kapalı
+Pump3: Off/Idle, motor kapalı</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Pump2'nin motorunu kapatan bir satır yok: <code>StartTimedOut</code> onu <code>On</code>'dan çıkarır, <code>On</code>'un <code>OnExit</code>'i motoru kapatır. Pump1'in timer'ı ise <code>Starting</code>'den çıkarken iptal edildiği için beş saniye dolduğunda ona event gelmez. Bir pompanın event'i ötekilerin durumuna dokunmaz.</span></div>
 </section>
 </main>
 

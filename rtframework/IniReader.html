@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · IniReader</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.initext { width: 100%; box-sizing: border-box; min-height: 230px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 13px/1.55 var(--mono); padding: 10px 12px; resize: vertical; tab-size: 4 }
+.lines { display: flex; flex-direction: column; gap: 4px; margin-top: 12px }
+.ln { display: grid; grid-template-columns: 34px 92px minmax(0, 1fr); gap: 8px; font: 12.5px var(--mono); padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg2); color: var(--ink) }
+.ln span { color: var(--dim) }
+.ln b { font-weight: 600; color: var(--strong); overflow-wrap: anywhere; white-space: pre-wrap }
+.ln.sec { border-color: var(--info-line); background: var(--info-bg) }
+.ln.err { border-color: var(--busy-line); background: var(--busy-bg) }
+.ln.skip { opacity: .6 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>IniReader<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#format">Format</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · INIREADER</div>
+  <h1>Ayar metnini okur,<br><span class="grad">kopyalamadan ve tahmin etmeden</span></h1>
+  <p class="lead"><code>rt::IniReader</code> bellekteki bir INI metnini okur: <code>[section]</code> satırları, <code>key = value</code> satırları, comment satırları. Metni kopyalamaz, heap kullanmaz; verdiği her ad ve değer senin metninin içine bakan bir <code>rt::StringView</code>'dır. Kuralları dardır: anlamadığı satırı atlamaz, satır numarasıyla hata olarak söyler.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma, kopya</span></div>
+    <div class="stat"><b data-count="10">0</b><span>hata kodu, hepsi satır numarasıyla</span></div>
+    <div class="stat"><b data-count="1024">0</b><span>karakter: en uzun satır</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/text/IniReader.h&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/text/IniReader.h</code> ve <code>IniError.h</code> (yalnızca başlık), testler: <code>Src/RtBase/tests/text/IniReaderTest.cpp</code>. Değerleri tipe çeviren fonksiyonlar: <a href="Parse.html"><code>rt::Parse</code></a>. <code>IniReader</code> dosya açmaz: metni belleğe getirmek çağıranın işidir.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Her uygulamanın elle yazılan bir ayar dosyası vardır ve her proje onu okuyan kodu yeniden yazar. Bu kodların çoğu hoşgörülüdür: tanımadığı satırı atlar, iki kez yazılan anahtarın birini seçer. Yazım hatası böylece çalışan sisteme taşınır.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ hoşgörülü okuyucu</span><span>hata sahada çıkar</span></div>
+<pre class="hl">[link]
+Port = 47110
+Port = 47111        # hangisi geçerli?
+Timeout 5s          # '=' unutuldu: satır atlandı,
+                    # varsayılan değer kullanıldı
+Period = 100ms ; hızlı
+                    # değer "100ms ; hızlı" mı?</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::IniReader</span><span>hata başlangıçta, satırıyla</span></div>
+<pre class="hl">const rt::IniReader ini{text};
+const rt::IniCheck check{ini.Check()};
+
+// check.Line == 3
+// check.Outcome: IniErr::DuplicateKey
+
+// düzeltilince sıradaki:
+// satır 4, IniErr::EqualsMissing</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Denetle</button><button>Değer al</button><button>Varsayılan değerle al</button><button>Baştan sona yürü</button><button>Section ailesi</button><button>Hata mesajı</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/text/IniReader.h&gt;
+
+const rt::IniReader ini{text};          // text: dosyanın tamamı, bellekte; kopyalanmaz
+
+const rt::IniCheck check{ini.Check()};  // bütün metin: ilk yanlış satır
+if (check.Outcome.HasFailed())
+{
+    // check.Line: satır numarası (1'den başlar)
+    // check.Outcome.GetError().GetName(): "EqualsMissing", "DuplicateKey", ...
+    return check.Outcome;
+}</pre>
+<div class="tip"><b>✓</b><span><code>Check()</code>'i bir kez, startup phase'in başında çağır. Sonrasında metnin biçimi için tekrar soru sormana gerek kalmaz; kalan hatalar değerlerin içindedir.</span></div></div>
+    <div class="tab">
+<pre class="hl">// Tipiyle: değer rt::Parse&lt;T&gt; ile okunur.
+RT_TRY_ASSIGN(const std::uint16_t port, ini.Get&lt;std::uint16_t&gt;("link", "Port"));
+RT_TRY_ASSIGN(const rt::Duration period, ini.Get&lt;rt::Duration&gt;("link", "Period"));
+RT_TRY_ASSIGN(const bool isEnabled, ini.Get&lt;bool&gt;("link", "Enabled"));
+RT_TRY_ASSIGN(const rt::StringView folder, ini.Get&lt;rt::StringView&gt;("log", "Folder"));
+
+// anahtar yok                 -&gt; ErrKind::NotFound
+// değer tipe çevrilemiyor     -&gt; ErrKind::InvalidArgument ya da OutOfRange
+
+// İlk section'dan önce yazılan anahtarlar adı boş olan section'dadır.
+RT_TRY_ASSIGN(const rt::StringView name, ini.Get&lt;rt::StringView&gt;("", "Name"));</pre>
+<div class="warn"><b>!</b><span><code>rt::StringView</code> olarak alınan değer senin metnine bakar: metin değişir ya da yok olursa geçersizdir. Saklanacaksa bir <a href="FixedString.html"><code>rt::FixedString</code></a>'e kopyala.</span></div></div>
+    <div class="tab">
+<pre class="hl">using namespace rt::literals;
+
+// Anahtar yoksa varsayılan değer; varsa ve yanlış yazılmışsa yine HATA.
+RT_TRY_ASSIGN(const rt::Duration timeout, ini.GetOr&lt;rt::Duration&gt;("link", "Timeout", 5_s));
+RT_TRY_ASSIGN(const std::uint32_t retries, ini.GetOr&lt;std::uint32_t&gt;("link", "Retries", 3));
+
+// Timeout satırı yok          -&gt; 5 s
+// Timeout = 250ms             -&gt; 250 ms
+// Timeout = 250               -&gt; ErrKind::InvalidArgument (birim yok), 5 s DEĞİL</pre>
+<div class="tip"><b>✓</b><span>Varsayılan değer yalnızca "yazılmamış" içindir. Yanlış yazılmış bir değerin yerine sessizce varsayılanı koymak, kullanıcının yazdığını yok saymak olurdu.</span></div></div>
+    <div class="tab">
+<pre class="hl">// Bütün entry'ler, satır sırasıyla.
+for (const rt::IniEntry&amp; entry : ini)
+{
+    // entry.Section, entry.Key, entry.Value, entry.Line
+}
+
+// Tek bir section'ın entry'leri.
+for (const rt::IniEntry&amp; entry : ini.GetEntries("link"))
+{
+    if (!IsKnownKey(entry.Key))
+    {
+        Report(entry.Line, entry.Key);      // tanınmayan anahtarı yakalamak için
+    }
+}
+
+// Bütün section'lar.
+for (const rt::IniSection&amp; section : ini.GetSections())
+{
+    // section.Name, section.Line
+}
+
+ini.HasSection("link");                     // true / false</pre></div>
+    <div class="tab">
+<pre class="hl">// [app.SensorHub], [app.Recorder], ... : sayısı metinde belli olan bir aile.
+for (const rt::IniSection&amp; section : ini.GetSections("app."))
+{
+    const rt::StringView name{section.Name.SkipFirst(4)};       // "SensorHub"
+    RT_TRY_ASSIGN(const rt::StringView path, ini.Get&lt;rt::StringView&gt;(section.Name, "Path"));
+    RT_TRY_ASSIGN(const bool isCritical, ini.GetOr&lt;bool&gt;(section.Name, "Critical", false));
+    // ...
+}</pre>
+<div class="tip"><b>✓</b><span>Nokta, okuyucu için sıradan bir karakterdir: aile, yalnızca adın başına bakılarak seçilir. Ayırıcı olarak <code>:</code> ya da <code>/</code> de kullanılabilir.</span></div></div>
+    <div class="tab">
+<pre class="hl">// Değeri kendin yorumlayacaksan: Find, satır numarasını da verir.
+RT_TRY_ASSIGN(const rt::IniEntry entry, ini.Find("link", "Mode"));
+
+const rt::Result&lt;LinkMode&gt; mode{rt::ParseChoice(entry.Value, LinkModes)};
+if (mode.HasFailed())
+{
+    // "link.ini satır 12: Mode = 'fastt' geçerli değil"
+    ReportBadValue(fileName, entry.Line, entry.Key, entry.Value);
+    return mode.GetError();
+}</pre></div>
+  </div>
+</section>
+
+<section id="format">
+  <div class="eyebrow">03 · FORMAT</div>
+  <h2>Metin nasıl yazılır?</h2>
+  <p class="sub">Bir satır dört şeyden biridir: section, entry, comment ya da boş satır. Başka her şey hatadır.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Konu</th><th>Kural</th></tr></thead>
+    <tbody>
+      <tr><td>Section</td><td><code>[ad]</code>, satırda tek başına. Ad boş olamaz; aynı ad iki kez yazılamaz.</td></tr>
+      <tr><td>Entry</td><td><code>key = value</code>. Key boş olamaz; değer boş olabilir (<code>Key =</code>). İlk <code>=</code> ayırır, sonrakiler değerin parçasıdır.</td></tr>
+      <tr><td>Comment</td><td>Blank olmayan ilk karakteri <code>#</code> ya da <code>;</code> olan satır. Değerin arkasına comment yazılamaz: <code>#</code> ve <code>;</code> orada değerin parçasıdır.</td></tr>
+      <tr><td>Blank'ler</td><td>Satırın, adın, key'in ve değerin başındaki ve sonundaki space ile tab atılır. İçteki blank'ler kalır.</td></tr>
+      <tr><td>Tırnak</td><td>Değer <code>"</code> ile başlıyorsa <code>"</code> ile bitmek zorundadır; tırnaklar atılır, arası olduğu gibi kalır (baştaki ve sondaki blank'ler dahil). Escape yoktur.</td></tr>
+      <tr><td>Aynı key</td><td>Bir section'da bir key bir kez yazılır. Başka section'da aynı key başka bir entry'dir.</td></tr>
+      <tr><td>Büyük küçük harf</td><td>Section adları ve key'ler olduğu gibi karşılaştırılır: <code>Port</code> ile <code>port</code> farklıdır.</td></tr>
+      <tr><td>Section'dan önceki entry'ler</td><td>Adı boş olan section'a aittir: <code>Get&lt;T&gt;("", "Key")</code>.</td></tr>
+      <tr><td>Satır devamı</td><td>Yok. Bir entry bir satırdır.</td></tr>
+      <tr><td>Satır sonu</td><td><code>\n</code> ya da <code>\r\n</code>. Son satırın satır sonu olmayabilir.</td></tr>
+      <tr><td>Kodlama</td><td>UTF-8 baytları olduğu gibi geçer; baştaki UTF-8 BOM atlanır. Tab dışındaki kontrol karakterleri hatadır.</td></tr>
+      <tr><td>Satır uzunluğu</td><td>En çok <code>IniReader::MaxLineLength</code> = 1024 karakter (satır sonu hariç).</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">Hata kodları</h3>
+  <p class="sub">Hepsi <code>rt::IniErr</code> içindedir (domain <code>rt.ini</code>); satır numarası <code>IniCheck::Line</code> ile gelir.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th><code>IniErr</code></th><th><code>ErrKind</code></th><th>Örnek satır</th></tr></thead>
+    <tbody>
+      <tr><td><code>LineTooLong</code></td><td><code>OutOfRange</code></td><td>1024 karakterden uzun bir satır</td></tr>
+      <tr><td><code>ControlCharacter</code></td><td><code>InvalidArgument</code></td><td>içinde <code>'\0'</code> ya da tek başına <code>'\r'</code> olan satır</td></tr>
+      <tr><td><code>SectionNotClosed</code></td><td><code>InvalidArgument</code></td><td><code>[link</code></td></tr>
+      <tr><td><code>SectionNameEmpty</code></td><td><code>InvalidArgument</code></td><td><code>[ ]</code></td></tr>
+      <tr><td><code>TextAfterSection</code></td><td><code>InvalidArgument</code></td><td><code>[link] # ana bağlantı</code></td></tr>
+      <tr><td><code>EqualsMissing</code></td><td><code>InvalidArgument</code></td><td><code>Timeout 5s</code></td></tr>
+      <tr><td><code>KeyEmpty</code></td><td><code>InvalidArgument</code></td><td><code>= 5s</code></td></tr>
+      <tr><td><code>QuoteNotClosed</code></td><td><code>InvalidArgument</code></td><td><code>Title = "ana bağlantı</code></td></tr>
+      <tr><td><code>DuplicateSection</code></td><td><code>AlreadyExists</code></td><td>ikinci <code>[link]</code></td></tr>
+      <tr><td><code>DuplicateKey</code></td><td><code>AlreadyExists</code></td><td>aynı section'da ikinci <code>Port = ...</code></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">04 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub"><code>IniReader</code> tek bir <code>rt::StringView</code> tutar: senin metnin. Tablo, index ya da kopya yoktur; her soru metni baştan satır satır okur. Aşağıdaki metni değiştir: her satırın ne olarak okunduğunu ve <code>Check()</code>'in sonucunu gör. Sonuçlar C++ koduyla aynıdır.</p>
+  <div class="card">
+    <textarea class="initext" id="iText" spellcheck="false" aria-label="INI metni"># Bağlantı ayarları
+Name = demo
+
+[link]
+Port = 47110
+Period = 100ms
+Title = "  ana bağlantı  "
+
+[app.SensorHub]
+Path = /opt/sys/SensorHub ; comment değil
+
+[app.Recorder]
+Path = /opt/sys/Recorder</textarea>
+    <div class="controls" style="margin:12px 0 0"><button class="btn sm" data-add="Port = 1">aynı key'i ekle</button><button class="btn sm" data-add="[link]">aynı section'ı ekle</button><button class="btn sm" data-add="Timeout 5s">'=' unut</button><button class="btn sm" data-add="Title = &quot;açık">tırnağı kapatma</button><button class="btn sm" id="iReset">başa dön</button></div>
+    <div class="out" id="iOut"></div>
+    <div class="lines" id="iLines"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Neye mal olur?</h3>
+      <p class="sub" style="margin:0"><code>Find</code> ve <code>Get</code> metni aranan entry'ye kadar okur. <code>Check()</code> her section ve key için öncekilere bakar: süresi satır sayısının karesiyle büyür. Birkaç yüz satırlık bir ayar dosyasında bu, startup phase'de fark edilmez; binlerce satırlık veri için bu sınıf doğru araç değildir.</p></div>
+    <div class="card"><h3>Yanlış satırdan sonra ne olur?</h3>
+      <p class="sub" style="margin:0">Yürüme yanlış satırda durur. <code>Find</code>, aradığı entry'den önce yanlış bir satır görürse o satırın hatasını döner; <code>GetOr</code> da öyle. Yani bozuk bir metinden "bulunamadı, varsayılanı kullan" sonucu çıkmaz.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">05 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Önce <code>Check()</code></h3><p class="sub" style="margin:0">Aynı key'in ya da section'ın iki kez yazıldığını yalnızca <code>Check()</code> söyler; <code>Find</code> ilkini bulur ve durur. Metni okumadan önce bir kez denetle.</p></div></div>
+    <div class="step"><div><h3>Metin okuyucudan uzun yaşar</h3><p class="sub" style="margin:0"><code>IniReader</code> ve verdiği her <code>StringView</code> metnin içine bakar. Dosyayı okuduğun buffer, değerler kullanıldığı sürece yerinde durmalı ve değişmemelidir.</p></div></div>
+    <div class="step"><div><h3>Tanınmayan key'i sen yakala</h3><p class="sub" style="margin:0">Okuyucu hangi key'lerin geçerli olduğunu bilmez. <code>Timout = 5s</code> biçim olarak doğrudur; yakalamak için section'ın entry'lerini yürü ve bildiğin key'lerle karşılaştır.</p></div></div>
+    <div class="step"><div><h3>Okumayı startup phase'de bitir</h3><p class="sub" style="margin:0">Değerleri başlangıçta kendi değişkenlerine al. Run phase'de her döngüde <code>Get</code> çağırmak metni her seferinde yeniden okutur.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">06 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>IniReader</code> kurmak, kopyalamak</td><td class="yes">✓</td><td>Bir <code>StringView</code> ataması.</td></tr>
+      <tr><td><code>Find</code>, <code>Get</code>, <code>GetOr</code>, <code>HasSection</code></td><td class="mid">dikkat</td><td>Heap, lock ve sistem çağrısı yok; ama süre metnin boyuyla büyür. Değeri startup phase'de al.</td></tr>
+      <tr><td>Yürüme: <code>GetEntries</code>, <code>GetSections</code></td><td class="mid">dikkat</td><td>Aynı: her adım bir satır okur.</td></tr>
+      <tr><td><code>Check()</code></td><td class="no">✗</td><td>Süre satır sayısının karesiyle büyür: startup phase işi.</td></tr>
+      <tr><td>Aynı metni birkaç thread'den okumak</td><td class="yes">✓</td><td>Okuyucu yalnızca okur ve durum tutmaz; metin değişmediği sürece güvenlidir.</td></tr>
+    </tbody></table></div>
+  <div class="note" style="margin-top:14px"><b>ℹ</b><span>Sınıfın tamamı <code>constexpr</code>'dir: programın içine gömülü bir ayar metni derleme zamanında okunup <code>static_assert</code> ile denetlenebilir.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">07 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden bu kadar katı?</h3><div class="why"><p>Ayar dosyasını insan yazar ve yanılır. Hoşgörülü bir okuyucu yanlış satırı atlar, sistem varsayılan değerle çalışır ve sorun sahada, bambaşka bir belirtiyle ortaya çıkar. Katı okuyucu aynı hatayı başlangıçta, satır numarasıyla söyler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden aynı key iki kez yazılamıyor?</h3><div class="why"><p>"İlki geçerli" ya da "sonuncusu geçerli": ikisi de bir tahmindir ve yazan kişi çoğunlukla diğerini bekler. Çoğu zaman da sebep kopyala-yapıştır hatasıdır. Hata olunca tahmine gerek kalmaz.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden değerin arkasına comment yazılamıyor?</h3><div class="why"><p>Yollar, komut satırı argümanları ve adresler <code>#</code> ve <code>;</code> içerebilir. Satır içi comment olsaydı bu değerler için bir de escape kuralı gerekirdi. Comment kendi satırında durur; değer, satırın geri kalanıdır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden escape yok?</h3><div class="why"><p>Escape, değerin metinden farklı olması demektir: okuyucu yeni bir metin üretmek, yani kopyalamak zorunda kalırdı. Tırnak yalnızca tek bir iş için vardır: baştaki ve sondaki blank'leri korumak.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden tablo ya da index tutmuyor?</h3><div class="why"><p>Tablo ya heap ister ya da "en çok kaç entry" sorusuna derleme zamanında cevap. Ayar metni küçüktür ve bir kez okunur; baştan okumak yeterince hızlıdır ve sınıfı tek bir <code>StringView</code> kadar küçük tutar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden dosyayı kendisi açmıyor?</h3><div class="why"><p>Metin dosyadan, programın içindeki bir sabitten ya da ağdan gelebilir. Okuyucu yalnızca belleğe bakınca işletim sistemine bağlı kalmaz, testte dosya gerekmez ve derleme zamanında bile çalışır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>GetOr</code> yanlış değerde varsayılanı vermiyor?</h3><div class="why"><p>Kullanıcı bir değer yazdıysa o değerin kullanılmasını bekler. <code>Timeout = 250</code> yazıp 5 saniyelik varsayılanla çalışan bir sistem, hatasını gizlemiş olur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden anlam bilgisi yok?</h3><div class="why"><p>Hangi key'in zorunlu olduğu, varsayılanların nereden geldiği, birkaç dosyanın nasıl birleştiği uygulamaya göre değişir. Okuyucu yalnızca metni çözer; bu kararlar onun üstüne kurulan katmanın işidir ve okuyucu hiçbirini engellemez.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">08 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir ayar metni önce denetleniyor (biçim ve tanınmayan anahtarlar), sonra tek bir değer ve bir section ailesi okunuyor. En sonda bozuk bir metnin nasıl bildirildiği görülüyor. Metin, örnek dosya gerektirmesin diye programın içinde duruyor.</p>
+  <div class="codehead"><span>IniReaderExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir ayar metnini oku: önce denetle, sonra değerleri tipleriyle al; hatayı satır numarasıyla söyle.
+#include &lt;rt/text/IniReader.h&gt;
+
+#include &lt;cstdio&gt;
+
+namespace
+{
+
+// Gerçek programda bu metin dosyadan okunur; IniReader yalnızca belleğe bakar.
+constexpr rt::StringView Settings{"# Kayıt sistemi ayarları\n"
+                                  "[system]\n"
+                                  "ScanPeriod = 100ms\n"
+                                  "LogFolder = /var/log/recorder\n"
+                                  "\n"
+                                  "[app.SensorHub]\n"
+                                  "Path = /opt/sys/SensorHub\n"
+                                  "Critical = yes\n"
+                                  "\n"
+                                  "; arayüzü olmayan uygulama\n"
+                                  "[app.Recorder]\n"
+                                  "Path = /opt/sys/Recorder\n"
+                                  "StartTimeout = 3s\n"
+                                  "Colour = blue\n"};
+
+bool IsApplicationKey(rt::StringView key)
+{
+    return key == "Path" || key == "Critical" || key == "StartTimeout";
+}
+
+// Dosyanın tamamı baştan denetlenir: yazım hatası ve tanınmayan anahtar, satırıyla.
+bool CheckAll(const rt::IniReader&amp; ini)
+{
+    const rt::IniCheck check{ini.Check()};
+    if (check.Outcome.HasFailed())
+    {
+        const rt::StringView name{check.Outcome.GetError().GetName()};
+        std::printf("  satır %u: %.*s\n", check.Line, static_cast&lt;int&gt;(name.size()), name.data());
+        return false;
+    }
+
+    bool isFine{true};
+    for (const rt::IniEntry&amp; entry : ini)
+    {
+        if (entry.Section.StartsWith("app.") &amp;&amp; !IsApplicationKey(entry.Key))
+        {
+            std::printf("  satır %u: bilinmeyen anahtar '%.*s'\n", entry.Line, static_cast&lt;int&gt;(entry.Key.size()),
+                        entry.Key.data());
+            isFine = false;
+        }
+    }
+    return isFine;
+}
+
+// [app.&lt;ad&gt;] bölümlerinin her biri bir uygulama: kaç tane olduğunu program bilmez, metin söyler.
+rt::Status ShowApplications(const rt::IniReader&amp; ini)
+{
+    using namespace rt::literals;
+    for (const rt::IniSection&amp; section : ini.GetSections("app."))
+    {
+        const rt::StringView name{section.Name.SkipFirst(4)};
+        RT_TRY_ASSIGN(const rt::StringView path, ini.Get&lt;rt::StringView&gt;(section.Name, "Path"));
+        RT_TRY_ASSIGN(const bool isCritical, ini.GetOr&lt;bool&gt;(section.Name, "Critical", false));
+        RT_TRY_ASSIGN(const rt::Duration timeout, ini.GetOr&lt;rt::Duration&gt;(section.Name, "StartTimeout", 10_s));
+        std::printf("  %.*s: %.*s, kritik: %s, başlama süresi %lld s\n", static_cast&lt;int&gt;(name.size()), name.data(),
+                    static_cast&lt;int&gt;(path.size()), path.data(), isCritical ? "evet" : "hayır",
+                    static_cast&lt;long long&gt;(timeout.GetSeconds()));
+    }
+    return rt::Ok();
+}
+
+} // namespace
+
+int main()
+{
+    const rt::IniReader ini{Settings};
+
+    std::printf("denetim:\n");
+    const bool isFine{CheckAll(ini)};
+    std::printf("  sonuç: %s\n", isFine ? "temiz" : "düzeltilmeli");
+
+    const rt::Result&lt;rt::Duration&gt; period{ini.Get&lt;rt::Duration&gt;("system", "ScanPeriod")};
+    if (period.IsOk())
+    {
+        std::printf("tarama periyodu: %lld ms\n", static_cast&lt;long long&gt;(period-&gt;GetMilliseconds()));
+    }
+
+    std::printf("uygulamalar:\n");
+    const rt::Status shown{ShowApplications(ini)};
+    if (shown.HasFailed())
+    {
+        std::printf("  okunamadı\n");
+    }
+
+    // Yanlış yazılmış bir metin: ilk hata, satırıyla.
+    std::printf("bozuk metin:\n");
+    const rt::IniReader broken{"[system]\nScanPeriod = 100ms\nLogFolder /var/log\n"};
+    static_cast&lt;void&gt;(CheckAll(broken));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>denetim:
+  satır 14: bilinmeyen anahtar 'Colour'
+  sonuç: düzeltilmeli
+tarama periyodu: 100 ms
+uygulamalar:
+  SensorHub: /opt/sys/SensorHub, kritik: evet, başlama süresi 10 s
+  Recorder: /opt/sys/Recorder, kritik: hayır, başlama süresi 3 s
+bozuk metin:
+  satır 3: EqualsMissing</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>Colour</code> biçim olarak doğru bir entry'dir; onu yakalayan, uygulamanın kendi key listesidir ve satır numarası entry'nin içinden gelir. <code>SensorHub</code> için <code>StartTimeout</code> yazılmadığından varsayılan 10 saniye kullanılır. Bozuk metinde <code>Check()</code> ilk yanlış satırı ve nedenini söyler: üçüncü satırda <code>=</code> yok.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · IniReader · kod: <code>Src/RtBase/include/rt/text/IniReader.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: rt::IniReader::Check() ve satır okuyucusu. IniReader.h ile aynı sonuçlar (metin UTF-8 baytları olarak sayılır).
+(function () {
+  const MAX_LINE = 1024;
+  const encoder = new TextEncoder();
+  const area = document.getElementById("iText");
+  const initial = area.value;
+
+  function isBlank(c) { return c === " " || c === "\t"; }
+  function trim(text) {
+    let first = 0, last = text.length;
+    while (first < last && isBlank(text[first])) { ++first; }
+    while (last > first && isBlank(text[last - 1])) { --last; }
+    return text.slice(first, last);
+  }
+  function hasControl(text) {
+    for (const c of text) { const code = c.charCodeAt(0); if ((code < 0x20 && c !== "\t") || code === 0x7F) { return true; } }
+    return false;
+  }
+  // Bir satır: { kind: "skip" | "section" | "entry" | "error", ... }
+  function readLine(raw) {
+    if (raw.endsWith("\r")) { raw = raw.slice(0, -1); }
+    if (encoder.encode(raw).length > MAX_LINE) { return { kind: "error", error: "LineTooLong" }; }
+    if (hasControl(raw)) { return { kind: "error", error: "ControlCharacter" }; }
+    const content = trim(raw);
+    if (content === "" || content[0] === "#" || content[0] === ";") { return { kind: "skip", what: content === "" ? "boş satır" : "comment" }; }
+    if (content[0] === "[") {
+      const close = content.indexOf("]", 1);
+      if (close < 0) { return { kind: "error", error: "SectionNotClosed" }; }
+      if (close + 1 !== content.length) { return { kind: "error", error: "TextAfterSection" }; }
+      const name = trim(content.slice(1, close));
+      if (name === "") { return { kind: "error", error: "SectionNameEmpty" }; }
+      return { kind: "section", name: name };
+    }
+    const equals = content.indexOf("=");
+    if (equals < 0) { return { kind: "error", error: "EqualsMissing" }; }
+    const key = trim(content.slice(0, equals));
+    if (key === "") { return { kind: "error", error: "KeyEmpty" }; }
+    let value = trim(content.slice(equals + 1));
+    if (value !== "" && value[0] === '"') {
+      if (value.length < 2 || value[value.length - 1] !== '"') { return { kind: "error", error: "QuoteNotClosed" }; }
+      value = value.slice(1, -1);
+    }
+    return { kind: "entry", key: key, value: value };
+  }
+  function escape(text) { const span = document.createElement("span"); span.textContent = text; return span.innerHTML; }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    let text = area.value;
+    if (text.charCodeAt(0) === 0xFEFF) { text = text.slice(1); }
+    const rawLines = text.split("\n");
+    if (rawLines[rawLines.length - 1] === "") { rawLines.pop(); }     // son satır sonundan sonra satır yok
+    const sections = new Set(), keys = new Set();
+    let section = "", html = "", problem = null, entryCount = 0, sectionCount = 0;
+    for (let i = 0; i < rawLines.length && problem === null; ++i) {
+      const line = readLine(rawLines[i]);
+      const number = i + 1;
+      if (line.kind === "section") {
+        if (sections.has(line.name)) { line.kind = "error"; line.error = "DuplicateSection"; }
+        else { sections.add(line.name); section = line.name; keys.clear(); ++sectionCount; }
+      } else if (line.kind === "entry") {
+        if (keys.has(line.key)) { line.kind = "error"; line.error = "DuplicateKey"; }
+        else { keys.add(line.key); ++entryCount; }
+      }
+      if (line.kind === "error") {
+        problem = { line: number, error: line.error };
+        html += '<div class="ln err"><span>' + number + "</span><span>hata</span><b>IniErr::" + line.error + "</b></div>";
+      } else if (line.kind === "section") {
+        html += '<div class="ln sec"><span>' + number + "</span><span>section</span><b>" + escape(line.name) + "</b></div>";
+      } else if (line.kind === "entry") {
+        html += '<div class="ln"><span>' + number + "</span><span>entry</span><b>" + escape((section === "" ? '""' : section) + " / " + line.key) + " = “" + escape(line.value) + "”</b></div>";
+      } else {
+        html += '<div class="ln skip"><span>' + number + "</span><span>" + line.what + "</span><b></b></div>";
+      }
+    }
+    document.getElementById("iOut").innerHTML =
+      row("Check()", problem === null ? "Ok" : "IniErr::" + problem.error) +
+      row("IniCheck::Line", problem === null ? "0" : String(problem.line)) +
+      row("okunan", sectionCount + " section, " + entryCount + " entry" + (problem === null ? "" : " (yürüme yanlış satırda durur)"));
+    document.getElementById("iLines").innerHTML = html;
+  }
+  document.querySelectorAll("[data-add]").forEach(function (button) {
+    button.onclick = function () {
+      area.value = area.value.replace(/\n*$/, "") + "\n" + button.getAttribute("data-add") + "\n";
+      render();
+    };
+  });
+  document.getElementById("iReset").onclick = function () { area.value = initial; render(); };
+  area.oninput = render;
+  render();
+})();
+</script>
+</body>
+</html>
