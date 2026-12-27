@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · HealthClient</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code, footer code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.paths { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 12px; align-items: center }
+.paths .box { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--card) }
+.paths .box > b:first-child { display: block; margin-bottom: 4px }
+.paths .ways { display: grid; gap: 10px; min-width: 0 }
+.paths .way { border-left: 3px solid var(--busy); padding: 4px 10px; font-size: .92em }
+.paths .way.net { border-left-color: var(--dom) }
+@media (max-width: 720px) { .paths { grid-template-columns: 1fr } }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>ext<span>::</span>supervision<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#listen">Dinleyen taraf</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · SUPERVISION</div>
+  <h1>"Yaşıyorum ve durumum şu"<br><span class="grad">her beat'te, iki yoldan</span></h1>
+  <p class="lead"><code>rt::ext::supervision::HealthClient</code>, bir programın Supervisor'a bakan yüzüdür. Kendi thread'inden her beat period'da bir <code>HealthMessage</code> gönderir: ready, health level, mode, susan checkpoint, restart isteği. Supervisor'dan gelen tek şeyi, <code>StopMessage</code>'ı dinler ve onu programın <code>StopSignal</code>'ına çevirir. Programı Supervisor başlatmadıysa hiçbir şey yapmaz.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="184">0</b><span>byte: bir HealthMessage</span></div><div class="stat"><b data-count="2">0</b><span>yol: makine içi ve network</span></div><div class="stat"><b data-count="16">0</b><span>checkpoint, en çok</span></div><div class="stat"><b data-count="0">0</b><span>heap ayırma</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtExt/Supervision/include/rt/ext/supervision/</code> (<code>HealthClient.h</code>, <code>Checkpoint.h</code>, <code>HealthMessage.h</code>, <code>StopMessage.h</code>, <code>SupervisorStatus.h</code>, <code>Wire.h</code>, <code>EnvironmentNames.h</code>, <code>DuplicateFilter.h</code>), testler: <code>Src/RtExt/Supervision/tests/</code>. Mesajların byte byte tanımı ve framework kullanmayan programlar için C örneği: <a href="SupervisionProtocol.html">Supervision protokolü</a>. Linux'ta denendi; Windows'ta derlenmiş, henüz çalıştırılmamıştır. Supervisor uygulaması bu repoda değildir.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bir sistemde birkaç program birlikte çalışır ve bir Supervisor onları başlatır, izler, gerekirse yeniden başlatır. Supervisor'ın bilmesi gereken üç şey vardır: program yaşıyor mu, işini yapıyor mu, kapanması istendiğinde kapanıyor mu. Yalnızca "process var mı" diye bakmak yetmez: ana döngüsü takılmış bir program da process olarak yaşar.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Her program kendi yöntemiyle</span><span>beat'i işi yapan thread atar</span></div>
+<pre class="hl">while (isRunning)
+{
+    ProcessOneFrame();
+    SendHeartbeat();      // socket çağrısı RT döngüsünde
+}
+// Döngü takılırsa beat de kesilir:
+// Supervisor "öldü mü, takıldı mı, nerede?" bilemez.</pre></div>
+    <div class="good"><div class="codehead"><span>✓ HealthClient</span><span>döngü yalnız dokunur</span></div>
+<pre class="hl">while (!stop.IsRequested())
+{
+    ProcessOneFrame();
+    cycle.Touch();        // tek bir atomic artış
+}
+// Mesajı HealthClient'ın thread'i gönderir. Döngü takılırsa
+// mesaj kesilmez: "stalled, checkpoint: Cycle" der.</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Akış tek yönlüdür: program anlatır, Supervisor gözlemler. Supervisor'ın programa gönderdiği tek şey "kapan" isteğidir.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Başlatmak</button><button>Checkpoint</button><button>Ready, health, mode</button><button>Kapanmayı beklemek</button><button>Restart istemek</button><button>Supervisor ne dedi?</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/supervision/HealthClient.h&gt;
+
+using namespace rt::ext::supervision;
+
+// Programın ana nesnesinin bir member'ı (ya da static): yaklaşık 2 KB'tır, local olmaz.
+HealthClient health;
+
+rt::Status StartUp()
+{
+    // Yalnız kodun bildiği değerler verilir; adresleri ve period'u Supervisor
+    // environment variable'larla verir ve onlar buradakilerin yerine geçer.
+    RT_TRY(health.StartUp({.ApplicationName = "Tracker"}));
+
+    // Program elle başlatıldıysa da Ok döner: IsSupervised() false olur,
+    // thread ve socket açılmaz, aşağıdaki çağrıların hepsi hiçbir şey yapmaz.
+    return rt::Ok();
+}</pre></div>
+    <div class="tab">
+<pre class="hl">using namespace rt::literals;
+
+Checkpoint cycle;                        // küçük bir değer: kopyalanır, saklanır
+
+rt::Status StartUp()
+{
+    // "Bu döngü en geç 500 ms'de bir dönmeli."
+    RT_TRY_ASSIGN(cycle, health.AddCheckpoint("Cycle", 500_ms));
+    return rt::Ok();
+}
+
+void RunCycle()
+{
+    ProcessOneFrame();
+    cycle.Touch();                       // lock yok, saat yok, system call yok
+}</pre></div>
+    <div class="tab">
+<pre class="hl">health.ReportReady();                    // startup bitti: bundan sonraki her mesajda ready
+
+health.SetHealth(HealthLevel::Degraded); // Healthy, Degraded, Failed
+
+// Mode: sistemin ortak numaralamasındaki sayı ve ekranda gösterilecek ad (en çok 15 karakter).
+RT_TRY(health.SetMode(3, "Operate"));
+
+// SysMode kullanan program kendi level'ını cast ile geçirir: iki enum'un değerleri aynıdır.
+health.SetHealth(static_cast&lt;HealthLevel&gt;(status.Health));</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/StopSignal.h&gt;
+
+static rt::os::StopSignal stop;
+RT_TRY(stop.StartUp());
+RT_TRY(health.StartUp({.ApplicationName = "Tracker"}));
+
+// SIGTERM, Ctrl+C ve Supervisor'ın StopMessage'ı aynı yere düşer.
+stop.Wait();
+
+if (health.IsStopRequested())            // kapanmayı Supervisor istedi
+{
+    RT_LOG_INFO("stopping: the supervisor asked");
+}
+// ... component'ler durdurulur ...
+health.ShutDown();                       // en son: kapanırken de beat sürsün</pre></div>
+    <div class="tab">
+<pre class="hl">// Program kendi kendini yeniden başlatamaz; Supervisor'dan ister.
+health.RequestRestart("configuration changed");   // hiç beklemez
+
+// Bundan sonraki HER mesaj isteği ve nedenini taşır (stalled olanlar da).
+// Program çalışmayı sürdürür: Supervisor StopMessage gönderir,
+// program her zamanki yoldan kapanır, Supervisor yeniden başlatır.</pre></div>
+    <div class="tab">
+<pre class="hl">if (health.IsSupervised())
+{
+    RT_LOG_INFO("launch ", health.GetLaunchId(), ", restart count ", health.GetRestartCount(),
+                ", last exit: ", health.GetLastExitReason());
+}
+// Üçü de Supervisor'ın bu başlatmada verdiği environment variable'lardan gelir.
+// GetRestartCount() > 0 ise program bir çöküşten sonra yeniden başlatılmıştır.</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Bir programı supervise eden şey, Supervisor'ın onu başlatırken environment'a koyduğu launch id'dir. Kayıt olma adımı yoktur: hangi programların izleneceğini sistem tasarımcısı Supervisor'ın konfigürasyonuna yazar. Launch id varsa <code>StartUp()</code> socket'leri açar ve düşük öncelikli bir thread başlatır; yoksa hiçbir şey başlatmaz.</p>
+
+  <h3>Aynı mesaj, iki yol</h3>
+  <div class="paths card">
+    <div class="box"><b>Program</b>HealthClient thread'i, her beat period'da bir mesaj, aynı sequence number ile iki kez gönderir.</div>
+    <div class="ways">
+      <div class="way"><b>Makine içi kopya</b><br>127.0.0.1'den, loopback interface üzerinden. Kablo, switch ya da interface arızası bunu kesemez.</div>
+      <div class="way net"><b>Network kopyası</b><br>Network interface'inin adresinden, TTL 1 ile (ayarlanır).</div>
+    </div>
+    <div class="box"><b>Dinleyenler</b>Supervisor <b>karar</b> için yalnız makine içi kopyaya bakar. Başka makinedeki bir ekran <b>izlemek</b> için network kopyasını dinler.</div>
+  </div>
+  <p class="sub" style="margin-top:14px">İki yol API'de görünmez: tek <code>HealthClient</code>, tek mesaj. Hedef bir multicast grubudur (varsayılan <code>239.255.77.9:47110</code>); tek bir makinenin adresi de olabilir, o zaman makine içi kopya aynı port'un 127.0.0.1'ine gider. Network interface'i açılışta yoksa ya da sonradan düşerse bu bir hata değildir: makine içi kopya sürer, network socket'i <code>NetworkRetryPeriod</code> aralığıyla yeniden denenir.</p>
+
+  <h3>Beat mi, stalled mı?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Durum</th><th>Gönderilen</th><th>Supervisor ne anlar</th></tr></thead>
+    <tbody>
+      <tr><td>Bütün checkpoint'ler limit'i içinde dokunuldu</td><td><code>BeatKind::Alive</code></td><td>Program yaşıyor ve işini yapıyor.</td></tr>
+      <tr><td>Bir checkpoint limit'inden uzun süredir sessiz</td><td><code>BeatKind::Stalled</code> + checkpoint'in adı</td><td>Process yaşıyor ama bir yeri takılmış; neresi olduğu belli.</td></tr>
+      <tr><td>Hiç mesaj gelmiyor</td><td>—</td><td>Process yok, ya da HealthClient'ın thread'i bile çalışamıyor.</td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:14px"><code>Touch()</code> bir sayacı artırır, saat okumaz. Süreyi HealthClient'ın thread'i ölçer: her beat'te sayaçlara bakar, değişmiş olan tazedir; limit'inden uzun süredir değişmeyen sessizdir. Limit bu yüzden beat period adımlarıyla ölçülür: bir sessizlik, limit dolduktan en geç bir beat period sonra fark edilir. Birden çok checkpoint sessizse mesaj, eklenme sırasındaki ilkini söyler.</p>
+
+  <h3>Hangi değer nereden gelir?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Değer</th><th>Kodda (<code>HealthClientSettings</code>)</th><th>Supervisor'dan (environment variable)</th></tr></thead>
+    <tbody>
+      <tr><td>Launch id</td><td>—</td><td><code>RT_SUPERVISOR_LAUNCH_ID</code> (zorunlu: yoksa program supervise edilmiyordur)</td></tr>
+      <tr><td>Restart count, son çıkış nedeni</td><td>—</td><td><code>RT_SUPERVISOR_RESTART_COUNT</code>, <code>RT_SUPERVISOR_LAST_EXIT</code></td></tr>
+      <tr><td>System id</td><td><code>SystemId</code> (0)</td><td><code>RT_SUPERVISOR_SYSTEM_ID</code></td></tr>
+      <tr><td>Application adı</td><td><code>ApplicationName</code></td><td><code>RT_SUPERVISOR_APPLICATION</code></td></tr>
+      <tr><td>Hedef adres</td><td><code>Destination</code> (<code>239.255.77.9:47110</code>)</td><td><code>RT_SUPERVISOR_HEALTH_ADDRESS</code></td></tr>
+      <tr><td>Network interface'i</td><td><code>Interface</code> (<code>Any()</code>: sistem seçer)</td><td><code>RT_SUPERVISOR_HEALTH_INTERFACE</code></td></tr>
+      <tr><td>TTL</td><td><code>Ttl</code> (1)</td><td><code>RT_SUPERVISOR_HEALTH_TTL</code></td></tr>
+      <tr><td>Makine içi kopya</td><td><code>IsLocalCopyEnabled</code> (true)</td><td><code>RT_SUPERVISOR_HEALTH_LOCAL</code></td></tr>
+      <tr><td>Beat period</td><td><code>BeatPeriod</code> (200 ms)</td><td><code>RT_SUPERVISOR_BEAT_PERIOD_MS</code></td></tr>
+      <tr><td>Network'ü yeniden deneme aralığı, thread önceliği</td><td><code>NetworkRetryPeriod</code> (2 s), <code>Priority</code> (<code>Background()</code>)</td><td>—</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>Environment kazanır.</b> Supervisor bir değişkeni verdiyse koddaki değerin yerine o geçer: adresler ve period sistem tasarımına aittir, programı yeniden derlemeden değişebilmelidir. Okunamayan bir değişken (<code>RT_SUPERVISOR_HEALTH_TTL=abc</code>) <code>StartUp()</code>'ı <code>Err::EnvironmentInvalid</code> ile durdurur. Adların sabitleri <code>EnvironmentNames.h</code> içindedir; Supervisor tarafı aynı sabitleri <code>rt::os::ProcessSettings::Environment</code>'a koyar.</span></div>
+
+  <h3>Stop isteği</h3>
+  <p class="sub">HealthClient, makine içi kopyayı gönderdiği socket'i dinler. Gelen datagram ancak şu üçü birden doğruysa bir stop'tur: bozulmamış bir <code>StopMessage</code>'dır, gönderen bu makinededir (127.0.0.0/8), launch id programın kendi launch id'sidir. O zaman <code>IsStopRequested()</code> true olur ve <code>rt::os::StopSignal::RequestProcessStop()</code> çağrılır. HealthClient process'i kendisi bitirmez; mesaj göndermeyi de <code>ShutDown()</code>'a kadar sürdürür.</p>
+</section>
+
+<section id="listen">
+  <div class="eyebrow">04 · DİNLEYEN TARAF</div>
+  <h2>Mesajları kim, nasıl okur?</h2>
+  <p class="sub">Supervisor'ı ya da bir izleme ekranını yazan taraf aynı header'ları kullanır: <code>DecodeHealthMessage()</code> boyutu, mark'ı, version'ı, CRC'yi, enum aralıklarını ve text alanlarını denetler; geçmeyen datagram bir hata olarak döner. Her mesaj iki kez geldiği için dinleyenin iki yardımcıya ihtiyacı vardır.</p>
+<pre class="hl">#include &lt;rt/ext/supervision/DuplicateFilter.h&gt;
+#include &lt;rt/ext/supervision/HealthMessage.h&gt;
+
+DuplicateFilter filter;                  // son 64 (launch id, sequence) çiftini hatırlar
+
+void OnDatagram(rt::Span&lt;const std::byte&gt; data, const rt::os::Ipv4Endpoint&amp; sender)
+{
+    const rt::Result&lt;HealthMessage&gt; message{DecodeHealthMessage(data)};
+    if (message.HasFailed())
+    {
+        return;                          // bozuk, başka version, başka kind: atılır
+    }
+    if (IsFromThisMachine(sender))       // gönderen 127.0.0.0/8: program bu makinede
+    {
+        Decide(message.GetValue());      // Supervisor yalnız bu kopyayla karar verir
+    }
+    if (filter.IsNew(message.GetValue().LaunchId, message.GetValue().Sequence))
+    {
+        Show(message.GetValue());        // ekranda her mesaj bir kez görünür
+    }
+}</pre>
+  <p class="sub" style="margin-top:14px">Dinleyen socket grubun port'una <code>IsAddressReused = true</code> ile bağlanır ve gruba iki kez katılır: bir kez loopback interface'inden (<code>JoinGroup(group, Ipv4Address::Loopback())</code>), bir kez network interface'inden. Supervisor kendi durumunu aynı grupta, aynı iki yoldan <code>SupervisorStatus</code> mesajlarıyla yayınlar: program başına bir mesaj. Stop'u <code>Encode(StopMessage{...})</code> ile kurar ve programın makine içi kopyasının geldiği adrese gönderir; process bitene kadar yineler.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">05 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Checkpoint'i işin kendisi dokunsun</h3><p class="sub" style="margin:0"><code>Touch()</code> izlenen döngünün içinde, işin bittiği yerde çağrılır. Bir timer'dan ya da başka bir thread'den dokunmak "yaşıyorum" yalanını söyler. Limit'i döngünün en uzun olağan turundan büyük seç.</p></div></div>
+    <div class="step"><div><h3>StopSignal'ı HealthClient'tan önce kur</h3><p class="sub" style="margin:0">Stop geldiğinde process'te başlatılmış bir <code>StopSignal</code> yoksa yalnız <code>IsStopRequested()</code> true olur; kimse uyanmaz. Supervisor stop'u yinelediği için sonradan kurulan bir <code>StopSignal</code> sonraki istekte tetiklenir.</p></div></div>
+    <div class="step"><div><h3>Kapanırken en son ShutDown()</h3><p class="sub" style="margin:0">Program kapanırken de beat sürmelidir; Supervisor "düzgün kapanıyor" ile "öldü"yü böyle ayırır. <code>ShutDown()</code> en çok bir beat period sürer. Veda mesajı yoktur: Supervisor process'in bittiğini görür.</p></div></div>
+    <div class="step"><div><h3>Checkpoint'ler startup phase'de eklenir</h3><p class="sub" style="margin:0"><code>AddCheckpoint()</code> tek thread'den, startup phase'de çağrılır; <code>StartUp()</code>'tan önce ya da sonra olabilir. En çok <code>HealthClient::MaxCheckpoints</code> (16) tane. <code>Checkpoint</code>, <code>HealthClient</code> yok olduktan sonra dokunulmaz.</p></div></div>
+    <div class="step"><div><h3>Restart istemek kapanmak değildir</h3><p class="sub" style="margin:0"><code>RequestRestart()</code>'tan sonra program çalışmayı sürdürür ve stop'u bekler. Kendi kendine <code>exit()</code> çağırırsa Supervisor bunu bir çöküş olarak görür.</p></div></div>
+    <div class="step"><div><h3>Makine içi kopyayı kapatırsan stop da gelmez</h3><p class="sub" style="margin:0"><code>IsLocalCopyEnabled = false</code> ile dinlenen socket de açılmaz. Supervisor o programı ancak işletim sisteminin signal'ıyla durdurabilir ve kararını network kopyasına göre vermek zorunda kalır.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">06 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>Checkpoint::Touch()</code></td><td class="yes">✓</td><td>Tek bir atomic artış: lock yok, saat yok, system call yok.</td></tr>
+      <tr><td><code>ReportReady()</code>, <code>SetHealth()</code>, <code>IsStopRequested()</code></td><td class="yes">✓</td><td>Tek bir atomic yazma ya da okuma.</td></tr>
+      <tr><td><code>RequestRestart()</code></td><td class="yes">✓</td><td>Bir atomic compare-exchange ve en çok 63 karakterlik kopya; hiç beklemez.</td></tr>
+      <tr><td><code>SetMode()</code></td><td class="mid">~</td><td>Priority inheritance'lı bir mutex'i 16 byte kopyalayacak kadar tutar. Karşısındaki, mesajı kuran düşük öncelikli thread'dir.</td></tr>
+      <tr><td><code>IsSupervised()</code>, <code>GetLaunchId()</code>, <code>GetRestartCount()</code>, <code>GetLastExitReason()</code></td><td class="yes">✓</td><td><code>StartUp()</code>'tan sonra değişmeyen değerleri okur.</td></tr>
+      <tr><td><code>AddCheckpoint()</code></td><td class="no">✗</td><td>Startup phase için; heap kullanmaz.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>ShutDown()</code></td><td class="no">✗</td><td>Environment okur, socket ve thread açar; <code>ShutDown()</code> thread'i bir beat period'a kadar bekler.</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span>Hiçbir phase'de heap kullanılmaz: checkpoint'ler ve iki socket nesnenin içindedir. Mesajları gönderen thread <code>ThreadPriority::Background()</code> ile çalışır; socket çağrıları yalnız o thread'dedir.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">07 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden iki yol?</h3><div class="why"><p>Supervisor yanlış karar verirse çalışan bir programı öldürür. Yalnız network'ten dinleseydi çekilen bir kablo bütün programları "ölü" gösterirdi. Makine içi yol hiçbir donanıma bağlı değildir: karar oradan verilir. Network yolu ise başka makineden izlemeyi sağlar ve kaybolması kimseye zarar vermez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden stalled mesajı, neden susmak değil?</h3><div class="why"><p>Döngüsü takılan program beat'i keserse Supervisor bunu ölümden ayıramaz ve nerede takıldığını öğrenemez. Mesaj ayrı bir thread'den gittiği için program "buradayım, <code>Cycle</code> dönmüyor" diyebilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Touch() neden saat okumuyor?</h3><div class="why"><p>Checkpoint'e en sıkı döngüler dokunur. Bir atomic artış her platformda birkaç nanosaniyedir ve hiçbir zaman beklemez; saat okumak bazı platformlarda system call'dur. Süreyi, zaten her beat'te uyanan düşük öncelikli thread ölçer.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Mode neden bir sayı ve bir ad?</h3><div class="why"><p>Her program kendi mode'unu kendisi yönetir; Supervisor'ın anladığı ortak mode kümesi sistem tasarımına aittir. HealthClient bu yüzden mode'u yorumlamadan taşır: sayı ortak numaralamadaki değerdir, ad yalnız gösterim içindir. Ortak küme sonradan bir enum olarak eklenirse aynı byte'a oturur; mesaj formatı değişmez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden environment variable, neden kayıt mesajı değil?</h3><div class="why"><p>Programı Supervisor başlatır; ona söyleyeceği her şeyi başlatırken söyleyebilir. Ayrı bir "merhaba" mesajı, kaybolabilecek ve sırası bozulabilecek bir adım daha olurdu. İlk <code>HealthMessage</code> programı zaten tanıtır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Stop neden yalnız bu makineden kabul ediliyor?</h3><div class="why"><p>Gruba network'teki herkes yazabilir. Gönderen adresi 127.0.0.0/8 olan bir datagram ancak bu makinedeki bir process'ten gelebilir; launch id ise yalnız o başlatmaya aittir. İkisi birlikte, eski ya da yanlış adrese gitmiş bir stop'un başka bir programı kapatmasını önler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Health level neden ayrı bir enum?</h3><div class="why"><p>Supervision modülü SysMode'a bağımlı olmasın diye. Üç değer ve sayıları aynıdır ve bir test bunu sabitler: SysMode kullanan program level'ını bir cast ile geçirir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>HealthClient process'i neden kendisi bitirmiyor?</h3><div class="why"><p>Düzgün kapanmak programın işidir: dosyalar kapanır, kayıt diske iner, thread'ler join edilir. HealthClient isteği yalnız programın zaten beklediği yere, <code>StopSignal</code>'a taşır.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Henüz yok:</b> ortak mode'ların enum'u (şimdilik sayı ve ad), mesajların imzalanması ya da şifrelenmesi, IPv6, checkpoint'i sonradan kaldırma. Multicast'in loopback interface'inden geçmesi custom OS'ta ve Windows'ta henüz denenmedi.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">08 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Aynı program iki rolde çalışır. Elle başlatılınca supervise edilmediğini görür ve Supervisor'ın yerine geçer: dinleyen socket'i açar, kendisini launch id vererek child olarak başlatır, child'ın ready mesajını bekler ve ona stop gönderir. Child ise sıradan bir programdır: checkpoint'ine dokunur ve <code>StopSignal</code>'ını bekler. Örnek POSIX içindir.</p>
+  <div class="codehead"><span>HealthClientExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Supervise edilen bir program ve onu izleyen taraf. Örnek tek dosyada kalsın diye iki rolü de aynı
+// program oynar: önce Supervisor'ın yerine geçer, sonra kendisini child olarak, launch id'yi
+// environment'a koyarak başlatır. Launch id'yi bulan kopya "program" rolündedir.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/supervision/Checkpoint.h&gt;
+#include &lt;rt/ext/supervision/DuplicateFilter.h&gt;
+#include &lt;rt/ext/supervision/EnvironmentNames.h&gt;
+#include &lt;rt/ext/supervision/Error.h&gt;
+#include &lt;rt/ext/supervision/HealthClient.h&gt;
+#include &lt;rt/ext/supervision/HealthMessage.h&gt;
+#include &lt;rt/ext/supervision/StopMessage.h&gt;
+#include &lt;rt/os/Process.h&gt;
+#include &lt;rt/os/StopSignal.h&gt;
+#include &lt;rt/os/UdpSocket.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::supervision; // NOLINT(google-build-using-namespace): the example of this namespace
+
+// ---- program tarafı -------------------------------------------------------------------------------
+
+// Ana döngüsü her turda checkpoint'e dokunur; kapanma isteğini tek yerde, StopSignal'da bekler:
+// SIGTERM, Ctrl+C ve Supervisor'ın StopMessage'ı aynı yere düşer.
+rt::Status RunProgram(HealthClient&amp; health, rt::os::StopSignal&amp; stop)
+{
+    RT_TRY_ASSIGN(const Checkpoint cycle, health.AddCheckpoint("Cycle", 500_ms));
+    health.ReportReady();
+    RT_TRY(health.SetMode(2, "Operate"));
+    while (!stop.TryWaitFor(5_ms)) // ends: SIGTERM, Ctrl+C ya da Supervisor'ın stop isteği
+    {
+        cycle.Touch(); // "döngü dönüyor": tek bir atomic artış
+    }
+    health.ShutDown();
+    return health.IsStopRequested() ? rt::Ok() : rt::Status{Err::NotStarted};
+}
+
+// ---- izleyen taraf (Supervisor'ın yerine) -----------------------------------------------------------
+
+// Socket, Process ve buffer birlikte bir stack frame'e sığmaz (sınır 1024 byte): bir nesnenin member'larıdır.
+class Watcher
+{
+public:
+    rt::Status Run(rt::StringView ownPath);
+
+private:
+    rt::os::UdpSocket listener{};
+    rt::os::Process program{};
+    std::array&lt;std::byte, Wire::MaxMessageSize&gt; buffer{};
+};
+
+rt::Status Watcher::Run(rt::StringView ownPath)
+{
+    // Dinleyen socket: grubu loopback interface'inden duyar. Port'u sistem seçer, child'a adresle birlikte verilir.
+    constexpr rt::os::Ipv4Address Group{239, 255, 77, 9};
+    RT_TRY(listener.StartUp({.LocalEndpoint{rt::os::Ipv4Address::Any(), 0}, .IsAddressReused = true}));
+    RT_TRY(listener.JoinGroup(Group, rt::os::Ipv4Address::Loopback()));
+    rt::FixedString&lt;rt::os::Ipv4Endpoint::MaxTextLength&gt; address{};
+    rt::TextBuilder text{address};
+    text &lt;&lt; rt::os::Ipv4Endpoint{Group, listener.GetLocalEndpoint().Port};
+
+    // Programı supervise eden şey budur: environment'taki launch id.
+    const std::array environment{
+        rt::os::EnvironmentVariable{EnvironmentNames::LaunchId, "4711"},
+        rt::os::EnvironmentVariable{EnvironmentNames::SystemId, "7"},
+        rt::os::EnvironmentVariable{EnvironmentNames::RestartCount, "0"},
+        rt::os::EnvironmentVariable{EnvironmentNames::HealthAddress, address},
+    };
+    RT_TRY(program.StartUp({.Path = ownPath, .Environment = environment}));
+
+    // Ready olduğunu söyleyen ilk mesaj beklenir. Karar yalnız makine içinden gelen kopyaya göre verilir.
+    rt::os::Ipv4Endpoint programAddress{};
+    bool isReady{false};
+    while (!isReady) // ends: program ready der; gelmezse TryReceiveFor timeout ile hata döner
+    {
+        RT_TRY_ASSIGN(const rt::os::UdpDatagram datagram, listener.TryReceiveFor(buffer, 10_s));
+        const rt::Result&lt;HealthMessage&gt; message{
+            DecodeHealthMessage(rt::Span&lt;const std::byte&gt;{buffer.data(), datagram.Size})};
+        if (message.IsOk() &amp;&amp; IsFromThisMachine(datagram.Sender) &amp;&amp; message.GetValue().IsReady &amp;&amp;
+            message.GetValue().ModeNumber == 2)
+        {
+            const HealthMessage&amp; heard{message.GetValue()};
+            std::printf("program: %s, system %u, launch %llu\n", heard.ApplicationName.GetCString(),
+                        static_cast&lt;unsigned&gt;(heard.SystemId), static_cast&lt;unsigned long long&gt;(heard.LaunchId));
+            std::printf("beat: %s, ready, mode %u (%s), period %lld ms\n",
+                        heard.Kind == BeatKind::Alive ? "alive" : "stalled", static_cast&lt;unsigned&gt;(heard.ModeNumber),
+                        heard.ModeName.GetCString(), static_cast&lt;long long&gt;(heard.BeatPeriod.GetMilliseconds()));
+            programAddress = datagram.Sender;
+            isReady = true;
+        }
+    }
+
+    // Supervisor'ın programa gönderdiği tek şey: StopMessage, beat'in geldiği adrese.
+    std::array&lt;std::byte, Wire::StopMessageSize&gt; stop{};
+    RT_TRY(Encode(StopMessage{.SystemId = 7, .LaunchId = 4711}, stop));
+    RT_TRY(listener.SendTo(stop, programAddress));
+    RT_TRY_ASSIGN(const rt::os::ProcessExit exit, program.TryWaitFor(10_s));
+    std::printf("stop gonderildi; program bitti: exit code %u\n", static_cast&lt;unsigned&gt;(exit.Code));
+    return rt::Ok();
+}
+
+int main(int /*argc*/, char** argv)
+{
+    // HealthClient yaklaşık 2 KB'lık bir nesnedir: local değil, bir member ya da static olur.
+    static rt::os::StopSignal stop{};
+    static HealthClient health{};
+    if (stop.StartUp().HasFailed() || health.StartUp({.ApplicationName = "Tracker", .BeatPeriod = 20_ms}).HasFailed())
+    {
+        return 1;
+    }
+    if (health.IsSupervised())
+    {
+        return RunProgram(health, stop).IsOk() ? 0 : 1; // bir Supervisor başlattı
+    }
+    // Elle başlatıldı: StartUp() başarılı, ama thread de socket de yok; her çağrı hiçbir şey yapmaz.
+    std::printf("elle baslatildi: IsSupervised() false, hicbir sey gonderilmiyor\n");
+    static Watcher watcher{};
+    const rt::Status watched{watcher.Run(argv[0])}; // NOLINT(*-pointer-arithmetic): the program's own path
+    return watched.IsOk() ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>elle baslatildi: IsSupervised() false, hicbir sey gonderilmiyor
+program: Tracker, system 7, launch 4711
+beat: alive, ready, mode 2 (Operate), period 20 ms
+stop gonderildi; program bitti: exit code 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> İlk satırı elle başlatılan kopya yazdı: <code>StartUp()</code> başarılıydı ama hiçbir şey gönderilmedi. Child'ın kodunda adres de period da yok: grubu ve port'u environment'tan aldı. Child'ı kimse öldürmedi: stop <code>StopSignal</code>'ına düştü, döngüsü bitti ve exit code 0 ile kendi çıktı.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · HealthClient · kod: <code>Src/RtExt/Supervision/include/rt/ext/supervision/HealthClient.h</code> · <a href="SupervisionProtocol.html">Supervision protokolü</a> · <a href="index.html">Tüm bileşenler</a></footer>
+</body>
+</html>
