@@ -7,10 +7,11 @@ Oyunlar, etkileşimli eğitim sayfaları ve yazılım dokümanları. Hepsi stati
 | `index.html` | Ana sayfa: Oyun, Eğitim ve Dokümantasyon düğmeleri |
 | `oyun/` | Oyun sayfası; `poyraz/` (Poyraz Mahjong) ve `nerd-meltdown/` oyunları, ikisi de telefona kurulabilen PWA |
 | `egitim/` | Eğitim sayfası: `ew-lab-pwa/` içindeki sayfalara bağlantı verir |
-| `dokuman/` | Dokümantasyon sayfası: `rtframework/` bağlantısını verir |
+| `dokuman/` | Dokümantasyon sayfası: `rtframework/` ve `supervisor/` bağlantılarını verir |
 | `ortak/` | Bu sayfaların ortak biçimi (`site.css`) ve açık / koyu tema düğmesi (`tema.js`) |
 | `ew-lab-pwa/` | EW Lab: Elektronik Harp Akademisi (telefona kurulabilen PWA) ve `PDW.html` eğitim sayfası |
 | `rtframework/` | RtFramework C++ bileşen dokümanları (`index.html` hepsini listeler) |
+| `supervisor/` | Supervisor programının kullanım dokümanı (tek sayfa) |
 | `sw.js` | Eski kök service worker kaydını kaldırır (aşağıya bakın) |
 | `.github/workflows/pages.yml` | `main` dalına her gönderimde siteyi GitHub Pages'e yayınlar |
 
@@ -42,6 +43,12 @@ menüden seçilen tasarımları (Halkalar, Bağlantılar, Rota, Komut satırı, 
 `index.html` içindeki kartlardan okur, yeni kart bütün tasarımlarda görünür. Hangi bileşenin neye dayandığı
 `Tasarim/Iliski.js` içindedir ve elle eklenir. Bu klasörde bir dosya değişince `index.html` içindeki `?v=` sayısını ve
 `Tasarim.js` içindeki `SURUM` değerini artır. Yazı tipleri SIL OFL 1.1 lisanslıdır.
+
+## supervisor/ klasörü
+
+Supervisor programının kullanım dokümanıdır. Biçimini ve betiğini `rtframework/Assets/` klasöründen alır; o klasör
+yenilenince bu sayfaya da bakın. Ayar tabloları, örnek program ve çıktısı Supervisor deposundandır
+(`Doc/Design/SettingsGuide.html`, `Src/Supervisor/examples/`, `Examples/demo.ini`): orada değişirse burada da değiştirin.
 
 ## Yayın
 

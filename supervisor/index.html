@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Supervisor · Kullanım dokümanı</title>
+<meta name="description" content="Supervisor'ın kullanımı: exe'leri sırayla başlatır, izler, çöken ya da takılanı yeniden başlatır.">
+<link rel="stylesheet" href="../rtframework/Assets/RtDoc.css">
+<script src="../rtframework/Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code, footer code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code, .keys td:nth-child(2) code { white-space: nowrap }
+section h3.part { margin-top: 28px }
+.flow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0 4px }
+.flow .st { border: 1px solid var(--line); border-radius: 10px; padding: 7px 12px; background: var(--inset); font: 600 13px var(--mono); color: var(--ink) }
+.flow .st.ok { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ok-ink) }
+.flow .st.busy { border-color: var(--busy-line); background: var(--busy-bg); color: var(--busy-ink) }
+.flow .st.err { border-color: var(--err-line); background: var(--err-bg); color: var(--err-ink) }
+.flow .ar { color: var(--dim) }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px }
+.fields label { display: grid; gap: 5px; color: var(--muted); font-size: 13px }
+.fields input { width: 100%; box-sizing: border-box; background: var(--inset); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: 600 14px var(--mono) }
+@media (max-width: 640px) {
+  .keys thead { display: none }
+  .keys tr { display: block; padding: 10px 0; border-bottom: 1px solid var(--line) }
+  .keys td { display: block; border: 0; padding: 2px 4px }
+  .keys td:nth-child(2):before { content: "yazılmazsa: "; color: var(--dim) }
+  .keys td:nth-child(3):before { content: "yazılabilir: "; color: var(--dim) }
+}
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="#top">Super<span>visor</span></a>
+  <a href="../dokuman/">← Dokümantasyon</a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#settings">Ayarlar</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#trouble">Sorun giderme</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">SUPERVISOR · KULLANIM DOKÜMANI</div>
+  <h1>Exe'leri <span class="grad">başlatır, izler</span>,<br>düşeni yeniden kaldırır</h1>
+  <p class="lead">Supervisor, makine açılınca ilk çalışan programdır. Diğer exe'leri ayar dosyasındaki sırayla başlatır, sağlıklarını izler, çöken ya da takılan exe'yi kurallara göre yeniden başlatır. RtFramework ile yazılmıştır; izlediği exe'ler framework kullanmak zorunda değildir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>ayar dosyası: <code>supervisor.ini</code></span></div>
+    <div class="stat"><b data-count="32">0</b><span>exe, en çok</span></div>
+    <div class="stat"><b data-count="200">0</b><span>ms: exe'lerin kalp atışı aralığı</span></div>
+    <div class="stat"><b data-count="0">0</b><span>exe kapanır, Supervisor çökerse</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Durum.</b> Linux'ta denendi. Windows'ta ve özel işletim sisteminde henüz derlenmedi.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Birkaç exe'den oluşan bir sistemde biri çökebilir, biri takılabilir, biri diğerinden önce açılabilir. Açılış betiği bunların hiçbirini fark etmez.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ açılış betiği</span><span>başlatır ve unutur</span></div>
+<pre>./SensorHub &amp;
+sleep 3          # umarız hazır olmuştur
+./Tracker &amp;
+# Tracker takılırsa: kimsenin haberi olmaz</pre></div>
+    <div class="good"><div class="codehead"><span>✓ supervisor.ini</span><span>bekler, izler, yeniden başlatır</span></div>
+<pre>[app.SensorHub]
+Path = /opt/sys/SensorHub
+
+[app.Tracker]
+Path      = /opt/sys/Tracker
+DependsOn = SensorHub</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <p class="sub">Her sekme bir iş. Komutlar olduğu gibi kopyalanabilir.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Derle</button><button>Ayar dosyası yaz</button><button>Denetle ve çalıştır</button><button>Duruma bak</button><button>Exe'yi hazırla</button><button>Açılışta başlat</button><button>Durdur</button></div>
+    <div class="tab on">
+<pre># Supervisor deposunun içinde. RtFramework yanındaki klasördeyse yol vermek gerekmez.
+cmake -S Src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRTFRAMEWORK_DIR=/yol/RtFramework
+cmake --build build
+# Çıkan program: build/Supervisor/Supervisor</pre></div>
+    <div class="tab">
+<pre># En kısa dosya: iki zorunlu ayar ve bir exe
+[supervisor]
+SystemId    = 1
+StateFolder = /var/lib/supervisor
+
+[app.Tracker]
+Path = /opt/sys/Tracker</pre>
+      <p class="sub">Yazılmayan her ayarın hazır bir değeri vardır. Hepsi <a href="#settings">Ayarlar</a> bölümünde.</p></div>
+    <div class="tab">
+<pre>Supervisor --check supervisor.ini    # yalnızca denetler, satır numarasıyla bütün hataları yazar
+Supervisor supervisor.ini            # exe'leri başlatır ve izler</pre>
+      <div class="card" style="overflow:auto;margin-top:12px"><table class="tbl">
+        <thead><tr><th>Çıkış kodu</th><th>Anlamı</th></tr></thead>
+        <tbody>
+          <tr><td><code>0</code></td><td>Sorunsuz bitti.</td></tr>
+          <tr><td><code>1</code></td><td>Ayar dosyası hatalı ya da okunamadı. Hiçbir exe başlatılmadı.</td></tr>
+          <tr><td><code>2</code></td><td>Komut yanlış yazıldı.</td></tr>
+          <tr><td><code>3</code></td><td>Çalışamadı; örneğin aynı <code>SystemId</code> ile başka bir Supervisor çalışıyor. <code>--status</code> için: Supervisor'dan ya da exe'lerin birinden durum gelmedi.</td></tr>
+        </tbody></table></div></div>
+    <div class="tab">
+<pre>Supervisor --status supervisor.ini</pre>
+<pre style="margin-top:12px">system 1: 2 programs
+PROGRAM                          STATE        HEALTH    MODE                 PROCESS     RESTARTS
+Sensor                           running      healthy   3 Operational        20922       0
+Tracker                          running      healthy   3 Operational        20928       1</pre>
+      <p class="sub">Çalışan Supervisor ile aynı makinede ve aynı dosyayla kullanılır. Yalnızca dinler, hiçbir şeyi değiştirmez.</p></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/ext/supervision/HealthClient.h&gt;
+#include &lt;rt/os/StopSignal.h&gt;
+using namespace rt::ext::supervision;
+using namespace rt::literals;
+
+static HealthClient health;                         // yaklaşık 2 KB: local olmaz
+static rt::os::StopSignal stop;                     // "kapan" isteği buraya düşer
+
+RT_TRY(stop.StartUp());
+RT_TRY(health.StartUp({.ApplicationName = "Tracker"}));
+RT_TRY_ASSIGN(const Checkpoint cycle, health.AddCheckpoint("Cycle", 500_ms));
+
+health.ReportReady();                               // bağımlı exe'ler şimdi başlatılır
+
+while (!stop.TryWaitFor(20_ms))
+{
+    DoOneCycle();
+    cycle.Touch();                                  // "döngü dönüyor"
+}
+health.ShutDown();                                  // en son</pre>
+      <p class="sub">Ayrıntısı: <a href="../rtframework/HealthClient.html">HealthClient</a>. Framework kullanmayan exe aynı mesajları kendisi gönderebilir: <a href="../rtframework/SupervisionProtocol.html">Supervision protokolü</a>. Hiç mesaj göndermeyen exe için ayar dosyasına <code>Health = ProcessOnly</code> yazılır.</p></div>
+    <div class="tab">
+<pre># Linux, systemd. Servis dosyası depoda: Deploy/supervisor.service
+sudo install -D build/Supervisor/Supervisor /opt/supervisor/Supervisor
+sudo install -D -m 644 supervisor.ini /etc/supervisor/supervisor.ini
+sudo install -m 644 Deploy/supervisor.service /etc/systemd/system/supervisor.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now supervisor
+
+journalctl -u supervisor -f          # logu izle</pre>
+      <p class="sub">Kendi servis dosyanızı yazarsanız <code>KillMode=process</code> şarttır. Yoksa Supervisor çökünce systemd bütün exe'leri de kapatır.</p></div>
+    <div class="tab">
+<pre>sudo systemctl stop supervisor       # servis olarak çalışıyorsa
+# Terminalde çalışıyorsa: Ctrl+C</pre>
+      <p class="sub">Exe'ler başlatma sırasının tersiyle, teker teker kapatılır. "Kapan" isteğine <code>StopTimeout</code> içinde uymayan exe zorla kapatılır.</p></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Ayar dosyasını değiştirdikten sonra önce <code>--check</code>, sonra yeniden başlatma. Supervisor dosyayı yalnızca açılışta okur.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Her exe'nin bir durumu vardır. Supervisor 100 ms'de bir süreçlere ve gelen kalp atışlarına bakar, durumu değiştirir ve loglar.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Durum (log)</th><th><code>--status</code></th><th>Anlamı</th></tr></thead>
+    <tbody>
+      <tr><td><code>Waiting</code></td><td>not started</td><td>Başlatma sırasını ya da bağımlılığını bekliyor.</td></tr>
+      <tr><td><code>Starting</code></td><td>starting</td><td>Süreç açıldı, "hazırım" demesi bekleniyor.</td></tr>
+      <tr><td><code>Healthy</code>, <code>Degraded</code>, <code>Failed</code></td><td>running</td><td>Hazır. Üçü, exe'nin kendi bildirdiği sağlık düzeyidir. Bir checkpoint susarsa <code>stalled</code> görünür.</td></tr>
+      <tr><td><code>Stopping</code></td><td>stopping</td><td>Kapanması istendi.</td></tr>
+      <tr><td><code>Backoff</code></td><td>not started</td><td>Yeniden başlatmadan önce bekliyor.</td></tr>
+      <tr><td><code>Finished</code></td><td>finished</td><td>0 koduyla kapandı, işi bitti.</td></tr>
+      <tr><td><code>GivenUp</code></td><td>given up</td><td>Deneme hakkı bitti.</td></tr>
+      <tr><td><code>Blocked</code></td><td>not started</td><td>Bağımlı olduğu exe'den vazgeçildi.</td></tr>
+    </tbody></table></div>
+
+  <h3 class="part">Ne olursa ne yapar?</h3>
+  <p class="sub">Bir olay seçin. Ayarlar hazır değerlerindedir.</p>
+  <div class="card">
+    <div class="controls" id="cases"></div>
+    <div class="flow" id="flow" aria-live="polite"></div>
+    <p class="sub" id="caseText" style="margin:10px 0 0"></p>
+  </div>
+
+  <h3 class="part">Yeniden denemeler ne kadar sürer?</h3>
+  <p class="sub">Her bekleme öncekinin <code>RestartBackoff</code> katıdır, <code>RestartDelayMax</code> değerini geçmez.</p>
+  <div class="card">
+    <div class="fields">
+      <label>RestartDelay (sn)<input id="d" type="number" min="0.001" step="0.5" value="1"></label>
+      <label>RestartBackoff<input id="b" type="number" min="1" max="10" value="2"></label>
+      <label>RestartDelayMax (sn)<input id="m" type="number" min="0.001" value="30"></label>
+      <label>MaxRetries<input id="n" type="number" min="0" max="1000" value="5"></label>
+    </div>
+    <div class="out" style="margin-top:14px"><div class="orow"><span>beklemeler</span><b id="delays"></b></div><div class="orow"><span>beklemelerin toplamı</span><b id="total"></b></div></div>
+  </div>
+
+  <h3 class="part">Kalp atışı iki yoldan gider</h3>
+  <p class="sub">Exe her 200 ms'de bir sağlık mesajı gönderir. Kopyalardan biri makinenin içinde kalır, diğeri ağa çıkar. Supervisor yalnızca makine içindekine bakarak karar verir: kablo kopsa da hiçbir exe yanlışlıkla yeniden başlatılmaz. Ağdaki kopya, başka makinedeki ekranların izlemesi içindir.</p>
+
+  <h3 class="part">Supervisor çökerse</h3>
+  <p class="sub">Exe'ler çalışmaya devam eder ve hata loglar. Yeniden açılan Supervisor önce 1,2 saniye dinler, sonra çalışan exe'leri devralır; deneme sayıları kaldığı yerden sürer. Bunun için gereken bilgi <code>StateFolder</code> içindeki <code>supervisor-state.ini</code> dosyasındadır.</p>
+</section>
+
+<section id="settings">
+  <div class="eyebrow">04 · AYARLAR</div>
+  <h2>supervisor.ini</h2>
+  <p class="sub"><code>[supervisor]</code> makinenin, <code>[app.Ad]</code> bir exe'nin ayarlarıdır. <code>[defaults]</code> bütün exe'ler için hazır değeri değiştirir; exe'nin kendi bölümü hepsinin önüne geçer.</p>
+  <div class="grid g2">
+    <div class="note"><b>ℹ</b><span>Dosyadaki sıra, başlatma sırasıdır. Süreler birimle yazılır: <code>500ms</code>, <code>2s</code>, <code>1min</code>.</span></div>
+    <div class="warn"><b>⚠</b><span>Yorum kendi satırında durur (<code>#</code> ya da <code>;</code>). Değerin arkasına yazılan yorum, değerin parçası sayılır.</span></div>
+  </div>
+  <h3 class="part"><code>[supervisor]</code></h3>
+  <div class="card" style="overflow:auto"><table class="tbl keys"><thead><tr><th>Anahtar</th><th>Yazılmazsa</th><th>Yazılabilecekler</th><th>Ne yapar</th></tr></thead><tbody>
+<tr><td><code>SystemId</code></td><td><b>zorunlu</b></td><td>1 ve üstü bir sayı</td><td>Bu makinenin kimliği. Aynı ağdaki her makinede farklı olmalı.</td></tr>
+<tr><td><code>StateFolder</code></td><td><b>zorunlu</b></td><td>tam yol</td><td>Supervisor yeniden açıldığında gereken bilgiler burada saklanır: süreç kimlikleri, deneme sayıları.</td></tr>
+<tr><td><code>LogFolder</code></td><td>log dosyası yazılmaz</td><td>tam yol</td><td>Log dosyalarının klasörü.</td></tr>
+<tr><td><code>MaxSystemRestarts</code></td><td><code>3</code></td><td>0 – 1000</td><td><code>OnGiveUp = RestartAll</code> en çok kaç kez uygulanır. Dolunca <code>Continue</code> gibi davranılır.</td></tr>
+<tr><td><code>ScanPeriod</code></td><td><code>100ms</code></td><td>10ms – 1s</td><td>Supervisor exe'lere ne sıklıkla bakar.</td></tr>
+<tr><td><code>Priority</code></td><td><code>32</code></td><td>0 – 32</td><td>Supervisor'ın gerçek zamanlı önceliği; exe'lerinkinden yüksek olmalı. 0 normal önceliktir. İzin yoksa hata loglanır ve normal öncelikle çalışılır.</td></tr>
+<tr><td><code>HealthGroup</code></td><td><code>239.255.77.9:47110</code></td><td>multicast adresi ve port</td><td>Sağlık mesajlarının gittiği adres. Aynı ağdaki bütün makinelerde aynı olmalı.</td></tr>
+<tr><td><code>HealthInterface</code></td><td>işletim sistemi seçer</td><td>bu makinenin bir IP adresi</td><td>Mesajların çıkacağı ağ kartı. Makinede birden çok kart varsa yazın.</td></tr>
+<tr><td><code>HealthTtl</code></td><td><code>1</code></td><td>1 – 255</td><td>Mesaj kaç yönlendiriciden geçebilir. 1, aynı ağda kalır demektir.</td></tr>
+</tbody></table></div>
+  <h3 class="part"><code>[app.Ad]</code>: yalnızca exe'nin kendi bölümünde</h3>
+  <div class="card" style="overflow:auto"><table class="tbl keys"><thead><tr><th>Anahtar</th><th>Yazılmazsa</th><th>Yazılabilecekler</th><th>Ne yapar</th></tr></thead><tbody>
+<tr><td><code>Path</code></td><td><b>zorunlu</b></td><td>tam yol</td><td>Çalıştırılacak dosya.</td></tr>
+<tr><td><code>Arguments</code></td><td>argümansız</td><td>en çok 32 argüman</td><td>Boşlukla ayrılır. İçinde boşluk olan argüman çift tırnağa alınır.</td></tr>
+<tr><td><code>WorkingDirectory</code></td><td>Supervisor'ınki</td><td>tam yol</td><td>Exe'nin çalışacağı klasör.</td></tr>
+<tr><td><code>DependsOn</code></td><td>bağımsız</td><td>yukarıdaki exe adları, virgülle</td><td>Yazılan exe'ler hazır olmadan bu exe başlatılmaz. İşini 0 koduyla bitirmiş exe de hazır sayılır.</td></tr>
+<tr><td><code>Critical</code></td><td><code>no</code></td><td><code>yes</code>, <code>no</code></td><td><code>yes</code> ise bu exe'nin kaybı bütün sistemin sağlığını <code>Failed</code> yapar.</td></tr>
+<tr><td><code>OnGiveUp</code></td><td><code>Continue</code></td><td><code>Continue</code>, <code>StopAll</code>, <code>RestartAll</code></td><td>Deneme hakkı bitince ne yapılacağı. Yalnızca <code>Critical = yes</code> ile yazılabilir. <code>Reboot</code> henüz kabul edilmez.</td></tr>
+</tbody></table></div>
+  <h3 class="part">Hazır olma ve sağlık</h3>
+  <p class="sub">Bunlar ve sonraki tablodakiler <code>[defaults]</code> içine de yazılabilir.</p>
+  <div class="card" style="overflow:auto"><table class="tbl keys"><thead><tr><th>Anahtar</th><th>Yazılmazsa</th><th>Yazılabilecekler</th><th>Ne yapar</th></tr></thead><tbody>
+<tr><td><code>Health</code></td><td><code>Heartbeat</code></td><td><code>Heartbeat</code>, <code>ProcessOnly</code></td><td><code>Heartbeat</code>: exe sağlık mesajı gönderir, takılması da fark edilir. <code>ProcessOnly</code>: yalnızca çalışıp çalışmadığına bakılır.</td></tr>
+<tr><td><code>HeartbeatTimeout</code></td><td><code>2s</code></td><td>600ms – 24h</td><td>Mesaj bu kadar kesilirse exe takılmış sayılır.</td></tr>
+<tr><td><code>ReadyWhen</code></td><td><code>Reported</code></td><td><code>Reported</code>, <code>Alive</code></td><td><code>Reported</code>: exe "hazırım" deyince. <code>Alive</code>: <code>AliveFor</code> kadar ayakta kalınca.</td></tr>
+<tr><td><code>AliveFor</code></td><td><code>3s</code></td><td>1ms – 24h</td><td><code>ReadyWhen = Alive</code> için süre.</td></tr>
+<tr><td><code>StartTimeout</code></td><td><code>10s</code></td><td>1ms – 24h</td><td><code>ReadyWhen = Reported</code> için: bu sürede hazır olmayan exe başlayamamış sayılır.</td></tr>
+</tbody></table></div>
+  <h3 class="part">Yeniden başlatma ve kapatma</h3>
+  <div class="card" style="overflow:auto"><table class="tbl keys"><thead><tr><th>Anahtar</th><th>Yazılmazsa</th><th>Yazılabilecekler</th><th>Ne yapar</th></tr></thead><tbody>
+<tr><td><code>Restart</code></td><td><code>OnFailure</code></td><td><code>Never</code>, <code>OnFailure</code>, <code>Always</code></td><td><code>OnFailure</code>: çökme, takılma, 0 dışı çıkış kodu ya da exe'nin kendi isteği. <code>Always</code>: 0 koduyla kapansa da yeniden başlatılır.</td></tr>
+<tr><td><code>RestartDelay</code></td><td><code>1s</code></td><td>1ms – 24h</td><td>İlk denemeden önceki bekleme.</td></tr>
+<tr><td><code>RestartBackoff</code></td><td><code>2</code></td><td>1 – 10</td><td>Her bekleme öncekinin kaç katı olur. 1 yazılırsa hep aynı kalır.</td></tr>
+<tr><td><code>RestartDelayMax</code></td><td><code>30s</code></td><td>1ms – 24h</td><td>Beklemenin üst sınırı. <code>RestartDelay</code> değerinden kısa olamaz.</td></tr>
+<tr><td><code>MaxRetries</code></td><td><code>5</code></td><td>0 – 1000</td><td>Bu kadar denemeden sonra vazgeçilir. 0 yazılırsa ilk çökmede vazgeçilir.</td></tr>
+<tr><td><code>ResetAfter</code></td><td><code>60s</code></td><td>0s – 24h</td><td>Bu kadar sorunsuz çalışınca deneme sayısı sıfırlanır. <code>0s</code> yazılırsa hiç sıfırlanmaz.</td></tr>
+<tr><td><code>StopTimeout</code></td><td><code>5s</code></td><td>1ms – 24h</td><td>"Kapan" isteğinden sonra beklenen süre. Dolunca exe zorla kapatılır.</td></tr>
+<tr><td><code>OnDependencyLost</code></td><td><code>KeepRunning</code></td><td><code>KeepRunning</code>, <code>Restart</code></td><td>Bağımlı olduğu exe çalışırken düşerse: çalışmaya devam et ya da onunla birlikte yeniden başla.</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">05 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Exe "hazırım" desin</h3><p class="sub" style="margin:0"><code>ReportReady()</code> çağırmayan exe <code>StartTimeout</code> dolunca başlayamamış sayılır ve kapatılır. Mesaj göndermeyen exe'ye <code>Health = ProcessOnly</code> yazın.</p></div></div>
+    <div class="step"><div><h3>Exe "kapan" isteğine uysun</h3><p class="sub" style="margin:0"><code>StopSignal</code> bunu sağlar. Uymayan exe <code>StopTimeout</code> sonunda yarım kalan işiyle birlikte zorla kapatılır.</p></div></div>
+    <div class="step"><div><h3>Exe kendini arka plana atmasın</h3><p class="sub" style="margin:0">Başlattığı süreç hemen biten bir exe'yi Supervisor "kapandı" sayar. Exe ön planda çalışmalı, kendi kendini yeniden başlatmamalı; gerekiyorsa <code>RequestRestart()</code> ile istemeli.</p></div></div>
+    <div class="step"><div><h3>Her makineye ayrı <code>SystemId</code></h3><p class="sub" style="margin:0">Aynı ağda aynı numarayı kullanan ikinci Supervisor loga hata yazar. Aynı makinede ise ikinci Supervisor hiçbir exe başlatmadan çıkar.</p></div></div>
+    <div class="step"><div><h3>Bağımlı olunan exe yukarıda dursun</h3><p class="sub" style="margin:0"><code>DependsOn</code> yalnızca dosyada daha önce yazılmış exe'leri kabul eder. Böylece döngüsel bağımlılık yazılamaz.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Mod numarası 0 geçersizdir. Ortak modlar: Startup 1, Standby 2, Operational 3, Maintenance 4, Test 5, Sanitize 6, Shutdown 7. Projenin kendi modları 8 – 254 arasındadır.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">06 · GERÇEK ZAMAN</div>
+  <h2>RT thread'leri nasıl etkiler?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Exe'deki çağrı</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>Checkpoint::Touch()</code></td><td class="yes">✓</td><td>Tek bir atomic artış. RT döngüsünün her turunda çağrılabilir.</td></tr>
+      <tr><td><code>HealthClient::StartUp()</code>, <code>ShutDown()</code></td><td class="no">✗</td><td>Socket ve thread açar, kapatır. Yalnızca açılışta ve kapanışta.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Supervisor'ın kendi thread'i en yüksek RT düzeyinde çalışır (<code>Priority = 32</code>); işi çok kısadır. Böylece sonsuz döngüye giren bir RT exe onu durduramaz. Exe'lerin thread'lerini en çok 31. düzeyde tutun. Exe'ler Supervisor'ın önceliğini devralmaz.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">07 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden yalnızca sürece bakmak yetmiyor?</h3><div class="why"><p>Ana döngüsü takılmış bir exe de çalışıyor görünür. Checkpoint, döngünün gerçekten döndüğünü kanıtlar ve takılan yerin adını loga yazdırır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden denemeler arasında bekliyor?</h3><div class="why"><p>Açılır açılmaz çöken bir exe'yi durmadan başlatmak işlemciyi ve logu doldurur. Artan bekleme, geçici sorunun düzelmesine zaman tanır. Exe 60 saniye sorunsuz çalışınca sayaç sıfırlanır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Bağımlılık düşünce exe neden çalışmaya devam ediyor?</h3><div class="why"><p>Çoğu exe, karşı taraf geri gelince yeniden bağlanabilir. Birlikte yeniden başlaması gereken exe için <code>OnDependencyLost = Restart</code> yazılır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>"Failed" bildiren exe neden yeniden başlatılmıyor?</h3><div class="why"><p>Örneğin sensörü bozuk bir exe yeniden başlamakla düzelmez. Sağlığı bilen exe'nin kendisidir; yeniden başlamak işe yarayacaksa <code>RequestRestart()</code> ile ister.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Supervisor modları neden değiştirmiyor?</h3><div class="why"><p>Her exe kendi modunu yönetir ve bildirir. Supervisor modu bilir, loglar ve yayınlar; komut vermez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Supervisor'ı kim izliyor?</h3><div class="why"><p>İşletim sistemi. Linux'ta systemd, çöken Supervisor'ı 1 saniye sonra yeniden açar; o da çalışan exe'leri devralır.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Henüz yok:</b> <code>OnGiveUp = Reboot</code>, vazgeçilmiş bir exe'yi komutla yeniden deneme, ayar dosyasını çalışırken yeniden okuma. Supervisor'ın mesajları imzalı değildir: güvenilen bir ağ için tasarlanmıştır.</span></div>
+</section>
+
+<section id="trouble">
+  <div class="eyebrow">08 · SORUN GİDERME</div>
+  <h2>Logda ne görürseniz ne yapın?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Log ya da belirti</th><th>Nedeni</th><th>Çözüm</th></tr></thead>
+    <tbody>
+      <tr><td><code>Starting -&gt; Stopping (StartTimedOut)</code></td><td>Exe <code>StartTimeout</code> içinde "hazırım" demedi.</td><td><code>ReportReady()</code> çağrısını ekleyin, süreyi uzatın ya da <code>Health = ProcessOnly</code> yazın.</td></tr>
+      <tr><td><code>checkpoint Cycle is silent</code></td><td>O checkpoint'in döngüsü süresi içinde dönmedi.</td><td>Döngüde takılan çağrıyı bulun. Döngü gerçekten yavaşsa checkpoint süresini uzatın.</td></tr>
+      <tr><td><code>did not stop in time, ended by force</code></td><td>Exe "kapan" isteğine uymadı.</td><td><code>StopSignal</code> kullanın ya da <code>StopTimeout</code> değerini büyütün.</td></tr>
+      <tr><td><code>cannot be started</code></td><td>Dosya çalıştırılamıyor.</td><td>Yolu ve çalıştırma iznini denetleyin.</td></tr>
+      <tr><td><code>SystemId … is used by another Supervisor too</code></td><td>Ağda ya da bu makinede aynı numaralı ikinci bir Supervisor var.</td><td>Makinelere farklı <code>SystemId</code> verin.</td></tr>
+      <tr><td><code>no real-time priority</code></td><td>Supervisor'ın RT öncelik yetkisi yok.</td><td>Root olarak ya da <code>LimitRTPRIO</code> verilmiş servisle çalıştırın; istemiyorsanız <code>Priority = 0</code>.</td></tr>
+      <tr><td><code>no way to the network</code></td><td>Ağ kartı yok ya da kablo takılı değil.</td><td>Exe'ler yine izlenir. Ağ gelince kendiliğinden düzelir.</td></tr>
+      <tr><td><code>-&gt; GivenUp (…)</code></td><td>Deneme hakkı bitti.</td><td>Önceki satırlardaki nedeni giderin, sonra Supervisor'ı durdurup başlatın. Bu, bütün exe'leri kapatıp açar.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">09 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">İki exe: Sensor ve ona bağımlı Tracker. Tracker ilk açılışında bir saniye sonra bilerek takılır. Supervisor'ın bunu fark edip onu yeniden başlatması beklenir.</p>
+  <div class="codehead"><span>Dene</span><span>Supervisor deposunun içinde, derledikten sonra</span></div>
+<pre>mkdir -p /tmp/demo
+cp build/Supervisor/Supervisor build/Supervisor/examples/ExampleApp Examples/demo.ini /tmp/demo/
+/tmp/demo/Supervisor /tmp/demo/demo.ini     # Ctrl+C ile durdurun</pre>
+  <div class="codehead" style="margin-top:16px"><span>Examples/demo.ini</span><span>ayar dosyası</span></div>
+<pre># Two programs to try the Supervisor with: Tracker hangs once. How to run it is in the README.
+
+[supervisor]
+SystemId    = 1
+StateFolder = /tmp/demo/state
+
+[defaults]
+HeartbeatTimeout = 1s
+StopTimeout      = 1s
+
+[app.Sensor]
+Path     = /tmp/demo/ExampleApp
+Critical = yes
+
+[app.Tracker]
+Path      = /tmp/demo/ExampleApp
+Arguments = hang
+DependsOn = Sensor</pre>
+  <div class="codehead" style="margin-top:16px"><span>ExampleApp.cpp</span><span>iki exe de bu program</span></div>
+<pre class="hl">// A program the way the Supervisor likes it: it reports that it is ready and what it does, its main loop
+// proves that it still turns, and it ends when it is asked to. Started by hand it runs just the same.
+//
+//   ExampleApp            works until it is stopped
+//   ExampleApp hang       its loop hangs after a second, at the first start only: what the Supervisor is for
+
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/supervision/Checkpoint.h&gt;
+#include &lt;rt/ext/supervision/CommonMode.h&gt;
+#include &lt;rt/ext/supervision/HealthClient.h&gt;
+#include &lt;rt/os/StopSignal.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+using namespace rt::literals;
+using rt::ext::supervision::Checkpoint;
+using rt::ext::supervision::CommonMode;
+using rt::ext::supervision::GetCommonModeName;
+using rt::ext::supervision::HealthClient;
+
+namespace
+{
+
+constexpr rt::Duration TurnPeriod{20_ms};
+constexpr int HangingTurn{50};
+
+rt::Status Run(HealthClient&amp; health, bool isHanging)
+{
+    static rt::os::StopSignal stop{};
+    RT_TRY(stop.StartUp());
+    RT_TRY(health.StartUp({.ApplicationName = "ExampleApp"})); // the Supervisor's name for it takes its place
+
+    // The main loop turns every `TurnPeriod`; when it has not for 500 ms, it hangs.
+    RT_TRY_ASSIGN(const Checkpoint cycle, health.AddCheckpoint("Cycle", 500_ms));
+
+    health.ReportReady(); // now the programs that depend on this one are started
+    RT_TRY(health.SetMode(CommonMode::Operational, GetCommonModeName(CommonMode::Operational)));
+
+    for (int turn = 0; !stop.TryWaitFor(TurnPeriod); ++turn) // ends: SIGTERM, Ctrl+C or the Supervisor's request
+    {
+        cycle.Touch();
+        while (isHanging &amp;&amp; health.GetRestartCount() == 0 &amp;&amp; turn == HangingTurn) // never ends
+        {
+            rt::os::ThisThread::SleepFor(1_s);
+        }
+    }
+    return rt::Ok();
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    static HealthClient health{}; // static: too big for the stack
+    const bool isHanging{argc &gt; 1 &amp;&amp; rt::StringView{argv[1]} == "hang"};
+    const rt::Status result{Run(health, isHanging)};
+    health.ShutDown(); // last: the beats go on while the program ends
+    return result.IsOk() ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>gerçek çalıştırma; tarih ve bileşen adı çıkarıldı</span></div>
+<pre>23:17:39.659 INFO    system 1: 2 programs
+23:17:40.860 INFO    Sensor: started, process 20922
+23:17:40.860 INFO    Sensor: Waiting -&gt; Starting (Launch)
+23:17:40.959 INFO    Sensor: Starting -&gt; Healthy (Ready)
+23:17:40.959 INFO    Sensor: mode 3 Operational
+23:17:40.960 INFO    Tracker: started, process 20924
+23:17:40.960 INFO    Tracker: Waiting -&gt; Starting (Launch)
+23:17:41.059 INFO    Tracker: Starting -&gt; Healthy (Ready)
+23:17:41.059 INFO    Tracker: mode 3 Operational
+23:17:42.859 WARNING Tracker: checkpoint Cycle is silent
+23:17:43.759 WARNING Tracker: Healthy -&gt; Stopping (HeartbeatLost)
+23:17:43.759 INFO    system: Healthy -&gt; Degraded
+23:17:44.859 WARNING Tracker: did not stop in time, ended by force
+23:17:44.959 INFO    Tracker: ended: no beat, silent: Cycle
+23:17:44.959 WARNING Tracker: Stopping -&gt; Backoff (Exited)
+23:17:46.059 INFO    Tracker: Backoff -&gt; Waiting (RetryDue)
+23:17:46.060 INFO    Tracker: started, process 20928
+23:17:46.060 INFO    Tracker: Waiting -&gt; Starting (Launch)
+23:17:46.159 INFO    Tracker: Starting -&gt; Healthy (Ready)
+23:17:46.159 INFO    Tracker: mode 3 Operational
+23:17:46.159 INFO    system: Degraded -&gt; Healthy
+23:17:49.060 INFO    stopping every program
+23:17:49.159 INFO    Tracker: Healthy -&gt; Stopping (StopRequested)
+23:17:49.259 INFO    Tracker: ended: stopped
+23:17:49.259 INFO    Tracker: Stopping -&gt; Waiting (Exited)
+23:17:49.259 INFO    Sensor: Healthy -&gt; Stopping (StopRequested)
+23:17:49.261 INFO    system: Healthy -&gt; Degraded
+23:17:49.359 INFO    Sensor: ended: stopped
+23:17:49.359 INFO    Sensor: Stopping -&gt; Waiting (Exited)
+23:17:49.360 INFO    every program has stopped</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Tracker, Sensor hazır olunca başlatıldı. Takılan yerin adı (<code>Cycle</code>) loga yazıldı. Tracker'a önce kapanması söylendi, uymayınca zorla kapatıldı. Kapanışta sıra tersine döndü.</span></div>
+</section>
+</main>
+
+<footer>Supervisor · kullanım dokümanı · <a href="../rtframework/">RtFramework bileşenleri</a> · <a href="../dokuman/">Dokümantasyon</a></footer>
+
+<script>
+"use strict";
+(function () {
+  // Kurallar Supervisor'daki durum tablosunun (AppTable) aynısıdır.
+  var CASES = [
+    ["Çöktü", ["Healthy", "Backoff", "Waiting", "Starting", "Healthy"], "1 saniye beklenir ve yeniden başlatılır. Exe'ye neden kapandığı bildirilir."],
+    ["Takıldı", ["Healthy", "Stopping", "Backoff", "Waiting", "Starting", "Healthy"], "2 saniye sağlıklı atış gelmezse kapanması istenir. 5 saniyede kapanmazsa zorla kapatılır, sonra yeniden başlatılır."],
+    ["Hazır olmadı", ["Starting", "Stopping", "Backoff", "Waiting", "Starting"], "10 saniyede \"hazırım\" demeyen exe kapatılır ve yeniden denenir. Ona bağımlı olanlar bekler."],
+    ["Kendisi istedi", ["Healthy", "Stopping", "Backoff", "Waiting", "Starting", "Healthy"], "RequestRestart() çağıran exe düzgünce kapatılıp yeniden başlatılır. Bu da bir deneme sayılır."],
+    ["0 ile kapandı", ["Healthy", "Finished"], "İşi bitmiş sayılır ve yeniden başlatılmaz. Hep çalışması gereken exe için Restart = Always yazılır."],
+    ["Hakkı bitti", ["Healthy", "GivenUp"], "5 denemeden sonra vazgeçilir. Henüz başlamamış bağımlı exe'ler Blocked olur. Kritik exe için ne yapılacağını OnGiveUp söyler: Continue, StopAll ya da RestartAll."],
+    ["Sağlığı bozuk", ["Healthy", "Degraded", "Failed"], "Exe'nin kendi bildirdiği sağlık loglanır ve yayınlanır. Exe bu nedenle yeniden başlatılmaz."]
+  ];
+  var KIND = { Healthy: "ok", Finished: "ok", Starting: "busy", Stopping: "busy", Backoff: "busy", Degraded: "busy", GivenUp: "err", Failed: "err", Waiting: "" };
+  var bar = document.getElementById("cases"), flow = document.getElementById("flow"), text = document.getElementById("caseText");
+  function show(index) {
+    Array.prototype.forEach.call(bar.children, function (b, i) { b.classList.toggle("on", i === index); b.setAttribute("aria-pressed", i === index); });
+    flow.innerHTML = CASES[index][1].map(function (s) { return '<span class="st ' + KIND[s] + '">' + s + "</span>"; }).join('<span class="ar">→</span>');
+    text.textContent = CASES[index][2];
+  }
+  CASES.forEach(function (c, i) {
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "btn sm"; b.textContent = c[0]; b.onclick = function () { show(i); };
+    bar.appendChild(b);
+  });
+  show(0);
+
+  // AppTable::GetRetryDelay
+  function seconds(ms) {
+    return ms < 1000 ? ms + " ms" : (Math.round(ms / 100) / 10).toLocaleString("tr") + " sn";
+  }
+  function update() {
+    var v = ["d", "b", "m", "n"].map(function (id) { return +document.getElementById(id).value; });
+    var out = document.getElementById("delays"), total = document.getElementById("total");
+    var delay = Math.round(v[0] * 1000), most = Math.round(v[2] * 1000);
+    if (!(delay >= 1 && most >= delay && v[1] >= 1 && v[1] <= 10 && v[1] % 1 === 0 && v[3] >= 0 && v[3] <= 1000 && v[3] % 1 === 0)) {
+      out.textContent = "Supervisor bu değerleri kabul etmez"; total.textContent = "—"; return;
+    }
+    var list = [], sum = 0;
+    for (var i = 0; i < v[3]; ++i) { list.push(seconds(delay)); sum += delay; delay = Math.min(delay * v[1], most); }
+    out.textContent = list.length === 0 ? "yok: ilk çökmede vazgeçilir" : list.slice(0, 8).join(", ") + (list.length > 8 ? " …" : "");
+    total.textContent = seconds(sum);
+  }
+  ["d", "b", "m", "n"].forEach(function (id) { document.getElementById(id).addEventListener("input", update); });
+  update();
+})();
+</script>
+</body>
+</html>
