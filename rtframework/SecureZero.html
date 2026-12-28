@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · SecureZero</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>SecureZero<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · SECUREZERO</div>
+  <h1>Gizli veri tutan belleği<br><span class="grad">gerçekten sıfırla</span></h1>
+  <p class="lead"><code>rt::SecureZero</code> parola ya da key tutan belleği sıfırlar. Bir <code>memset</code>'ten farkı şudur: derleyici "bu bellek bir daha okunmuyor" diyerek bu yazmayı atamaz.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>fonksiyon: <code>Span</code> ya da nesne alır</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ve OS çağrısı</span></div>
+    <div class="stat"><b data-count="0">0</b><span>hata durumu: başarısız olamaz</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/memory/SecureZero.h&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/memory/SecureZero.h</code> ve <code>Src/RtBase/src/memory/SecureZero.cpp</code>, testler: <code>Src/RtBase/tests/memory/SecureZeroTest.cpp</code>. <a href="RecordManager.html">RecordManager</a>'ın <code>AsconCipher</code> sınıfı key'ini bununla siler.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">İşi biten bir key bellekte kalırsa, aynı belleği sonradan kullanan kod, bir core dump ya da bir debugger onu görebilir. İlk akla gelen <code>memset</code> ise tam bu yerde çalışmaz: nesnenin ömrü bitmek üzeredir, yazılan sıfırları kimse okumaz, optimize eden derleyici satırı siler.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ memset</span><span>Release derlemesinde kaybolabilir</span></div>
+<pre class="hl">void Connect()
+{
+    std::array&lt;std::byte, 32&gt; key{};
+    LoadKey(key);
+    Use(key);
+    std::memset(key.data(), 0, key.size());
+}   // key bir daha okunmuyor: derleyici memset'i atar</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::SecureZero</span><span>her derlemede yazılır</span></div>
+<pre class="hl">void Connect()
+{
+    std::array&lt;std::byte, 32&gt; key{};
+    LoadKey(key);
+    Use(key);
+    rt::SecureZero(key);
+}   // stack'te key'den iz kalmaz</pre></div>
+  </div>
+  <div class="warn"><b>!</b><span>Bu hata testte görünmez: Debug derlemesi <code>memset</code>'i yerinde bırakır, satır yalnızca optimize edilmiş derlemede kaybolur.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Nesne</button><button>Bellek parçası</button><button>Sınıf üyesi</button><button>Derlenmeyenler</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/memory/SecureZero.h&gt;
+
+std::array&lt;std::byte, 16&gt; key{};
+rt::SecureZero(key);           // bütün dizi
+
+rt::FixedString&lt;32&gt; password{};
+rt::SecureZero(password);      // harfler ve uzunluk: password.empty() == true
+
+struct Login { std::uint32_t Id{8}; std::array&lt;char, 16&gt; Password{}; };
+Login login{};
+rt::SecureZero(login);         // bütün üyeler ve aradaki padding
+// login.Id == 0: varsayılan değer (8) geri gelmez</pre></div>
+    <div class="tab">
+<pre class="hl">// Buffer'ın yalnızca kullanılan kısmı.
+std::array&lt;std::byte, 1024&gt; buffer{};
+rt::SecureZero(rt::Span&lt;std::byte&gt;(buffer).GetSubspan(0, used));
+
+// Span verilince silinen, Span'in kendisi değil gösterdiği elemanlardır.
+void Decrypt(rt::Span&lt;std::byte&gt; plain)
+{
+    // ...
+    rt::SecureZero(plain);
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Silmeyi destructor'a koymak unutmayı önler: her çıkış yolunda çalışır.
+class Session
+{
+public:
+    ~Session() { rt::SecureZero(key); }
+    Session(const Session&amp;) = delete;             // kopya, silinmesi gereken ikinci bir yerdir
+    Session&amp; operator=(const Session&amp;) = delete;
+
+private:
+    std::array&lt;std::byte, 16&gt; key{};
+};</pre></div>
+    <div class="tab">
+<pre class="hl">char* first = buffer;
+rt::SecureZero(first);         // DERLENMEZ: adres silinir, parola kalırdı
+
+rt::StringView password{"..."};
+rt::SecureZero(password);      // DERLENMEZ: view, harflerin sahibi değildir
+
+const std::array&lt;std::byte, 16&gt; key{};
+rt::SecureZero(key);           // DERLENMEZ: const bellek
+
+std::string text;
+rt::SecureZero(text);          // DERLENMEZ: trivially copyable değil</pre>
+<div class="tip"><b>✓</b><span>Elinde pointer ve uzunluk varsa <code>rt::Span</code> kur: <code>rt::SecureZero(rt::Span(first, count))</code>.</span></div></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Derleyicinin yazmayı atamaması için belleğin okunduğuna inanması ya da yazmanın gözlenebilir sayılması gerekir. Hangisinin kullanıldığı derleyiciye bağlıdır; davranış aynıdır.</p>
+  <div class="grid g2">
+    <div class="card"><h3>GCC ve Clang</h3>
+      <p class="sub" style="margin:0">Sıradan bir <code>memset</code>, ardından boş bir <code>asm</code> ifadesi. Bu ifade hiçbir komut üretmez, ama derleyiciye "bu belleği okuyorum" der. Hız <code>memset</code> hızıdır.</p></div>
+    <div class="card"><h3>MSVC</h3>
+      <p class="sub" style="margin:0"><code>volatile</code> yazmalarla byte byte sıfırlanır. <code>volatile</code> yazma atılamaz ve birleştirilemez; bu yüzden büyük bellekte <code>memset</code>'ten yavaştır.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Her kopyayı ayrı sil</h3><p class="sub" style="margin:0">Yalnızca verilen bellek sıfırlanır. Key'i bir fonksiyona değerle verdiysen ya da başka bir buffer'a kopyaladıysan orası da silinmelidir. En iyisi hiç kopyalamamaktır.</p></div></div>
+    <div class="step"><div><h3>Neyi silmediğini bil</h3><p class="sub" style="margin:0">Register'lar, derleyicinin stack'e koyduğu ara değerler, swap alanı ve daha önce alınmış bir core dump bu fonksiyonun erişimi dışındadır.</p></div></div>
+    <div class="step"><div><h3>İçerideki pointer izlenmez</h3><p class="sub" style="margin:0">Silinen struct'ın içinde bir pointer ya da view varsa yalnızca adres sıfırlanır; gösterdiği belleği ayrıca sil.</p></div></div>
+    <div class="step"><div><h3>Sıfır geçerli bir değer olmalı</h3><p class="sub" style="margin:0">Nesneyi sildikten sonra kullanacaksan bütün byte'ların sıfır olduğu hâl o tip için anlamlı olmalıdır. Üyelerin varsayılan değerleri geri gelmez.</p></div></div>
+    <div class="step"><div><h3>Dosya silmez</h3><p class="sub" style="margin:0">Diskteki veri bu fonksiyonun işi değildir.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>SecureZero(object)</code></td><td class="yes">✓</td><td>Süre derlemede bilinen <code>sizeof</code>'a bağlıdır; heap, lock ve OS çağrısı yoktur.</td></tr>
+      <tr><td><code>SecureZero(span)</code>, küçük bellek</td><td class="yes">✓</td><td>Aynı; süre byte sayısıyla doğru orantılıdır.</td></tr>
+      <tr><td><code>SecureZero(span)</code>, megabyte'larca bellek</td><td class="mid">~</td><td>Beklemez, ama cycle'ın süresini yer. Parçalara böl ya da RT olmayan bir thread'e bırak.</td></tr>
+      <tr><td>Başka bir thread aynı belleği kullanırken</td><td class="no">✗</td><td>Senkronizasyon yapmaz; bu bir data race'tir.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>explicit_bzero</code> ya da <code>SecureZeroMemory</code> değil?</h3><div class="why"><p>Her platformda adı ve başlığı farklıdır, bazılarında hiç yoktur. RtBase OS başlığı kullanmaz; bu yöntem yalnızca derleyiciye dayanır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden kendini silen bir tip yok?</h3><div class="why"><p>Bir destructor'a tek satır yazmak yeterlidir. Ayrı bir tip erişim, taşıma ve log'a yazılma gibi kuralları da beraberinde getirirdi.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden pointer ve view derlenmiyor?</h3><div class="why"><p>İkisi de "nesne" sayılırsa yalnızca adres sıfırlanır, gizli veri yerinde kalır ve kod doğru görünür. Böyle bir hatanın derlemede yakalanması gerekir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Status</code> dönmüyor?</h3><div class="why"><p>Başarısız olabileceği bir durum yoktur. Boş bir <code>Span</code> de geçerlidir: yapılacak iş yoktur.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Paroladan bir key üretiliyor ve parola hemen siliniyor. Key bir oturum nesnesine kopyalanıyor; dışarıdaki kopya elle, oturumdaki kopya destructor'da siliniyor. Son adım bir satırın yalnızca gizli kısmını siliyor.</p>
+  <div class="codehead"><span>SecureZeroExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Parola kullanılır kullanılmaz bellekten silinir: hangi yoldan çıkılırsa çıkılsın.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/memory/SecureZero.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using SessionKey = std::array&lt;std::uint8_t, 8&gt;;
+
+// Key'i tutan sınıf onu destructor'ında siler: sahibi unutamaz.
+class Session
+{
+public:
+    explicit Session(const SessionKey&amp; key) :
+        key(key)
+    { }
+    ~Session() { rt::SecureZero(key); }
+    Session(const Session&amp;) = delete;
+    Session&amp; operator=(const Session&amp;) = delete;
+    Session(Session&amp;&amp;) = delete;
+    Session&amp; operator=(Session&amp;&amp;) = delete;
+
+    [[nodiscard]] unsigned Sign(unsigned value) const { return value ^ key[0]; }
+
+private:
+    SessionKey key;
+};
+
+// Örnek içindir, gerçek bir key türetme yöntemi değildir.
+SessionKey MakeKey(rt::StringView password)
+{
+    SessionKey key{};
+    for (std::size_t i = 0; i &lt; password.size(); ++i) // ends: her harf bir kez
+    {
+        key[i % key.size()] ^= static_cast&lt;std::uint8_t&gt;(password[i]);
+    }
+    return key;
+}
+
+template &lt;typename T&gt;
+int CountNonZero(rt::Span&lt;const T&gt; memory)
+{
+    int count{0};
+    for (const T&amp; value : memory) // ends: her eleman bir kez
+    {
+        count += value != T{} ? 1 : 0;
+    }
+    return count;
+}
+
+int main()
+{
+    rt::FixedString&lt;16&gt; password{"kedi-42"};
+    SessionKey key{MakeKey(password.GetView())};
+    std::printf("parola: %zu harf, key: dolu %d byte\n", password.size(), CountNonZero&lt;std::uint8_t&gt;(key));
+
+    rt::SecureZero(password); // key üretildi, parolaya gerek kalmadı
+    std::printf("parola silindi: %zu harf\n", password.size());
+
+    const Session session{key}; // Session kendi kopyasını tutar...
+    rt::SecureZero(key);        // ...bu kopya ayrıca silinmelidir
+    std::printf("key silindi: dolu %d byte\n", CountNonZero&lt;std::uint8_t&gt;(key));
+    std::printf("oturum çalışıyor: %u\n", session.Sign(1));
+
+    // Yalnızca kullanılan parça: Span ile.
+    std::array&lt;char, 12&gt; line{'P', 'I', 'N', '=', '1', '2', '3', '4'};
+    rt::SecureZero(rt::Span&lt;char&gt;(line).GetSubspan(4, 4));
+    std::printf("satır: \"%s\", dolu %d byte\n", line.data(), CountNonZero&lt;char&gt;(line));
+    return 0;
+} // session burada biter: destructor'ı key'ini siler</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>parola: 7 harf, key: dolu 7 byte
+parola silindi: 0 harf
+key silindi: dolu 0 byte
+oturum çalışıyor: 106
+satır: "PIN=", dolu 4 byte</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Key iki yerdedir: <code>main</code>'deki dizi ve <code>Session</code>'ın üyesi. Biri silinince öteki durur; oturum bu yüzden çalışmaya devam eder. Her kopyanın kendi silinme yeri vardır.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · SecureZero · kod: <code>Src/RtBase/include/rt/memory/SecureZero.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+</body>
+</html>
