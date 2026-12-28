@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Sanitizer</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.sz { display: grid; gap: 12px }
+.sz .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.sz .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px }
+.sz .box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.sz .box small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px }
+.sz .box b { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere }
+.sz .box.ok { border-color: var(--ok-line); background: var(--ok-bg) }
+.sz .box.ok b { color: var(--ok-ink) }
+.sz .box.now { border-color: var(--info-line); background: var(--info-bg) }
+.sz .box.now b { color: var(--info-ink) }
+.sz .box.retry { border-color: var(--busy-line); background: var(--busy-bg) }
+.sz .box.retry b { color: var(--busy-ink) }
+.sz .box.err { border-color: var(--err-line); background: var(--err-bg) }
+.sz .box.err b { color: var(--err-ink) }
+.sz .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 150px; overflow-wrap: anywhere; white-space: pre-wrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>ext<span>::</span>sanitizer<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#ssd">SSD</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · SANITIZER</div>
+  <h1>Tek komutla<br><span class="grad">geride veri bırakma</span></h1>
+  <p class="lead"><code>rt::ext::sanitizer::Sanitizer</code> bir sistemin gizli verisini siler: bellekteki key'leri, projenin kendi adımlarını (NVRAM, donanımdaki key), dosya ve dizinleri. Kendi thread'inde çalışan bir Active Object'tir; ne kadar ilerlediğini ve neyin silinemediğini söyler.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="4">0</b><span>hedef türü: bellek, adım, dosya, boş alan</span></div>
+    <div class="stat"><b data-count="1">0</b><span>çağrı: <code>Erase()</code>, hemen döner</span></div>
+    <div class="stat"><b data-count="64">0</b><span>hedefe kadar, hepsi <code>StartUp()</code>'ta denetlenir</span></div>
+    <div class="stat"><b data-count="0">0</b><span>çalışırken framework'ün heap kullanımı</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtExt/Sanitizer/</code>, CMake hedefi <code>Rt::Ext::Sanitizer</code>. Windows için yazıldı, orada henüz çalıştırılmadı.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bir cihaz elden çıkarken, el değiştirirken ya da bir tehlike anında içindeki veri silinmelidir. Elle yazılan silme kodu çoğunlukla üç yerde eksik kalır: silinen dosyanın içeriği diskte durur, bir hata geri kalan her şeyi durdurur, sonunda da neyin kaldığını kimse bilmez.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Elle</span><span>ad gider, içerik kalır</span></div>
+<pre class="hl">rt::Status EraseAll()
+{
+    // Yalnızca ad silinir; içerik diskte durur.
+    RT_TRY(FileSystem::Remove("/data/run-0001.rec"));
+    // Yukarıdaki hata verirse buraya hiç gelinmez:
+    RT_TRY(FileSystem::Remove("/data/device.cfg"));
+    key.fill(std::byte{0}); // derleyici bunu atabilir
+    return rt::Ok();
+}   // çağıran thread bütün bu süre bekledi</pre></div>
+    <div class="good"><div class="codehead"><span>✓ Sanitizer</span><span>hedefler bir tablo</span></div>
+<pre class="hl">static const std::array memory{
+    MemoryTarget{.Name = "key", .Region = key}};
+static constexpr std::array Files{
+    FileTarget{.Path = "/data/records"},
+    FileTarget{.Path = "/data/device.cfg"}};
+
+static Sanitizer sanitizer{{.Memory = memory,
+                             .Files = Files,
+                             .Listener = &amp;report}};
+// ...
+RT_TRY(sanitizer.Erase()); // hemen döner</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Kurulum</button><button>Sonucu dinle</button><button>Kendi adımın</button><button>Dosya ve dizin</button><button>Boş alan</button><button>SysMode ile</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/sanitizer/Sanitizer.h&gt;
+using namespace rt::ext::sanitizer;
+
+// Tablolar ve içlerindeki metinler kopyalanmaz: Sanitizer'dan uzun yaşamalıdır.
+static Sanitizer sanitizer{{.Memory = memory, .Files = Files, .Listener = &amp;report}};
+
+RT_TRY(sanitizer.StartUp({.Thread = {.Name = "sanitizer", .Priority = rt::os::ThreadPriority::Normal()},
+                          .MailboxCapacity = 4,
+                          .UrgentMailboxCapacity = 1,
+                          .TimerCapacity = 1,          // yeniden denemeden önceki bekleme
+                          .PendingRequestCapacity = 0},
+                         pool));                       // yanlış hedef burada hata döner
+RT_TRY(sanitizer.Start());
+
+RT_TRY(sanitizer.Erase());                             // her thread'den, hemen döner
+const SanitizerStatus status{sanitizer.GetStatus()};   // her thread'den: phase, sayılar, yazılan byte</pre></div>
+    <div class="tab">
+<pre class="hl">class Report final : public ISanitizerListener
+{
+public:
+    // Son denemeden sonra da silinemeyen her hedef için bir kez.
+    virtual void OnTargetFailed(const TargetFailure&amp; failure) override
+    {
+        RT_LOG_ERROR(failure.Name, " silinemedi: ", failure.Error);
+    }
+
+    // Phase değişince ve bir hedef daha silinince.
+    virtual void OnStatusChanged(const SanitizerStatus&amp; status) override
+    {
+        if (status.Phase == SanitizerPhase::Complete)   { /* hepsi silindi */ }
+        if (status.Phase == SanitizerPhase::Incomplete) { /* status.FailedCount hedef kaldı */ }
+    }
+};</pre>
+<div class="warn"><b>!</b><span>İkisi de Sanitizer'ın thread'inde çağrılır: kısa sürer, beklemez. Uzun iş için ilgili component'e bir message gönder.</span></div></div>
+    <div class="tab">
+<pre class="hl">// Sanitizer'ın bilmediği yerler: NVRAM, güvenlik çipindeki key, kendi belleğini silen bir nesne.
+class NvramStep final : public IEraseStep
+{
+public:
+    [[nodiscard]] virtual rt::Status Erase() override
+    {
+        return nvram.Fill(0); // zaten silinmişse de Ok dönmeli: yeniden çağrılabilir
+    }
+};
+
+static NvramStep nvramStep;
+static const std::array steps{StepTarget{.Name = "nvram", .Step = &amp;nvramStep}};</pre>
+<div class="tip"><b>✓</b><span>Adım cihazı bekleyebilir. O sürede yalnızca Sanitizer'ın kendi thread'i bekler, ama stop da adımın bitmesini bekler.</span></div></div>
+    <div class="tab">
+<pre class="hl">static constexpr std::array Files{
+    // Dizin: içindeki her şey, alt dizinlerle birlikte. Dizinin kendisi kalır.
+    FileTarget{.Path = "/data/records"},
+
+    // Zaten şifreli yazılmış veri: üzerine yazmaya gerek yok, key'i silmek yeter.
+    FileTarget{.Path = "/data/video", .Method = EraseMethod::DeleteOnly},
+
+    // Tek dosya. Orada yoksa silinmiş sayılır.
+    FileTarget{.Path = "/data/device.cfg"},
+};
+
+// StartUp()'ta reddedilen path'ler (hata: Err::...)
+//   "/"  "C:/"          PathIsRoot
+//   "records"           PathNotAbsolute   programın çalıştığı dizine göre değişirdi
+//   "/data/../etc"      PathHasParent
+//   ""                  PathInvalid</pre>
+<div class="note"><b>ℹ</b><span>Dizindeki bir symbolic link'in yalnızca kendisi silinir; gösterdiği yere dokunulmaz. Hedefin kendisi bir link ise hata verir (<code>Err::TargetIsLink</code>).</span></div></div>
+    <div class="tab">
+<pre class="hl">// Diğer hedefler bittikten sonra diskin boş alanını random veriyle doldurur, sonra geri verir.
+static constexpr std::array Disks{
+    FreeSpaceTarget{.Folder = "/data", .Passes = 1}, // 0: kapalı
+};
+static Sanitizer sanitizer{{.Files = Files, .FreeSpace = Disks, .Listener = &amp;report}};
+
+// SanitizerPhase::FillingFreeSpace gelince diğer hedeflerin işi bitmiştir.</pre>
+<div class="warn"><b>!</b><span>Bir pass, boş alan kadar yazar: yüzlerce GB'lık bir diskte uzun sürer ve pass'in sonunda disk doludur. O sırada başka hiçbir şey o diske yazmamalıdır.</span></div></div>
+    <div class="tab">
+<pre class="hl">// Silmenin ne zaman başlayacağı projenin kararıdır. SysMode kullanan bir projede:
+//   Sanitize mode'una girince:   sanitizer.Erase()
+//   Complete gelince:            sysMode.PostEvent(EraseDone)
+//   Incomplete gelince:          sysMode.PostEvent(EraseFailed)
+virtual void OnStatusChanged(const SanitizerStatus&amp; status) override
+{
+    if (status.Phase == SanitizerPhase::Complete)
+    {
+        static_cast&lt;void&gt;(sysMode.PostEvent(Device::EraseDone));
+    }
+}</pre>
+<div class="tip"><b>✓</b><span>Silme sürerken güç kesilirse: mode <code>ResumeAfterRestart</code> ile işaretliyse <a href="SysMode.html">SysMode</a> yeniden Sanitize'da açılır ve proje <code>Erase()</code>'i yine çağırır.</span></div></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Önce en hızlı ve en önemli olan gider: key'ler. Başarısız olan bir hedef diğerlerini bekletmez; tur bitince yeniden denenir. Aşağıdaki model aynı sırayı izler (<code>Attempts = 3</code>).</p>
+  <div class="card sz">
+    <div class="boxes" id="szBoxes"></div>
+    <div class="row">
+      <button class="btn pri" data-a="erase">Erase()</button>
+      <button class="btn" data-a="step">Sıradaki adım</button>
+      <button class="btn" data-a="lock">device.cfg kilitli</button>
+      <button class="btn" data-a="power">Güç kesilir</button>
+      <button class="btn" data-a="reset">Sıfırla</button>
+    </div>
+    <div class="log" id="szLog"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Hedef</th><th>Ne yapılır</th></tr></thead>
+    <tbody>
+      <tr><td><code>MemoryTarget</code></td><td><a href="SecureZero.html"><code>rt::SecureZero()</code></a>: derleyicinin atamadığı bir sıfırlama</td></tr>
+      <tr><td><code>StepTarget</code></td><td>Projenin <code>IEraseStep::Erase()</code>'i</td></tr>
+      <tr><td><code>FileTarget</code>, <code>Overwrite</code></td><td>Dosyanın tamamına bir kez sıfır yazılır → <code>fsync</code> → silinir. Yazma ya da <code>fsync</code> hata verirse dosya <b>silinmez</b>: adı gitse silinmiş sanılırdı</td></tr>
+      <tr><td><code>FileTarget</code>, <code>DeleteOnly</code></td><td>Yalnızca silinir</td></tr>
+      <tr><td><code>FreeSpaceTarget</code></td><td><code>.rt-sanitizer-fill</code> dizinine disk dolana kadar random veri → <code>fsync</code> → silinir; her pass için yeniden</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>Parça parça.</b> Bir dosya 64 KB'lık parçalarla yazılır, her 16 MB'ta bir <code>fsync</code> edilir. Thread en çok yaklaşık 20 ms çalışıp mailbox'ına bakar. Stop isteği eldeki parça (ya da projenin adımı) bitince etkili olur; silme <code>Incomplete</code> ile biter, kalan hedefler <code>Err::Stopped</code> ile bildirilir.</span></div>
+</section>
+
+<section id="ssd">
+  <div class="eyebrow">04 · SINIRLAR</div>
+  <h2>SSD'de üzerine yazmak garanti değildir</h2>
+  <p class="sub">SSD, eMMC ve SD kart aynı adrese yazılan veriyi başka bir yere koyar; eski içerik, çip o yeri yeniden kullanana kadar durur ve çipi söken biri onu okuyabilir. Hiçbir program diskin yedek alanına ulaşamaz.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Yöntem</th><th>Klasik disk (HDD)</th><th>SSD, eMMC, SD</th></tr></thead>
+    <tbody>
+      <tr><td>Yalnızca silmek</td><td class="no">içerik kalır</td><td class="no">içerik kalabilir</td></tr>
+      <tr><td><code>Overwrite</code></td><td class="yes">içerik gider</td><td class="mid">eski kopya bir süre kalabilir</td></tr>
+      <tr><td><code>Overwrite</code> + boş alanı doldurmak</td><td class="yes">içerik gider</td><td class="mid">kalma olasılığı düşer, sıfır olmaz</td></tr>
+      <tr><td>Veriyi baştan şifreli yazmak, sonra key'i silmek</td><td class="yes">✓</td><td class="yes">✓ en sağlamı: key hiç diske yazılmadıysa</td></tr>
+    </tbody></table></div>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Öneri.</b> Gizli veriyi şifreli yaz (kayıtlar için <a href="RecordManager.html">RecordManager</a>'ın encryption'ı), key'i bellekte ya da bir güvenlik çipinde tut. O zaman silmek milisaniyeler sürer: <code>MemoryTarget</code> ya da <code>StepTarget</code> yeterlidir, dosyalar <code>DeleteOnly</code> olabilir.</span></div>
+  <div class="warn"><b>!</b><span>Sıkıştıran, snapshot alan ya da copy-on-write çalışan file system'lerde (Btrfs, ZFS, sıkıştırma açık NTFS) üzerine yazmak eski içeriğe hiç dokunmaz. Yedekler, swap alanı ve core dump'lar da ayrıca düşünülmelidir.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">05 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Önce kapat, sonra sil</h3><p class="sub" style="margin:0"><code>Erase()</code>'ten önce uygulama hedef dosyaları kapatır (kayıtlar, log dosyası) ve hedef belleği kullanmayı bırakır. Açık bir dosya Windows'ta silinemeyebilir; POSIX'te silinir, ama yazan program yer tutmaya devam eder.</p></div></div>
+    <div class="step"><div><h3>Silme sürerken kimse yazmaz</h3><p class="sub" style="margin:0">Hedef dizinlere, boş alan doldurulurken de o diske başka kimse yazmamalıdır. Bunu uygulama garanti eder, Sanitizer denetlemez. Yalnızca bir dizin silindikten sonra boş kalmamışsa bunu fark eder: <code>Err::FolderNotEmpty</code>.</p></div></div>
+    <div class="step"><div><h3>Güç kesilirse yeniden çağır</h3><p class="sub" style="margin:0">Sanitizer başlamış bir silmeyi hiçbir yere yazmaz ve kendiliğinden başlatmaz. Yeniden açılışta <code>Erase()</code> çağrılır; baştan başlar, zaten silinmiş olanlar zaman almaz, yarım kalan doldurma dosyası da silinir.</p></div></div>
+    <div class="step"><div><h3><code>Complete</code> gelmeden bitti sayma</h3><p class="sub" style="margin:0"><code>Erase()</code>'in <code>Ok</code> dönmesi yalnızca başladığını söyler. Sonuç listener'dadır; <code>Incomplete</code> gelirse hangi hedefin neden kaldığı bildirilmiştir ve <code>Erase()</code> yeniden çağrılabilir.</p></div></div>
+    <div class="step"><div><h3>Hedef dizinde ne olduğunu bil</h3><p class="sub" style="margin:0">İçindeki her şey silinir; oraya mount edilmiş başka bir diskin dosyaları da. Path'in ortasındaki bir link izlenir: yalnızca path'in sonundaki ad link olamaz. Hard link'li bir dosyanın içeriği diğer adlarında da sıfırlanır.</p></div></div>
+    <div class="step"><div><h3>Nesne <code>static</code> olur</h3><p class="sub" style="margin:0">İçinde yazma buffer'ı vardır, yaklaşık 80 KB'tır: stack'e konmaz.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">06 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>Erase()</code></td><td class="yes">✓</td><td>Bir message gönderir ve döner. Kısa süreli bir mutex alır (priority inheritance'lı).</td></tr>
+      <tr><td><code>GetStatus()</code></td><td class="yes">✓</td><td>Aynı mutex altında küçük bir kopya.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Start()</code></td><td class="no">✗</td><td>Startup phase: bellek ayırır, thread oluşturur.</td></tr>
+      <tr><td>Listener ve <code>IEraseStep</code></td><td class="mid">~</td><td>Sanitizer'ın thread'inde çalışır. Listener beklememelidir; adım bekleyebilir.</td></tr>
+      <tr><td>Silmenin kendisi</td><td class="no">✗</td><td>Diski bekler. Kendi thread'indedir: ona düşük bir öncelik ver.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Silme sırasında framework heap kullanmaz; C kütüphanesi bir dizini açarken kullanabilir. Yoğun yazma diski meşgul eder: aynı diski kullanan başka bir thread yavaşlar.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">07 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden bir hata silmeyi durdurmaz?</h3><div class="why"><p>Silmede amaç geride en az veriyi bırakmaktır. Bozuk bir sektör yüzünden diğer hedefler yerinde kalmamalıdır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden tek tur sıfır?</h3><div class="why"><p>Bugünün disklerinde ikinci tur bir şey kazandırmaz: HDD'de ilk tur yeter, SSD'de ise sorun tur sayısı değil, yazılanın başka bir yere gitmesidir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden doldurma verisi random?</h3><div class="why"><p>Bazı SSD'ler sıfırları ya da birbirinin aynı blokları hiç saklamaz; random veri gerçekten yazılmak zorundadır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden yarım kalan silmeyi hatırlamıyor?</h3><div class="why"><p>Hangi modda açılacağına sistem karar verir. Ayrı bir not, o kararla çelişebilecek ikinci bir kaynak olurdu.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden iptal yok?</h3><div class="why"><p>Yarım silinmiş bir sistem kimsenin istediği bir durum değildir. Program kapanacaksa <code>RequestStop()</code> yeter; sonuç <code>Incomplete</code> olur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden relative path ve <code>..</code> yasak?</h3><div class="why"><p>Sanitizer bütün bir dizini siler. Path'in neyi gösterdiği, programın nereden başlatıldığına bağlı olmamalıdır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden üzerine yazılamayan dosya silinmiyor?</h3><div class="why"><p>Adı gitseydi içeriği diskte kalır, ama kimse onu bulup yeniden deneyemezdi.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden SysMode'a bağlı değil?</h3><div class="why"><p>SysMode kullanmayan programlar da veri siler. İkisini projenin bir satırlık event'i bağlar.</p></div></div>
+  </div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">08 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir kayıt cihazı temizleniyor: bellekteki key, NVRAM, kayıt dizini ve ayar dosyası. NVRAM ilk denemede meşgul; Sanitizer diğerlerini bitirip ona geri dönüyor.</p>
+  <div class="codehead"><span>SanitizerExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Örnek: bir kayıt cihazı, elden çıkarılmadan önce temizlenir.
+//
+//   bellek    kayıtları şifreleyen anahtar
+//   NVRAM     cihazın kimliği; projenin kendi adımı (burada ilk deneme bilerek başarısız olur)
+//   disk      records/ dizini, içindeki her şeyle birlikte; ve ayar dosyası
+//
+// Silme Sanitizer'ın thread'inde yürür. main() yalnızca başlatır ve sonunu bekler; gerçek bir
+// uygulamada bekleyen yoktur, listener sonucu bir event olarak ilgili component'e gönderir.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/sanitizer/Sanitizer.h&gt;
+#include &lt;rt/os/File.h&gt;
+#include &lt;rt/os/FileSystem.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;filesystem&gt;
+#include &lt;string&gt;
+#include &lt;system_error&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::sanitizer;
+using rt::os::FileSystem;
+
+using Path = rt::FixedString&lt;FileSystem::MaxPathLength&gt;;
+
+struct Limits
+{
+    static constexpr std::uint32_t Attempts{3};
+    static constexpr rt::Duration RetryInterval{50_ms};
+    static constexpr rt::Duration LongestWait{10_s};
+};
+
+// Projenin kendi adımı. Bir hata dönerse Sanitizer diğer hedeflere geçer, sonra yeniden dener.
+class NvramStep final : public IEraseStep
+{
+public:
+    [[nodiscard]] virtual rt::Status Erase() override
+    {
+        ++attempt;
+        std::printf("nvram: deneme %d\n", attempt);
+        return attempt == 1 ? rt::Status{rt::ErrKind::Busy} : rt::Ok();
+    }
+
+private:
+    int attempt{0};
+};
+
+// Sanitizer'ın thread'inde çağrılır: kısa sürer, hiçbir şeyi beklemez.
+class Report final : public ISanitizerListener
+{
+public:
+    [[nodiscard]] rt::Status StartUp() { return ended.StartUp(0, 1); }
+
+    virtual void OnTargetFailed(const TargetFailure&amp; failure) override
+    {
+        std::printf("SİLİNEMEDİ: %s: %s\n", failure.Name.data(), failure.Error.GetMessageText().data());
+    }
+
+    virtual void OnStatusChanged(const SanitizerStatus&amp; status) override
+    {
+        std::printf("%-14s %u/%u\n", GetPhaseName(status.Phase).data(), status.ErasedCount, status.TargetCount);
+        if (status.Phase == SanitizerPhase::Complete || status.Phase == SanitizerPhase::Incomplete)
+        {
+            ended.Give();
+        }
+    }
+
+    [[nodiscard]] bool WaitForEnd() { return ended.TryTakeFor(Limits::LongestWait); }
+
+private:
+    rt::os::Semaphore ended;
+};
+
+class Device
+{
+public:
+    rt::Status Prepare();
+    rt::Status Sanitize();
+
+private:
+    rt::Status MakeFile(const Path&amp; path, rt::StringView content);
+
+    std::array&lt;std::byte, 16&gt; key{};
+    Path records;
+    Path record;
+    Path config;
+    NvramStep nvram;
+    Report report;
+
+    std::array&lt;MemoryTarget, 1&gt; memoryTargets{};
+    std::array&lt;StepTarget, 1&gt; stepTargets{};
+    std::array&lt;FileTarget, 2&gt; fileTargets{};
+    rt::core::MessagePool pool;
+};
+
+rt::Status Device::MakeFile(const Path&amp; path, rt::StringView content)
+{
+    rt::os::File file;
+    RT_TRY(file.StartUp(
+        {.Path = path, .Access = rt::os::FileAccess::Write, .Creation = rt::os::FileCreation::CreateOrTruncate}));
+    RT_TRY(file.Write({reinterpret_cast&lt;const std::byte*&gt;(content.data()), content.size()})); // yazının byte'ları
+    return file.Close();
+}
+
+// Örneğin verisini hazırlar: anahtar, records/2026/run-0001.rec ve device.cfg.
+rt::Status Device::Prepare()
+{
+    std::error_code error;
+    const std::string root{std::filesystem::current_path(error).generic_string()};
+    if (error)
+    {
+        return rt::ErrKind::NotFound;
+    }
+    RT_TRY(records.Assign({root.data(), root.size()}));
+    RT_TRY(records.Append("/rt-example-sanitizer/records"));
+    record = records;
+    RT_TRY(record.Append("/2026"));
+    RT_TRY(FileSystem::MakeDirectories(record));
+    RT_TRY(record.Append("/run-0001.rec"));
+    RT_TRY(config.Assign({root.data(), root.size()}));
+    RT_TRY(config.Append("/rt-example-sanitizer/device.cfg"));
+
+    constexpr std::byte KeyByte{0x5A}; // gerçek bir key random olurdu
+    key.fill(KeyByte);
+    RT_TRY(MakeFile(record, "konum, hiz, zaman"));
+    return MakeFile(config, "unit = 17");
+}
+
+rt::Status Device::Sanitize()
+{
+    // Tablolar ve içlerindeki metinler kopyalanmaz: Sanitizer'dan uzun yaşarlar.
+    memoryTargets = {MemoryTarget{.Name = "kayit anahtari", .Region = key}};
+    stepTargets = {StepTarget{.Name = "nvram", .Step = &amp;nvram}};
+    fileTargets = {FileTarget{.Path = records}, FileTarget{.Path = config}};
+
+    // static: içinde yazma buffer'ı vardır, stack'te durmaz.
+    static Sanitizer sanitizer{{.Memory = memoryTargets,
+                                .Steps = stepTargets,
+                                .Files = fileTargets,
+                                // SSD'de bir de .FreeSpace verilebilir: diskin boş alanı doldurulur, uzun sürer.
+                                .Attempts = Limits::Attempts,
+                                .RetryInterval = Limits::RetryInterval,
+                                .Listener = &amp;report}};
+
+    RT_TRY(report.StartUp());
+    RT_TRY(pool.StartUp({16, 0, 0, 0}));
+    RT_TRY(sanitizer.StartUp({.Thread = {.Name = "sanitizer", .Priority = rt::os::ThreadPriority::Normal()},
+                              .MailboxCapacity = 4,
+                              .UrgentMailboxCapacity = 1,
+                              .TimerCapacity = 1,
+                              .PendingRequestCapacity = 0},
+                             pool));
+    RT_TRY(sanitizer.Start());
+
+    // Dosyalar kapalı, anahtarı artık kimse kullanmıyor: silme başlayabilir.
+    const rt::Status started{sanitizer.Erase()}; // hemen döner
+    const bool isEnded{started.IsOk() &amp;&amp; report.WaitForEnd()};
+    sanitizer.RequestStop();
+    sanitizer.Join();
+    RT_TRY(started);
+
+    const bool isKeyGone{std::all_of(key.begin(), key.end(), [](std::byte value) { return value == std::byte{0}; })};
+    std::printf("anahtar: %s\n", isKeyGone ? "silindi" : "DURUYOR");
+    std::printf("run-0001.rec: %s\n", FileSystem::Exists(record) ? "DURUYOR" : "silindi");
+    std::printf("device.cfg: %s\n", FileSystem::Exists(config) ? "DURUYOR" : "silindi");
+    std::printf("records/: %s\n", FileSystem::Exists(records) ? "duruyor, bos" : "yok");
+    return isEnded ? rt::Ok() : rt::Status{rt::ErrKind::Timeout};
+}
+
+rt::Status Run()
+{
+    // Sanitizer log'a da yazar. Bu örnekte adapter yok: satırlar hiçbir yere gitmez.
+    static rt::core::Logger logger;
+    RT_TRY(logger.StartUp(rt::core::LoggerSettings{}));
+    RT_TRY(logger.Start());
+
+    static Device device;
+    rt::Status status{device.Prepare()};
+    if (status.IsOk())
+    {
+        status = device.Sanitize();
+    }
+    logger.RequestStop();
+    logger.Join();
+    return status;
+}
+
+int main()
+{
+    const rt::Status status{Run()};
+    if (status.HasFailed())
+    {
+        std::printf("hata: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>Erasing        0/4
+Erasing        1/4
+nvram: deneme 1
+Erasing        2/4
+Erasing        3/4
+WaitingToRetry 3/4
+Erasing        3/4
+nvram: deneme 2
+Erasing        4/4
+Complete       4/4
+anahtar: silindi
+run-0001.rec: silindi
+device.cfg: silindi
+records/: duruyor, bos</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>nvram</code>'ın ilk denemesi başarısız oldu, ama dosyalar onu beklemedi; ikinci tur yalnızca <code>nvram</code> içindi. <code>OnTargetFailed()</code> hiç çağrılmadı, çünkü ikinci deneme tuttu. <code>records/</code> dizini boş olarak duruyor: cihaz yeniden kullanılırsa kayıt yeri hazırdır.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Sanitizer · kod: <code>Src/RtExt/Sanitizer/</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// The page's own model of the order of an erasure: it follows EraseEngine (Src/RtExt/Sanitizer/src/).
+// Data targets first, in rounds, up to three attempts; then the free space, in the same way.
+(function () {
+  const ATTEMPTS = 3;
+  const NAMES = [["bellek", "key"], ["adım", "nvram"], ["dizin", "records/"], ["dosya", "device.cfg"], ["boş alan", "/data"]];
+  const DATA = 4;
+  let gone, state, phase, current, begin, end, attempt, locked, lines;
+  const boxes = document.getElementById("szBoxes"), logBox = document.getElementById("szLog");
+  function init() { gone = [false, false, false, false, false]; locked = false; lines = []; idle(); }
+  function idle() { phase = "Idle"; state = ["", "", "", "", ""]; current = -1; }
+  function log(text) { lines.push(text); if (lines.length > 7) lines.shift(); }
+  function running() { return phase === "Erasing" || phase === "FillingFreeSpace" || phase === "WaitingToRetry"; }
+  function erase() {
+    if (running()) { log("Erase() → Err::AlreadyRunning"); return; }
+    state = ["", "", "", "", ""]; phase = "Erasing"; begin = 0; end = DATA; current = 0; attempt = 1;
+    log("Erase() → Ok; phase: Erasing");
+  }
+  function step() {
+    if (!running()) { log("silme sürmüyor: Erase()"); return; }
+    if (phase === "WaitingToRetry") { phase = current < DATA ? "Erasing" : "FillingFreeSpace"; log("RetryInterval geçti; phase: " + phase); }
+    while (current < end && state[current] === "ok") current += 1;
+    if (current < end) {
+      if (current === 3 && locked && !gone[3]) { state[3] = "retry"; log("device.cfg: hata (deneme " + attempt + ")"); }
+      else { state[current] = "ok"; log(NAMES[current][1] + (gone[current] && current < DATA ? ": zaten silinmiş" : current === DATA ? ": boş alan dolduruldu ve geri verildi" : ": silindi")); if (current < DATA) gone[current] = true; }
+      current += 1;
+      return;
+    }
+    let left = 0;
+    for (let i = begin; i < end; i += 1) if (state[i] !== "ok") left += 1;
+    if (left > 0 && attempt < ATTEMPTS) { attempt += 1; current = begin; phase = "WaitingToRetry"; log("phase: WaitingToRetry"); return; }
+    for (let i = begin; i < end; i += 1) if (state[i] !== "ok") { state[i] = "err"; log("OnTargetFailed: " + NAMES[i][1]); }
+    if (end === NAMES.length) {
+      phase = state.indexOf("err") >= 0 ? "Incomplete" : "Complete"; current = -1; log("phase: " + phase); return;
+    }
+    begin = end; end = NAMES.length; current = begin; attempt = 1; phase = "FillingFreeSpace"; log("phase: FillingFreeSpace");
+  }
+  function draw() {
+    boxes.innerHTML = NAMES.map(function (n, i) {
+      const now = running() && phase !== "WaitingToRetry" && i === current && state[i] !== "ok";
+      const text = state[i] === "ok" ? "silindi" : state[i] === "err" ? "SİLİNEMEDİ" : now ? "sırada" : state[i] === "retry" ? "yeniden denenecek" : gone[i] ? "silinmişti" : "duruyor";
+      return '<div class="box ' + (now ? "now" : state[i]) + '"><small>' + n[0] + " · " + n[1] + "</small><b>" + (i === DATA && text === "silindi" ? "dolduruldu" : i === DATA && text === "duruyor" ? "bekliyor" : text) + "</b></div>";
+    }).join("");
+    logBox.textContent = "phase: " + phase + "\n" + lines.join("\n");
+    document.querySelector('.sz [data-a="lock"]').classList.toggle("on", locked);
+    document.querySelector('.sz [data-a="lock"]').textContent = locked ? "device.cfg kilitli: aç" : "device.cfg'yi kilitle";
+  }
+  document.querySelectorAll(".sz button").forEach(function (b) { b.addEventListener("click", function () {
+    const a = b.dataset.a;
+    if (a === "reset") init();
+    else if (a === "erase") erase();
+    else if (a === "step") step();
+    else if (a === "lock") locked = !locked;
+    else if (a === "power") { log(running() ? "güç kesildi ve geldi: silme sürmüyor; Erase() yeniden çağrılmalı" : "güç kesildi ve geldi"); idle(); }
+    draw();
+  }); });
+  init(); draw();
+})();
+</script>
+</body>
+</html>
