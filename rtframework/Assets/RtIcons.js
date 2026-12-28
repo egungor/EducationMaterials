@@ -48,6 +48,7 @@
     SlotMap: ["dom", '<path d="M3 10h18v8H3zM9 10v8M15 10v8M12 3v4M10 5l2 2 2-2"/>'],
     Bitmap: ["dom", '<path d="M4 4h4v4H4zM16 10h4v4h-4zM10 16h4v4h-4z" fill="currentColor" stroke="none"/><path d="M10 4h4v4h-4zM16 4h4v4h-4zM4 10h4v4H4zM10 10h4v4h-4zM4 16h4v4H4zM16 16h4v4h-4z"/>'],
     // Object and memory pools
+    SecureZero: ["ok", '<path d="M12 2.5l8 3v6c0 5-3.4 8.4-8 10-4.6-1.6-8-5-8-10v-6z"/><ellipse cx="12" cy="11.5" rx="2.6" ry="3.8"/>'],
     Owned: ["ok", '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/>'],
     ObjectPool: ["ok", '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zM4 7.5l8 4.5 8-4.5M12 12v9"/>'],
     ResourcePool: ["ok", '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>'],
