@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Configuration</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.cf { display: grid; gap: 12px }
+.cf .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px }
+.cf label { display: block; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0; font-size: 13px; color: var(--muted) }
+.cf input { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; font-family: var(--mono); font-size: 14px }
+.cf label.win { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ok-ink) }
+.cf label.err { border-color: var(--err-line); background: var(--err-bg); color: var(--err-ink) }
+.cf .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 130px; overflow-wrap: anywhere; white-space: pre-wrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>ext<span>::</span>configuration<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · CONFIGURATION</div>
+  <h1>Dosyadan struct'a<br><span class="grad">denetlenmiş ayarlar</span></h1>
+  <p class="lead"><code>rt::ext::configuration::Configuration</code> projenin ayar struct'larını INI dosyalarından ve command line'dan bir kez, startup'ta doldurur. Hangi key'in hangi alana gittiği ve ne yazılabileceği derlenirken denetlenen bir tablodadır. Dosya yoksa program varsayılan değerlerle açılır; yazılı olan ise doğru olmak zorundadır.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>kez okunur: <code>Load()</code>, startup'ta</span></div>
+    <div class="stat"><b data-count="8">0</b><span>kaynağa kadar; sonra eklenen kazanır</span></div>
+    <div class="stat"><b data-count="64">0</b><span>section'a kadar, her biri kendi struct'ıyla</span></div>
+    <div class="stat"><b data-count="0">0</b><span>component'lerin bu modüle bağımlılığı</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtExt/Configuration/</code>, CMake hedefi <code>Rt::Ext::Configuration</code>. Windows için de yazıldı, orada henüz çalıştırılmadı.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub"><a href="IniReader.html"><code>rt::IniReader</code></a> dosyanın formatını bilir, ayarların anlamını bilmez. Ayarlar kodun içinde isimle sorulursa yanlış yazılmış bir ad sessizce varsayılan değere döner, sınırlar ve varsayılanlar koda dağılır.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ İsimle sormak</span><span>yanlış ad fark edilmez</span></div>
+<pre class="hl">// Bir component'in içinde, çalışırken:
+const auto port{ini.GetOr&lt;std::uint16_t&gt;("Netwrok", "Port", 47110)};
+// Section adı yanlış yazılmış: hata yok, hep 47110.
+// Aralık denetimi yok. Aynı varsayılan değer
+// başka bir dosyada 47111 yazılmış olabilir.</pre></div>
+    <div class="good"><div class="codehead"><span>✓ Struct ve tablo</span><span>derlenirken denetlenir</span></div>
+<pre class="hl">struct NetworkSettings
+{
+    std::uint16_t Port{47110};      // varsayılan değer
+    rt::Duration Timeout{500_ms};
+};
+
+static constexpr Schema NetworkSchema{
+    Bind&lt;&amp;NetworkSettings::Port&gt;("Port", Range{1, 65535}),
+    Bind&lt;&amp;NetworkSettings::Timeout&gt;("Timeout", Range{10_ms, 10_s}),
+};
+// Component yalnızca settings.Port okur.</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Yükle</button><button>Tipler</button><button>Zorunlu, gizli</button><button>Alanlar arası kural</button><button>Şablon</button><button>Test</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/configuration/Configuration.h&gt;
+using namespace rt::ext::configuration;
+
+int main(int argc, char** argv)
+{
+    static NetworkSettings network;                 // değerleri: varsayılanlar
+    static Configuration configuration;
+
+    configuration.Add("Network", network, NetworkSchema);
+    configuration.AddFile("app.ini");               // olmayabilir
+    configuration.AddFile("local.ini");             // app.ini'yi ezer
+    configuration.AddCommandLine(argc, argv);       // --set Network.Port=5000 hepsini ezer
+
+    const rt::Status loaded{configuration.Load()};  // hata varsa network'e dokunulmaz
+    // ... Logger başlatılır ...
+    configuration.LogReport();
+    if (loaded.HasFailed())
+    {
+        return 1;                                   // ya da varsayılan değerlerle devam: projenin kararı
+    }
+    // network'ü component'e ver
+}</pre>
+<div class="tip"><b>✓</b><span><code>Load()</code> Logger'a ihtiyaç duymaz; böylece Logger'ın kendi ayarı da dosyadan gelebilir. Logger hiç başlayamazsa raporu <code>FormatReportLine()</code> ile ekrana basabilirsin.</span></div></div>
+    <div class="tab">
+<pre class="hl">enum class Level : std::uint8_t { Low = 1, High };
+static constexpr std::array Levels{rt::Choice{"Low", Level::Low}, rt::Choice{"High", Level::High}};
+
+static constexpr Schema AlarmSchema{
+    Bind&lt;&amp;AlarmSettings::Count&gt;("Count", Range{1, 10}),       // Count = 3
+    Bind&lt;&amp;AlarmSettings::Gain&gt;("Gain", Range{0.0, 1.0}),      // Gain = 0.25
+    Bind&lt;&amp;AlarmSettings::Enabled&gt;("Enabled"),                 // Enabled = yes
+    Bind&lt;&amp;AlarmSettings::Hold&gt;("Hold", Range{10_ms, 5_s}),    // Hold = 250ms   (birim şart)
+    Bind&lt;&amp;AlarmSettings::Limit&gt;("Limit", Levels),             // Limit = High
+    Bind&lt;&amp;AlarmSettings::Name&gt;("Name"),                       // Name = Pompa 2 (rt::FixedString&lt;N&gt;)
+    Bind&lt;&amp;AlarmSettings::Server&gt;("Server"),                   // Server = 10.0.0.5:4000 (Ipv4Endpoint)
+};</pre>
+<div class="note"><b>ℹ</b><span>Kendi tipin de olur: static bir <code>Parse(rt::StringView)</code>'i, <code>==</code>'i ve <a href="TextBuilder.html"><code>TextBuilder</code></a> çıktısı olması yeter. Tabloda sözcükleri verilmeyen bir enum derlenmez.</span></div></div>
+    <div class="tab">
+<pre class="hl">static constexpr Schema DeviceSchema{
+    // Makul bir varsayılanı yok: hiçbir kaynakta yoksa Load() hata verir.
+    Bind&lt;&amp;DeviceSettings::Serial&gt;("Serial").AsRequired(),
+
+    // Rapor, log ve şablon değeri göstermez (***).
+    Bind&lt;&amp;DeviceSettings::Password&gt;("Password").AsSecret(),
+
+    // Dosyayı düzenleyen için bir satır; şablonda görünür.
+    Bind&lt;&amp;DeviceSettings::MaxRpm&gt;("MaxRpm", Range{100, 3000}).WithDescription("See the motor plate."),
+};
+
+// Dosyanın kendisi de zorunlu olabilir:
+configuration.AddFile("/etc/device.ini", FileUse::Required);</pre>
+<div class="warn"><b>!</b><span><code>AsSecret()</code> yalnızca değeri göstermez. Dosyadaki ve bellekteki parolayı korumaz.</span></div></div>
+    <div class="tab">
+<pre class="hl">// Tek bir ayarın bozamayacağı kural. Yalnızca section'ın her değeri tek tek doğruysa çağrılır.
+rt::Status CheckPump(const PumpSettings&amp; settings)
+{
+    return settings.MinRpm &lt; settings.MaxRpm ? rt::Ok() : rt::Status{StationErr::RpmLimitsCrossed};
+}
+
+// Aynı tablo birden fazla section'a hizmet eder; her birinin kendi struct'ı vardır.
+configuration.Add("Pump.Left", left, PumpSchema, CheckPump);
+configuration.Add("Pump.Right", right, PumpSchema, CheckPump);</pre></div>
+    <div class="tab">
+<pre class="hl">// Tablodaki bütün ayarlar, sınırları ve varsayılan değerleriyle:
+RT_TRY(configuration.WriteTemplate("app.template.ini"));   // var olan bir dosyanın üzerine yazmaz
+
+// Dosyanın içi:
+//   [Network]
+//
+//   # whole number, 1..65535
+//   #Port = 47110
+//
+//   # time with its unit (us, ms, s, min, h), 10ms..10s
+//   #Timeout = 500ms</pre>
+<div class="tip"><b>✓</b><span>Üründe hiç dosya yoksa hangi ayarların bulunduğunu koddan aramak gerekmez. Değiştirmek istediğin satırın başındaki <code>#</code>'i sil, yeter.</span></div></div>
+    <div class="tab">
+<pre class="hl">// Component Configuration'ı tanımaz: testte struct'ı elle doldurman yeter.
+NetworkSettings settings;
+settings.Timeout = 1_ms;
+Client client{settings};
+
+// Tablonun kendisini denemek için dosya gerekmez:
+configuration.AddText("test", "[Network]\nPort = 0\n");
+EXPECT_EQ(configuration.Load().GetError(), Err::HasProblems);
+EXPECT_EQ(configuration.GetProblems()[0].Error, Err::ValueOutOfRange);</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Kaynaklar eklendikleri sırayla okunur, sonra gelen kazanır. Değerler struct'ların kopyalarında toplanır; hiçbir yerde hata yoksa asıl struct'lara yazılır. Model tek bir ayarı gösterir: <code>Port</code>, varsayılan 47110, sınır 1..65535. Kutuyu boş bırakmak “bu kaynakta yazılı değil” demektir.</p>
+  <div class="card cf">
+    <div class="boxes">
+      <label>app.ini → [Network] Port<input data-s="app.ini" value="47200" inputmode="numeric"></label>
+      <label>local.ini → [Network] Port<input data-s="local.ini" value="" inputmode="numeric"></label>
+      <label>--set Network.Port=<input data-s="command line" value="" inputmode="numeric"></label>
+    </div>
+    <div class="log" id="cfLog"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Durum</th><th>Sonuç</th></tr></thead>
+    <tbody>
+      <tr><td>Dosya yok</td><td>Hata değil; <code>FileUse::Required</code> ile eklendiyse hata</td></tr>
+      <tr><td>Dosya var ama okunamıyor, ya da 256 KB'tan büyük</td><td>Hata: yok sayılsa yazdığın ayarlar sessizce etkisiz kalırdı</td></tr>
+      <tr><td>Ayar hiçbir kaynakta yok</td><td>Varsayılan değer; <code>AsRequired()</code> ise hata</td></tr>
+      <tr><td>Bilinmeyen section ya da key</td><td>Hata: çoğu yazım yanlışıdır</td></tr>
+      <tr><td>Yanlış tip, sınır dışı değer, sığmayan metin</td><td>Hata. Sonraki kaynak doğru bir değer verse bile</td></tr>
+      <tr><td>Aynı kaynakta aynı key ya da section iki kez</td><td>Hata. Ezme yalnızca kaynaklar arasındadır</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>Bütün hatalar bir arada.</b> İlk yanlış satırda durulmaz; her kaynağın her satırına bakılır. <code>GetProblems()</code> her hatanın kaynağını, satırını, ayarını ve nedenini verir (en çok 64'ünü; sayının tamamı <code>GetProblemCount()</code>'ta).</span></div>
+  <div class="note"><b>ℹ</b><span><b>Command line.</b> <code>--set Section.Key=değer</code> ya da <code>--set=Section.Key=değer</code>. İlk <code>=</code>'ten önceki son nokta section'ın adını bitirir: <code>Network.Left.Port</code> → <code>[Network.Left]</code>, <code>Port</code>. Diğer argümanlar programındır; <code>--</code>'den sonrasına bakılmaz.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Tabloyu <code>static constexpr</code> tut</h3><p class="sub" style="margin:0"><code>Configuration</code> tabloya, adlara, path'lere, <code>AddText()</code>'in metnine ve <code>argv</code>'ye bakar, kopyalamaz: hepsi ondan uzun yaşamalıdır. Geçici bir tablo derlenmez.</p></div></div>
+    <div class="step"><div><h3>Her alanı tabloya yaz</h3><p class="sub" style="margin:0">Struct'a eklenip tabloda unutulan bir alanı derleyici göremez; alan hep varsayılan değerinde kalır.</p></div></div>
+    <div class="step"><div><h3>Önce bütün <code>Add…()</code>'ler, sonra bir kez <code>Load()</code></h3><p class="sub" style="margin:0"><code>Load()</code>'dan sonra ekleme, ikinci bir <code>Load()</code> ve aynı section adını iki kez vermek <code>RT_ASSERT</code>'e takılır.</p></div></div>
+    <div class="step"><div><h3><code>Load()</code>'un sonucuna karar ver</h3><p class="sub" style="margin:0">Hata olunca struct'lar varsayılan değerlerindedir. Programın kapanması da güvenli bir mode'da açılması da olabilir; raporu her durumda log'a yaz.</p></div></div>
+    <div class="step"><div><h3>Unutulmuş dosyaya dikkat</h3><p class="sub" style="margin:0">Release bir makinede kalan <code>app.ini</code> yine okunur. Rapor bunu gösterir; hiç istemeyen proje o build'de <code>AddFile()</code> çağırmaz.</p></div></div>
+    <div class="step"><div><h3>Key adlarında harf, rakam, <code>_</code> ve <code>-</code></h3><p class="sub" style="margin:0">Nokta section adları içindir (<code>[Network.Left]</code>). Büyük küçük harf ayrımı vardır.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td>Struct'ı okumak: <code>settings.Port</code></td><td class="yes">✓</td><td>Düz bir alan. <code>Load()</code>'dan sonra Configuration ona bir daha yazmaz; bütün thread'ler lock'suz okur.</td></tr>
+      <tr><td><code>Add()</code>, <code>AddFile()</code>, <code>AddText()</code>, <code>AddCommandLine()</code></td><td class="mid">startup</td><td>Yalnızca not alır; startup phase'indedir.</td></tr>
+      <tr><td><code>Load()</code>, <code>WriteTemplate()</code></td><td class="no">✗</td><td>Dosya okur ya da yazar, heap'ten bellek alır.</td></tr>
+      <tr><td><code>FormatReportLine()</code>, <code>FormatTemplate()</code>, <code>LogReport()</code></td><td class="no">✗</td><td>Beklemez ve heap kullanmaz, ama uzun metinler üretir; startup'ta kullanılır.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden struct, neden isimle sormak değil?</h3><div class="why"><p>Alan adını yanlış yazarsan derlenmez. Tip dönüşümü ve denetim bir kez yapılır; run phase'de arama da hata ihtimali de kalmaz. Component'ler bu modülü tanımaz.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden bilinmeyen key hata?</h3><div class="why"><p><code>Prot = 5000</code> geçilirse sistem varsayılan port'la açılır ve kimse fark etmez. Satır numaralı bir hata, sahada aranan bir sorundan ucuzdur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden dosyanın olmaması hata değil?</h3><div class="why"><p>Üründe varsayılan değerler çoğunlukla yeter. Dosya, geliştirirken ya da tek bir makineyi ayarlarken gerekir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden ya hepsi ya hiçbiri?</h3><div class="why"><p>Yarısı dosyadan, yarısı varsayılandan gelen bir sistemi kimse istememiştir ve denememiştir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden çalışırken yeniden okunmuyor?</h3><div class="why"><p>Buffer boyutu, port ve thread priority zaten yalnızca startup'ta kullanılabilir. Değişmeyen struct'ı her thread lock'suz okur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden environment variable yok?</h3><div class="why"><p>Değer hiçbir dosyada görünmez; unutulmuş bir değişken davranışı sessizce değiştirir.</p></div></div>
+  </div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">İki pompalı bir istasyon: aynı tablo iki section'a hizmet ediyor. Önce üç kaynaktan doğru ayarlar, sonra içinde yanlışlar olan bir dosya, en sonda şablon.</p>
+  <div class="codehead"><span>ConfigurationExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Örnek: bir pompa istasyonunun ayarları.
+//
+//   app.ini       ürünle gelir: her makinede aynı
+//   local.ini     yalnızca bu makine
+//   command line  tek seferlik deneme
+//
+// Program önce doğru ayarlarla, sonra içinde yanlışlar olan bir dosyayla yüklenir. Metinler burada
+// AddText() ile bellekten gelir ki çıktı her makinede aynı olsun; gerçek program AddFile() ve main()'in
+// argc, argv'sini kullanır.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/ErrorDomain.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/configuration/Configuration.h&gt;
+#include &lt;rt/ext/configuration/Schema.hpp&gt;
+#include &lt;rt/os/Ipv4Endpoint.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/Parse.h&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::configuration;
+
+// ---- Component'lerin ayarları: düz struct'lar. Varsayılan değerler burada. ----
+
+enum class PumpMode : std::uint8_t
+{
+    Manual = 1,
+    Automatic,
+};
+
+struct PumpSettings
+{
+    PumpMode Mode{PumpMode::Automatic};
+    std::uint16_t MinRpm{600};
+    std::uint16_t MaxRpm{2400};
+    rt::Duration RampUp{2_s};
+};
+
+struct LinkSettings
+{
+    rt::os::Ipv4Endpoint Server{};
+    rt::Duration Timeout{500_ms};
+    rt::FixedString&lt;32&gt; Password;
+};
+
+// Tek bir ayarın bozamayacağı kural: iki alan birbirine uymalı. Hatası projenin kendi error domain'inden
+// gelir, böylece raporda ne istendiği yazar.
+enum class StationErr : std::int32_t
+{
+    RpmLimitsCrossed = 1,
+};
+
+struct StationErrDomain
+{
+    static constexpr std::array Entries{
+        rt::ErrorEntry{1, "RpmLimitsCrossed", "MinRpm must be below MaxRpm", rt::ErrKind::InvalidArgument}};
+    static constexpr rt::ErrorDomain Domain = rt::MakeDomain("station", Entries);
+};
+
+constexpr const rt::ErrorDomain&amp; GetErrorDomain(StationErr /*unused*/)
+{
+    return StationErrDomain::Domain;
+}
+
+rt::Status CheckPump(const PumpSettings&amp; settings)
+{
+    return settings.MinRpm &lt; settings.MaxRpm ? rt::Ok() : rt::Status{StationErr::RpmLimitsCrossed};
+}
+
+// ---- Hangi key hangi alanı doldurur, ne yazılabilir. Derlenirken denetlenir. ----
+
+struct Schemas
+{
+    static constexpr std::array Modes{rt::Choice{"Manual", PumpMode::Manual},
+                                      rt::Choice{"Automatic", PumpMode::Automatic}};
+
+    static constexpr Schema Pump{
+        Bind&lt;&amp;PumpSettings::Mode&gt;("Mode", Modes),
+        Bind&lt;&amp;PumpSettings::MinRpm&gt;("MinRpm", Range{100, 3000}),
+        Bind&lt;&amp;PumpSettings::MaxRpm&gt;("MaxRpm", Range{100, 3000})
+            .WithDescription("Do not exceed the speed on the motor plate."),
+        Bind&lt;&amp;PumpSettings::RampUp&gt;("RampUp", Range{100_ms, 30_s}),
+    };
+
+    static constexpr Schema Link{
+        Bind&lt;&amp;LinkSettings::Server&gt;("Server"),
+        Bind&lt;&amp;LinkSettings::Timeout&gt;("Timeout", Range{10_ms, 10_s}),
+        Bind&lt;&amp;LinkSettings::Password&gt;("Password").AsSecret(),
+    };
+};
+
+// ---- Örneğin "dosyaları" ----
+
+struct Files
+{
+    static constexpr const char* App{"[Pump.Left]\n"
+                                     "MaxRpm = 2000\n"
+                                     "\n"
+                                     "[Link]\n"
+                                     "Server = 10.0.0.5:4000\n"
+                                     "Password = istasyon-7\n"};
+    static constexpr const char* Local{"[Pump.Left]\n"
+                                       "MaxRpm = 1800\n"
+                                       "\n"
+                                       "[Pump.Right]\n"
+                                       "Mode = Manual\n"};
+    static constexpr const char* Wrong{"[Pump.Left]\n"
+                                       "MaxRmp = 1800\n"
+                                       "RampUp = 5\n"
+                                       "\n"
+                                       "[Pump.Right]\n"
+                                       "MinRpm = 2900\n"};
+};
+
+void PrintReport(const Configuration&amp; configuration)
+{
+    for (std::size_t i{0}; i &lt; configuration.GetReportLineCount(); ++i)
+    {
+        rt::FixedString&lt;Configuration::ReportLineLength&gt; line;
+        rt::TextBuilder text{line};
+        configuration.FormatReportLine(i, text);
+        std::printf("  %s\n", line.GetCString());
+    }
+}
+
+int main()
+{
+    PumpSettings left;
+    PumpSettings right;
+    LinkSettings link;
+
+    // Aynı tablo iki section'a hizmet eder.
+    const auto addAll = [&amp;left, &amp;right, &amp;link](Configuration&amp; configuration) {
+        configuration.Add("Pump.Left", left, Schemas::Pump, CheckPump);
+        configuration.Add("Pump.Right", right, Schemas::Pump, CheckPump);
+        configuration.Add("Link", link, Schemas::Link);
+    };
+
+    std::printf("1) Doğru ayarlar\n");
+    {
+        const std::array arguments{"station", "--set", "Link.Timeout=2s"};
+        static Configuration configuration;
+        addAll(configuration);
+        configuration.AddText("app.ini", Files::App);
+        configuration.AddText("local.ini", Files::Local);
+        configuration.AddCommandLine(static_cast&lt;int&gt;(arguments.size()), arguments.data());
+        if (configuration.Load().HasFailed())
+        {
+            return 1;
+        }
+        PrintReport(configuration);
+        std::printf("  -&gt; sol pompa en çok %u, sağ pompa en çok %u devir\n", static_cast&lt;unsigned&gt;(left.MaxRpm),
+                    static_cast&lt;unsigned&gt;(right.MaxRpm));
+    }
+
+    std::printf("2) İçinde yanlışlar olan dosya\n");
+    {
+        static Configuration configuration;
+        addAll(configuration);
+        configuration.AddText("app.ini", Files::Wrong);
+        const rt::Status loaded{configuration.Load()};
+        PrintReport(configuration);
+        std::printf("  -&gt; %s, sol pompa hâlâ en çok %u devir\n", loaded.HasFailed() ? "yüklenmedi" : "yüklendi",
+                    static_cast&lt;unsigned&gt;(left.MaxRpm));
+    }
+
+    std::printf("3) Şablon\n");
+    {
+        PumpSettings defaults;
+        static Configuration configuration;
+        configuration.Add("Pump", defaults, Schemas::Pump);
+        static std::array&lt;char, 1024&gt; memory{};
+        rt::TextBuilder text{rt::Span&lt;char&gt;{memory}};
+        configuration.FormatTemplate(text);
+        std::printf("%.*s", static_cast&lt;int&gt;(text.GetLength()), text.GetView().data());
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>1) Doğru ayarlar
+  app.ini: 3 settings
+  local.ini: 2 settings
+  command line: 1 setting
+  Pump.Left.MaxRpm = 1800 (local.ini:2, default 2400)
+  Pump.Right.Mode = Manual (local.ini:5, default Automatic)
+  Link.Server = 10.0.0.5:4000 (app.ini:5, default 0.0.0.0:0)
+  Link.Timeout = 2s (command line, default 500ms)
+  Link.Password = *** (app.ini:6)
+  -&gt; sol pompa en çok 1800, sağ pompa en çok 2400 devir
+2) İçinde yanlışlar olan dosya
+  app.ini: 1 setting
+  app.ini:2: Pump.Left.MaxRmp: unknown key
+  app.ini:3: Pump.Left.RampUp = 5: not a value of this kind (time with its unit (us, ms, s, min, h), 100ms..30s)
+  [Pump.Right]: MinRpm must be below MaxRpm
+  -&gt; yüklenmedi, sol pompa hâlâ en çok 1800 devir
+3) Şablon
+# Every setting with its default. Take the # in front of a setting away to change it.
+
+[Pump]
+
+# one of Manual, Automatic
+#Mode = Automatic
+
+# whole number, 100..3000
+#MinRpm = 600
+
+# Do not exceed the speed on the motor plate.
+# whole number, 100..3000
+#MaxRpm = 2400
+
+# time with its unit (us, ms, s, min, h), 100ms..30s
+#RampUp = 2s</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>MaxRpm</code> iki dosyada da var, <code>local.ini</code>'deki kazandı ve rapor satırını gösteriyor. Parola raporda yok. İkinci yüklemede üç hata birden listelendi ve <code>MinRpm = 2900</code> tek başına doğru olduğu halde hiçbir struct değişmedi: sol pompa ilk yüklemedeki 1800'de kaldı.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Configuration · kod: <code>Src/RtExt/Configuration/</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// The page's own model of Configuration::Load() for one setting (Src/RtExt/Configuration/src/Loader.cpp):
+// Port, a whole number in 1..65535, decimal or 0x..., default 47110.
+(function () {
+  const DEFAULT = 47110, inputs = Array.from(document.querySelectorAll(".cf input")), log = document.getElementById("cfLog");
+  const LINE = ":2", EXPECTED = " (whole number, 1..65535)";
+  function read(text) {
+    const m = /^([+-]?)(?:0[xX]([0-9a-fA-F]+)|([0-9]+))$/.exec(text);
+    if (!m) return { error: "not a value of this kind" };
+    const size = m[2] ? parseInt(m[2], 16) : parseInt(m[3], 10), value = m[1] === "-" ? -size : size;
+    return value < 1 || value > 65535 ? { error: "out of range" } : { value: value };
+  }
+  function draw() {
+    let value = DEFAULT, winner = null; const sources = [], problems = [];
+    inputs.forEach(function (input) {
+      const name = input.dataset.s, text = input.value.trim(), isLine = name === "command line";
+      input.parentNode.className = "";
+      let count = 0;
+      if (text !== "") {
+        const got = read(text);
+        if (got.error) { problems.push(name + (isLine ? "" : LINE) + ": Network.Port = " + text + ": " + got.error + EXPECTED); input.parentNode.className = "err"; }
+        else { value = got.value; winner = input; count = 1; }
+      }
+      sources.push(name + ": " + count + (count === 1 ? " setting" : " settings"));
+    });
+    const lines = sources.concat(problems);
+    if (problems.length === 0 && winner) {
+      winner.parentNode.className = "win";
+      if (value !== DEFAULT) lines.push("Network.Port = " + value + " (" + winner.dataset.s + (winner.dataset.s === "command line" ? "" : LINE) + ", default " + DEFAULT + ")");
+    }
+    log.textContent = lines.join("\n") + "\n\n" + (problems.length ? "Load() → Err::HasProblems;  network.Port: " + DEFAULT + " (dokunulmadı)" : "Load() → Ok;  network.Port: " + value);
+  }
+  inputs.forEach(function (input) { input.addEventListener("input", draw); });
+  draw();
+})();
+</script>
+</body>
+</html>
