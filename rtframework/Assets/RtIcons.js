@@ -21,6 +21,7 @@
     RecordManager: ["dom", '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/><circle cx="16" cy="18" r="1"/>'],
     HealthClient: ["dom", '<path d="M2.5 12h4l2-5 3.5 10 2.5-7 1.5 2h5.5"/><circle cx="19" cy="5.5" r="2"/>'],
     SupervisionProtocol: ["dom", '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v14M13 5v14M3 12h18"/><path d="M15.5 8.5h3M15.5 15.5h3"/>'],
+    Configuration: ["dom", '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h7M15 17h5"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="13" cy="17" r="2"/>'],
     Sanitizer: ["err", '<path d="M8.5 3.5h7l4.5 4.5v5M4 13V8l4.5-4.5M4 13h16"/><path d="M6 16v2.5M10 16v4.5M14 16v2.5M18 16v4.5"/>'],
     SysMode: ["dom", '<rect x="2.5" y="4" width="7" height="6" rx="2"/><rect x="14.5" y="4" width="7" height="6" rx="2"/><rect x="8.5" y="15" width="7" height="6" rx="2"/><path d="M9.5 7h5M13 5.5L14.5 7 13 8.5M18 10v2.5l-3.5 2.5M9.5 15L6 12.5V10M4.7 11.3L6 10l1.3 1.3"/>'],
     IpcReceiver: ["dom", '<rect x="2" y="6" width="7" height="12" rx="2"/><rect x="15" y="6" width="7" height="12" rx="2"/><path d="M9 10h6M13 8l2 2-2 2M15 14H9M11 12l-2 2 2 2"/>'],
