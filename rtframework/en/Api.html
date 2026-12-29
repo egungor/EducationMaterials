@@ -314,6 +314,10 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line);
 <a class="nav-item" href="#c-LocalStreamSettings" data-target="c-LocalStreamSettings">LocalStreamSettings<span>2</span></a>
 <a class="nav-item" href="#c-LocalListener" data-target="c-LocalListener">LocalListener<span>10</span></a>
 <a class="nav-item" href="#c-LocalListenerSettings" data-target="c-LocalListenerSettings">LocalListenerSettings<span>2</span></a>
+<a class="nav-item" href="#c-SerialPort" data-target="c-SerialPort">SerialPort<span>22</span></a>
+<a class="nav-item" href="#c-SerialPortSettings" data-target="c-SerialPortSettings">SerialPortSettings<span>6</span></a>
+<a class="nav-item" href="#c-SerialParity" data-target="c-SerialParity">SerialParity<span>3</span></a>
+<a class="nav-item" href="#c-SerialStopBits" data-target="c-SerialStopBits">SerialStopBits<span>2</span></a>
 <a class="nav-item" href="#c-File" data-target="c-File">File<span>19</span></a>
 <a class="nav-item" href="#c-FileSettings" data-target="c-FileSettings">FileSettings<span>3</span></a>
 <a class="nav-item" href="#c-FileAccess" data-target="c-FileAccess">FileAccess<span>4</span></a>
@@ -565,12 +569,12 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line);
 <main id="top"><div class="wrap">
   <header class="hero">
     <div class="eyebrow">RTFRAMEWORK · C++23 · NO EXCEPTIONS, NO RTTI</div>
-    <div class="docver">Document version 1.7 · 29 December 2026</div>
+    <div class="docver">Document version 1.8 · 29 December 2026</div>
     <h1>API <span>reference</span></h1>
     <p>All public types, functions and macros on one page: the signature, what it does, what it returns, and which use is a programming error. The "Guide page" links explain why a component is designed the way it is and how to use it step by step.</p>
     <div class="facts">
-      <div class="fact"><b>333</b><span>components</span></div>
-      <div class="fact"><b>2764</b><span>members and functions</span></div>
+      <div class="fact"><b>337</b><span>components</span></div>
+      <div class="fact"><b>2797</b><span>members and functions</span></div>
       <div class="fact"><b>4</b><span>modules: RtBase, RtOs, RtCore, RtExt</span></div>
       <div class="fact"><b>3</b><span>platforms: Linux, a custom POSIX operating system, Windows</span></div>
     </div>
@@ -2504,6 +2508,54 @@ settings.<var>Path</var> = <s>"/run/myapp/control.sock"</s>;
 settings.<var>Backlog</var> = <u>4</u>;
 <var>RT_TRY</var>(listener.<em>StartUp</em>(settings));</pre></details>
 <section class="members"><h4>Fields<span>2</span></h4><div class="member"><code class="sig"><var>StringView</var> <var>Path</var>{}</code><p>The path of the socket file to create: 1 to LocalStream::MaxPathLength characters, in a directory that exists. Paths are handed out once for the whole system, like port numbers.</p></div><div class="member"><code class="sig"><var>std</var>::<var>int32_t</var> <var>Backlog</var>{<u>16</u>}</code><p>How many connections can wait for Accept(). At least 1.</p></div></section>
+</article>
+<article class="comp" id="c-SerialPort">
+<header class="comp-head">
+  <div class="comp-title"><h3><a href="#c-SerialPort">rt::os::SerialPort</a></h3><span class="chip kind">class</span></div>
+  <div class="comp-meta"><button class="inc" type="button" title="Copy" data-copy="#include &lt;rt/os/SerialPort.h&gt;"><b>#include</b> &lt;rt/os/SerialPort.h&gt;</button><a class="guide" href="SerialPort.html" title="The page with explanations and examples">Guide page →</a></div>
+</header>
+<p class="summary">A serial port (RS-232, RS-422, RS-485): sends and receives bytes over a line with an agreed speed.</p>
+<ul class="notes"><li>A serial line carries bytes, not messages, and has no connection: nobody reports that the other device is off. The protocol says where a message starts and ends and whether it is whole.</li><li>The form that never waits reports "not now" with ErrKind::WouldBlock, the timed forms with ErrKind::Timeout; the time is measured on the monotonic clock.</li><li>A byte that arrives damaged (wrong parity, no stop bit) is thrown away and counted in GetLineErrorCount(). Windows does not say which byte it was: all that are waiting at that moment go.</li><li>When the port disappears (a pulled USB adapter), it is ErrKind::ConnectionClosed. The way on: Close(), then StartUp() until it succeeds.</li><li>A port belongs to one object; the second to open it gets ErrKind::Busy. One thread uses a port at a time; the only exception is that one thread can receive while another sends.</li><li>There is a back end on Linux and Windows. Programming errors (RT_ASSERT): StartUp() on a started port; using a port that is not started; receiving into an empty buffer. Not copyable, not movable; uses no heap.</li></ul>
+<details class="example" open><summary>Example</summary><pre><var>rt</var>::<var>os</var>::<var>SerialPort</var> port;
+<var>RT_TRY</var>(port.<em>StartUp</em>({.<var>Name</var> = <s>"/dev/ttyUSB0"</s>, .<var>BaudRate</var> = <u>19200</u>, .<var>Parity</var> = <var>rt</var>::<var>os</var>::<var>SerialParity</var>::<var>Even</var>}));
+
+port.<em>DiscardInput</em>();
+<var>RT_TRY</var>(port.<em>TrySendFor</em>(request, <u>100_ms</u>));
+<b>const</b> <var>rt</var>::<var>Result</var>&lt;<var>std</var>::<var>size_t</var>&gt; received{port.<em>TryReceiveFor</em>(buffer, <u>100_ms</u>)};</pre></details>
+<section class="members"><h4>Construction<span>8</span></h4><div class="member"><code class="sig"><b>static</b> <b>constexpr</b> <b>bool</b> <var>IsSupported</var></code><p>False if the platform has no back end: StartUp() returns ErrKind::NotSupported there.</p></div><div class="member"><code class="sig"><b>static</b> <b>constexpr</b> <b>bool</b> <var>CountsLineErrors</var></code><p>False if the platform cannot tell that a byte arrived damaged: it is then given out like any other and GetLineErrorCount() stays 0.</p></div><div class="member"><code class="sig"><b>static</b> <b>constexpr</b> <var>std</var>::<var>size_t</var> <var>MaxNameLength</var>{<u>255</u>}</code><p>The longest name of a port, in characters.</p></div><div class="member"><code class="sig"><em>SerialPort</em>()</code><p>Does nothing: StartUp() opens the port.</p></div><div class="member"><code class="sig">~<em>SerialPort</em>()</code><p>Closes the port like Close().</p></div><div class="member"><code class="sig"><var>Status</var> <em>StartUp</em>(<b>const</b> <var>SerialPortSettings</var>&amp; settings)</code><p>Opens the port, sets the line up and throws away what had arrived before. ErrKind::InvalidArgument for a setting out of range or a name that is not a serial port; ErrKind::NotFound if there is no such port; ErrKind::Busy if somebody else has it open; ErrKind::NotSupported if the driver cannot do the speed, the parity or the RS-485 direction; the OS's error otherwise (PermissionDenied: on Linux the user must usually be in the group dialout).</p></div><div class="member"><code class="sig"><b>void</b> <em>Close</em>()</code><p>Closes the port; StartUp() may open it again. Bytes given to Send() still go out and the call waits for that: not for a real-time loop.</p></div><div class="member"><code class="sig"><b>bool</b> <em>IsStarted</em>() <b>const</b></code><p>True between a successful StartUp() and Close(), also after the port disappeared.</p></div></section>
+<section class="members"><h4>Line<span>2</span></h4><div class="member"><code class="sig"><var>std</var>::<var>uint32_t</var> <em>GetLineErrorCount</em>() <b>const</b></code><p>How often bytes were thrown away since StartUp() because they arrived damaged. May be called from any thread. When it grows, the settings of the two ends differ or the line is disturbed.</p></div><div class="member"><code class="sig"><b>void</b> <em>DiscardInput</em>()</code><p>Throws away what arrived and was not read; never waits. Called by the receiving thread before it sends a question.</p></div></section>
+<section class="members"><h4>Sending<span>5</span></h4><div class="member"><code class="sig"><var>Status</var> <em>Send</em>(<var>Span</var>&lt;<b>const</b> <var>std</var>::<var>byte</var>&gt; data)</code><p>Sends all of data; waits without a limit until the OS has taken it. Ok says that the OS took every byte, not that they are out on the line. ErrKind::ConnectionClosed if the port is gone.</p></div><div class="member"><code class="sig"><var>Status</var> <em>TrySend</em>(<var>Span</var>&lt;<b>const</b> <var>std</var>::<var>byte</var>&gt; data)</code><p>Like Send(), but never waits: ErrKind::WouldBlock if not all of it could be given at once. The bytes at the front may have gone all the same.</p></div><div class="member"><code class="sig"><var>Result</var>&lt;<var>std</var>::<var>size_t</var>&gt; <em>TrySendSome</em>(<var>Span</var>&lt;<b>const</b> <var>std</var>::<var>byte</var>&gt; data)</code><p>Sends as much from the front as the OS takes now and never waits; returns how many bytes went (may be 0).</p></div><div class="member"><code class="sig"><var>Status</var> <em>TrySendFor</em>(<var>Span</var>&lt;<b>const</b> <var>std</var>::<var>byte</var>&gt; data, <var>Duration</var> timeout)</code><p>Like Send(), but waits at most timeout: ErrKind::Timeout. The bytes at the front may have gone all the same.</p></div><div class="member"><code class="sig"><var>Status</var> <em>TrySendUntil</em>(<var>Span</var>&lt;<b>const</b> <var>std</var>::<var>byte</var>&gt; data, <var>TimePoint</var> deadline)</code><p>Like Send(), but waits until deadline at most: ErrKind::Timeout.</p></div></section>
+<section class="members"><h4>Receiving<span>7</span></h4><div class="member"><code class="sig"><var>Result</var>&lt;<var>std</var>::<var>size_t</var>&gt; <em>Receive</em>(<var>Span</var>&lt;<var>std</var>::<var>byte</var>&gt; buffer)</code><p>Waits without a limit until bytes have arrived and copies what fits. Returns at least 1 byte, often fewer than the buffer holds. ErrKind::ConnectionClosed if the port is gone.</p></div><div class="member"><code class="sig"><var>Result</var>&lt;<var>std</var>::<var>size_t</var>&gt; <em>TryReceive</em>(<var>Span</var>&lt;<var>std</var>::<var>byte</var>&gt; buffer)</code><p>Never waits: ErrKind::WouldBlock if nothing has arrived.</p></div><div class="member"><code class="sig"><var>Result</var>&lt;<var>std</var>::<var>size_t</var>&gt; <em>TryReceiveFor</em>(<var>Span</var>&lt;<var>std</var>::<var>byte</var>&gt; buffer, <var>Duration</var> timeout)</code><p>Waits at most timeout: ErrKind::Timeout if nothing arrived.</p></div><div class="member"><code class="sig"><var>Result</var>&lt;<var>std</var>::<var>size_t</var>&gt; <em>TryReceiveUntil</em>(<var>Span</var>&lt;<var>std</var>::<var>byte</var>&gt; buffer, <var>TimePoint</var> deadline)</code><p>Waits until deadline at most: ErrKind::Timeout if nothing arrived.</p></div><div class="member"><code class="sig"><var>Status</var> <em>ReceiveExactly</em>(<var>Span</var>&lt;<var>std</var>::<var>byte</var>&gt; buffer)</code><p>Fills the buffer completely and waits without a limit: a byte lost on the line keeps this form waiting for ever.</p></div><div class="member"><code class="sig"><var>Status</var> <em>TryReceiveExactlyFor</em>(<var>Span</var>&lt;<var>std</var>::<var>byte</var>&gt; buffer, <var>Duration</var> timeout)</code><p>ErrKind::Timeout if the buffer is not full within timeout; what had arrived by then is lost.</p></div><div class="member"><code class="sig"><var>Status</var> <em>TryReceiveExactlyUntil</em>(<var>Span</var>&lt;<var>std</var>::<var>byte</var>&gt; buffer, <var>TimePoint</var> deadline)</code><p>ErrKind::Timeout if the buffer is not full by deadline; what had arrived by then is lost.</p></div></section>
+</article>
+<article class="comp" id="c-SerialPortSettings">
+<header class="comp-head">
+  <div class="comp-title"><h3><a href="#c-SerialPortSettings">rt::os::SerialPortSettings</a></h3><span class="chip kind">struct</span></div>
+  <div class="comp-meta"><button class="inc" type="button" title="Copy" data-copy="#include &lt;rt/os/SerialPort.h&gt;"><b>#include</b> &lt;rt/os/SerialPort.h&gt;</button><a class="guide" href="SerialPort.html" title="The page with explanations and examples">Guide page →</a></div>
+</header>
+<p class="summary">How an rt::os::SerialPort is opened. Both ends of the line need the same values.</p>
+
+<details class="example" open><summary>Example</summary><pre><b>const</b> <var>rt</var>::<var>os</var>::<var>SerialPortSettings</var> settings{.<var>Name</var> = <s>"COM3"</s>, .<var>BaudRate</var> = <u>9600</u>, .<var>StopBits</var> = <var>rt</var>::<var>os</var>::<var>SerialStopBits</var>::<var>Two</var>};</pre></details>
+<section class="members"><h4>Fields<span>6</span></h4><div class="member"><code class="sig"><var>StringView</var> <var>Name</var>{}</code><p>The operating system's name of the port: /dev/ttyS0, /dev/ttyUSB0; COM3 on Windows. Read during StartUp() only.</p></div><div class="member"><code class="sig"><var>std</var>::<var>uint32_t</var> <var>BaudRate</var>{<u>0</u>}</code><p>Bits per second. It has no default: 0 is ErrKind::InvalidArgument.</p></div><div class="member"><code class="sig"><var>std</var>::<var>uint8_t</var> <var>DataBits</var>{<u>8</u>}</code><p>Data bits of a byte, 5 to 8.</p></div><div class="member"><code class="sig"><var>SerialParity</var> <var>Parity</var>{<var>SerialParity</var>::<var>None</var>}</code><p>The check bit behind the data bits.</p></div><div class="member"><code class="sig"><var>SerialStopBits</var> <var>StopBits</var>{<var>SerialStopBits</var>::<var>One</var>}</code><p>How long the line rests after each byte.</p></div><div class="member"><code class="sig"><b>bool</b> <var>IsRs485DirectionByDriver</var>{<b>false</b>}</code><p>For a two-wire RS-485 line whose transmitter hangs on RTS: if true, the driver raises RTS while it sends. If false, the hardware switches the direction; most USB adapters are like this.</p></div></section>
+</article>
+<article class="comp" id="c-SerialParity">
+<header class="comp-head">
+  <div class="comp-title"><h3><a href="#c-SerialParity">rt::os::SerialParity</a></h3><span class="chip kind">enum</span></div>
+  <div class="comp-meta"><button class="inc" type="button" title="Copy" data-copy="#include &lt;rt/os/SerialPort.h&gt;"><b>#include</b> &lt;rt/os/SerialPort.h&gt;</button><a class="guide" href="SerialPort.html" title="The page with explanations and examples">Guide page →</a></div>
+</header>
+<p class="summary">The check bit of each byte on a serial line.</p>
+
+
+<section class="members"><h4>Values<span>3</span></h4><div class="member"><code class="sig"><var>None</var></code><p>No check bit.</p></div><div class="member"><code class="sig"><var>Even</var></code><p>The number of ones, check bit included, is even.</p></div><div class="member"><code class="sig"><var>Odd</var></code><p>The number of ones, check bit included, is odd.</p></div></section>
+</article>
+<article class="comp" id="c-SerialStopBits">
+<header class="comp-head">
+  <div class="comp-title"><h3><a href="#c-SerialStopBits">rt::os::SerialStopBits</a></h3><span class="chip kind">enum</span></div>
+  <div class="comp-meta"><button class="inc" type="button" title="Copy" data-copy="#include &lt;rt/os/SerialPort.h&gt;"><b>#include</b> &lt;rt/os/SerialPort.h&gt;</button><a class="guide" href="SerialPort.html" title="The page with explanations and examples">Guide page →</a></div>
+</header>
+<p class="summary">How long a serial line rests after each byte.</p>
+
+
+<section class="members"><h4>Values<span>2</span></h4><div class="member"><code class="sig"><var>One</var></code><p>One bit time.</p></div><div class="member"><code class="sig"><var>Two</var></code><p>Two bit times.</p></div></section>
 </article>
 <article class="comp" id="c-File">
 <header class="comp-head">
