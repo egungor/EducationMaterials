@@ -3,12 +3,13 @@
 // Loaded in <head> (not deferred), so the theme is set before the page is painted. It gives every page:
 //   - the light / dark theme and its button in the navigation bar (the choice is kept in localStorage)
 //   - the language button beside it, and the move to the language chosen last (see "language" below)
+//   - the version and the date of the document, from <meta name="doc-version"> (Tools/DocCheck/doc_version.py)
 //   - the reading-progress line and the highlight of the current section in the navigation bar
 //   - C++ syntax colours for <pre class="hl">, and a "copy" button on every <pre>
 //   - tabs (.tabs), click-to-open cards (.dec) and count-up numbers ([data-count])
 // A page with its own script may use window.RtDoc.highlight(text) and RtDoc.highlightAll().
-// <body data-rt-manual> switches off everything but the theme and the language, for a page that does those
-// parts itself. A page without the navigation bar shows the language button in its [data-rt-lang] element.
+// <body data-rt-manual> switches off everything but the theme, the language and the version, for a page that
+// does those parts itself. A page without the navigation bar shows the language button in its [data-rt-lang] element.
 // No external resource is loaded: the documents work offline.
 (function () {
   "use strict";
@@ -18,8 +19,8 @@
   var language = root.lang === "en" ? "en" : "tr";
   // The words this script writes itself, in the page's language.
   var WORDS = {
-    tr: { dark: "☾ koyu", light: "☀ açık", theme: "Temayı değiştir", copy: "kopyala", copied: "kopyalandı" },
-    en: { dark: "☾ dark", light: "☀ light", theme: "Change the theme", copy: "copy", copied: "copied" }
+    tr: { dark: "☾ koyu", light: "☀ açık", theme: "Temayı değiştir", copy: "kopyala", copied: "kopyalandı", version: "Doküman sürümü " },
+    en: { dark: "☾ dark", light: "☀ light", theme: "Change the theme", copy: "copy", copied: "copied", version: "Document version " }
   }[language];
 
   // ------------------------------------------------------------------ language
@@ -127,6 +128,19 @@
     applyTheme(root.getAttribute("data-theme"));
   }
 
+  // Beside the line above the title; a page without that line shows it under its title.
+  function addVersion() {
+    var meta = document.querySelector('meta[name="doc-version"]');
+    var line = document.querySelector(".hero .eyebrow"), title = document.querySelector("h1");
+    if (!meta || !(line || title)) { return; }
+    var date = new Date(meta.getAttribute("data-date") + "T00:00:00");
+    var shown = document.createElement(line ? "span" : "p");
+    shown.className = "docver";
+    shown.textContent = WORDS.version + meta.content + " · " +
+      date.toLocaleDateString(language === "en" ? "en-GB" : "tr-TR", { day: "numeric", month: "long", year: "numeric" });
+    if (line) { line.appendChild(shown); } else { title.parentNode.insertBefore(shown, title.nextSibling); }
+  }
+
   function addCopyButtons() {
     document.querySelectorAll("pre").forEach(function (pre) {
       if (pre.querySelector(".copybtn") || !navigator.clipboard) { return; }
@@ -191,7 +205,7 @@
   }
 
   document.addEventListener("DOMContentLoaded", function () {
-    addBarButtons();
+    addBarButtons(); addVersion();
     if (document.body.hasAttribute("data-rt-manual")) { return; }
     highlightAll(); addCopyButtons(); trackScroll(); wireTabs(); wireOpenCards(); countUp();
   });
