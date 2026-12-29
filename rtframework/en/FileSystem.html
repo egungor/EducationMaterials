@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · FileSystem</title>
+<link rel="alternate" hreflang="tr" href="../FileSystem.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.ar { display: grid; gap: 12px }
+.ar .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.ar .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px }
+.ar .box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.ar .box small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px }
+.ar .box b { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; white-space: pre-wrap }
+.ar .box.on { border-color: var(--ok-line); background: var(--ok-bg) }
+.ar .box.on b { color: var(--ok-ink) }
+.ar .box.off { border-color: var(--err-line); background: var(--err-bg) }
+.ar .box.off b { color: var(--err-ink) }
+.ar .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 108px; overflow-wrap: anywhere; white-space: pre-wrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>FileSystem<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · FILESYSTEM</div>
+  <h1>Operations on paths:<br><span class="grad">ask, delete, rename, directories, free space</span></h1>
+  <p class="lead"><code>rt::os::FileSystem</code> consists only of static functions: it asks what is at a path, deletes files and empty directories, renames in one step, creates directories and tells the free space. Every call reports its result with <code>rt::Status</code> or <code>rt::Result</code>; there are no exceptions and no heap.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="10">0</b><span>static function</span></div>
+    <div class="stat"><b data-count="255">0</b><span>characters: the longest path</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations</span></div>
+    <div class="stat"><b data-count="0">0</b><span>recursive deletes</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/FileSystem.h</code> and <code>Src/RtOs/src/common/FileSystem.cpp</code>, platform back end: <code>Src/RtOs/src/posix/FileSystemNative.cpp</code> and <code>Src/RtOs/src/windows/FileSystemNative.cpp</code>, tests: <code>Src/RtOs/tests/FileSystemTest.cpp</code>. The content of a file is the job of <a href="File.html">File</a>. Listing a directory is the job of <a href="DirectoryReader.html">DirectoryReader</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Preparing the directory for recordings, deleting old recordings, replacing a settings file safely, looking whether there is room left on the disk: this is work on the name of a file, not on its content. <code>std::filesystem</code> cannot be used in this project.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th><code>std::filesystem</code></th><th><code>rt::os::FileSystem</code></th></tr></thead>
+    <tbody>
+      <tr><td>Path type</td><td><code>std::filesystem::path</code>: a string on the heap</td><td><code>rt::StringView</code>: not copied, no heap</td></tr>
+      <tr><td>Error</td><td>An exception, or a <code>std::error_code</code> for every call</td><td><code>rt::Status</code> / <code>rt::Result</code>, the kind is asked with <code>ErrKind</code></td></tr>
+      <tr><td>Making a rename permanent</td><td>None</td><td><code>SyncDirectory()</code></td></tr>
+      <tr><td>Recursive delete</td><td><code>remove_all</code>: deletes everything if the path is wrong</td><td>No: only files and empty directories</td></tr>
+      <tr><td>Path length</td><td>Differs by platform</td><td>At most 255 characters everywhere</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Ask</button><button>Create a directory</button><button>Delete</button><button>Atomic replace</button><button>Free space</button><button>Errors</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/FileSystem.h&gt;
+
+using rt::os::FileSystem;
+
+// What is there, how large is it, when was it last changed?
+const rt::Result&lt;rt::os::FileInfo&gt; info{FileSystem::GetInfo("/data/run-0042.rec")};
+if (info.IsOk())
+{
+    info.GetValue().Kind;        // FileKind::File · Directory · Other
+    info.GetValue().Size;        // bytes; 0 if it is not a file
+    info.GetValue().ModifiedAt;  // seconds since 1970 (UTC)
+}
+else if (info.HasFailedWith(rt::ErrKind::NotFound)) { /* there is nothing there */ }
+
+// GetInfo() follows a link: it describes what the link points to. Is the path itself a link?
+const rt::Result&lt;bool&gt; isLink{FileSystem::IsLink("/data/current")};
+
+// Short forms.
+if (FileSystem::Exists("/data/calibration.bin")) { /* ... */ }
+const rt::Result&lt;std::uint64_t&gt; size{FileSystem::GetSize("/data/run-0042.rec")};</pre></div>
+    <div class="tab">
+<pre class="hl">// A single level: the directory above it must be there.
+RT_TRY(FileSystem::MakeDirectory("/data/records"));          // if it exists: AlreadyExists
+
+// Together with the missing directories in between; Ok too if all of them already exist.
+// This is the way to prepare the directory for recordings in the start-up phase.
+RT_TRY(FileSystem::MakeDirectories("/data/records/2026/12"));
+
+// On POSIX a new directory is open only to its owner (0700).</pre></div>
+    <div class="tab">
+<pre class="hl">RT_TRY(FileSystem::Remove("/data/records/run-0001.rec"));    // a file; refuses a directory
+
+// A directory is deleted only if it is empty.
+const rt::Status status{FileSystem::RemoveEmptyDirectory("/data/records/2025")};
+if (status.HasFailedWith(rt::ErrKind::InvalidState)) { /* there is still something in it */ }
+
+// There is no call that deletes a directory with its content: delete what you created, by its name.</pre></div>
+    <div class="tab">
+<pre class="hl">// A file of which a half-written state must never be seen (settings, an index) is not overwritten but replaced.
+rt::os::File file;
+RT_TRY(file.StartUp({.Path = "/etc/myapp/settings.tmp",          // a temporary name in the same directory
+                     .Access = rt::os::FileAccess::Write,
+                     .Creation = rt::os::FileCreation::CreateOrTruncate}));
+RT_TRY(file.Write(content));
+RT_TRY(file.Sync());                                             // the content is on the disk
+RT_TRY(file.Close());
+
+RT_TRY(FileSystem::Rename("/etc/myapp/settings.tmp", "/etc/myapp/settings"));   // one step
+RT_TRY(FileSystem::SyncDirectory("/etc/myapp"));                                // the name is on the disk too</pre></div>
+    <div class="tab">
+<pre class="hl">// path: a directory in the file system that is asked about.
+const rt::Result&lt;rt::os::SpaceInfo&gt; space{FileSystem::GetSpace("/data")};
+RT_TRY(space);
+
+space.GetValue().Capacity;    // size of the file system, bytes
+space.GetValue().Available;   // bytes that this process can still write
+
+if (space.GetValue().Available &lt; NeededForOneRun)
+{
+    // Delete old recordings before you start recording, or tell the operator.
+}
+
+// Somebody else can fill the space between the question and the write: Write() can still return NoSpace.</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Status status{FileSystem::Rename(from, to)};
+
+status.HasFailedWith(rt::ErrKind::NotFound);          // there is no from, or the directory of to does not exist
+status.HasFailedWith(rt::ErrKind::NotSupported);      // the two paths are in different file systems: nothing is copied
+status.HasFailedWith(rt::ErrKind::PermissionDenied);  // no permission, or a read-only file system
+status.HasFailedWith(rt::ErrKind::InvalidArgument);   // a path that is empty, longer than 255 or contains a NUL
+
+// Other calls:
+//   MakeDirectory()          AlreadyExists · NotFound (no directory above it)
+//   RemoveEmptyDirectory()   InvalidState (not empty) · InvalidArgument (not a directory)
+//   GetSize()                InvalidArgument (not a file)
+//   every call               NoSpace, IoError, ... : the operating system's own code</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">Most of the calls are a single system call. What is worth a closer look is "atomic replace", in which several of them are used together. The model below runs the steps in order; after every step you can cut the power and see what is left on the disk.</p>
+  <div class="card ar">
+    <div class="boxes">
+      <div class="box" id="as"><small>settings (on the disk)</small><b></b></div>
+      <div class="box" id="at"><small>settings.tmp (on the disk)</small><b></b></div>
+      <div class="box" id="an"><small>next step</small><b></b></div>
+    </div>
+    <div class="row">
+      <button class="btn pri" data-a="step">Run the next step</button>
+      <button class="btn" data-a="power">Cut the power</button>
+      <button class="btn" data-a="naive">Overwrite (the wrong way)</button>
+      <button class="btn" data-a="reset">Reset</button>
+    </div>
+    <div class="log" id="al"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Call</th><th>POSIX</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td><code>GetInfo()</code></td><td><code>stat</code>: links are followed</td><td><code>GetFileAttributesExW</code>; the time is converted from 1601 to 1970</td></tr>
+      <tr><td><code>IsLink()</code></td><td><code>lstat</code></td><td>Reparse point: a symbolic link or a junction</td></tr>
+      <tr><td><code>Remove()</code></td><td><code>unlink</code></td><td><code>DeleteFileW</code></td></tr>
+      <tr><td><code>RemoveEmptyDirectory()</code></td><td><code>rmdir</code></td><td><code>RemoveDirectoryW</code></td></tr>
+      <tr><td><code>Rename()</code></td><td><code>rename</code></td><td><code>MoveFileExW</code>: replace + write-through (waits for the disk itself)</td></tr>
+      <tr><td><code>MakeDirectory()</code></td><td><code>mkdir</code>, mode 0700</td><td><code>CreateDirectoryW</code>: the permissions of the directory above</td></tr>
+      <tr><td><code>GetSpace()</code></td><td><code>statvfs</code>: <code>f_blocks</code>, <code>f_bavail</code></td><td><code>GetDiskFreeSpaceExW</code></td></tr>
+      <tr><td><code>SyncDirectory()</code></td><td>Opens the directory, <code>fsync</code>, closes it</td><td>Nothing to do: only checks that the path is a directory</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b><code>MakeDirectories()</code> walks in two directions.</b> First up: it finds the longest part of the path that exists (it must be a directory; otherwise <code>AlreadyExists</code>). Then down: it creates the missing directories in order. This way it never tries to create the root or a drive; if another process created the same directory in the meantime, that does not count as an error. Because a path has at most 255 characters, both walks are bounded.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Not called in a real-time thread</h3><p class="sub" style="margin:0">Every call here can wait for the disk. Directories are prepared in the start-up phase; cleaning up and renaming are the job of an I/O thread.</p></div></div>
+    <div class="step"><div><h3>The temporary file is in the same directory</h3><p class="sub" style="margin:0"><code>Rename()</code> is a single step only within the same file system; to another file system it returns <code>NotSupported</code> and does not copy. Put the temporary file next to the target.</p></div></div>
+    <div class="step"><div><h3><code>SyncDirectory()</code> after a rename</h3><p class="sub" style="margin:0"><code>File::Sync()</code> makes the content of a file permanent, <code>SyncDirectory()</code> its name. The same holds for a newly created file: a file whose directory was not synced can disappear together with its name when the power is cut.</p></div></div>
+    <div class="step"><div><h3>Do not rely on the question "does it exist?"</h3><p class="sub" style="margin:0">The state can change between <code>Exists()</code> and the next call. Do the work instead of asking, and look at the result: <code>FileCreation::CreateNew</code> does "create it if it does not exist" in one step, <code>Remove()</code> reports a file that does not exist with <code>NotFound</code>.</p></div></div>
+    <div class="step"><div><h3><code>GetSpace()</code> is an estimate</h3><p class="sub" style="margin:0">The space can fill up between the question and the write. Look in advance, but handle <code>ErrKind::NoSpace</code> all the same.</p></div></div>
+    <div class="step"><div><h3>Paths come from the configuration, absolute and with <code>/</code></h3><p class="sub" style="margin:0">A relative path is resolved against the working directory of the process, and that directory depends on how the program was started. <code>/</code> works on every platform.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>GetInfo()</code>, <code>Exists()</code>, <code>GetSize()</code>, <code>IsLink()</code>, <code>GetSpace()</code></td><td class="no">✗</td><td>Directory lookup: if the metadata is not in the cache, it is read from the disk.</td></tr>
+      <tr><td><code>Remove()</code>, <code>RemoveEmptyDirectory()</code>, <code>Rename()</code></td><td class="no">✗</td><td>Writes to the journal of the file system; deleting a large file can take long.</td></tr>
+      <tr><td><code>MakeDirectory()</code>, <code>MakeDirectories()</code></td><td class="no">✗</td><td>Allocates space and writes metadata.</td></tr>
+      <tr><td><code>SyncDirectory()</code></td><td class="no">✗</td><td>Waits until the disk has written.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>None of them uses the heap and all can be called from several threads; but their times depend on the disk and have no upper limit. The whole of this table is ✗: the file system stays outside the real-time loop.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why <code>MakeDirectory</code> and not <code>CreateDirectory</code>?</h3><div class="why"><p><code>CreateDirectory</code> and <code>RemoveDirectory</code> are macros in <code>&lt;windows.h&gt;</code> (they become <code>CreateDirectoryW</code>, <code>RemoveDirectoryW</code>). A program that includes that header could not call functions with these names. <code>RemoveEmptyDirectory</code> also says what it wants.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no recursive delete?</h3><div class="why"><p>A "delete everything" called with a wrong path cannot be undone, and its time cannot be predicted. Code that cleans up recordings should know by name what it deletes: it lists the directory with <a href="DirectoryReader.html">DirectoryReader</a>, deletes the files one by one, then deletes the empty directory.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why static functions?</h3><div class="why"><p>There is no state to keep: every call takes a path and does its work. The same pattern as <code>rt::os::MonotonicClock</code>. The only work that needs state, listing a directory, is a separate type.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>Rename()</code> not copy?</h3><div class="why"><p>Moving to another file system means copying and deleting: that is not a single step, it can be cut short, and its time depends on the size of the file. Doing this silently would break the promise "a single step". Code that wants it writes the copy explicitly.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>Exists()</code> return a bool?</h3><div class="why"><p>The shortest form for the most common question. The price: "does not exist" and "could not find out" are not told apart. Where they must be, use <code>GetInfo()</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the time a plain number?</h3><div class="why"><p>When this type was written there was no type for wall-clock time; <a href="WallTime.html"><code>rt::WallTime</code></a> came later, and <code>ModifiedAt</code> has not moved to it yet. The value is in seconds since 1970, the same on every platform; it is converted with <code>rt::WallTime::FromSinceEpoch()</code>.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> copying files, changing permissions, creating links, watching a directory, wildcards, making temporary file names, helpers for joining paths. <code>statvfs</code>, <code>fsync</code> on a directory and <code>rename</code> being a single step have not been verified on the custom OS yet.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A settings file is saved twice with "atomic replace": write to a temporary name, sync it, rename it, sync the directory. Then the file is asked about, the free space is looked at, and everything that was created is deleted by its name.</p>
+  <div class="codehead"><span>FileSystemExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A settings file is updated with "atomic replace": the new content is written under a temporary name, put on the disk
+// and put in place of the old file in one step. Whenever the power is cut, the file is whole, either the old or
+// the new one; a half-written settings file never comes into being.
+// File system calls can wait for the disk: this code runs in an I/O thread or in the start-up phase.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/File.h&gt;
+#include &lt;rt/os/FileSystem.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstring&gt;
+
+using rt::os::FileSystem;
+
+constexpr rt::StringView RootDirectory{"rt-example-fs"};
+constexpr rt::StringView ConfigDirectory{"rt-example-fs/config"};
+constexpr rt::StringView SettingsPath{"rt-example-fs/config/settings.txt"};
+constexpr rt::StringView TemporaryPath{"rt-example-fs/config/settings.txt.tmp"};
+
+// Writes a short text as the bytes that File takes.
+rt::Status WriteText(rt::os::File&amp; file, rt::StringView text)
+{
+    std::array&lt;std::byte, 64&gt; bytes{};
+    if (text.size() &gt; bytes.size())
+    {
+        return rt::ErrKind::OutOfRange;
+    }
+    std::memcpy(bytes.data(), text.data(), text.size());
+    return file.Write(rt::Span&lt;const std::byte&gt;{bytes.data(), text.size()});
+}
+
+rt::Status SaveSettings(rt::StringView text)
+{
+    // 1. The new content is written to a temporary file and put on the disk.
+    rt::os::File file;
+    RT_TRY(file.StartUp({.Path = TemporaryPath,
+                         .Access = rt::os::FileAccess::Write,
+                         .Creation = rt::os::FileCreation::CreateOrTruncate}));
+    RT_TRY(WriteText(file, text));
+    RT_TRY(file.Sync());
+    RT_TRY(file.Close());
+
+    // 2. It takes the place of the real name in one step: a reader sees either the old or the new one.
+    RT_TRY(FileSystem::Rename(TemporaryPath, SettingsPath));
+
+    // 3. The change of name goes to the disk too.
+    return FileSystem::SyncDirectory(ConfigDirectory);
+}
+
+rt::Status Run()
+{
+    // Together with the missing directories in between; Ok too if they already exist.
+    RT_TRY(FileSystem::MakeDirectories(ConfigDirectory));
+
+    RT_TRY(SaveSettings("rate=100\n"));
+    RT_TRY(SaveSettings("rate=250\nmode=fast\n"));
+
+    RT_TRY_ASSIGN(const rt::os::FileInfo info, FileSystem::GetInfo(SettingsPath));
+    std::printf("settings.txt: %s, %ju bytes\n", info.Kind == rt::os::FileKind::File ? "file" : "something else",
+                static_cast&lt;std::uintmax_t&gt;(info.Size));
+    std::printf("is the temporary file still there: %s\n", FileSystem::Exists(TemporaryPath) ? "yes" : "no");
+
+    // Before starting to record: is there room?
+    RT_TRY_ASSIGN(const rt::os::SpaceInfo space, FileSystem::GetSpace(ConfigDirectory));
+    std::printf("free space was asked: %s\n", space.Available &lt;= space.Capacity ? "done" : "inconsistent");
+
+    // A directory that is not empty is not deleted: its content first.
+    const rt::Status tooEarly{FileSystem::RemoveEmptyDirectory(ConfigDirectory)};
+    std::printf("deleting a directory that is not empty: %s\n", tooEarly.HasFailedWith(rt::ErrKind::InvalidState) ? "InvalidState" : "?");
+
+    RT_TRY(FileSystem::Remove(SettingsPath));
+    RT_TRY(FileSystem::RemoveEmptyDirectory(ConfigDirectory));
+    RT_TRY(FileSystem::RemoveEmptyDirectory(RootDirectory));
+    std::printf("cleaned up: %s\n", FileSystem::Exists(RootDirectory) ? "no" : "yes");
+    return {};
+}
+
+int main()
+{
+    const bool isOk{Run().IsOk()};
+    std::printf("%s\n", isOk ? "done" : "ERROR");
+    return isOk ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>settings.txt: file, 19 bytes
+is the temporary file still there: no
+free space was asked: done
+deleting a directory that is not empty: InvalidState
+cleaned up: yes
+done</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The second save took the place of the first: the file has 19 bytes (the lines <code>rate=250</code> and <code>mode=fast</code>) and the temporary file is gone, because the rename moved it. During the save <code>settings.txt</code> was not half written at any moment. The request to delete a directory that is not empty was refused with <code>InvalidState</code>; the program first deleted the file, then the two directories from the inside out. The number for the free space is not printed, because it differs from machine to machine: the example only shows that the question was answered.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · FileSystem · code: <code>Src/RtOs/include/rt/os/FileSystem.h</code> · <a href="index.html">All components</a></footer>
+<script>
+// The page's own model of replacing a file in one step. It follows the rule in
+// Doc/Guides/CppRealtime.md (write a temporary file, Sync, Rename, SyncDirectory) and what each step
+// leaves on the disk if the power is cut after it.
+(function () {
+  const steps = [
+    { name: 'Write(settings.tmp, "v2")', run: function () { return "the data is with the OS; nothing is on the disk yet"; } },
+    { name: "Sync(settings.tmp)", run: function () { tmpDisk = "v2"; tmpNameDisk = true; return "the new content is on the disk, under the temporary name"; } },
+    { name: "Rename(settings.tmp → settings)", run: function () { renamed = true; return "running programs see v2 from now on; the change of name is only with the OS yet"; } },
+    { name: "SyncDirectory()", run: function () { renameDisk = true; return "the change of name is on the disk too: done"; } }
+  ];
+  let next, tmpDisk, tmpNameDisk, renamed, renameDisk, broken, lines;
+  const as = document.getElementById("as"), at = document.getElementById("at"), an = document.getElementById("an"), al = document.getElementById("al");
+  function init() { next = 0; tmpDisk = ""; tmpNameDisk = false; renamed = false; renameDisk = false; broken = false; lines = []; }
+  function log(text) { lines.push(text); if (lines.length > 5) lines.shift(); }
+  function draw() {
+    const settings = broken ? "v2 (half!)" : renameDisk ? "v2" : "v1";
+    const tmp = renameDisk ? "(none)" : tmpNameDisk ? tmpDisk : "(none)";
+    as.querySelector("b").textContent = settings;
+    as.className = "box" + (broken ? " off" : " on");
+    at.querySelector("b").textContent = tmp;
+    at.className = "box";
+    an.querySelector("b").textContent = next < steps.length ? steps[next].name : "(done)";
+    al.textContent = lines.join("\n");
+  }
+  function act(a) {
+    if (a === "reset") { init(); }
+    else if (a === "step") {
+      if (broken) log("reset first");
+      else if (next >= steps.length) log("all steps have been run: reset");
+      else { const step = steps[next]; next += 1; log(step.name + " → Ok: " + step.run()); }
+    }
+    else if (a === "power") {
+      if (broken) log("power cut: settings was left half written");
+      else if (renameDisk) log("power cut: settings = v2, whole");
+      else if (renamed) log("power cut: settings can be v1 or v2, both are whole (the model shows v1)");
+      else if (tmpNameDisk) log("power cut: settings = v1, whole; settings.tmp was left behind (deleted at start-up)");
+      else log("power cut: settings = v1, whole");
+      const keepBroken = broken, keepDone = renameDisk, keepTmp = tmpNameDisk && !renameDisk, keepTmpDisk = tmpDisk;
+      const keepLines = lines; init(); lines = keepLines;
+      broken = keepBroken; renameDisk = keepDone; if (keepDone) next = steps.length;
+      if (keepTmp) { tmpNameDisk = true; tmpDisk = keepTmpDisk; }
+    }
+    else if (a === "naive") {
+      if (next > 0 || broken) log("reset first");
+      else { broken = true; log("settings is opened and overwritten directly: while the write goes on, the file is half written"); }
+    }
+    draw();
+  }
+  document.querySelectorAll(".ar button").forEach(function (b) { b.addEventListener("click", function () { act(b.dataset.a); }); });
+  init(); draw();
+})();
+</script>
+</body>
+</html>

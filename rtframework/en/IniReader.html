@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · IniReader</title>
+<link rel="alternate" hreflang="tr" href="../IniReader.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.initext { width: 100%; box-sizing: border-box; min-height: 230px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 13px/1.55 var(--mono); padding: 10px 12px; resize: vertical; tab-size: 4 }
+.lines { display: flex; flex-direction: column; gap: 4px; margin-top: 12px }
+.ln { display: grid; grid-template-columns: 34px 92px minmax(0, 1fr); gap: 8px; font: 12.5px var(--mono); padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg2); color: var(--ink) }
+.ln span { color: var(--dim) }
+.ln b { font-weight: 600; color: var(--strong); overflow-wrap: anywhere; white-space: pre-wrap }
+.ln.sec { border-color: var(--info-line); background: var(--info-bg) }
+.ln.err { border-color: var(--busy-line); background: var(--busy-bg) }
+.ln.skip { opacity: .6 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>IniReader<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#format">Format</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · INIREADER</div>
+  <h1>Reads a settings text<br><span class="grad">without copying and without guessing</span></h1>
+  <p class="lead"><code>rt::IniReader</code> reads an INI text in memory: <code>[section]</code> lines, <code>key = value</code> lines, comment lines. It does not copy the text and uses no heap; every name and value it gives is an <code>rt::StringView</code> that looks into your text. Its rules are strict: a line it does not understand is not skipped, it is reported as an error with its line number.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>heap allocations, copies</span></div>
+    <div class="stat"><b data-count="10">0</b><span>error codes, all with a line number</span></div>
+    <div class="stat"><b data-count="1024">0</b><span>characters: the longest line</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/text/IniReader.h&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/text/IniReader.h</code> and <code>IniError.h</code> (header only), tests: <code>Src/RtBase/tests/text/IniReaderTest.cpp</code>. The functions that convert the values to types: <a href="Parse.html"><code>rt::Parse</code></a>. <code>IniReader</code> opens no file: bringing the text into memory is the caller's job. To fill settings structs from a file: <a href="Configuration.html">Configuration</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Every application has a settings file written by hand, and every project writes the code that reads it again. Most of that code is tolerant: it skips a line it does not know, and picks one of two keys that were written twice. That is how a typing mistake gets into a running system.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ a tolerant reader</span><span>the error shows up in the field</span></div>
+<pre class="hl">[link]
+Port = 47110
+Port = 47111        # which one counts?
+Timeout 5s          # '=' forgotten: the line was skipped,
+                    # the default value was used
+Period = 100ms ; fast
+                    # is the value "100ms ; fast" ?</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::IniReader</span><span>the error at the start, with its line</span></div>
+<pre class="hl">const rt::IniReader ini{text};
+const rt::IniCheck check{ini.Check()};
+
+// check.Line == 3
+// check.Outcome: IniErr::DuplicateKey
+
+// once that is fixed, the next one:
+// line 4, IniErr::EqualsMissing</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Check</button><button>Get a value</button><button>Get with a default</button><button>Walk through all</button><button>A family of sections</button><button>Error message</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/text/IniReader.h&gt;
+
+const rt::IniReader ini{text};          // text: the whole file, in memory; it is not copied
+
+const rt::IniCheck check{ini.Check()};  // the whole text: the first wrong line
+if (check.Outcome.HasFailed())
+{
+    // check.Line: the line number (starts at 1)
+    // check.Outcome.GetError().GetName(): "EqualsMissing", "DuplicateKey", ...
+    return check.Outcome;
+}</pre>
+<div class="tip"><b>✓</b><span>Call <code>Check()</code> once, at the beginning of the start-up phase. After that you need not ask about the format of the text again; the errors that are left are in the values.</span></div></div>
+    <div class="tab">
+<pre class="hl">// With its type: the value is read with rt::Parse&lt;T&gt;.
+RT_TRY_ASSIGN(const std::uint16_t port, ini.Get&lt;std::uint16_t&gt;("link", "Port"));
+RT_TRY_ASSIGN(const rt::Duration period, ini.Get&lt;rt::Duration&gt;("link", "Period"));
+RT_TRY_ASSIGN(const bool isEnabled, ini.Get&lt;bool&gt;("link", "Enabled"));
+RT_TRY_ASSIGN(const rt::StringView folder, ini.Get&lt;rt::StringView&gt;("log", "Folder"));
+
+// no such key                 -&gt; ErrKind::NotFound
+// value cannot be converted   -&gt; ErrKind::InvalidArgument or OutOfRange
+
+// Keys written before the first section are in the section whose name is empty.
+RT_TRY_ASSIGN(const rt::StringView name, ini.Get&lt;rt::StringView&gt;("", "Name"));</pre>
+<div class="warn"><b>!</b><span>A value taken as an <code>rt::StringView</code> looks into your text: it becomes invalid if the text changes or goes away. If it is to be kept, copy it into an <a href="FixedString.html"><code>rt::FixedString</code></a>.</span></div></div>
+    <div class="tab">
+<pre class="hl">using namespace rt::literals;
+
+// If the key is missing, the default value; if it is there and mistyped, still an ERROR.
+RT_TRY_ASSIGN(const rt::Duration timeout, ini.GetOr&lt;rt::Duration&gt;("link", "Timeout", 5_s));
+RT_TRY_ASSIGN(const std::uint32_t retries, ini.GetOr&lt;std::uint32_t&gt;("link", "Retries", 3));
+
+// no Timeout line             -&gt; 5 s
+// Timeout = 250ms             -&gt; 250 ms
+// Timeout = 250               -&gt; ErrKind::InvalidArgument (no unit), NOT 5 s</pre>
+<div class="tip"><b>✓</b><span>The default is only for "not written". Silently putting the default in place of a mistyped value would mean ignoring what the user wrote.</span></div></div>
+    <div class="tab">
+<pre class="hl">// All entries, in the order of the lines.
+for (const rt::IniEntry&amp; entry : ini)
+{
+    // entry.Section, entry.Key, entry.Value, entry.Line
+}
+
+// The entries of a single section.
+for (const rt::IniEntry&amp; entry : ini.GetEntries("link"))
+{
+    if (!IsKnownKey(entry.Key))
+    {
+        Report(entry.Line, entry.Key);      // to catch a key that is not known
+    }
+}
+
+// All sections.
+for (const rt::IniSection&amp; section : ini.GetSections())
+{
+    // section.Name, section.Line
+}
+
+ini.HasSection("link");                     // true / false</pre></div>
+    <div class="tab">
+<pre class="hl">// [app.SensorHub], [app.Recorder], ... : a family whose size is decided by the text.
+for (const rt::IniSection&amp; section : ini.GetSections("app."))
+{
+    const rt::StringView name{section.Name.SkipFirst(4)};       // "SensorHub"
+    RT_TRY_ASSIGN(const rt::StringView path, ini.Get&lt;rt::StringView&gt;(section.Name, "Path"));
+    RT_TRY_ASSIGN(const bool isCritical, ini.GetOr&lt;bool&gt;(section.Name, "Critical", false));
+    // ...
+}</pre>
+<div class="tip"><b>✓</b><span>The point is an ordinary character for the reader: a family is chosen only by how the name starts. <code>:</code> or <code>/</code> can be used as the separator too.</span></div></div>
+    <div class="tab">
+<pre class="hl">// If you interpret the value yourself: Find gives the line number too.
+RT_TRY_ASSIGN(const rt::IniEntry entry, ini.Find("link", "Mode"));
+
+const rt::Result&lt;LinkMode&gt; mode{rt::ParseChoice(entry.Value, LinkModes)};
+if (mode.HasFailed())
+{
+    // "link.ini line 12: Mode = 'fastt' is not valid"
+    ReportBadValue(fileName, entry.Line, entry.Key, entry.Value);
+    return mode.GetError();
+}</pre></div>
+  </div>
+</section>
+
+<section id="format">
+  <div class="eyebrow">03 · FORMAT</div>
+  <h2>How is the text written?</h2>
+  <p class="sub">A line is one of four things: a section, an entry, a comment or an empty line. Anything else is an error.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Topic</th><th>Rule</th></tr></thead>
+    <tbody>
+      <tr><td>Section</td><td><code>[name]</code>, alone on its line. The name cannot be empty; the same name cannot be written twice.</td></tr>
+      <tr><td>Entry</td><td><code>key = value</code>. The key cannot be empty; the value can (<code>Key =</code>). The first <code>=</code> separates, later ones are part of the value.</td></tr>
+      <tr><td>Comment</td><td>A line whose first non-blank character is <code>#</code> or <code>;</code>. A comment cannot follow a value: there <code>#</code> and <code>;</code> are part of the value.</td></tr>
+      <tr><td>Blanks</td><td>Spaces and tabs at the start and end of the line, the name, the key and the value are dropped. Blanks inside stay.</td></tr>
+      <tr><td>Quotes</td><td>If the value starts with <code>"</code>, it must end with <code>"</code>; the quotes are dropped and what is between them stays as it is (blanks at the start and end included). There is no escape.</td></tr>
+      <tr><td>The same key</td><td>A key is written once in a section. The same key in another section is another entry.</td></tr>
+      <tr><td>Upper and lower case</td><td>Section names and keys are compared as they are: <code>Port</code> and <code>port</code> are different.</td></tr>
+      <tr><td>Entries before the first section</td><td>Belong to the section whose name is empty: <code>Get&lt;T&gt;("", "Key")</code>.</td></tr>
+      <tr><td>Line continuation</td><td>None. An entry is one line.</td></tr>
+      <tr><td>Line end</td><td><code>\n</code> or <code>\r\n</code>. The last line may have no line end.</td></tr>
+      <tr><td>Encoding</td><td>UTF-8 bytes pass as they are; a UTF-8 BOM at the start is skipped. Control characters other than the tab are an error.</td></tr>
+      <tr><td>Line length</td><td>At most <code>IniReader::MaxLineLength</code> = 1024 characters (without the line end).</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">Error codes</h3>
+  <p class="sub">All of them are in <code>rt::IniErr</code> (domain <code>rt.ini</code>); the line number comes with <code>IniCheck::Line</code>.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th><code>IniErr</code></th><th><code>ErrKind</code></th><th>Example line</th></tr></thead>
+    <tbody>
+      <tr><td><code>LineTooLong</code></td><td><code>OutOfRange</code></td><td>a line longer than 1024 characters</td></tr>
+      <tr><td><code>ControlCharacter</code></td><td><code>InvalidArgument</code></td><td>a line that contains <code>'\0'</code> or a <code>'\r'</code> on its own</td></tr>
+      <tr><td><code>SectionNotClosed</code></td><td><code>InvalidArgument</code></td><td><code>[link</code></td></tr>
+      <tr><td><code>SectionNameEmpty</code></td><td><code>InvalidArgument</code></td><td><code>[ ]</code></td></tr>
+      <tr><td><code>TextAfterSection</code></td><td><code>InvalidArgument</code></td><td><code>[link] # main link</code></td></tr>
+      <tr><td><code>EqualsMissing</code></td><td><code>InvalidArgument</code></td><td><code>Timeout 5s</code></td></tr>
+      <tr><td><code>KeyEmpty</code></td><td><code>InvalidArgument</code></td><td><code>= 5s</code></td></tr>
+      <tr><td><code>QuoteNotClosed</code></td><td><code>InvalidArgument</code></td><td><code>Title = "main link</code></td></tr>
+      <tr><td><code>DuplicateSection</code></td><td><code>AlreadyExists</code></td><td>the second <code>[link]</code></td></tr>
+      <tr><td><code>DuplicateKey</code></td><td><code>AlreadyExists</code></td><td>a second <code>Port = ...</code> in the same section</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">04 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub"><code>IniReader</code> holds a single <code>rt::StringView</code>: your text. There is no table, index or copy; every question reads the text line by line from the start. Change the text below: see what every line is read as, and the result of <code>Check()</code>. The results are the same as those of the C++ code.</p>
+  <div class="card">
+    <textarea class="initext" id="iText" spellcheck="false" aria-label="INI text"># Link settings
+Name = demo
+
+[link]
+Port = 47110
+Period = 100ms
+Title = " main link "
+
+[app.SensorHub]
+Path = /opt/sys/SensorHub ; not a comment
+
+[app.Recorder]
+Path = /opt/sys/Recorder</textarea>
+    <div class="controls" style="margin:12px 0 0"><button class="btn sm" data-add="Port = 1">add the same key</button><button class="btn sm" data-add="[link]">add the same section</button><button class="btn sm" data-add="Timeout 5s">forget the '='</button><button class="btn sm" data-add="Title = &quot;open">leave the quote open</button><button class="btn sm" id="iReset">back to the start</button></div>
+    <div class="out" id="iOut"></div>
+    <div class="lines" id="iLines"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>What does it cost?</h3>
+      <p class="sub" style="margin:0"><code>Find</code> and <code>Get</code> read the text up to the entry they look for. <code>Check()</code> compares every section and key with those before it: its time grows with the square of the number of lines. For a settings file of a few hundred lines this is not noticed in the start-up phase; for data of thousands of lines this class is not the right tool.</p></div>
+    <div class="card"><h3>What happens after a wrong line?</h3>
+      <p class="sub" style="margin:0">The walk stops at the wrong line. If <code>Find</code> sees a wrong line before the entry it looks for, it returns the error of that line; so does <code>GetOr</code>. So a broken text never gives the result "not found, use the default".</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">05 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>First <code>Check()</code></h3><p class="sub" style="margin:0">Only <code>Check()</code> tells that the same key or section was written twice; <code>Find</code> finds the first one and stops. Check the text once before you read it.</p></div></div>
+    <div class="step"><div><h3>The text lives longer than the reader</h3><p class="sub" style="margin:0"><code>IniReader</code> and every <code>StringView</code> it gives look into the text. The buffer you read the file into must stay in place and unchanged for as long as the values are used.</p></div></div>
+    <div class="step"><div><h3>Catching an unknown key is up to you</h3><p class="sub" style="margin:0">The reader does not know which keys are valid. <code>Timout = 5s</code> is correct in form; to catch it, walk through the entries of the section and compare them with the keys you know.</p></div></div>
+    <div class="step"><div><h3>Finish reading in the start-up phase</h3><p class="sub" style="margin:0">Take the values into your own variables at the start. Calling <code>Get</code> in every cycle of the run phase makes it read the text every time.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">06 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Creating or copying an <code>IniReader</code></td><td class="yes">✓</td><td>One <code>StringView</code> assignment.</td></tr>
+      <tr><td><code>Find</code>, <code>Get</code>, <code>GetOr</code>, <code>HasSection</code></td><td class="mid">careful</td><td>No heap, lock or system call; but the time grows with the length of the text. Get the value in the start-up phase.</td></tr>
+      <tr><td>Walking: <code>GetEntries</code>, <code>GetSections</code></td><td class="mid">careful</td><td>The same: every step reads one line.</td></tr>
+      <tr><td><code>Check()</code></td><td class="no">✗</td><td>The time grows with the square of the number of lines: work for the start-up phase.</td></tr>
+      <tr><td>Reading the same text from several threads</td><td class="yes">✓</td><td>The reader only reads and keeps no state; it is safe as long as the text does not change.</td></tr>
+    </tbody></table></div>
+  <div class="note" style="margin-top:14px"><b>ℹ</b><span>The whole class is <code>constexpr</code>: a settings text embedded in the program can be read at compile time and checked with a <code>static_assert</code>.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">07 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why so strict?</h3><div class="why"><p>A settings file is written by a person, and people make mistakes. A tolerant reader skips the wrong line, the system runs with the default value, and the trouble shows up in the field with a completely different symptom. A strict reader reports the same mistake at the start, with its line number.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why can the same key not be written twice?</h3><div class="why"><p>"The first one counts" or "the last one counts": both are a guess, and the writer mostly expects the other one. Most of the time the cause is a copy-and-paste mistake. As an error, it leaves nothing to guess.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why can a comment not follow a value?</h3><div class="why"><p>Paths, command line arguments and addresses can contain <code>#</code> and <code>;</code>. With comments inside a line, these values would need an escape rule as well. A comment has its own line; the value is the rest of the line.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no escape?</h3><div class="why"><p>An escape means that the value differs from the text: the reader would have to produce a new text, that is, copy. Quotes are there for one thing only: to keep the blanks at the start and end.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does it keep no table or index?</h3><div class="why"><p>A table needs either the heap or an answer at compile time to "at most how many entries". A settings text is small and read once; reading from the start is fast enough and keeps the class as small as a single <code>StringView</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does it not open the file itself?</h3><div class="why"><p>The text can come from a file, from a constant in the program or from the network. Because the reader only looks at memory, it does not depend on the operating system, tests need no file, and it works even at compile time.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>GetOr</code> not give the default for a wrong value?</h3><div class="why"><p>If the user wrote a value, they expect that value to be used. A system that has <code>Timeout = 250</code> and runs with the default of 5 seconds has hidden the user's mistake.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does it know nothing about the meaning?</h3><div class="why"><p>Which key is required, where the defaults come from and how several files are combined differ from application to application. The reader only takes the text apart; these decisions belong to the layer built on top of it, and the reader prevents none of them.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">08 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A settings text is first checked (its form and unknown keys), then a single value and a family of sections are read. At the end you see how a broken text is reported. The text is inside the program so that the example needs no file.</p>
+  <div class="codehead"><span>IniReaderExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Read a settings text: first check it, then get the values with their types; report an error with its line number.
+#include &lt;rt/text/IniReader.h&gt;
+
+#include &lt;cstdio&gt;
+
+namespace
+{
+
+// In a real program this text is read from a file; IniReader only looks at memory.
+constexpr rt::StringView Settings{"# Settings of the recording system\n"
+                                  "[system]\n"
+                                  "ScanPeriod = 100ms\n"
+                                  "LogFolder = /var/log/recorder\n"
+                                  "\n"
+                                  "[app.SensorHub]\n"
+                                  "Path = /opt/sys/SensorHub\n"
+                                  "Critical = yes\n"
+                                  "\n"
+                                  "; an application without a user interface\n"
+                                  "[app.Recorder]\n"
+                                  "Path = /opt/sys/Recorder\n"
+                                  "StartTimeout = 3s\n"
+                                  "Colour = blue\n"};
+
+bool IsApplicationKey(rt::StringView key)
+{
+    return key == "Path" || key == "Critical" || key == "StartTimeout";
+}
+
+// The whole file is checked at the start: a typing mistake or an unknown key, with its line.
+bool CheckAll(const rt::IniReader&amp; ini)
+{
+    const rt::IniCheck check{ini.Check()};
+    if (check.Outcome.HasFailed())
+    {
+        const rt::StringView name{check.Outcome.GetError().GetName()};
+        std::printf("  line %u: %.*s\n", check.Line, static_cast&lt;int&gt;(name.size()), name.data());
+        return false;
+    }
+
+    bool isFine{true};
+    for (const rt::IniEntry&amp; entry : ini)
+    {
+        if (entry.Section.StartsWith("app.") &amp;&amp; !IsApplicationKey(entry.Key))
+        {
+            std::printf("  line %u: unknown key '%.*s'\n", entry.Line, static_cast&lt;int&gt;(entry.Key.size()),
+                        entry.Key.data());
+            isFine = false;
+        }
+    }
+    return isFine;
+}
+
+// Every [app.&lt;name&gt;] section is an application: the program does not know how many there are, the text says so.
+rt::Status ShowApplications(const rt::IniReader&amp; ini)
+{
+    using namespace rt::literals;
+    for (const rt::IniSection&amp; section : ini.GetSections("app."))
+    {
+        const rt::StringView name{section.Name.SkipFirst(4)};
+        RT_TRY_ASSIGN(const rt::StringView path, ini.Get&lt;rt::StringView&gt;(section.Name, "Path"));
+        RT_TRY_ASSIGN(const bool isCritical, ini.GetOr&lt;bool&gt;(section.Name, "Critical", false));
+        RT_TRY_ASSIGN(const rt::Duration timeout, ini.GetOr&lt;rt::Duration&gt;(section.Name, "StartTimeout", 10_s));
+        std::printf("  %.*s: %.*s, critical: %s, start timeout %lld s\n", static_cast&lt;int&gt;(name.size()), name.data(),
+                    static_cast&lt;int&gt;(path.size()), path.data(), isCritical ? "yes" : "no",
+                    static_cast&lt;long long&gt;(timeout.GetSeconds()));
+    }
+    return rt::Ok();
+}
+
+} // namespace
+
+int main()
+{
+    const rt::IniReader ini{Settings};
+
+    std::printf("check:\n");
+    const bool isFine{CheckAll(ini)};
+    std::printf("  result: %s\n", isFine ? "clean" : "needs fixing");
+
+    const rt::Result&lt;rt::Duration&gt; period{ini.Get&lt;rt::Duration&gt;("system", "ScanPeriod")};
+    if (period.IsOk())
+    {
+        std::printf("scan period: %lld ms\n", static_cast&lt;long long&gt;(period-&gt;GetMilliseconds()));
+    }
+
+    std::printf("applications:\n");
+    const rt::Status shown{ShowApplications(ini)};
+    if (shown.HasFailed())
+    {
+        std::printf("  could not be read\n");
+    }
+
+    // A mistyped text: the first error, with its line.
+    std::printf("broken text:\n");
+    const rt::IniReader broken{"[system]\nScanPeriod = 100ms\nLogFolder /var/log\n"};
+    static_cast&lt;void&gt;(CheckAll(broken));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>check:
+  line 14: unknown key 'Colour'
+  result: needs fixing
+scan period: 100 ms
+applications:
+  SensorHub: /opt/sys/SensorHub, critical: yes, start timeout 10 s
+  Recorder: /opt/sys/Recorder, critical: no, start timeout 3 s
+broken text:
+  line 3: EqualsMissing</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> <code>Colour</code> is an entry that is correct in form; what catches it is the application's own list of keys, and the line number comes from inside the entry. <code>StartTimeout</code> was not written for <code>SensorHub</code>, so the default of 10 seconds is used. In the broken text <code>Check()</code> tells the first wrong line and the reason: the third line has no <code>=</code>.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · IniReader · code: <code>Src/RtBase/include/rt/text/IniReader.h</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: rt::IniReader::Check() and the line reader. The same results as IniReader.h (the text is counted in UTF-8 bytes).
+(function () {
+  const MAX_LINE = 1024;
+  const encoder = new TextEncoder();
+  const area = document.getElementById("iText");
+  const initial = area.value;
+
+  function isBlank(c) { return c === " " || c === "\t"; }
+  function trim(text) {
+    let first = 0, last = text.length;
+    while (first < last && isBlank(text[first])) { ++first; }
+    while (last > first && isBlank(text[last - 1])) { --last; }
+    return text.slice(first, last);
+  }
+  function hasControl(text) {
+    for (const c of text) { const code = c.charCodeAt(0); if ((code < 0x20 && c !== "\t") || code === 0x7F) { return true; } }
+    return false;
+  }
+  // One line: { kind: "skip" | "section" | "entry" | "error", ... }
+  function readLine(raw) {
+    if (raw.endsWith("\r")) { raw = raw.slice(0, -1); }
+    if (encoder.encode(raw).length > MAX_LINE) { return { kind: "error", error: "LineTooLong" }; }
+    if (hasControl(raw)) { return { kind: "error", error: "ControlCharacter" }; }
+    const content = trim(raw);
+    if (content === "" || content[0] === "#" || content[0] === ";") { return { kind: "skip", what: content === "" ? "empty line" : "comment" }; }
+    if (content[0] === "[") {
+      const close = content.indexOf("]", 1);
+      if (close < 0) { return { kind: "error", error: "SectionNotClosed" }; }
+      if (close + 1 !== content.length) { return { kind: "error", error: "TextAfterSection" }; }
+      const name = trim(content.slice(1, close));
+      if (name === "") { return { kind: "error", error: "SectionNameEmpty" }; }
+      return { kind: "section", name: name };
+    }
+    const equals = content.indexOf("=");
+    if (equals < 0) { return { kind: "error", error: "EqualsMissing" }; }
+    const key = trim(content.slice(0, equals));
+    if (key === "") { return { kind: "error", error: "KeyEmpty" }; }
+    let value = trim(content.slice(equals + 1));
+    if (value !== "" && value[0] === '"') {
+      if (value.length < 2 || value[value.length - 1] !== '"') { return { kind: "error", error: "QuoteNotClosed" }; }
+      value = value.slice(1, -1);
+    }
+    return { kind: "entry", key: key, value: value };
+  }
+  function escape(text) { const span = document.createElement("span"); span.textContent = text; return span.innerHTML; }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    let text = area.value;
+    if (text.charCodeAt(0) === 0xFEFF) { text = text.slice(1); }
+    const rawLines = text.split("\n");
+    if (rawLines[rawLines.length - 1] === "") { rawLines.pop(); }     // there is no line after the last line end
+    const sections = new Set(), keys = new Set();
+    let section = "", html = "", problem = null, entryCount = 0, sectionCount = 0;
+    for (let i = 0; i < rawLines.length && problem === null; ++i) {
+      const line = readLine(rawLines[i]);
+      const number = i + 1;
+      if (line.kind === "section") {
+        if (sections.has(line.name)) { line.kind = "error"; line.error = "DuplicateSection"; }
+        else { sections.add(line.name); section = line.name; keys.clear(); ++sectionCount; }
+      } else if (line.kind === "entry") {
+        if (keys.has(line.key)) { line.kind = "error"; line.error = "DuplicateKey"; }
+        else { keys.add(line.key); ++entryCount; }
+      }
+      if (line.kind === "error") {
+        problem = { line: number, error: line.error };
+        html += '<div class="ln err"><span>' + number + "</span><span>error</span><b>IniErr::" + line.error + "</b></div>";
+      } else if (line.kind === "section") {
+        html += '<div class="ln sec"><span>' + number + "</span><span>section</span><b>" + escape(line.name) + "</b></div>";
+      } else if (line.kind === "entry") {
+        html += '<div class="ln"><span>' + number + "</span><span>entry</span><b>" + escape((section === "" ? '""' : section) + " / " + line.key) + " = “" + escape(line.value) + "”</b></div>";
+      } else {
+        html += '<div class="ln skip"><span>' + number + "</span><span>" + line.what + "</span><b></b></div>";
+      }
+    }
+    document.getElementById("iOut").innerHTML =
+      row("Check()", problem === null ? "Ok" : "IniErr::" + problem.error) +
+      row("IniCheck::Line", problem === null ? "0" : String(problem.line)) +
+      row("read", sectionCount + " section, " + entryCount + " entry" + (problem === null ? "" : " (the walk stops at the wrong line)"));
+    document.getElementById("iLines").innerHTML = html;
+  }
+  document.querySelectorAll("[data-add]").forEach(function (button) {
+    button.onclick = function () {
+      area.value = area.value.replace(/\n*$/, "") + "\n" + button.getAttribute("data-add") + "\n";
+      render();
+    };
+  });
+  document.getElementById("iReset").onclick = function () { area.value = initial; render(); };
+  area.oninput = render;
+  render();
+})();
+</script>
+</body>
+</html>

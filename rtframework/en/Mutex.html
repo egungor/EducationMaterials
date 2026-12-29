@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Mutex</title>
+<link rel="alternate" hreflang="tr" href="../Mutex.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.toggle { display: flex; align-items: center; gap: 8px; font: 500 13px var(--mono); color: var(--dim); margin: 0 0 12px }
+.threads { display: grid; gap: 8px; margin: 4px 0 12px }
+.thread { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.4fr); gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--bg2); font: 500 12.5px var(--mono); color: var(--dim); min-width: 0 }
+.thread b { font: 600 14px var(--mono); color: var(--strong) }
+.thread span { min-width: 0; overflow-wrap: anywhere }
+.thread.run { border-color: var(--ok-line); background: var(--ok-bg) }
+.thread.wait { border-color: var(--busy-line) }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>Mutex<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · MUTEX</div>
+  <h1>Shared data:<br><span class="grad">one thread at a time</span></h1>
+  <p class="lead"><code>rt::os::Mutex</code> is the lock that protects data shared by threads: the others wait until the thread that took the lock releases it. The lock is taken with a scope type: <code>rt::os::MutexLock</code> waits for it, <code>rt::os::MutexTryLock</code> tries. The operating system object is inside the <code>Mutex</code>; no heap is used.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="3">0</b><span>types: Mutex, MutexLock, MutexTryLock</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations</span></div>
+    <div class="stat"><b data-count="1">0</b><span>owner: whoever takes the lock releases it, no recursion</span></div>
+    <div class="stat"><b data-count="2">0</b><span>backends: POSIX and Windows</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/Mutex.h</code>, back ends: <code>Src/RtOs/src/posix/Mutex.cpp</code> and <code>src/windows/Mutex.cpp</code>, tests: <code>Src/RtOs/tests/MutexTest.cpp</code> (with real threads). Supported platforms: Linux, the POSIX-based custom OS, Windows.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">If two threads change the same data, one can cut in at any moment: while one has written the first of two fields, the other reads and sees an inconsistent pair. A lock is the way to say "let these lines run undivided". The lock of every operating system is a different API; besides, a bare <code>Lock()</code> / <code>Unlock()</code> pair is easily broken by a <code>return</code> in between.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Lock by hand, release by hand</span><span>the lock stays on an early return</span></div>
+<pre class="hl">rt::Status Table::Update(const Entry&amp; entry)
+{
+    lock.Lock();
+    if (!entry.IsValid())
+    {
+        return Err::BadEntry;   // the lock was not released!
+    }
+    entries[entry.Index] = entry;
+    lock.Unlock();
+    return rt::Ok();
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::MutexLock</span><span>released on every way out</span></div>
+<pre class="hl">rt::Status Table::Update(const Entry&amp; entry)
+{
+    const rt::os::MutexLock guard{lock};
+    if (!entry.IsValid())
+    {
+        return Err::BadEntry;   // the guard is destroyed: released
+    }
+    entries[entry.Index] = entry;
+    return rt::Ok();
+}</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Build</button><button>Lock for a scope</button><button>Try without waiting</button><button>Try with a timeout</button><button>The bare calls</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/Mutex.h&gt;
+
+class Table
+{
+public:
+    rt::Status StartUp()
+    {
+        RT_TRY(lock.StartUp());   // the operating system object is built here
+        return rt::Ok();
+    }
+
+private:
+    rt::os::Mutex lock;           // protects: entries
+    std::array&lt;Entry, 32&gt; entries{};
+};
+// The constructor does nothing. StartUp() is called in the start-up phase, before the threads that will use the lock.
+// If the operating system refuses, its error code is returned; the lock stays "not started" (IsStarted() == false).</pre></div>
+    <div class="tab">
+<pre class="hl">void Table::Set(std::size_t index, const Entry&amp; entry)
+{
+    const rt::os::MutexLock guard{lock};   // waits until it is taken
+    entries[index] = entry;
+}                                          // released here
+
+// To release the lock earlier, make the scope smaller:
+void Table::Process()
+{
+    Entry copy;
+    {
+        const rt::os::MutexLock guard{lock};
+        copy = entries[0];
+    }
+    Send(copy);                            // slow work outside the lock
+}</pre></div>
+    <div class="tab">
+<pre class="hl">void Display::Step()
+{
+    const rt::os::MutexTryLock guard{lock};   // does not wait at all
+    if (!guard.IsLocked())
+    {
+        return;                               // the lock is held: skip this round
+    }
+    Draw(entries);
+}                                             // released only if it was taken</pre></div>
+    <div class="tab">
+<pre class="hl">rt::Status Recorder::Flush()
+{
+    // If there is someone who may hold the lock for an unknown time: wait at most 5 ms.
+    const rt::os::MutexTryLock guard{lock, rt::Duration::FromMilliseconds(5)};
+    if (!guard.IsLocked())
+    {
+        return rt::ErrKind::Timeout;
+    }
+    WriteOut();
+    return rt::Ok();
+}
+// A zero or negative duration: tries once. rt::Duration::Infinite(): waits without limit.
+// A wait is never shorter than asked.</pre></div>
+    <div class="tab">
+<pre class="hl">// The calls that the scope types use are open in Mutex too; they are for when a scope type is not enough.
+lock.Lock();                                            // waits without limit, returns nothing
+bool isTaken = lock.TryLock();                          // does not wait
+isTaken = lock.TryLockFor(rt::Duration::FromMilliseconds(5));
+lock.Unlock();                                          // only the thread that holds the lock
+
+lock.IsStarted();                                       // whether StartUp() succeeded
+rt::os::Mutex::HasPriorityInheritance;                  // a compile-time constant: does the target have priority inheritance</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>A rule of the coding guide: a lock is taken with a scope type, not with a bare <code>Lock()</code> (<code>Doc/Guides/CppRealtime.md</code>). Beside the member variable write what it protects: <code>// protects: entries</code>.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub"><code>Mutex.h</code> includes no operating system header. The lock object of the operating system is built in an aligned byte array inside the <code>Mutex</code>. The size of the array is a constant per platform (<code>src/&lt;platform&gt;/include/rt/os/detail/NativeLayout.h</code>); the platform's <code>.cpp</code> file checks with a <code>static_assert</code> that the real type fits. On a target where it does not fit, the code does not compile.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>POSIX (Linux, the custom OS)</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td>The object underneath</td><td><code>pthread_mutex_t</code>, the kind with error checking</td><td>A Win32 mutex object and the thread number of the owner</td></tr>
+      <tr><td>Priority inheritance</td><td class="yes">✓ <code>PTHREAD_PRIO_INHERIT</code>; if it cannot be had, <code>StartUp()</code> returns an error</td><td class="no">✗ none: no hard real-time guarantee is given on Windows</td></tr>
+      <tr><td>Timed wait</td><td>With the monotonic clock (<code>pthread_mutex_clocklock</code>); if the C library lacks it, with the wall clock</td><td>A wait loop measured with the monotonic counter</td></tr>
+      <tr><td>Catching misuse</td><td>The error returned by the operating system</td><td>Comparing the number of the owner</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">What is priority inheritance good for?</h3>
+  <p class="sub">Think of three threads: <b>Y</b> of high, <b>O</b> of medium, <b>D</b> of low priority. If Y wants the lock while D holds it, Y waits; that is normal and short. The trouble is O waking up at that moment: O preempts D, and D cannot release the lock. Y waits until the work of O, which has a lower priority than Y, is finished (<b>priority inversion</b>). With priority inheritance D runs at the priority of the waiting Y for as long as it holds the lock; O cannot cut in. Try it step by step; this is an explanation, not a simulation of the scheduler.</p>
+  <div class="card">
+    <label class="toggle"><input type="checkbox" id="mInherit" checked> with priority inheritance (as on real-time targets)</label>
+    <div class="threads" id="mThreads"></div>
+    <div class="out" id="mInfo"></div>
+    <div class="controls"><button class="btn pri" id="mNext">Next step</button><button class="btn" id="mReset">Reset</button></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Hold the lock for a short time</h3><p class="sub" style="margin:0">While you hold the lock, do not allocate memory, do file or network work, write to the log or call out (a callback, a virtual function). Copy the data inside the lock, do the slow work outside.</p></div></div>
+    <div class="step"><div><h3>It is not recursive</h3><p class="sub" style="margin:0">The thread that holds the lock cannot lock it again: <code>Lock()</code> and <code>TryLockFor()</code> are a programming error (<code>RT_ASSERT</code>), <code>TryLock()</code> returns <code>false</code>. Do not call a function that locks from a function that has locked; write an inner function without a lock.</p></div></div>
+    <div class="step"><div><h3>Whoever takes the lock releases it</h3><p class="sub" style="margin:0">Calling <code>Unlock()</code> from a thread that does not hold the lock is a programming error. To "signal" from one thread to another, use a semaphore, not a lock.</p></div></div>
+    <div class="step"><div><h3>Not used from an interrupt</h3><p class="sub" style="margin:0">An interrupt handler cannot wait and cannot own a lock. For data shared with an interrupt use a lock-free structure (<a href="SpscQueue.html"><code>rt::SpscQueue</code></a>, <a href="SharedPool.html"><code>rt::SharedPool</code></a>).</p></div></div>
+    <div class="step"><div><h3>Build it at the start, do not destroy it while locked</h3><p class="sub" style="margin:0">Using it before <code>StartUp()</code>, calling <code>StartUp()</code> a second time and destroying a locked <code>Mutex</code> are programming errors. A <code>Mutex</code> that was never started can be destroyed. A <code>Mutex</code> is neither copied nor moved.</p></div></div>
+    <div class="step"><div><h3>Take several locks always in the same order</h3><p class="sub" style="margin:0">If two threads take two locks in opposite orders, they wait for each other forever. This version does not check the order; keeping it is up to you.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span><code>Lock()</code> waits without limit. For a lock held for a short time that is right. If there is someone whose holding time you cannot control, use the form with a timeout and look at <code>IsLocked()</code>.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp</code></td><td class="no">✗</td><td>Builds the operating system object; only in the start-up phase. Uses no heap.</td></tr>
+      <tr><td><code>MutexLock</code>, <code>Lock</code></td><td class="mid">~</td><td>Returns at once if the lock is free. If it is held, waits for the holder to release it: the time is as long as the longest time the lock is held. Priority inheritance protects that time from those that cut in.</td></tr>
+      <tr><td><code>MutexTryLock</code>, <code>TryLock</code></td><td class="yes">✓</td><td>Never waits.</td></tr>
+      <tr><td><code>MutexTryLock</code> with a timeout, <code>TryLockFor</code></td><td class="mid">~</td><td>Waits at most for the given duration; never shorter.</td></tr>
+      <tr><td><code>Unlock</code>, the end of the scope</td><td class="yes">✓</td><td>Does not wait; if someone is waiting, the operating system wakes them.</td></tr>
+      <tr><td>Any of them from an interrupt handler</td><td class="no">✗</td><td>An interrupt cannot wait and cannot own a lock.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>The calls of the run phase do not return an <code>rt::Status</code>: the normal results are a <code>bool</code> (taken / not taken). Any other error the operating system could give there is a programming error or corrupted memory, and stops with <code>RT_ASSERT</code>.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why <code>StartUp()</code> and not the constructor?</h3><div class="why"><p>There are no exceptions; a constructor cannot return an error. A factory function that returns a <code>Result&lt;Mutex&gt;</code> needs moving the object or the heap, and spreads to every class that has the lock as a member. The constructor does nothing, <code>StartUp()</code> tells the error with an <code>rt::Status</code>. All types of RtOs follow this pattern.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is it not recursive?</h3><div class="why"><p>A recursive lock hides the question "is this function called with the lock held?" and blurs how long the lock is held. Locking again is caught at once. If a real need comes up, it will be added as a separate type.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why two scope types?</h3><div class="why"><p><code>MutexLock</code> always holds the lock: it has no state to check. The result of a try, however, must be checked; <code>MutexTryLock</code> tells it with <code>IsLocked()</code>, in a type of its own. Two behaviours in one type would invite a forgotten check.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is priority inheritance not required on Windows?</h3><div class="why"><p>The rule is this: on a target that cannot give priority inheritance, the lock cannot be started. The locks of Windows have no such option, and even with inheritance its scheduler would give no firm time limit. Windows is a supported platform, but no hard real-time guarantee is given there. The exception is explicit: <code>Mutex::HasPriorityInheritance</code> is <code>false</code> there.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> a recursive lock, checking the lock order. Whether the C library of the custom OS has <code>pthread_mutex_clocklock</code> has not been verified yet; if it does not, a timed wait follows the wall clock and the build says so with a warning.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">Four threads add 25 000 readings each to the same statistics. Then, while one thread has the lock, another tries to read, first without waiting and then waiting for 20 ms.</p>
+  <div class="codehead"><span>MutexExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Four threads update the same statistics; the lock makes the two fields change together.
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Mutex.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+
+class Statistics
+{
+public:
+    rt::Status StartUp() { return lock.StartUp(); }
+
+    void Add(int value)
+    {
+        const rt::os::MutexLock guard{lock};
+        ++count;
+        sum += value;
+    } // the lock is released here
+
+    // Does not wait if the lock is held: returns false, the caller skips this round.
+    bool TryRead(long long&amp; countOut, long long&amp; sumOut)
+    {
+        const rt::os::MutexTryLock guard{lock};
+        if (!guard.IsLocked())
+        {
+            return false;
+        }
+        countOut = count;
+        sumOut = sum;
+        return true;
+    }
+
+    // Waits at most for `timeout`.
+    bool TryReadFor(rt::Duration timeout, long long&amp; countOut, long long&amp; sumOut)
+    {
+        const rt::os::MutexTryLock guard{lock, timeout};
+        if (!guard.IsLocked())
+        {
+            return false;
+        }
+        countOut = count;
+        sumOut = sum;
+        return true;
+    }
+
+    // For the example: runs `function` while it holds the lock (stands for an update that takes long).
+    template &lt;typename TFunction&gt;
+    void HoldWhile(TFunction function)
+    {
+        const rt::os::MutexLock guard{lock};
+        function();
+    }
+
+private:
+    rt::os::Mutex lock; // protects: count, sum
+    long long count{0};
+    long long sum{0};
+};
+
+constexpr int WorkerCount = 4;
+constexpr int AddCountPerWorker = 25'000;
+
+int main()
+{
+    Statistics statistics;
+    if (!statistics.StartUp().IsOk()) // the lock is built in the start-up phase, before the threads
+    {
+        std::printf("the lock could not be started\n");
+        return 1;
+    }
+
+    std::array&lt;std::thread, WorkerCount&gt; workers;
+    for (std::thread&amp; worker : workers)
+    {
+        worker = std::thread{[&amp;statistics] {
+            for (int value = 1; value &lt;= AddCountPerWorker; ++value)
+            {
+                statistics.Add(value);
+            }
+        }};
+    }
+    for (std::thread&amp; worker : workers)
+    {
+        worker.join();
+    }
+
+    long long count = 0;
+    long long sum = 0;
+    const bool isRead = statistics.TryRead(count, sum);
+    std::printf("read: %s, readings: %lld, sum: %lld\n", isRead ? "yes" : "no", count, sum);
+
+    // Tries while the lock is in another thread: one never waits, the other waits for 20 ms.
+    statistics.HoldWhile([&amp;statistics] {
+        std::thread reader{[&amp;statistics] {
+            long long readCount = 0;
+            long long readSum = 0;
+            const bool isReadAtOnce = statistics.TryRead(readCount, readSum);
+            std::printf("lock held, without waiting: %s\n", isReadAtOnce ? "read" : "skipped");
+            const bool isReadInTime = statistics.TryReadFor(rt::Duration::FromMilliseconds(20), readCount, readSum);
+            std::printf("lock held, waiting for 20 ms: %s\n", isReadInTime ? "read" : "timeout");
+        }};
+        reader.join();
+    });
+
+    const bool isReadAfter = statistics.TryReadFor(rt::Duration::FromMilliseconds(20), count, sum);
+    std::printf("after the lock was released: %s\n", isReadAfter ? "read" : "timeout");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>read: yes, readings: 100000, sum: 1250050000
+lock held, without waiting: skipped
+lock held, waiting for 20 ms: timeout
+after the lock was released: read</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The number of readings and the sum are the same at every run: without the lock some of the increments would be lost. <code>count</code> and <code>sum</code> always change together; a reader sees both from the same moment. While the lock is held, <code>MutexTryLock</code> gives up without waiting, and its form with a timeout gives up after 20 ms; both are a normal result, not an error.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Mutex · code: <code>Src/RtOs/include/rt/os/Mutex.h</code> · <a href="index.html">All components</a></footer>
+<script>
+// Explaining priority inversion: two fixed scenarios (with / without inheritance), step by step. Not a simulation of a scheduler.
+(function () {
+  const RUN = "running", READY = "ready, waiting for its turn", SLEEP = "sleeping", WAIT = "waiting for the lock", DONE = "finished";
+  const withInheritance = [
+    { y: [SLEEP, "high"], o: [SLEEP, "medium"], d: [RUN, "low"], lock: "D", note: "D has taken the lock and is updating the data." },
+    { y: [WAIT, "high"], o: [SLEEP, "medium"], d: [RUN, "high (inherited)"], lock: "D", note: "Y woke up and wants the lock: it waits. D runs at Y's priority for as long as it holds the lock." },
+    { y: [WAIT, "high"], o: [READY, "medium"], d: [RUN, "high (inherited)"], lock: "D", note: "O woke up, but D now has a higher priority: O cannot cut in." },
+    { y: [RUN, "high"], o: [READY, "medium"], d: [READY, "low"], lock: "Y", note: "D released the lock and its priority went back to its old value. Y took the lock: the wait lasted as long as D's short locked section." },
+    { y: [DONE, "high"], o: [RUN, "medium"], d: [READY, "low"], lock: "free", note: "Y has finished its work. Now O runs." },
+    { y: [DONE, "high"], o: [DONE, "medium"], d: [RUN, "low"], lock: "free", note: "O has finished, D goes on with the rest of its work. The order follows the priorities: Y, O, D." }
+  ];
+  const withoutInheritance = [
+    { y: [SLEEP, "high"], o: [SLEEP, "medium"], d: [RUN, "low"], lock: "D", note: "D has taken the lock and is updating the data." },
+    { y: [WAIT, "high"], o: [SLEEP, "medium"], d: [RUN, "low"], lock: "D", note: "Y woke up and wants the lock: it waits. D goes on running at its low priority." },
+    { y: [WAIT, "high"], o: [RUN, "medium"], d: [READY, "low"], lock: "D", note: "O woke up and preempted D. D cannot release the lock; Y waits for D, and D waits for O." },
+    { y: [WAIT, "high"], o: [RUN, "medium"], d: [READY, "low"], lock: "D", note: "PRIORITY INVERSION: Y is delayed for as long as O runs. That time has no upper limit." },
+    { y: [WAIT, "high"], o: [DONE, "medium"], d: [RUN, "low"], lock: "D", note: "O has finally finished. D runs again and completes its locked section." },
+    { y: [RUN, "high"], o: [DONE, "medium"], d: [READY, "low"], lock: "Y", note: "D released the lock, and only now could Y run: the thread with the highest priority came after O." }
+  ];
+  let step = 0;
+  function scenario() { return document.getElementById("mInherit").checked ? withInheritance : withoutInheritance; }
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  function thread(name, title, state) {
+    const kind = state[0] === RUN ? " run" : (state[0] === WAIT ? " wait" : "");
+    return '<div class="thread' + kind + '"><span><b>' + name + "</b> " + title + "</span><span>priority: " + state[1] + "</span><span>" + state[0] + "</span></div>";
+  }
+  function render() {
+    const list = scenario(), now = list[step];
+    document.getElementById("mThreads").innerHTML =
+      thread("Y", "(high)", now.y) + thread("O", "(medium)", now.o) + thread("D", "(low)", now.d);
+    document.getElementById("mInfo").innerHTML =
+      row("step", (step + 1) + " / " + list.length) + row("holder of the lock", now.lock) + row("what happened", now.note);
+    document.getElementById("mNext").disabled = step === list.length - 1;
+  }
+  document.getElementById("mNext").onclick = function () { if (step < scenario().length - 1) { step += 1; } render(); };
+  document.getElementById("mReset").onclick = function () { step = 0; render(); };
+  document.getElementById("mInherit").onchange = function () { step = 0; render(); };
+  render();
+})();
+</script>
+</body>
+</html>

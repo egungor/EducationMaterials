@@ -6,12 +6,12 @@ RtTasarim.kaydet("baglantilar", function (kap, veri, y) {
   // İlk açılışta en çok parçayla ilişkisi olan servis: resmin tamamını gösterir.
   if (!ilk) { ilk = veri.bul("ActiveObject") || veri.bilesenler.slice().sort(function (a, b) { return b.kullanir.length + b.kullanan.length - a.kullanir.length - a.kullanan.length; })[0]; }
 
-  kap.innerHTML = '<div class="tsr-orta bag-duzen"><header><div><h1>Kim kimin üstünde duruyor?</h1><p class="tsr-giris">Bir bileşeni ortaya al: bir yanında onu kullananlar, öbür yanında üzerine kurulduğu parçalar. Komşusuna basınca o ortaya geçer.</p></div>' +
-    '<div class="bag-ara"><label for="bagSec">Ortadaki bileşen</label><div><select id="bagSec">' + veri.katmanlar.map(function (k) {
+  kap.innerHTML = '<div class="tsr-orta bag-duzen"><header><div><h1>' + y.d("Kim kimin üstünde duruyor?", "Who stands on whom?") + '</h1><p class="tsr-giris">' + y.d("Bir bileşeni ortaya al: bir yanında onu kullananlar, öbür yanında üzerine kurulduğu parçalar. Komşusuna basınca o ortaya geçer.", "Put a component in the middle: on one side those that use it, on the other the parts it is built on. Press a neighbour and it moves to the middle.") + '</p></div>' +
+    '<div class="bag-ara"><label for="bagSec">' + y.d("Ortadaki bileşen", "Component in the middle") + '</label><div><select id="bagSec">' + veri.katmanlar.map(function (k) {
       return '<optgroup label="' + k.ad + '">' + k.bilesenler.map(function (b) { return '<option value="' + y.kacir(b.kok) + '">' + y.kacir(b.kok) + "</option>"; }).join("") + "</optgroup>";
-    }).join("") + '</select><button type="button" id="bagGeri" disabled>← Geri</button></div></div></header>' +
+    }).join("") + '</select><button type="button" id="bagGeri" disabled>' + y.d("← Geri", "← Back") + '</button></div></div></header>' +
     '<div class="bag-alan"><svg class="bag-teller" aria-hidden="true"></svg><section class="bag-sol"></section><section class="bag-orta" aria-live="polite"></section><section class="bag-sag"></section></div>' +
-    '<p class="bag-not">İlişkiler kaynak koddaki include satırlarından gelir. Hata sistemi ile <code>RT_ASSERT</code> neredeyse her bileşenin altında olduğu için burada gösterilmez. ' + y.api(veri) + "</p></div>";
+    '<p class="bag-not">' + y.d("İlişkiler kaynak koddaki include satırlarından gelir. Hata sistemi ile <code>RT_ASSERT</code> neredeyse her bileşenin altında olduğu için burada gösterilmez.", "The relations come from the include lines in the source code. The error system and <code>RT_ASSERT</code> stand under almost every component, so they are not shown here.") + ' ' + y.api(veri) + "</p></div>";
   var alan = kap.querySelector(".bag-alan"), tel = kap.querySelector("svg.bag-teller"), sol = kap.querySelector(".bag-sol"), orta = kap.querySelector(".bag-orta"), sag = kap.querySelector(".bag-sag");
   var secim = kap.querySelector("#bagSec"), geri = kap.querySelector("#bagGeri");
 
@@ -41,8 +41,8 @@ RtTasarim.kaydet("baglantilar", function (kap, veri, y) {
     if (secili && !geriden) { gecmis.push(secili); }
     secili = b; secim.value = b.kok; geri.disabled = !gecmis.length;
     try { localStorage.setItem(ANAHTAR, b.kok); } catch (e) { /* gizli sekme */ }
-    sol.innerHTML = liste("Onu kullananlar", b.kullanan, b.katman.id === "ext" ? "En dış katmanda: onu uygulaman kullanır." : "Başka bir bileşen doğrudan kullanmıyor; uygulaman kullanır.");
-    sag.innerHTML = liste("Üzerine kurulduğu", b.kullanir, "Başka bir bileşene dayanmıyor.");
+    sol.innerHTML = liste(y.d("Onu kullananlar", "Used by"), b.kullanan, b.katman.id === "ext" ? y.d("En dış katmanda: onu uygulaman kullanır.", "In the outermost layer: your application uses it.") : y.d("Başka bir bileşen doğrudan kullanmıyor; uygulaman kullanır.", "No other component uses it directly; your application does."));
+    sag.innerHTML = liste(y.d("Üzerine kurulduğu", "Built on"), b.kullanir, y.d("Başka bir bileşene dayanmıyor.", "Does not rest on another component."));
     orta.innerHTML = '<div class="bag-kart k-' + b.katman.id + '">' + y.tanitim(b) + (b.baslik ? '<code class="bag-inc">#include &lt;' + y.kacir(b.baslik) + "&gt;</code>" : "") + "</div>";
     cizTeller();
   }

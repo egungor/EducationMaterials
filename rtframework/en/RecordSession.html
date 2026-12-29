@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · RecordSession</title>
+<link rel="alternate" hreflang="tr" href="../RecordSession.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: normal }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>core<span>::</span>RecordSession<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTCORE · RECORDSESSION</div>
+  <h1>The files of one run,<br><span class="grad">one naming rule</span></h1>
+  <p class="lead"><code>rt::core::RecordSession</code> holds what the files written in one run of the program have in common: when it started, whether the time is valid, the identity of the session, the permission to overwrite. From this <code>rt::core::RecordFileName</code> builds the file name, resolves a clash and renames the series when the time becomes known later.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="255">0</b><span>characters: the longest path</span></div><div class="stat"><b data-count="43">0</b><span>characters: what the rule adds</span></div><div class="stat"><b data-count="9999">0</b><span>the largest -N</span></div><div class="stat"><b data-count="0">0</b><span>heap</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtCore/include/rt/core/RecordSession.h</code>, <code>RecordFileName.h</code>; tests: <code>Src/RtCore/tests/RecordSessionTest.cpp</code>, <code>RecordFileNameTest.cpp</code>. The rule is used by <a href="FileLogAdapter.html">FileLogAdapter</a> (log files) and <a href="RecordManager.html">RecordManager</a> (record files).</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">While it runs, a device writes several files: a log, binary recordings, indexes. Their names must show that they "belong to the same run", names must not clash, and on a device that gets its time later (from GPS) it must be possible to move the files to the right time. If every component writes this itself, the names do not match.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Every component builds its own name</span><span>the names do not match</span></div>
+<pre class="hl">// Logger: uses the moment at which it opened the file
+//   app_2026-11-16_14-25-31.log
+// Recording component: uses the moment at which it started
+//   nav-20261116-142533.rec
+// If the clock starts at 1970, the same name at every boot:
+//   app_1970-01-01_00-00-12.log   &lt;- overwritten
+// When the time becomes known: which one belongs to which run?</pre></div>
+    <div class="good"><div class="codehead"><span>✓ One session, one rule</span><span>the same timestamp</span></div>
+<pre class="hl">rt::core::RecordSession session;   // once, in main
+
+// Everybody builds the name from the same session:
+//   sys_20261116T142530Z_c0000.log
+//   nav_20261116T142530Z_c0000.rec
+// While the time is not known:
+//   sys_19700101T000012Z_unsynced_c0000.log
+// If the name is taken, -1, -2 ... ; moved when the time becomes known.</pre></div>
+  </div>
+  <h3 style="margin-top:22px">The parts of the name</h3>
+<pre>&lt;directory&gt;/&lt;prefix&gt;_&lt;YYYYMMDD&gt;T&lt;HHMMSS&gt;Z[_unsynced][-N][_cNNNN].&lt;extension&gt;
+&lt;directory&gt;/&lt;prefix&gt;_ETI&lt;10 digits, seconds&gt;_unsynced[-N][_cNNNN].&lt;extension&gt;</pre>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Piece</th><th>Where it comes from</th><th>Note</th></tr></thead>
+    <tbody>
+      <tr><td><code>&lt;prefix&gt;</code>, <code>&lt;extension&gt;</code></td><td>The component that writes the series</td><td>Cannot be empty and cannot contain <code>/</code>; the extension without a dot (<code>log</code>). Two series use the same prefix only if their extensions differ.</td></tr>
+      <tr><td><code>&lt;YYYYMMDD&gt;T&lt;HHMMSS&gt;Z</code></td><td>The start of the session, UTC</td><td>The same in all chunks: the name of a chunk is calculated from its number alone.</td></tr>
+      <tr><td><code>ETI##########</code></td><td><code>IElapsedTime</code>, seconds</td><td>Only while the time is not valid, and with <code>UnsyncedNaming::ElapsedTime</code>.</td></tr>
+      <tr><td><code>_unsynced</code></td><td>UTC is not valid yet</td><td>Removed when the time becomes known.</td></tr>
+      <tr><td><code>-N</code></td><td>A clash of names</td><td>1 – 9999; given once, when the series gets its name, and kept in all chunks.</td></tr>
+      <tr><td><code>_cNNNN</code></td><td>The number of the chunk</td><td>At least 4 and at most 10 digits; not there in a series without chunks.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Set up the session</button><button>The time becomes known later</button><button>Build a name</button><button>Move when the time becomes known</button><button>A name from elapsed time (ETI)</button><button>Overwrite</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/core/RecordSession.h&gt;
+
+int main()
+{
+    // A system whose time is valid from the start: default settings.
+    rt::core::RecordSession session;
+    RT_ASSERT(session.StartUp().IsOk());   // now: the start of the session
+
+    // The session is given to every component that writes files (the file log adapter, the recording channels).
+    // It touches no file itself; it must outlive its users.
+}
+// session.GetId()        : a 64-bit number that tells this run from the others (written to the file headers)
+// session.GetStartTime() : the start, on the monotonic clock
+// session.GetTime()      : Start (UTC), IsUtcValid, HasElapsedTime, ElapsedSeconds, Version</pre></div>
+    <div class="tab">
+<pre class="hl">// A device that waits for GPS: the files start with the name "_unsynced".
+rt::core::RecordSession session;
+RT_ASSERT(session.StartUp(rt::core::RecordSessionSettings{.IsUtcValidAtStart = false}).IsOk());
+
+// ... the GPS thread, when it learns the time (can be called from any thread):
+session.SetUtcTime(gpsTime);                      // gpsTime: the UTC of this moment (rt::WallTime)
+// or, if you set the system clock yourself:
+session.SetUtcTime(rt::os::WallClock::Now());
+// If the fix was taken earlier (the moment the GPS message came was noted and it is handled now): give that moment too.
+session.SetUtcTime(fix, fixTakenAt);              // fixTakenAt: rt::TimePoint, the monotonic moment for which the fix is valid
+
+// The start of the session = the given moment - the time since StartUp() (monotonic clock).
+// From now on IsUtcValid is true; Version goes up by one. Moving the files is the users' job.
+// If a better time becomes known, it can be called again.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/core/RecordFileName.h&gt;
+
+using rt::core::RecordFileName;
+
+RT_TRY(RecordFileName::Validate("/data/rec", "sys", "log"));   // once, at start-up
+
+rt::core::RecordSeries series{.Directory = "/data/rec", .Prefix = "sys", .Extension = "log"};
+series.SetTime(session.GetTime());                              // the time comes from the session
+RT_TRY_ASSIGN(series.Collision, RecordFileName::FindCollision(series));   // -N if the name is taken
+
+rt::core::RecordPath path;                                      // rt::FixedString&lt;255&gt;
+RT_TRY(RecordFileName::Build(path, series, 0));   // /data/rec/sys_20261116T142530Z_c0000.log
+RT_TRY(RecordFileName::Build(path, series, 1));   // /data/rec/sys_20261116T142530Z_c0001.log
+
+// A series without chunks: series.IsChunked = false  -&gt;  /data/rec/sys_20261116T142530Z.log
+// RecordSeries does not copy the texts: directory, prefix and extension must live as long as the series.</pre></div>
+    <div class="tab">
+<pre class="hl">// A component that uses the session, in its own thread:
+if (session.GetTimeVersion() != seenVersion)        // cheap: a single atomic read
+{
+    rt::core::RecordSeries target{series};
+    target.SetTime(session.GetTime());
+    RT_TRY_ASSIGN(target.Collision, RecordFileName::FindCollision(target));   // is the target name taken?
+
+    // The files must be closed (Windows does not rename an open file).
+    RT_TRY_ASSIGN(const std::size_t count,
+                  RecordFileName::RenameSeries(series, target, firstChunk, lastChunk));
+    series = target;
+    seenVersion = session.GetTimeVersion();
+}
+// RenameSeries overwrites no file, skips a chunk whose old name does not exist (if it was cut short, it
+// can be called again) and at the end puts the directory on the disk (SyncDirectory).</pre></div>
+    <div class="tab">
+<pre class="hl">// If the clock starts from the same value at every boot, the names clash (-1, -2 ...).
+// If the device has a counter that goes on counting between boots, the names can be built from it.
+class NvramCounter final : public rt::core::IElapsedTime
+{
+public:
+    rt::Result&lt;std::uint64_t&gt; GetElapsedSeconds() override { return ReadNvramSeconds(); }
+};
+
+NvramCounter counter;
+RT_ASSERT(session.StartUp(rt::core::RecordSessionSettings{
+    .IsUtcValidAtStart = false,
+    .Naming = rt::core::UnsyncedNaming::ElapsedTime,
+    .ElapsedTime = &amp;counter}).IsOk());
+//   sys_ETI0004567890_unsynced_c0000.log   &lt;- 1st boot
+//   sys_ETI0004571214_unsynced_c0000.log   &lt;- 2nd boot: no clash, they sort in order
+// The counter is read once, in StartUp(). If it cannot be read, the system clock is used and a Warning is logged.</pre></div>
+    <div class="tab">
+<pre class="hl">// The disk is nearly full; the operator said "overwrite the old ones":
+session.SetOverwrite(true);    // from any thread; default: off
+
+// A component that uses the session reads this and deletes only its OWN oldest files:
+if (session.IsOverwriteEnabled())
+{
+    // first the files of earlier sessions, then the old chunks of this session
+}
+
+// To which series a file name belongs:
+rt::core::RecordFileNameParts parts;
+if (RecordFileName::Parse(entry.Name, "sys", "log", parts)) { /* a name produced by the rule */ }
+const bool isMine{RecordFileName::IsOfSeries(entry.Name, series)};   // is it a chunk of this session?</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · HOW IT WORKS</div>
+  <h2>When the time becomes known later</h2>
+  <p class="sub">The session only keeps the information; the files are touched by the components that use the session. Each of them sees the change in its own thread and moves its own files.</p>
+  <div class="steps">
+    <div class="step"><div><h3>1 · The session starts</h3><p class="sub" style="margin:0"><code>StartUp()</code> reads the monotonic clock and the system clock. If <code>IsUtcValidAtStart</code> is false, the time is marked as "not valid"; the names carry <code>_unsynced</code>.</p></div></div>
+    <div class="step"><div><h3>2 · The series get their names</h3><p class="sub" style="margin:0">Every component looks in the directory once with <code>FindCollision()</code>: if there are files with the same time part, it takes one more than the largest number in use (<code>-N</code>). The number stays the same in all chunks of the series.</p></div></div>
+    <div class="step"><div><h3>3 · The time becomes known</h3><p class="sub" style="margin:0">The application calls <code>SetUtcTime(now)</code>. The real start = <code>now</code> − the monotonic time since the start. <code>Version</code> goes up by one. If the fix was taken before the call, <code>SetUtcTime(fix, fixTakenAt)</code>: the real start = <code>fix</code> − (<code>fixTakenAt</code> − the start of the session); <code>fixTakenAt</code> can also be before the start of the session.</p></div></div>
+    <div class="step"><div><h3>4 · The users move</h3><p class="sub" style="margin:0">Every component sees that the version has changed, calls <code>FindCollision()</code> again for the target name and moves all its chunks with <code>RenameSeries()</code> to the name without <code>_unsynced</code>. If the directory cannot be listed, nothing changes; it is tried again later.</p></div></div>
+    <div class="step"><div><h3>5 · If the time never becomes known</h3><p class="sub" style="margin:0">The files keep their <code>_unsynced</code> names and can be read. If the next boot starts from the same time, it gets <code>-1</code>, <code>-2</code> ...</p></div></div>
+  </div>
+<pre>boot, no time             sys_19700101T000012Z_unsynced_c0000.log
+                          sys_19700101T000012Z_unsynced_c0001.log
+GPS: 14:27:42 UTC   -&gt;    sys_20261116T142530Z_c0000.log        (the session started 2 min 12 s earlier)
+                          sys_20261116T142530Z_c0001.log
+boot again before the     sys_19700101T000012Z_unsynced_c0000.log      &lt;- earlier session
+time is known             sys_19700101T000012Z_unsynced-1_c0000.log    &lt;- new session</pre>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>Limits and behaviour</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>State</th><th>What happens?</th></tr></thead>
+    <tbody>
+      <tr><td>Full path</td><td>At most 255 characters. What the rule adds to the prefix is at most 43 characters; <code>Validate()</code> checks the sum directory + prefix + 43 + extension.</td></tr>
+      <tr><td>Invalid prefix or extension</td><td>Empty, with <code>/</code> or <code>\</code> in it, an extension that starts with a dot: <code>Validate()</code> returns <code>ErrKind::InvalidArgument</code>.</td></tr>
+      <tr><td>The number of the chunk</td><td>0 – 9 999 999 999. After 9999 the number of digits grows: <code>_c10000</code>. More than that is <code>ErrKind::OutOfRange</code>.</td></tr>
+      <tr><td>Clash number</td><td>1 – 9999. If all are taken, <code>FindCollision()</code> returns <code>ErrKind::NoResources</code>.</td></tr>
+      <tr><td>Which files does <code>FindCollision()</code> look at?</td><td>Every file with the same prefix, extension and time part, whatever its chunk number. It does not give the first free number but one more than the largest (the directory is read once).</td></tr>
+      <tr><td>The directory cannot be read</td><td><code>FindCollision()</code> returns the error of the directory: it means that nothing is known, and no name is chosen.</td></tr>
+      <tr><td>If <code>RenameSeries()</code> is cut short</td><td>What was done until then stays. When it is called again, chunks whose old name does not exist are skipped. If the new name is taken and the old name exists too, <code>ErrKind::AlreadyExists</code>; no file is overwritten.</td></tr>
+      <tr><td>The <code>ETI</code> name</td><td>Always carries <code>_unsynced</code>. When the time becomes known, the name turns into the time; if the counter exceeds 10 digits, <code>ErrKind::OutOfRange</code>.</td></tr>
+      <tr><td>A second <code>StartUp()</code></td><td><code>ErrKind::InvalidState</code>.</td></tr>
+      <tr><td><code>ElapsedTime</code> naming, no counter given</td><td>If the time is not valid at the start, <code>ErrKind::InvalidArgument</code>. If the time is valid, no counter is needed and none is read.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>GetTimeVersion</code>, <code>IsOverwriteEnabled</code>, <code>SetOverwrite</code>, <code>GetId</code>, <code>GetStartTime</code></td><td class="yes">✓</td><td>An atomic read / write or a fixed value.</td></tr>
+      <tr><td><code>GetTime</code>, <code>SetUtcTime</code></td><td class="yes">✓ *</td><td>Takes a short mutex (with priority inheritance); only a few fields are copied inside. No heap, no waiting.</td></tr>
+      <tr><td><code>RecordSession::StartUp</code></td><td class="no">✗</td><td>Sets up the mutex, reads the clocks, may read the counter: start-up phase.</td></tr>
+      <tr><td><code>RecordFileName::Build</code>, <code>Parse</code>, <code>IsOfSeries</code>, <code>Validate</code></td><td class="yes">✓</td><td>Only works on text; no heap and no system call. <code>Build</code> uses 255 bytes of stack.</td></tr>
+      <tr><td><code>FindCollision</code>, <code>RenameSeries</code></td><td class="no">✗</td><td>Reads the directory, renames files; can wait for the disk: start-up phase or an I/O thread.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Not tried yet on the POSIX-based custom OS and on the target hardware.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why a separate session object?</h3><div class="why"><p>The log file and the recordings are written by separate components. If the timestamp comes from one place, all files of a run carry the same stamp, and when the time becomes known the application makes a single call.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why in RtCore?</h3><div class="why"><p>The file log adapter and RecordManager, which use it, are both in RtExt. With the common part one layer below, the two extensions do not depend on each other.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the time in the name that of the session and not of the file?</h3><div class="why"><p>Because the time is the same in all chunks, the name of any chunk can be calculated from its number alone: no list of names has to be kept to rename or to delete an old chunk.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the application say that the time is known?</h3><div class="why"><p>Guessing that the clock is "valid" from a limit on the year is only a guess: it is wrong on a system whose clock is wrong but past the limit. The GPS component knows it for certain.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the start calculated from the monotonic clock?</h3><div class="why"><p>When the clock jumps, only the monotonic clock answers "how long ago did we start" correctly. The real start = the reported moment − the monotonic time that has passed.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why one more than the largest number?</h3><div class="why"><p>To find the first free number you would have to keep which of the 9999 numbers are taken. Finding the largest takes one reading of the directory and no memory; and the numbers show the order of the boots.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the session not touch the files?</h3><div class="why"><p>Every component writes its files in its own thread. If that thread does the renaming too, there is no race with the open file and no separate thread is needed.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is no file ever overwritten?</h3><div class="why"><p>Losing a recording is not wanted. If the name is taken, the new series gets a number; if a rename meets a name that is taken, it stops and reports the error.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> a tool that reads the header lines of the log files and joins the series. <code>Tools/RecordTools/recdump</code> reads record files as series.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A device that gets its time from GPS. The session starts while the time is not valid, and the names are built from the device's elapsed-time counter. After three chunks have been opened, GPS tells the time and the series is moved to its real start time. The program creates the files below the directory in which it runs and deletes them at the end.</p>
+  <div class="codehead"><span>RecordSessionExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// RecordSession and RecordFileName: the names of record files on a device that gets its time from GPS.
+// The files are first opened with the name "_unsynced"; when the time is known, they are renamed to their real start time.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/core/RecordFileName.h&gt;
+#include &lt;rt/core/RecordSession.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/File.h&gt;
+#include &lt;rt/os/FileSystem.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/WallTime.h&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+namespace
+{
+
+using rt::core::RecordFileName;
+using rt::core::RecordPath;
+using rt::core::RecordSeries;
+
+constexpr rt::StringView Klasor{"RecordSessionExample.tmp"};
+constexpr std::uint64_t SonChunk{2};
+
+// The device's counter, which keeps counting across boots (in reality read from NVRAM).
+class GecenSure final : public rt::core::IElapsedTime
+{
+public:
+    rt::Result&lt;std::uint64_t&gt; GetElapsedSeconds() override { return Saniye; }
+
+private:
+    static constexpr std::uint64_t Saniye{4'567'890};
+};
+
+// Creates one chunk of the series as an empty file (in reality records are written into it).
+rt::Status DosyaAc(const RecordSeries&amp; seri, std::uint64_t chunk)
+{
+    RecordPath yol;
+    RT_TRY(RecordFileName::Build(yol, seri, chunk));
+    rt::os::File dosya;
+    RT_TRY(dosya.StartUp(rt::os::FileSettings{
+        .Path = yol, .Access = rt::os::FileAccess::Write, .Creation = rt::os::FileCreation::CreateNew}));
+    return dosya.Close();
+}
+
+// Prints the files of the series that are on the disk, without the directory.
+void Listele(const char* baslik, const RecordSeries&amp; seri)
+{
+    std::printf("%s\n", baslik);
+    for (std::uint64_t chunk = 0; chunk &lt;= SonChunk; ++chunk) // ends: SonChunk
+    {
+        RecordPath yol;
+        if (RecordFileName::Build(yol, seri, chunk).IsOk() &amp;&amp; rt::os::FileSystem::Exists(yol))
+        {
+            std::printf("  %s\n", yol.GetCString() + Klasor.size() + 1);
+        }
+    }
+}
+
+// The time is known: checks whether the target name is free and moves the series to its new name.
+rt::Status YenidenAdlandir(const rt::core::RecordSession&amp; oturum, RecordSeries&amp; seri)
+{
+    RecordSeries hedef{seri};
+    hedef.SetTime(oturum.GetTime());
+    RT_TRY_ASSIGN(hedef.Collision, RecordFileName::FindCollision(hedef));
+    RT_TRY_ASSIGN(const std::size_t adet, RecordFileName::RenameSeries(seri, hedef, 0, SonChunk));
+    std::printf("%zu files renamed\n", adet);
+    seri = hedef;
+    return rt::Ok();
+}
+
+void Temizle(const RecordSeries&amp; seri)
+{
+    for (std::uint64_t chunk = 0; chunk &lt;= SonChunk; ++chunk) // ends: SonChunk
+    {
+        RecordPath yol;
+        if (RecordFileName::Build(yol, seri, chunk).IsOk())
+        {
+            static_cast&lt;void&gt;(rt::os::FileSystem::Remove(yol));
+        }
+    }
+    static_cast&lt;void&gt;(rt::os::FileSystem::RemoveEmptyDirectory(Klasor));
+}
+
+} // namespace
+
+int main()
+{
+    // 1) The session: this run of the program. The time is not valid yet; the names are to be built from the counter.
+    GecenSure sayac;
+    rt::core::RecordSession oturum;
+    RT_ASSERT(oturum
+                  .StartUp(rt::core::RecordSessionSettings{.IsUtcValidAtStart = false,
+                                                           .Naming = rt::core::UnsyncedNaming::ElapsedTime,
+                                                           .ElapsedTime = &amp;sayac})
+                  .IsOk());
+
+    // 2) The series: prefix and extension from the user, the time from the session. Takes -N if the name is taken.
+    RT_ASSERT(RecordFileName::Validate(Klasor, "sys", "log").IsOk());
+    RT_ASSERT(rt::os::FileSystem::MakeDirectories(Klasor).IsOk());
+    RecordSeries seri{.Directory = Klasor, .Prefix = "sys", .Extension = "log"};
+    seri.SetTime(oturum.GetTime());
+    const rt::Result&lt;std::uint32_t&gt; cakisma{RecordFileName::FindCollision(seri)};
+    RT_ASSERT(cakisma.IsOk());
+    seri.Collision = cakisma.GetValue();
+
+    // 3) Three chunks: the time in their names is the same, only the chunk number changes.
+    for (std::uint64_t chunk = 0; chunk &lt;= SonChunk; ++chunk) // ends: SonChunk
+    {
+        RT_ASSERT(DosyaAc(seri, chunk).IsOk());
+    }
+    Listele("before the clock is set:", seri);
+
+    // 4) GPS told the time: it is now 2026-11-16 14:27:42.5 UTC. The start of the session is found by
+    //    subtracting the time that has passed since the start.
+    const std::uint32_t gorulen{oturum.GetTimeVersion()};
+    constexpr std::uint32_t YarimSaniye{500'000'000};
+    oturum.SetUtcTime(rt::WallTime::FromCalendar(rt::CalendarTime{
+        .Year = 2026, .Month = 11, .Day = 16, .Hour = 14, .Minute = 27, .Second = 42, .Nanosecond = YarimSaniye}));
+
+    // 5) The user of the session sees the change from the version number and moves its files.
+    if (oturum.GetTimeVersion() != gorulen)
+    {
+        RT_ASSERT(YenidenAdlandir(oturum, seri).IsOk());
+    }
+    Listele("after the clock is set:", seri);
+    std::printf("UTC valid: %s\n", oturum.GetTime().IsUtcValid ? "yes" : "no");
+
+    Temizle(seri);
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>before the clock is set:
+  sys_ETI0004567890_unsynced_c0000.log
+  sys_ETI0004567890_unsynced_c0001.log
+  sys_ETI0004567890_unsynced_c0002.log
+3 files renamed
+after the clock is set:
+  sys_20261116T142742Z_c0000.log
+  sys_20261116T142742Z_c0001.log
+  sys_20261116T142742Z_c0002.log
+UTC valid: yes</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The time part is the same in the names of the three chunks, only the chunk number differs. When the time was known, <code>ETI</code> and <code>_unsynced</code> went away; the new name carries the start of the session (the moment GPS told, minus the few milliseconds that the program had run until then). It was not the session that decided to move the files but the code that uses it: it saw that the version number had changed.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · RecordSession · code: <code>Src/RtCore/include/rt/core/RecordSession.h</code> · <a href="index.html">All components</a></footer>
+</body>
+</html>

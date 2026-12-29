@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · IpcReceiver</title>
+<link rel="alternate" hreflang="tr" href="../IpcReceiver.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.ipc { display: grid; gap: 12px }
+.ipc .svgwrap { overflow-x: auto }
+.ipc svg { width: 100%; min-width: 640px; height: auto; display: block }
+.ipc .row { display: flex; flex-wrap: wrap; gap: 8px }
+.ipc .say { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 44px; overflow-wrap: anywhere }
+.ipc text { font-family: var(--mono); font-size: 11.5px; fill: var(--ink) }
+.ipc .muted { fill: var(--muted) }
+.ipc .proc { fill: none; stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 6 5 }
+.ipc .box { fill: var(--inset); stroke: var(--line) }
+.ipc .kq { fill: var(--busy-bg); stroke: var(--busy) }
+.ipc .path { fill: none; stroke: var(--line); stroke-width: 2 }
+.ipc .path.on { stroke: var(--info); stroke-width: 3 }
+.ipc .path.back.on { stroke: var(--ok) }
+.ipc .box.on { stroke: var(--info); stroke-width: 2 }
+.ipc .kq.on { stroke-width: 2.5 }
+.frame { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; font-family: var(--mono); font-size: 12.5px }
+.frame div { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--inset); min-width: 0; overflow-wrap: anywhere }
+.frame div small { display: block; color: var(--muted); font-size: 11px }
+.frame .pay { grid-column: 1 / -1; border-color: var(--info); color: var(--info) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>core<span>::</span>IpcReceiver<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTCORE · BETWEEN PROCESSES</div>
+  <h1>The same message<br><span class="grad">in another process</span></h1>
+  <p class="lead"><code>rt::core::IpcSender</code> puts a catalog message into the kernel queue of another process; the <code>rt::core::IpcReceiver</code> in that process reads the queue and leaves the message in the mailbox of the component to which its type is routed. The code of the component does not change; request / reply and publish / subscribe go the same way.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="256">0</b><span>bytes: a frame</span></div><div class="stat"><b data-count="240">0</b><span>bytes: the largest message</span></div><div class="stat"><b data-count="0">0</b><span>waits: Send()</span></div><div class="stat"><b data-count="1">0</b><span>receiver: per process</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtCore/include/rt/core/{IpcMessage,IpcSender,IpcReceiver}.hpp</code>; tests: <code>Src/RtCore/tests/IpcTest.cpp</code> (real kernel queues and <code>fork</code>). POSIX only. The parts it is built on: <a href="ActiveObject.html">ActiveObject</a>, <a href="ReplyTo.html">ReplyTo</a>, <a href="Topic.html">Topic</a>, <a href="IpcQueue.html">IpcQueue</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Some systems are built as several processes instead of many threads in one: if one crashes the other lives, and they are started and updated separately. Then a message of one component must reach a component in another process; but the two processes do not see the same memory: a pointer, a mailbox, a pool, none of them is valid on the other side.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th><code>IpcQueue</code> + <code>switch</code> by hand</th><th>Socket + serialization</th><th><code>IpcSender</code> / <code>IpcReceiver</code></th></tr></thead>
+    <tbody>
+      <tr><td>Which component does the message go to?</td><td>A <code>switch</code> written by hand</td><td>By hand</td><td><code>Route&lt;T&gt;(component)</code> at start-up</td></tr>
+      <tr><td>Routed to the wrong type</td><td>Noticed at run time</td><td>Runtime</td><td>Does not compile</td></tr>
+      <tr><td>Does the code of the component change?</td><td>Yes</td><td>Yes</td><td>No: the same <code>OnMessage(const T&amp;)</code></td></tr>
+      <tr><td>Request / reply, publish / subscribe</td><td>Written again</td><td>Written again</td><td>The same <code>ReplyTo</code> and <code>Topic</code></td></tr>
+      <tr><td>Does the sender wait?</td><td>Depends on the choice</td><td>Possibly</td><td>No: returns <code>Busy</code></td></tr>
+      <tr><td>If the other process is down</td><td>—</td><td>A connection error</td><td>The frame waits in the queue; a request times out</td></tr>
+      </tbody></table></div>
+  <div class="tip"><b>✓</b><span><b>The result.</b> The process boundary stays in two small parts: an <code>IpcSender</code> at the sending end, an <code>IpcReceiver</code> at the receiving end. The components do not know where a message comes from.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Catalog</button><button>The sending process</button><button>The receiving process</button><button>Request / reply</button><button>Publish</button><button>Whoever starts the system</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/core/IpcMessage.hpp&gt;
+
+// The common header of the messages that cross the process boundary: both processes are compiled with it.
+// Each of them has an Id; it is given once and never given to another type.
+struct SpeedCommand
+{
+    static constexpr rt::core::MessageId Id{0x0101};
+    std::int32_t Rpm{0};
+};
+
+struct StatusReply
+{
+    static constexpr rt::core::MessageId Id{0x0103};
+    std::int32_t Rpm{0};
+};
+
+struct StatusRequest
+{
+    static constexpr rt::core::MessageId Id{0x0102};
+    rt::core::ReplyTo&lt;StatusReply&gt; ReplyTo;     // the type name is written qualified
+};
+
+static_assert(rt::core::IpcMessage&lt;SpeedCommand&gt;);   // a plain struct, fits in 240 bytes, has an Id</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/core/IpcSender.hpp&gt;
+
+rt::core::IpcSender toMotor;
+
+// start-up phase: the name and capacity of the queue that the other process reads
+RT_TRY(toMotor.StartUp("motor-inbox", 8));
+
+// run phase, from any thread, does not wait:
+const rt::Status status{toMotor.Send(SpeedCommand{.Rpm = 1200})};
+
+status.IsOk();                                  // the frame is in the kernel queue (this does not mean it was handled)
+status.HasFailedWith(rt::ErrKind::Busy);        // the queue is full
+toMotor.GetSentCount();
+toMotor.GetRejectedCount();</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/core/IpcReceiver.hpp&gt;
+
+rt::core::IpcReceiver inbox;                    // one per process
+
+RT_TRY(inbox.StartUp({.Thread = {.Name = "inbox", .Priority = rt::os::ThreadPriority::Normal()},
+                      .QueueName = "motor-inbox",
+                      .QueueCapacity = 8,
+                      .RouteCapacity = 4}));
+inbox.Route&lt;SpeedCommand&gt;(motor);               // Does not compile if Motor does not handle SpeedCommand
+inbox.Route&lt;StatusRequest&gt;(motor, toPanel);     // a request: its reply goes back through toPanel
+RT_TRY(inbox.Start());                          // the thread starts, frames are read
+
+// ... on shutdown:
+inbox.RequestStop();
+inbox.Join();</pre></div>
+    <div class="tab">
+<pre class="hl">// The component that asks (the panel process): the same code as in local use, only the Send is on an IpcSender.
+virtual void OnMessage(const AskCommand&amp;) override
+{
+    static_cast&lt;void&gt;(toMotor.Send(StatusRequest{.ReplyTo = MakeReplyTo&lt;StatusReply&gt;(50_ms)}));
+}
+virtual void OnMessage(const StatusReply&amp; reply) override { Show(reply.Rpm); }
+virtual void OnMessage(const rt::core::ReplyTimeout&lt;StatusReply&gt;&amp;) override { ShowOffline(); }
+
+// The inbox of the asking process routes the reply type to the component that asks:
+panelInbox.Route&lt;StatusReply&gt;(panel);
+
+// The component that answers (the motor process): nothing changes.
+virtual void OnMessage(const StatusRequest&amp; message) override
+{
+    static_cast&lt;void&gt;(message.ReplyTo.Send(StatusReply{.Rpm = rpm}));
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// The publisher's process: another process subscribes through an IpcSender.
+motor.SpeedChangedTopic.StartUp(pool);
+motor.SpeedChangedTopic.Subscribe(display);     // a subscriber in the same process
+motor.SpeedChangedTopic.Subscribe(toPanel);     // the other process (T must be an IpcMessage)
+
+// The subscriber's process: routes the publication to its own component.
+panelInbox.Route&lt;SpeedChanged&gt;(panel);</pre></div>
+    <div class="tab">
+<pre class="hl">// The queues live longer than the processes. The code that starts the whole system deletes the old queues
+// before it starts the processes; otherwise the frames of the previous run are read.
+using Queue = rt::os::IpcQueue&lt;rt::core::detail::IpcFrame&gt;;
+static_cast&lt;void&gt;(Queue::Remove("motor-inbox"));
+static_cast&lt;void&gt;(Queue::Remove("panel-inbox"));
+
+// If the platform has no queue between processes (Windows):
+if (!rt::core::IpcReceiver::IsSupported) { /* build it as a single process */ }
+// ... or StartUp() returns rt::ErrKind::NotSupported.</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">Every process has an <b>inbox queue</b>: a kernel queue with a name (<a href="IpcQueue.html"><code>rt::os::IpcQueue</code></a>). A process reads its own inbox with an <code>IpcReceiver</code>; it writes to the inboxes of the others with one <code>IpcSender</code> each. Follow the way of a request and its reply below, step by step.</p>
+  <div class="card ipc">
+    <div class="svgwrap"><svg viewBox="0 0 760 330" role="img" aria-label="Two processes, two kernel queues">
+  <defs><marker id="ipAr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+  <rect class="proc" x="8" y="28" width="270" height="294" rx="14"/><text x="20" y="20">panel process</text>
+  <rect class="proc" x="482" y="28" width="270" height="294" rx="14"/><text x="494" y="20">motor process</text>
+  <text x="380" y="20" text-anchor="middle" class="muted">kernel</text>
+
+  <rect class="box" id="ipPanel" x="28" y="52" width="230" height="56" rx="10"/><text x="143" y="76" text-anchor="middle">Panel (ActiveObject)</text><text x="143" y="94" text-anchor="middle" class="muted">mailbox + its own thread</text>
+  <rect class="box" id="ipToMotor" x="100" y="140" width="158" height="40" rx="10"/><text x="179" y="165" text-anchor="middle">IpcSender toMotor</text>
+  <rect class="box" id="ipPanelIn" x="28" y="250" width="230" height="52" rx="10"/><text x="143" y="272" text-anchor="middle">IpcReceiver inbox</text><text x="143" y="290" text-anchor="middle" class="muted">its own thread + route table</text>
+
+  <rect class="box" id="ipMotor" x="502" y="52" width="230" height="56" rx="10"/><text x="617" y="76" text-anchor="middle">Motor (ActiveObject)</text><text x="617" y="94" text-anchor="middle" class="muted">mailbox + its own thread</text>
+  <rect class="box" id="ipMotorIn" x="502" y="134" width="158" height="52" rx="10"/><text x="581" y="156" text-anchor="middle">IpcReceiver inbox</text><text x="581" y="174" text-anchor="middle" class="muted">thread + route table</text>
+  <rect class="box" id="ipToPanel" x="502" y="256" width="230" height="40" rx="10"/><text x="617" y="281" text-anchor="middle">IpcSender toPanel</text>
+
+  <rect class="kq" id="ipQm" x="300" y="140" width="160" height="40" rx="10"/><text x="380" y="165" text-anchor="middle">queue "motor-inbox"</text>
+  <rect class="kq" id="ipQp" x="300" y="256" width="160" height="40" rx="10"/><text x="380" y="281" text-anchor="middle">queue "panel-inbox"</text>
+
+  <path class="path" id="ipA1" d="M179 108V138" marker-end="url(#ipAr)"/>
+  <path class="path" id="ipA2" d="M258 160H298" marker-end="url(#ipAr)"/>
+  <path class="path" id="ipA3" d="M460 160H500" marker-end="url(#ipAr)"/>
+  <path class="path" id="ipA4" d="M581 134V110" marker-end="url(#ipAr)"/>
+  <path class="path back" id="ipB1" d="M700 108V254" marker-end="url(#ipAr)"/>
+  <path class="path back" id="ipB2" d="M502 276H462" marker-end="url(#ipAr)"/>
+  <path class="path back" id="ipB3" d="M300 276H260" marker-end="url(#ipAr)"/>
+  <path class="path back" id="ipB4" d="M60 250V110" marker-end="url(#ipAr)"/>
+</svg></div>
+    <div class="row"><button class="btn" data-a="prev">← Back</button><button class="btn pri" data-a="next">Next →</button><button class="btn" data-a="reset">Back to the start</button></div>
+    <div class="say" id="ipSay"></div>
+  </div>
+  <h3 style="margin-top:22px">What goes through the queue: a frame of 256 bytes</h3>
+  <p class="sub">The queue carries elements of a fixed size. Every message is copied into a frame; the 16 bytes at the start of the frame identify the message.</p>
+  <div class="card"><div class="frame"><div><small>4 byte</small>Id</div><div><small>4 byte</small>RequestId</div><div><small>4 byte</small>Size</div><div><small>4 byte</small>reserved</div><div class="pay"><small>240 bytes</small>Payload: the bytes of the message (the rest is zero)</div></div></div>
+  <div class="card" style="overflow:auto;margin-top:14px"><table class="tbl">
+    <thead><tr><th>Field</th><th>What it is for</th></tr></thead>
+    <tbody>
+      <tr><td><code>Id</code></td><td>The catalog number of the message. The receiver looks it up in the route table. 0: an empty frame that only wakes the receiver thread (<code>RequestStop()</code>).</td></tr>
+      <tr><td><code>RequestId</code></td><td>If it is not 0, the frame belongs to a request: in the outgoing request the number given by the one who asks, in the reply that comes back the same number.</td></tr>
+      <tr><td><code>Size</code></td><td>The <code>sizeof(T)</code> that the sender sees. If it does not match the receiver's type, the two processes were compiled with different catalogs: the frame is counted and dropped.</td></tr>
+      <tr><td><code>Payload</code></td><td>The message itself. The <code>ReplyTo</code> member of a request goes out as zeros; it is built again on the receiving side.</td></tr>
+      </tbody></table></div>
+  <div class="note" style="margin-top:16px"><b>ℹ</b><span><b>Why is <code>ReplyTo</code> built again?</b> It contains the address of the component that asks, and that address means nothing in another process. Only the request id crosses the boundary; the receiving process writes its own address, which says "send the reply back through this sender, with this id".</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Only catalog messages cross</h3><p class="sub" style="margin:0">A plain struct (trivially copyable, default constructible), at most 240 bytes, alignment at most 8, with an <code>Id</code>. A type that does not fit does not compile in <code>Send()</code> or <code>Route()</code>.</p></div></div>
+    <div class="step"><div><h3>No pointers in a message</h3><p class="sub" style="margin:0">The address is invalid in the other process; the compiler cannot see this, the rule is yours. <code>rt::Owned</code>, <code>rt::Shared</code> and <code>StringView</code> are addresses too. Large data is in a block of an <a href="IpcPool.html"><code>rt::os::IpcPool</code></a>, and the message carries its handle.</p></div></div>
+    <div class="step"><div><h3>The same name, the same capacity, the same catalog at both ends</h3><p class="sub" style="margin:0">Whoever calls <code>StartUp()</code> first creates the queue, the second opens it; if the capacity does not match, <code>StartUp()</code> returns an error. The catalog header must be the same version in both processes.</p></div></div>
+    <div class="step"><div><h3>Routes only at start-up</h3><p class="sub" style="margin:0">After <code>StartUp()</code>, before <code>Start()</code>; one id to one component. Breaking this is an <code>RT_ASSERT</code>.</p></div></div>
+    <div class="step"><div><h3>Requests are routed with a sender for the reply</h3><p class="sub" style="margin:0"><code>Route&lt;StatusRequest&gt;(motor, toPanel)</code>: the reply goes back to the process that sender leads to. The form without a sender does not compile for a request type. In one receiver a request type is tied to a single asking process.</p></div></div>
+    <div class="step"><div><h3><code>Ok</code> means "in the queue"</h3><p class="sub" style="margin:0">The other process may not be running; the frame waits for it. If you need to know that it was delivered, use request / reply: an answer or a timeout comes.</p></div></div>
+    <div class="step"><div><h3>Losses are counted on the receiving side</h3><p class="sub" style="margin:0">A frame without a route or with the wrong size: <code>GetUnknownCount()</code>. The mailbox of the component is full or the component has stopped: <code>GetDroppedCount()</code>. The sender does not learn of these.</p></div></div>
+    <div class="step"><div><h3>Whoever starts the system deletes the old queues</h3><p class="sub" style="margin:0">A queue lives longer than the processes. A single process that restarts reads on from where it was (which is what you want); the code that starts the whole system from the beginning first calls <code>Remove()</code>.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>IpcSender::Send()</code></td><td class="yes">✓</td><td>Does not wait, uses no heap: a copy of 256 bytes and one system call (<code>mq_timedsend</code>, with a deadline that has passed).</td></tr>
+      <tr><td>Counters</td><td class="yes">✓</td><td>Atomic read.</td></tr>
+      <tr><td>Delivery by the receiver thread</td><td class="yes">✓</td><td>One block from the pool, one <code>Post</code> to the mailbox: no heap. The priority of the thread is given in the settings.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Route()</code>, <code>Start()</code></td><td class="no">✗</td><td>Start-up phase: the queue is opened, the route table is allocated, the thread is created.</td></tr>
+      <tr><td><code>RequestStop()</code>, <code>Join()</code></td><td class="no">✗</td><td>Shutdown: the receiver stops within 100 ms.</td></tr>
+      </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>Cost.</b> Inside a process a <code>Post()</code> is one pool operation and a short mutex. Between processes two system calls, two copies of 256 bytes and the waking of a thread are added. For frequent and large data carry an <a href="IpcPool.html">IpcPool</a> handle instead of frames. On Linux the capacity of a queue is at most 10 for a user without privileges (<code>fs.mqueue.msg_max</code>).</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why no full location transparency?</h3><div class="why"><p>Moving a component to another process means putting an <code>IpcSender</code> in place of the local object in the code that builds the system: a few lines, but visible. Calls that are "remote without being noticed" make something with a different cost and different kinds of failure look the same.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the number only here?</h3><div class="why"><p>Inside a process the type tells messages apart; the compiler knows it. Between two programs compiled separately there is no type, only bytes: a common number is needed. That is why only those that cross the boundary get an <code>Id</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a frame of a fixed size?</h3><div class="why"><p>The kernel queue carries elements of a fixed size; memory and time are known in advance. 240 bytes are enough for most commands and states; anything larger is in an IpcPool. If messages of variable size are needed, they can be added later.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is an unknown id not an error?</h3><div class="why"><p>The two processes are updated separately: a new version can send a message that the old one does not know. Counting and dropping it keeps the system running; the counter shows the problem.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no notice "the other side died"?</h3><div class="why"><p>The queue lives independently of both processes: the sender cannot see the state of the other side. Whoever waits for an answer uses request / reply anyway and gets a timeout.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the receiver a separate thread?</h3><div class="why"><p>Somebody has to wait on the kernel queue, and that cannot be joined with the components' own waiting on their mailboxes. A single receiver thread distributes to all components of the process.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Limits.</b> POSIX only: on Windows <code>StartUp()</code> returns <code>NotSupported</code>. In one receiver a request type answers a single asking process. Messages of variable size and transport over the network were left for later.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A single program becomes two processes (<code>fork</code>): panel and motor. The panel sends a command, asks for the speed and receives the motor's publication; then the motor process shuts down, and the same question ends with a timeout this time.</p>
+  <div class="codehead"><span>IpcReceiverExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Two processes: "panel" and "motor". Between them there are only two kernel queues and a common catalog of
+// messages. The panel sends the motor a command, asks for its speed and listens to what the motor publishes.
+// The example is a single program: it starts the motor process itself with fork().
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/IpcMessage.hpp&gt;
+#include &lt;rt/core/IpcReceiver.hpp&gt;
+#include &lt;rt/core/IpcSender.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/ReplyTo.hpp&gt;
+#include &lt;rt/core/Topic.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/IpcQueue.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;sys/types.h&gt;
+#include &lt;sys/wait.h&gt;
+#include &lt;unistd.h&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+// ---- Catalog: the messages that cross the process boundary. Both processes are compiled with these. ----
+struct SpeedCommand
+{
+    static constexpr rt::core::MessageId Id{0x0101};
+    int Rpm{0};
+};
+struct StatusReply
+{
+    static constexpr rt::core::MessageId Id{0x0103};
+    int Rpm{0};
+};
+struct StatusRequest
+{
+    static constexpr rt::core::MessageId Id{0x0102};
+    rt::core::ReplyTo&lt;StatusReply&gt; ReplyTo; // the framework builds it again when it crosses the boundary
+};
+struct SpeedChanged
+{
+    static constexpr rt::core::MessageId Id{0x0104};
+    int Rpm{0};
+};
+struct QuitCommand
+{
+    static constexpr rt::core::MessageId Id{0x01FF};
+};
+
+struct Names // the only things both processes know: the names and the capacity of the queues
+{
+    static constexpr rt::StringView MotorInbox{"rt-example-motor"};
+    static constexpr rt::StringView PanelInbox{"rt-example-panel"};
+    static constexpr std::size_t QueueCapacity{8};
+};
+
+void Say(const char* who, const char* text, int value) // two processes write to the same output: flush at once
+{
+    std::printf("[%s] %s%d\n", who, text, value);
+    std::fflush(stdout);
+}
+
+rt::core::ActiveObjectSettings MakeSettings(const char* name, std::size_t requestCapacity)
+{
+    return rt::core::ActiveObjectSettings{.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+                                          .MailboxCapacity = 8,
+                                          .UrgentMailboxCapacity = 1,
+                                          .TimerCapacity = 0,
+                                          .PendingRequestCapacity = requestCapacity};
+}
+
+rt::core::IpcReceiverSettings MakeInboxSettings(rt::StringView queueName)
+{
+    return rt::core::IpcReceiverSettings{.Thread = {.Name = "inbox", .Priority = rt::os::ThreadPriority::Normal()},
+                                         .QueueName = queueName,
+                                         .QueueCapacity = Names::QueueCapacity,
+                                         .RouteCapacity = 4};
+}
+
+// ---- The Motor process ----
+// The Motor component does not know that a message came from another process: its code is the same as in local use.
+class Motor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SpeedCommand, StatusRequest, QuitCommand&gt;&gt;
+{
+public:
+    Motor() { static_cast&lt;void&gt;(quit.StartUp(0, 1)); }
+
+    void WaitUntilQuit() { quit.Take(); }
+
+    rt::core::Topic&lt;SpeedChanged, 2&gt; SpeedChangedTopic; // NOLINT(*-non-private-member-variables-in-classes)
+
+private:
+    virtual void OnMessage(const SpeedCommand&amp; message) override
+    {
+        rpm = message.Rpm;
+        Say("motor process", "SpeedCommand received: ", rpm);
+        static_cast&lt;void&gt;(SpeedChangedTopic.Publish(SpeedChanged{.Rpm = rpm}));
+    }
+
+    virtual void OnMessage(const StatusRequest&amp; message) override
+    {
+        static_cast&lt;void&gt;(message.ReplyTo.Send(StatusReply{.Rpm = rpm})); // the address leads to the panel process
+    }
+
+    virtual void OnMessage(const QuitCommand&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        quit.Give();
+    }
+
+    int rpm{0};
+    rt::os::Semaphore quit;
+};
+
+int RunMotorProcess()
+{
+    // static: the pool and the components are large objects, they are not on the stack.
+    static rt::core::MessagePool pool;
+    static rt::core::IpcSender toPanel;
+    static rt::core::IpcReceiver inbox;
+    static Motor motor;
+    if (!pool.StartUp({16, 0, 0, 0}).IsOk() || !motor.StartUp(MakeSettings("motor", 0), pool).IsOk() ||
+        !toPanel.StartUp(Names::PanelInbox, Names::QueueCapacity).IsOk() ||
+        !inbox.StartUp(MakeInboxSettings(Names::MotorInbox)).IsOk())
+    {
+        return 1;
+    }
+    inbox.Route&lt;SpeedCommand&gt;(motor);
+    inbox.Route&lt;StatusRequest&gt;(motor, toPanel); // a request: its reply goes back through toPanel
+    inbox.Route&lt;QuitCommand&gt;(motor);
+    motor.SpeedChangedTopic.StartUp(pool);
+    motor.SpeedChangedTopic.Subscribe(toPanel); // the other process subscribes to this publication
+    if (!motor.Start().IsOk() || !inbox.Start().IsOk())
+    {
+        return 1;
+    }
+
+    motor.WaitUntilQuit();
+    inbox.RequestStop();
+    inbox.Join();
+    motor.RequestStop();
+    motor.Join();
+    Say("motor process", "shutting down; messages delivered by the inbox: ", static_cast&lt;int&gt;(inbox.GetDeliveredCount()));
+    return 0;
+}
+
+// ---- The Panel process ----
+struct AskCommand
+{
+    rt::Duration Timeout{rt::Duration::Zero()}; // how long to wait for the answer
+};
+
+class Panel final : public rt::core::ActiveObject&lt;
+                        rt::core::Handles&lt;AskCommand, StatusReply, rt::core::ReplyTimeout&lt;StatusReply&gt;, SpeedChanged&gt;&gt;
+{
+public:
+    explicit Panel(rt::core::IpcSender&amp; toMotorToUse) :
+        toMotor{toMotorToUse}
+    {
+        static_cast&lt;void&gt;(answered.StartUp(0, 1));
+    }
+
+    rt::Status Ask(rt::Duration timeout) { return Post(AskCommand{.Timeout = timeout}); }
+    bool WaitUntilAnswered() { return answered.TryTakeFor(5_s); }
+
+private:
+    virtual void OnMessage(const AskCommand&amp; message) override
+    {
+        // The same code as a local request / reply; only the request is sent with an IpcSender.
+        static_cast&lt;void&gt;(toMotor.Send(StatusRequest{.ReplyTo = MakeReplyTo&lt;StatusReply&gt;(message.Timeout)}));
+    }
+
+    virtual void OnMessage(const StatusReply&amp; message) override
+    {
+        Say("panel process", "StatusReply: ", message.Rpm);
+        answered.Give();
+    }
+
+    virtual void OnMessage(const rt::core::ReplyTimeout&lt;StatusReply&gt;&amp; message) override
+    {
+        Say("panel process", "timeout: the motor process did not answer, request #", static_cast&lt;int&gt;(message.RequestId));
+        answered.Give();
+    }
+
+    virtual void OnMessage(const SpeedChanged&amp; message) override
+    {
+        Say("panel process", "SpeedChanged publication: ", message.Rpm);
+    }
+
+    rt::core::IpcSender&amp; toMotor;
+    rt::os::Semaphore answered;
+};
+
+int main()
+{
+    using Queue = rt::os::IpcQueue&lt;rt::core::detail::IpcFrame&gt;;
+    // The queues live longer than the processes: whoever starts the system deletes what is left from the previous run.
+    static_cast&lt;void&gt;(Queue::Remove(Names::MotorInbox));
+    static_cast&lt;void&gt;(Queue::Remove(Names::PanelInbox));
+
+    std::fflush(stdout);
+    const pid_t motorProcess{fork()}; // before any thread is created
+    if (motorProcess == 0)
+    {
+        _exit(RunMotorProcess());
+    }
+
+    static rt::core::MessagePool pool;
+    static rt::core::IpcSender toMotor;
+    static rt::core::IpcReceiver inbox;
+    static Panel panel{toMotor};
+    if (!pool.StartUp({16, 0, 0, 0}).IsOk() || !panel.StartUp(MakeSettings("panel", 2), pool).IsOk() ||
+        !toMotor.StartUp(Names::MotorInbox, Names::QueueCapacity).IsOk() ||
+        !inbox.StartUp(MakeInboxSettings(Names::PanelInbox)).IsOk())
+    {
+        return 1;
+    }
+    inbox.Route&lt;StatusReply&gt;(panel);  // the replies to our own requests
+    inbox.Route&lt;SpeedChanged&gt;(panel); // the motor's publication
+    if (!panel.Start().IsOk() || !inbox.Start().IsOk())
+    {
+        return 1;
+    }
+
+    // 1) A command, then a question. Even if the motor process is not ready yet, the frames wait in the queue;
+    //    that is why the timeout is generous: it covers the start-up time of the other process too.
+    Say("panel process", "sending SpeedCommand: ", 1200);
+    if (!toMotor.Send(SpeedCommand{.Rpm = 1200}).IsOk() || !panel.Ask(4_s).IsOk() || !panel.WaitUntilAnswered())
+    {
+        return 1;
+    }
+
+    // 2) The motor process shuts down.
+    if (!toMotor.Send(QuitCommand{}).IsOk())
+    {
+        return 1;
+    }
+    int state{0};
+    static_cast&lt;void&gt;(waitpid(motorProcess, &amp;state, 0));
+    Say("panel process", "the motor process ended, exit code: ", WEXITSTATUS(state));
+
+    // 3) Nobody on the other side: Send still returns Ok (the frame waits in the queue), no answer comes, it times out.
+    if (!panel.Ask(50_ms).IsOk() || !panel.WaitUntilAnswered())
+    {
+        return 1;
+    }
+
+    inbox.RequestStop();
+    inbox.Join();
+    panel.RequestStop();
+    panel.Join();
+    Say("panel process", "frames waiting in the motor queue: ", static_cast&lt;int&gt;(toMotor.GetSentCount()) - 3);
+    static_cast&lt;void&gt;(Queue::Remove(Names::MotorInbox));
+    static_cast&lt;void&gt;(Queue::Remove(Names::PanelInbox));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>[panel process] sending SpeedCommand: 1200
+[motor process] SpeedCommand received: 1200
+[panel process] SpeedChanged publication: 1200
+[panel process] StatusReply: 1200
+[motor process] shutting down; messages delivered by the inbox: 3
+[panel process] the motor process ended, exit code: 0
+[panel process] timeout: the motor process did not answer, request #2
+[panel process] frames waiting in the motor queue: 1</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The only thing in the classes <code>Motor</code> and <code>Panel</code> that has to do with processes is that the panel sends the request with an <code>IpcSender</code>; the handlers are the same as in local use. The inbox of the motor process delivered 3 messages: <code>SpeedCommand</code>, <code>StatusRequest</code>, <code>QuitCommand</code>. The <code>Send()</code> after the motor had shut down still returned <code>Ok</code>: the frame waits in the queue (the last line), and the motor would read it if it started again; the panel got a timeout after 50 ms.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · IpcReceiver · code: <code>Src/RtCore/include/rt/core/IpcReceiver.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+// The page's own walk through one request and its reply between two processes (IpcSender::Send,
+// IpcReceiver::Run, DeliverRequest, IpcSender::SendReply).
+(function () {
+  const STEPS = [
+    { on: [], say: "Start: two processes, two kernel queues. Every process reads its own inbox queue and writes to the other's." },
+    { on: ["ipPanel", "ipA1", "ipToMotor"], say: "1 · The panel does MakeReplyTo<StatusReply>(50_ms) in its own thread and calls toMotor.Send(StatusRequest{...}). Request id = 7; the timeout clock starts to run in the panel." },
+    { on: ["ipToMotor", "ipA2", "ipQm"], say: "2 · Send() copies the bytes of the message into a frame of 256 bytes (Id = 0x0102, RequestId = 7) and puts it into the kernel queue. It does not wait: Ok = \"in the queue\"." },
+    { on: ["ipQm", "ipA3", "ipMotorIn"], say: "3 · The IpcReceiver thread of the motor process reads the frame and looks the Id up in the route table: StatusRequest → Motor. If the size does not match or there is no route, it counts and drops it." },
+    { on: ["ipMotorIn", "ipA4", "ipMotor"], say: "4 · The receiver builds the message again, writes its ReplyTo as \"through toPanel, request 7\" and posts it to Motor's mailbox. For Motor this is an ordinary message." },
+    { on: ["ipMotor", "ipB1", "ipToPanel"], say: "5 · In its own thread, in OnMessage(const StatusRequest&), Motor says message.ReplyTo.Send(StatusReply{1200}). It does not know who asked; the address leads to the toPanel sender." },
+    { on: ["ipToPanel", "ipB2", "ipQp"], say: "6 · The reply becomes a frame (Id = 0x0103, RequestId = 7) and enters the panel's queue." },
+    { on: ["ipQp", "ipB3", "ipPanelIn"], say: "7 · The IpcReceiver of the panel process reads the frame: StatusReply → Panel. The RequestId is not 0: this is a reply." },
+    { on: ["ipPanelIn", "ipB4", "ipPanel"], say: "8 · It enters Panel's mailbox as the reply to request 7. If the request is still open, OnMessage(const StatusReply&) runs; if the timeout has already come, the reply is dropped and counted." }
+  ];
+  let index = 0;
+  const say = document.getElementById("ipSay");
+  function draw() {
+    document.querySelectorAll(".ipc svg .on").forEach(function (e) { e.classList.remove("on"); });
+    STEPS[index].on.forEach(function (id) { document.getElementById(id).classList.add("on"); });
+    say.textContent = STEPS[index].say;
+  }
+  document.querySelectorAll(".ipc button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      if (b.dataset.a === "next") { index = (index + 1) % STEPS.length; }
+      else if (b.dataset.a === "prev") { index = (index + STEPS.length - 1) % STEPS.length; }
+      else { index = 0; }
+      draw();
+    });
+  });
+  draw();
+})();
+</script>
+</body>
+</html>

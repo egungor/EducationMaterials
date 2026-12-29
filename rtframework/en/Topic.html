@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Topic</title>
+<link rel="alternate" hreflang="tr" href="../Topic.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.fan { display: grid; gap: 12px }
+.fan .row { display: flex; flex-wrap: wrap; gap: 8px }
+.fan .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px }
+.fan .box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.fan .box small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 6px }
+.fan .q { display: flex; flex-wrap: wrap; gap: 6px; min-height: 30px }
+.fan .m { font-family: var(--mono); font-size: 12.5px; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--ok-line); background: var(--ok-bg); color: var(--ok-ink) }
+.fan .m.e { color: var(--muted); border-style: dashed; border-color: var(--line); background: none }
+.fan .blk { font-family: var(--mono); font-size: 12.5px; padding: 6px 9px; border-radius: 7px; border: 1px solid var(--info); color: var(--info) }
+.fan .say { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 44px; overflow-wrap: anywhere }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>core<span>::</span>Topic<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTCORE · PUBLISH / SUBSCRIBE</div>
+  <h1>Publish once:<br><span class="grad">everybody reads the same block</span></h1>
+  <p class="lead"><code>rt::core::Topic&lt;T, N&gt;</code> is a publication: every <code>T</code> that is published comes to every subscribed component as a message, in its own thread. The publisher does not know who listens; the message is built once and shared without a copy.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>block: however many subscribers there are</span></div><div class="stat"><b data-count="N">0</b><span>subscribers: part of the type</span></div><div class="stat"><b data-count="0">0</b><span>locks: in the subscriber list</span></div><div class="stat"><b data-count="0">0</b><span>heap</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtCore/include/rt/core/Topic.hpp</code>; tests: <code>Src/RtCore/tests/TopicTest.cpp</code>. The parts it is built on: <a href="ActiveObject.html">ActiveObject</a>, <a href="Shared.html">Shared</a>, <a href="MessagePool.html">MessagePool</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">The speed of the motor has changed, and the display, the recorder and perhaps an alarm component want to know. If the motor calls a function of each of them, it has to know everybody: adding a listener means changing the code of the motor. Sending every listener a copy of its own is expensive for large data, too.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>Call every listener by hand</th><th>Global message bus</th><th><code>rt::core::Topic&lt;T, N&gt;</code></th></tr></thead>
+    <tbody>
+      <tr><td>Does the publisher know the listeners?</td><td>Yes, all of them</td><td>No</td><td>No</td></tr>
+      <tr><td>Who listens to whom: where can it be seen?</td><td>In the publisher's code</td><td>Nowhere (registered at run time)</td><td>In the code that sets the system up, at start-up</td></tr>
+      <tr><td>A copy per listener</td><td>Yes</td><td>Mostly yes</td><td>No: one block, <code>rt::Shared&lt;T&gt;</code></td></tr>
+      <tr><td>Subscribing to the wrong type</td><td>Cannot happen</td><td>A run-time error</td><td>Does not compile</td></tr>
+      <tr><td>Does the list change in the run phase?</td><td>—</td><td>Yes: a lock is needed</td><td>No: no lock</td></tr>
+      <tr><td>If a listener is slow</td><td>The caller is affected</td><td>Varies</td><td>Only that one misses it; it is counted</td></tr>
+      </tbody></table></div>
+  <div class="tip"><b>✓</b><span><b>The result.</b> The publisher only says "this happened". Who listens is written in the few lines that set the system up, and does not change while the program runs.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Publisher</button><button>Subscriber</button><button>Connecting (start-up)</button><button>Results</button><button>Large data</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/core/Topic.hpp&gt;
+
+struct SpeedChanged { int Rpm; };
+
+class Motor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SetSpeedCommand&gt;&gt;
+{
+public:
+    // The publication is a public member: at most 4 subscribers.
+    rt::core::Topic&lt;SpeedChanged, 4&gt; SpeedChangedTopic;
+
+private:
+    virtual void OnMessage(const SetSpeedCommand&amp; message) override
+    {
+        rpm = message.Rpm;
+        static_cast&lt;void&gt;(SpeedChangedTopic.Publish(SpeedChanged{.Rpm = rpm}));
+    }
+    int rpm{0};
+};</pre></div>
+    <div class="tab">
+<pre class="hl">// A subscriber has nothing special to do: handling T is enough.
+class Display final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SpeedChanged&gt;&gt;
+{
+private:
+    virtual void OnMessage(const SpeedChanged&amp; message) override
+    {
+        Show(message.Rpm);     // in the display's own thread; the message is only read
+    }
+};</pre></div>
+    <div class="tab">
+<pre class="hl">// The code that sets the system up: who listens to whom is written here.
+RT_TRY(pool.StartUp({64, 16, 0, 0}));
+RT_TRY(motor.StartUp(motorSettings, pool));
+RT_TRY(display.StartUp(displaySettings, pool));
+RT_TRY(recorder.StartUp(recorderSettings, pool));
+
+motor.SpeedChangedTopic.StartUp(pool);           // the messages are built in this pool
+motor.SpeedChangedTopic.Subscribe(display);      // does not compile if Display does not handle SpeedChanged
+motor.SpeedChangedTopic.Subscribe(recorder);
+
+RT_TRY(motor.Start());                           // no Subscribe() after the first Publish()
+RT_TRY(display.Start());
+RT_TRY(recorder.Start());</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Status status{SpeedChangedTopic.Publish(SpeedChanged{.Rpm = rpm})};
+
+status.IsOk();                                    // all subscribers got it (Ok also if there are none)
+status.HasFailedWith(rt::ErrKind::Busy);          // at least one could not take it; the others got it
+status.HasFailedWith(rt::ErrKind::NoResources);   // no block in the pool: nobody got it
+
+topic.GetPublishedCount();     // how many times Publish() was called
+topic.GetMissedCount();        // how many deliveries were missed (one per subscriber)
+topic.GetSubscriberCount();
+display.GetCounters().RejectedCount;   // the own counter of the subscriber that missed it goes up too</pre></div>
+    <div class="tab">
+<pre class="hl">// The message is built once and shared: its size is not multiplied by the number of subscribers.
+struct Frame
+{
+    std::array&lt;std::uint8_t, 4000&gt; Pixels;        // fits into a block of 4096 bytes
+};
+rt::core::Topic&lt;Frame, 3&gt; FrameTopic;
+
+// Data larger than 4096 bytes: take it from an rt::SharedPool of your own and put its owner into the message.
+struct ScanReady
+{
+    rt::Shared&lt;Scan&gt; Data;                        // an owner that can be copied: every subscriber reads
+};</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub"><code>Publish()</code> builds the message in the <b>single</b> block that it takes from the pool. Then it goes through the subscriber list and puts one more owner of the same block into the mailbox of each (<a href="Shared.html"><code>rt::Shared&lt;T&gt;</code></a>: the number of owners is kept in the pool, beside the block). Every subscriber handles the message in its own thread; when the last one is done, the block goes back to the pool.</p>
+  <div class="card fan">
+    <div class="grid">
+      <div class="box"><small>Display mailbox (capacity 2)</small><div class="q" id="fnD"></div></div>
+      <div class="box"><small>Recorder mailbox (capacity 4)</small><div class="q" id="fnR"></div></div>
+      <div class="box"><small>MessagePool: blocks that are out</small><div class="q" id="fnP"></div></div>
+    </div>
+    <div class="row"><button class="btn pri" data-a="pub">Publish()</button><button class="btn" data-a="d">Display: handle</button><button class="btn" data-a="r">Recorder: handle</button><button class="btn" data-a="reset">Reset</button></div>
+    <div class="say" id="fnSay"></div>
+  </div>
+  <p class="sub" style="margin-top:14px">Try it: call <code>Publish()</code> three times. At the third the display's mailbox is full: the display misses it, the recorder gets it, and the result is <code>Busy</code>. Then empty both sides and see when the blocks go back to the pool.</p>
+  <div class="card" style="overflow:auto;margin-top:4px"><table class="tbl">
+    <thead><tr><th>Step</th><th>Which thread</th><th>Cost</th></tr></thead>
+    <tbody>
+      <tr><td>Take a block, build the message</td><td>The publisher</td><td>One lock-free pool operation; one copy</td></tr>
+      <tr><td>For every subscriber add an owner + put it into the mailbox</td><td>The publisher</td><td>One atomic increment + a short mailbox mutex</td></tr>
+      <tr><td><code>OnMessage(const T&amp;)</code></td><td>Each subscriber's own thread</td><td>No copy: all of them read the same object</td></tr>
+      <tr><td>The last owner lets go</td><td>That subscriber's thread</td><td>Destructor + the block goes back to the pool</td></tr>
+      </tbody></table></div>
+  <div class="note" style="margin-top:16px"><b>ℹ</b><span><b>Why is there no lock?</b> The subscriber list is only written in the start-up phase and does not change after the first <code>Publish()</code> (calling <code>Subscribe()</code> later is an <code>RT_ASSERT</code>). In the run phase the list is read-only; several threads can publish at the same time.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Subscribe only at start-up</h3><p class="sub" style="margin:0">Before the first <code>Publish()</code>, at most <code>N</code> times, every component once. There is no <code>Unsubscribe()</code>. Breaking this is a programming error (<code>RT_ASSERT</code>).</p></div></div>
+    <div class="step"><div><h3><code>StartUp(pool)</code> first</h3><p class="sub" style="margin:0">A topic is not a component; it has to know in which pool to build its messages. It is given the <code>rt::core::MessagePool</code> of the process.</p></div></div>
+    <div class="step"><div><h3>A subscriber only reads the message</h3><p class="sub" style="margin:0">All of them see the same object (<code>const T&amp;</code>). They copy what they need later; they do not keep its address.</p></div></div>
+    <div class="step"><div><h3><code>Busy</code> is a sign about sizes</h3><p class="sub" style="margin:0">The mailbox of the subscriber that missed it is too small, or the subscriber is slow. If a loss is acceptable (e.g. a display), ignore the result on purpose; if not (e.g. a recorder), make the mailbox larger.</p></div></div>
+    <div class="step"><div><h3>The order is per publisher</h3><p class="sub" style="margin:0">A subscriber gets what a single thread publishes in the order of publishing. There is no guaranteed order between what two threads publish.</p></div></div>
+    <div class="step"><div><h3>Publications go at the normal level</h3><p class="sub" style="margin:0">They do not enter the urgent queue: a flood of data does not delay a subscriber's urgent messages.</p></div></div>
+    <div class="step"><div><h3>Subscribers outlive the last <code>Publish()</code></h3><p class="sub" style="margin:0">The topic keeps the addresses of the components. A delivery to a subscriber that has stopped fails and is counted; sending to one that was destroyed is an error.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Publish()</code></td><td class="yes">✓</td><td>Does not wait, uses no heap; its time is bounded by the number of subscribers (at most <code>N</code> steps).</td></tr>
+      <tr><td>Counters</td><td class="yes">✓</td><td>Atomic read.</td></tr>
+      <tr><td><code>Subscribe()</code>, <code>StartUp()</code></td><td class="no">✗</td><td>Start-up phase: the list does not change in the run phase.</td></tr>
+      <tr><td><code>Publish()</code> from an interrupt</td><td class="no">✗</td><td>The mailbox uses a mutex.</td></tr>
+      </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Test: <code>TopicTest.PublishingDoesNotUseTheHeap</code>; four threads that publish at the same time: <code>TopicTest.SeveralThreadsMayPublishAtTheSameTime</code> (also under ThreadSanitizer).</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no global bus?</h3><div class="why"><p>With a global bus the answer to "who sends this message, who receives it" is written nowhere in the code. A topic is an object: the connections are read in a few lines of the code that sets the system up.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why no subscribing in the run phase?</h3><div class="why"><p>A list that changes needs a lock or a complicated lock-free structure, and ties the question "who is listening now" to time. In an embedded system the connections are known from the start.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does a full subscriber not hold up the others?</h3><div class="why"><p>It is not acceptable that the recorder misses data or the publisher blocks because of a slow display. Every subscriber lives with the consequences of its own capacity.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a type and not a number?</h3><div class="why"><p>Inside a process a publication is told apart by its type: <code>Topic&lt;SpeedChanged, 4&gt;</code>. Only messages that cross the process border get a number.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the capacity part of the type?</h3><div class="why"><p>The list is an array of fixed size inside the topic: no heap, not even at start-up.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> a form that gives the handler an <code>rt::Shared&lt;T&gt;</code> (so that it can keep the message after the handler), subscribers in another process, a last-value channel.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">The motor publishes four changes of speed. The recorder gets all of them; the display, whose mailbox holds two messages, misses the third that comes while it is busy.</p>
+  <div class="codehead"><span>TopicExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Publish / subscribe: the motor publishes every change of speed to a Topic. It does not know who listens;
+// the display and the recorder subscribe and get the message in their own threads, without a copy.
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/Topic.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+struct SpeedChanged // the message that is published: all subscribers read the same object
+{
+    int Rpm{0};
+};
+struct SetSpeedCommand
+{
+    int Rpm{0};
+};
+
+class Motor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SetSpeedCommand&gt;&gt;
+{
+public:
+    Motor() { static_cast&lt;void&gt;(published.StartUp(0, 8)); }
+
+    rt::Status SetSpeed(int rpm) { return Post(SetSpeedCommand{.Rpm = rpm}); }
+    bool WaitUntilPublished() { return published.TryTakeFor(5_s); } // only for the example: main waits
+
+    // The publication is a public member of the motor: whoever wants to listen subscribes to it.
+    rt::core::Topic&lt;SpeedChanged, 4&gt; SpeedChangedTopic; // NOLINT(*-non-private-member-variables-in-classes)
+
+private:
+    virtual void OnMessage(const SetSpeedCommand&amp; message) override
+    {
+        const rt::Status status{SpeedChangedTopic.Publish(SpeedChanged{.Rpm = message.Rpm})};
+        std::printf("[motor] published SpeedChanged{%d}: %s\n", message.Rpm,
+                    status.IsOk() ? "Ok" : "Busy (one subscriber could not take it)");
+        published.Give();
+    }
+
+    rt::os::Semaphore published;
+};
+
+struct FreezeCommand // for the example: holds the listener's thread until main lets it go
+{
+};
+
+// Both listeners are the same class: they write down what they see, and main reads it at the end.
+class Listener final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SpeedChanged, FreezeCommand&gt;&gt;
+{
+public:
+    Listener()
+    {
+        static_cast&lt;void&gt;(seen.StartUp(0, 8));
+        static_cast&lt;void&gt;(frozen.StartUp(0, 1));
+        static_cast&lt;void&gt;(thaw.StartUp(0, 1));
+    }
+
+    rt::Status Freeze() { return Post(FreezeCommand{}); }
+    bool WaitUntilFrozen() { return frozen.TryTakeFor(5_s); }
+    void Thaw() { thaw.Give(); }
+    bool WaitUntilSeen() { return seen.TryTakeFor(5_s); }
+
+    void Print(const char* name) const // called after the thread has ended
+    {
+        std::printf("[%s] speeds seen:", name);
+        for (std::size_t index = 0; index &lt; count; ++index) // ends: at most 8 steps
+        {
+            std::printf(" %d", values[index]);
+        }
+        std::printf("\n");
+    }
+
+private:
+    virtual void OnMessage(const SpeedChanged&amp; message) override
+    {
+        // the message is only read, and valid until the handler ends: what is needed is copied.
+        if (count &lt; values.size())
+        {
+            values[count] = message.Rpm;
+            ++count;
+        }
+        seen.Give();
+    }
+
+    virtual void OnMessage(const FreezeCommand&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        frozen.Give();
+        thaw.Take(); // only for the example: a real handler does not wait
+    }
+
+    std::array&lt;int, 8&gt; values{};
+    std::size_t count{0};
+    rt::os::Semaphore seen;
+    rt::os::Semaphore frozen;
+    rt::os::Semaphore thaw;
+};
+
+rt::core::ActiveObjectSettings MakeSettings(const char* name, std::size_t mailboxCapacity)
+{
+    return rt::core::ActiveObjectSettings{.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+                                          .MailboxCapacity = mailboxCapacity,
+                                          .UrgentMailboxCapacity = 1,
+                                          .TimerCapacity = 0,
+                                          .PendingRequestCapacity = 0};
+}
+
+rt::core::MessagePool pool;
+Motor motor;
+Listener display;
+Listener recorder;
+
+int main()
+{
+    // Start-up phase: the pool, the components, then who listens to whom. After this the list does not change.
+    if (!pool.StartUp({16, 0, 0, 0}).IsOk() || !motor.StartUp(MakeSettings("motor", 8), pool).IsOk() ||
+        !display.StartUp(MakeSettings("display", 2), pool).IsOk() || // a small mailbox: only 2 messages
+        !recorder.StartUp(MakeSettings("recorder", 8), pool).IsOk())
+    {
+        return 1;
+    }
+    motor.SpeedChangedTopic.StartUp(pool);
+    motor.SpeedChangedTopic.Subscribe(display);
+    motor.SpeedChangedTopic.Subscribe(recorder);
+    if (!motor.Start().IsOk() || !display.Start().IsOk() || !recorder.Start().IsOk())
+    {
+        return 1;
+    }
+
+    // 1) Both subscribers get it.
+    if (!motor.SetSpeed(100).IsOk() || !motor.WaitUntilPublished() || !display.WaitUntilSeen() ||
+        !recorder.WaitUntilSeen())
+    {
+        return 1;
+    }
+
+    // 2) The display is busy: its mailbox takes two messages and misses the third. The recorder gets all of them.
+    if (!display.Freeze().IsOk() || !display.WaitUntilFrozen())
+    {
+        return 1;
+    }
+    if (!motor.SetSpeed(200).IsOk() || !motor.SetSpeed(300).IsOk() || !motor.SetSpeed(400).IsOk())
+    {
+        return 1;
+    }
+    for (int index = 0; index &lt; 3; ++index) // ends: 3 steps
+    {
+        if (!motor.WaitUntilPublished() || !recorder.WaitUntilSeen())
+        {
+            return 1;
+        }
+    }
+    // The motor and the recorder are done: stop them, so that the blocks of the messages they handled are surely back.
+    motor.RequestStop();
+    motor.Join();
+    recorder.RequestStop();
+    recorder.Join();
+    // What is left belongs to the display: the FreezeCommand in its hands and the two SpeedChanged in its mailbox.
+    std::printf("[main] blocks out of the pool while the display waits: %zu\n", pool.GetUsedCount(0));
+    display.Thaw();
+    if (!display.WaitUntilSeen() || !display.WaitUntilSeen())
+    {
+        return 1;
+    }
+    display.RequestStop();
+    display.Join();
+
+    display.Print("display");
+    recorder.Print("recorder");
+    std::printf("[main] published: %llu, missed deliveries: %u, refused by the display: %u\n",
+                static_cast&lt;unsigned long long&gt;(motor.SpeedChangedTopic.GetPublishedCount()),
+                motor.SpeedChangedTopic.GetMissedCount(), display.GetCounters().RejectedCount);
+    std::printf("[main] blocks still out of the pool: %zu\n", pool.GetUsedCount(0));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>[motor] published SpeedChanged{100}: Ok
+[motor] published SpeedChanged{200}: Ok
+[motor] published SpeedChanged{300}: Ok
+[motor] published SpeedChanged{400}: Busy (one subscriber could not take it)
+[main] blocks out of the pool while the display waits: 3
+[display] speeds seen: 100 200 300
+[recorder] speeds seen: 100 200 300 400
+[main] published: 4, missed deliveries: 1, refused by the display: 1
+[main] blocks still out of the pool: 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The motor's code does not mention the display or the recorder: the connection is in the two <code>Subscribe()</code> lines in <code>main</code>. The fourth publish returned <code>Busy</code>, but the recorder still got it (400). While the display waited, 3 blocks were out: the <code>FreezeCommand</code> that the display was handling and the two <code>SpeedChanged</code> waiting in its mailbox; the recorder had handled the same two messages long before (it had even stopped), but the blocks stayed because of the display's owners. At the end all of them went back to the pool.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Topic · code: <code>Src/RtCore/include/rt/core/Topic.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+// The page's own model of Topic::Publish(): one pool block per publication, one owner per subscriber
+// mailbox that took it; a full mailbox misses it; the block returns when the last owner has handled it.
+(function () {
+  const CAP = { display: 2, recorder: 4 };
+  let boxes, blocks, next, missed, line;
+  const els = { display: document.getElementById("fnD"), recorder: document.getElementById("fnR"), pool: document.getElementById("fnP"), say: document.getElementById("fnSay") };
+  function init() { boxes = { display: [], recorder: [] }; blocks = {}; next = 1; missed = 0; line = "Start-up: display and recorder have subscribed. The list does not change any more."; }
+  function draw() {
+    ["display", "recorder"].forEach(function (k) {
+      els[k].innerHTML = "";
+      boxes[k].forEach(function (id) { const e = document.createElement("span"); e.className = "m"; e.textContent = "#" + id; els[k].appendChild(e); });
+      for (let i = boxes[k].length; i < CAP[k]; i += 1) { const e = document.createElement("span"); e.className = "m e"; e.textContent = "empty"; els[k].appendChild(e); }
+    });
+    els.pool.innerHTML = "";
+    const ids = Object.keys(blocks);
+    if (ids.length === 0) { const e = document.createElement("span"); e.className = "m e"; e.textContent = "no block is out"; els.pool.appendChild(e); }
+    ids.forEach(function (id) { const e = document.createElement("span"); e.className = "blk"; e.textContent = "#" + id + " · owner: " + blocks[id]; els.pool.appendChild(e); });
+    els.say.textContent = line + "  (missed deliveries: " + missed + ")";
+  }
+  function handle(k, name) {
+    if (boxes[k].length === 0) { line = name + ": the mailbox is empty, nothing to do."; return; }
+    const id = boxes[k].shift(); blocks[id] -= 1;
+    if (blocks[id] === 0) { delete blocks[id]; line = name + " handled message #" + id + ": it was the last owner, the block went back to the pool."; }
+    else { line = name + " handled message #" + id + ": there is one more owner, the block stays."; }
+  }
+  function act(a) {
+    if (a === "reset") { init(); }
+    else if (a === "pub") {
+      const id = next; next += 1; let owners = 0; const lost = [];
+      ["display", "recorder"].forEach(function (k) { if (boxes[k].length < CAP[k]) { boxes[k].push(id); owners += 1; } else { lost.push(k); } });
+      if (owners > 0) { blocks[id] = owners; }
+      missed += lost.length;
+      line = lost.length === 0 ? "Publish #" + id + " → Ok: one block," + owners + " owners (no copy)."
+        : "Publish #" + id + " → Busy: " + lost.join(", ") + ": mailbox full, missed it" + (owners > 0 ? "; the other one got it." : "; the block went back to the pool at once.");
+    }
+    else if (a === "d") { handle("display", "Display"); }
+    else if (a === "r") { handle("recorder", "Recorder"); }
+    draw();
+  }
+  document.querySelectorAll(".fan button").forEach(function (b) { b.addEventListener("click", function () { act(b.dataset.a); }); });
+  init(); draw();
+})();
+</script>
+</body>
+</html>

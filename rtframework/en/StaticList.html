@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · StaticList</title>
+<link rel="alternate" hreflang="tr" href="../StaticList.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0; min-height: 58px }
+.node { border: 1px solid var(--ok-line); background: var(--ok-bg); border-radius: 10px; padding: 7px 10px; font: 500 12px var(--mono); color: var(--dim); cursor: pointer; text-align: left }
+.node b { display: block; font: 600 15px var(--mono); color: var(--strong) }
+.node.sel { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.arrow { font: 500 14px var(--mono); color: var(--dim) }
+.emptylist { font: 500 13px var(--mono); color: var(--dim) }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; background: var(--bg2); font: 500 11.5px var(--mono); color: var(--dim); min-width: 0 }
+.slot.used { border-color: var(--ok-line) }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>StaticList<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · STATICLIST</div>
+  <h1>An ordered list,<br><span class="grad">O(1) removal from the middle</span></h1>
+  <p class="lead"><code>rt::StaticList&lt;T, N&gt;</code> is an ordered list of fixed capacity. Every element is named by an <a href="SlotMap.html"><code>rt::Handle&lt;T&gt;</code></a>; with that handle it is removed, or moved to the front or the back, in O(1), wherever it is in the list. The links are not inside the element but in the list's own records: <code>T</code> derives from no base class. It is for a timer list ordered by expiry, a queue of requests that can be cancelled, a "last used" order.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>O(1): add at an end, remove by handle, move</span></div>
+    <div class="stat"><b data-count="12">0</b><span>bytes: bookkeeping per slot</span></div>
+    <div class="stat"><b data-count="0">0</b><span>base classes: <code>T</code> is a plain type</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations (in the run phase)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/container/StaticList.hpp</code> (header only), tests: <code>Src/RtBase/tests/container/StaticListTest.cpp</code>. The handle, the generation counter and the retired slot are described <a href="SlotMap.html">on the SlotMap page</a>; all of it applies here as it is.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Removing an element from the middle of an ordered set needs O(n) shifting in an array. The classic solution is a list that puts links inside the element; but then every user type has to derive from the framework's base class.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ an array, or a list with a base class</span><span>shifting, or inheritance</span></div>
+<pre class="hl">// Array: search in order to cancel, then shift
+timers.RemoveAt(index);          // O(n) copying
+
+// The link is inside the element
+struct Timer : LinkNode { ... }; // derives from the framework
+Timer* timer = ...;              // was it removed? nobody knows</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::StaticList</span><span>plain type, a handle</span></div>
+<pre class="hl">#include &lt;rt/container/StaticList.hpp&gt;
+
+struct Timer { rt::TimePoint Expiry; std::uint32_t Id; };
+
+rt::StaticList&lt;Timer, 32&gt; timers;
+const auto handle = timers.InsertSorted(timer, ExpiresBefore).GetValue();
+
+timers.Remove(handle);           // O(1), from the middle
+timers.Remove(handle);           // false: already gone</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <p class="sub"><code>Find</code>, <code>Get</code>, <code>Contains</code>, <code>GetHandle</code> and the counters are the same as in <a href="SlotMap.html">SlotMap</a>.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Adding</button><button>Sorted list</button><button>Removing</button><button>Moving</button><button>Iteration</button><button>Capacity at start-up</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/StaticList.hpp&gt;
+
+rt::StaticList&lt;Request, MaxRequests&gt; requests;
+
+RT_TRY_ASSIGN(const rt::Handle&lt;Request&gt; last, requests.PushBack(request));
+RT_TRY_ASSIGN(const rt::Handle&lt;Request&gt; first, requests.EmplaceFront(id, deadline));  // constructs in place
+
+// Next to a handle
+RT_TRY(requests.InsertAfter(first, urgent));
+RT_TRY(requests.InsertBefore(last, other));
+
+// Full list: NoResources. Next to a stale handle: NotFound. In both cases nothing changes.</pre></div>
+    <div class="tab">
+<pre class="hl">// A list kept sorted: a new element finds its own place. O(n): it walks from the front.
+const auto expiresBefore = [](const Timer&amp; a, const Timer&amp; b) { return a.Expiry &lt; b.Expiry; };
+
+RT_TRY_ASSIGN(const rt::Handle&lt;Timer&gt; handle, timers.InsertSorted(timer, expiresBefore));
+
+// Equal elements keep their order of arrival: of two timers that expire together, the one added first runs first.
+
+// Those that have expired are always at the front
+while (!timers.empty() &amp;&amp; timers.GetFront().Expiry &lt;= now)
+{
+    Fire(timers.GetFront());
+    timers.PopFront();
+}</pre></div>
+    <div class="tab">
+<pre class="hl">timers.Remove(handle);        // true; O(1) wherever it is
+timers.Remove(handle);        // false: a stale handle, nothing happens
+
+timers.PopFront();            // a programming error on an empty list (RT_ASSERT)
+timers.PopBack();
+timers.Clear();               // all of them; every handle is stale</pre></div>
+    <div class="tab">
+<pre class="hl">// "Last used to the back": the element is not copied, its handle and its address stay the same.
+cache.MoveToBack(handle);     // O(1)
+cache.MoveToFront(handle);
+
+// The oldest is at the front
+Evict(cache.GetFront());
+cache.PopFront();
+
+// The neighbours, by handle
+const rt::Handle&lt;Entry&gt; next{cache.GetNext(handle)};        // if it is the last or stale: an empty handle
+const rt::Handle&lt;Entry&gt; previous{cache.GetPrevious(handle)};</pre></div>
+    <div class="tab">
+<pre class="hl">// From front to back
+for (Request&amp; request : requests)
+{
+    if (request.IsCancelled())
+    {
+        requests.Remove(requests.GetHandle(request));   // removing the current element is allowed
+    }
+}
+
+// From back to front: by handle
+for (auto handle = requests.GetBackHandle(); !handle.IsNull(); handle = requests.GetPrevious(handle))
+{
+    Inspect(requests.Get(handle));
+}</pre></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicList&lt;Timer&gt; timers;
+
+rt::Status Scheduler::StartUp(const Config&amp; config)
+{
+    RT_TRY(timers.StartUp(config.TimerCount));   // the only allocation is here
+    return rt::Ok();
+}
+// After StartUp() the same as rt::StaticList; no allocation in the run phase.</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>If the order does not matter, use <a href="SlotMap.html"><code>rt::SlotMap</code></a>: the same handle, a simpler interface.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">Each slot's record holds three numbers: generation, next slot, previous slot. The order of the list is in these links; the elements do not move in memory. Below is an <code>rt::StaticList&lt;Timer, 6&gt;</code> sorted by expiry. Click an element to select it. It behaves the same as the C++ code.</p>
+  <div class="card">
+    <div class="fields">
+      <label>Expiry (ms) <input id="lExpiry" type="number" min="0" step="1" value="30"></label>
+    </div>
+    <div class="controls"><button class="btn pri" id="lSorted">InsertSorted</button><button class="btn" id="lBack">PushBack</button><button class="btn" id="lRemove">Remove(selected)</button><button class="btn" id="lFront">MoveToFront(selected)</button><button class="btn" id="lToBack">MoveToBack(selected)</button><button class="btn" id="lPop">PopFront</button><button class="btn" id="lReset">Reset</button></div>
+    <div class="cap">List order (front to back)</div>
+    <div class="chain" id="lChain"></div>
+    <div class="cap">Slots in memory (the elements are here; they do not move when the order changes)</div>
+    <div class="slots" id="lSlots"></div>
+    <div class="out" id="lOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Why is removal O(1)?</h3>
+      <p class="sub" style="margin:0">The handle carries the slot number, and the slot's record names its two neighbours. To remove is to link the two neighbours to each other and to put the slot in the queue of free slots. There is no search and no shifting.</p></div>
+    <div class="card"><h3>Changes while iterating</h3>
+      <p class="sub" style="margin:0">The iteration remembers the element after the current one: you may remove the current element. Adding elements is allowed too: one added after the current element is visited, one added before it is not. Removing any element other than the current one, or moving elements, is forbidden.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>The SlotMap rules apply here too</h3><p class="sub" style="margin:0">Keep the handle, not the pointer; use the handle with the container that gave it; <code>Find</code> if it may be gone, <code>Get</code> if it cannot be; the list is neither copied nor moved.</p></div></div>
+    <div class="step"><div><h3><code>InsertSorted</code> wants a sorted list</h3><p class="sub" style="margin:0">The list must have been kept sorted with the same comparison. If you mix in <code>PushFront</code> or <code>MoveToBack</code>, the order breaks and <code>InsertSorted</code> inserts in the wrong place.</p></div></div>
+    <div class="step"><div><h3><code>InsertSorted</code> is O(n)</h3><p class="sub" style="margin:0">It makes at most <code>size()</code> comparisons. Choose the capacity with that in mind; the capacity decides the worst case.</p></div></div>
+    <div class="step"><div><h3>Check for empty before touching the ends</h3><p class="sub" style="margin:0"><code>GetFront</code>, <code>GetBack</code>, <code>PopFront</code> and <code>PopBack</code> are a programming error on an empty list (<code>RT_ASSERT</code>).</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>The list is for a single thread; it has no lock. The comparison function must not change the list.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>PushBack</code>, <code>PushFront</code>, <code>InsertBefore</code>, <code>InsertAfter</code> and the <code>Emplace</code> forms</td><td class="yes">✓</td><td>O(1) plus <code>T</code>'s constructor; no heap.</td></tr>
+      <tr><td><code>Remove</code>, <code>PopFront</code>, <code>PopBack</code></td><td class="yes">✓</td><td>O(1) plus <code>T</code>'s destructor.</td></tr>
+      <tr><td><code>MoveToFront</code>, <code>MoveToBack</code>, <code>GetNext</code>, <code>GetPrevious</code>, <code>Find</code>, <code>Get</code></td><td class="yes">✓</td><td>A few link updates; no element is copied.</td></tr>
+      <tr><td><code>InsertSorted</code></td><td class="mid">~</td><td>O(n): at most <code>size()</code> comparisons. Bounded, grows with the capacity.</td></tr>
+      <tr><td>Iteration, <code>Clear</code></td><td class="mid">~</td><td>O(n): only the elements that exist are visited.</td></tr>
+      <tr><td><code>DynamicList::StartUp</code></td><td class="no">✗</td><td>Allocates memory; only in the start-up phase.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why are the links not inside the element?</h3><div class="why"><p>User types do not derive from the framework and do not carry framework hooks. The list that keeps its links in the element (<code>IntrusiveList</code>) is for the framework's internal use; this is its counterpart for users.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>InsertSorted</code> come ready-made?</h3><div class="why"><p>The most obvious use of the list is a timer list ordered by expiry. If everyone writes this loop, the order of equal elements will differ from place to place. Here there is one rule: equal elements keep their order of arrival.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why do <code>MoveToFront</code> / <code>MoveToBack</code> exist?</h3><div class="why"><p>Removing and adding again makes the handle stale and constructs the element again. Moving changes only the links: the handle and the address stay the same.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is inserting next to a stale handle an error?</h3><div class="why"><p>For <code>Remove</code>, "already gone" is normal and returns <code>false</code>. But when you say "insert next to that one" and that element does not exist, it is unclear where to insert; adding silently at the end would break the order. It returns <code>NotFound</code>, and nothing is added.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Note:</b> There is no ready-made queue type with cancellation: the pattern is <a href="StaticQueue.html">on the StaticQueue page</a>.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">The timers are in a list sorted by expiry. One is cancelled from the middle, then those that have expired are taken from the front.</p>
+  <div class="codehead"><span>StaticListExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A timer list: keep it sorted by expiry, cancel from the middle in O(1).
+#include &lt;rt/container/StaticList.hpp&gt;
+
+#include &lt;cstdio&gt;
+
+struct Timer
+{
+    int DueMs;
+    const char* Name;
+};
+
+using TimerHandle = rt::Handle&lt;Timer&gt;;
+
+rt::StaticList&lt;Timer, 8&gt; timers;
+
+rt::Result&lt;TimerHandle&gt; StartTimer(int dueMs, const char* name)
+{
+    // The one that expires soonest is at the front.
+    return timers.InsertSorted(Timer{dueMs, name},
+                               [](const Timer&amp; left, const Timer&amp; right) { return left.DueMs &lt; right.DueMs; });
+}
+
+void Print(const char* title)
+{
+    std::printf("%s", title);
+    for (const Timer&amp; timer : timers)
+    {
+        std::printf(" %s(%d)", timer.Name, timer.DueMs);
+    }
+    std::printf("\n");
+}
+
+int main()
+{
+    const auto watchdog = StartTimer(500, "watchdog");
+    const auto retry = StartTimer(120, "retry");
+    const auto blink = StartTimer(250, "blink");
+    if (!watchdog.IsOk() || !retry.IsOk() || !blink.IsOk())
+    {
+        return 1;
+    }
+    Print("set          :");
+
+    // The reply has arrived: "retry" is no longer needed. Remove it by its handle, without searching the list.
+    std::printf("cancel retry : %s\n", timers.Remove(*retry) ? "yes" : "no");
+    std::printf("cancel again : %s\n", timers.Remove(*retry) ? "yes" : "no, the handle is stale");
+    Print("after cancel :");
+
+    // The time is 300 ms: take those that have expired from the front.
+    const int nowMs = 300;
+    while (!timers.empty() &amp;&amp; timers.GetFront().DueMs &lt;= nowMs)
+    {
+        std::printf("expired      : %s\n", timers.GetFront().Name);
+        timers.PopFront();
+    }
+    Print("remaining    :");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>set          : retry(120) blink(250) watchdog(500)
+cancel retry : yes
+cancel again : no, the handle is stale
+after cancel : blink(250) watchdog(500)
+expired      : blink
+remaining    : watchdog(500)</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> <code>InsertSorted</code> kept the list sorted, and <code>Remove(handle)</code> took out the timer in the middle without searching the list. The second cancel does no harm: a stale handle returns <code>false</code>. The one that expires soonest is always at the front; the check is a single comparison.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · StaticList · code: <code>Src/RtBase/include/rt/container/StaticList.hpp</code> · <a href="index.html">All components</a></footer>
+
+<script>
+"use strict";
+// Model: rt::StaticList<Timer, 6>. The same behaviour as HandleSlots.h and StaticList.hpp.
+(function () {
+  const CAPACITY = 6;
+  let slots, freeQueue, order, selected, nextId, lastNote;
+  function reset() {
+    slots = []; freeQueue = []; order = []; selected = -1; nextId = 1; lastNote = "ready";
+    for (let i = 0; i < CAPACITY; ++i) { slots.push({ used: false, generation: 1, expiry: 0, id: 0 }); freeQueue.push(i); }
+  }
+  function tag(index) { return "#" + index + ".g" + slots[index].generation; }
+  function acquire(expiry) {              // HandleSlots::Acquire + constructor
+    if (freeQueue.length === 0) { return -1; }
+    const index = freeQueue.shift();
+    slots[index].used = true; slots[index].expiry = expiry; slots[index].id = nextId++;
+    return index;
+  }
+  function readExpiry() {
+    const value = Math.trunc(Number(document.getElementById("lExpiry").value));
+    return Number.isFinite(value) && value >= 0 ? value : 0;
+  }
+  function insertSorted() {               // StaticListBase::InsertSortedValue
+    const expiry = readExpiry();
+    if (freeQueue.length === 0) { lastNote = "InsertSorted → NoResources (list full)"; return; }
+    let position = 0;
+    while (position < order.length && !(expiry < slots[order[position]].expiry)) { ++position; }
+    const comparisonCount = position < order.length ? position + 1 : position;
+    const index = acquire(expiry);
+    order.splice(position, 0, index);
+    lastNote = "InsertSorted(" + expiry + ") → " + tag(index) + ", " + comparisonCount + " comparisons";
+  }
+  function pushBack() {
+    const index = acquire(readExpiry());
+    if (index < 0) { lastNote = "PushBack → NoResources (list full)"; return; }
+    order.push(index);
+    lastNote = "PushBack → " + tag(index);
+  }
+  function removeIndex(index, label) {    // Unlink + Release
+    lastNote = label + "(" + tag(index) + ")";
+    order.splice(order.indexOf(index), 1);
+    slots[index].used = false; slots[index].generation += 1; freeQueue.push(index);
+    if (selected === index) { selected = -1; }
+  }
+  function needSelection(name) {
+    if (selected < 0) { lastNote = name + ": first select an element in the list"; return false; }
+    return true;
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const chain = document.getElementById("lChain");
+    chain.innerHTML = "";
+    if (order.length === 0) { chain.innerHTML = '<span class="emptylist">empty list</span>'; }
+    order.forEach(function (index, place) {
+      if (place > 0) { const arrow = document.createElement("span"); arrow.className = "arrow"; arrow.textContent = "⇄"; chain.appendChild(arrow); }
+      const node = document.createElement("button");
+      node.type = "button";
+      node.className = "node" + (index === selected ? " sel" : "");
+      node.innerHTML = "<b></b>";
+      node.querySelector("b").textContent = slots[index].expiry + " ms";
+      node.appendChild(document.createTextNode("id " + slots[index].id + " · " + tag(index)));
+      node.onclick = function () { selected = selected === index ? -1 : index; render(); };
+      chain.appendChild(node);
+    });
+    const box = document.getElementById("lSlots");
+    box.innerHTML = "";
+    slots.forEach(function (s, index) {
+      const cell = document.createElement("div");
+      cell.className = "slot" + (s.used ? " used" : "");
+      const place = order.indexOf(index);
+      const previous = place > 0 ? order[place - 1] : "—", next = place >= 0 && place < order.length - 1 ? order[place + 1] : "—";
+      cell.textContent = "slot " + index + " · generation " + s.generation + (s.used ? " · " + s.expiry + " ms · previous " + previous + " · next " + next : " · free");
+      box.appendChild(cell);
+    });
+    document.getElementById("lOut").innerHTML =
+      row("last operation", lastNote) +
+      row("size() · GetFreeCount()", order.length + " · " + freeQueue.length) +
+      row("GetFront().Expiry · GetBack().Expiry", order.length ? slots[order[0]].expiry + " ms · " + slots[order[order.length - 1]].expiry + " ms" : "empty list: RT_ASSERT") +
+      row("queue of free slots (next one first)", freeQueue.length ? freeQueue.join(" → ") : "—");
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("lSorted", insertSorted);
+  on("lBack", pushBack);
+  on("lRemove", function () { if (needSelection("Remove")) { removeIndex(selected, "Remove"); } });
+  on("lFront", function () {
+    if (!needSelection("MoveToFront")) { return; }
+    order.splice(order.indexOf(selected), 1); order.unshift(selected); lastNote = "MoveToFront(" + tag(selected) + "): handle and address unchanged";
+  });
+  on("lToBack", function () {
+    if (!needSelection("MoveToBack")) { return; }
+    order.splice(order.indexOf(selected), 1); order.push(selected); lastNote = "MoveToBack(" + tag(selected) + "): handle and address unchanged";
+  });
+  on("lPop", function () {
+    if (order.length === 0) { lastNote = "PopFront: empty list, programming error (RT_ASSERT)"; return; }
+    removeIndex(order[0], "PopFront");
+  });
+  on("lReset", reset);
+  reset();
+  [50, 10, 30].forEach(function (expiry) { document.getElementById("lExpiry").value = expiry; insertSorted(); });
+  document.getElementById("lExpiry").value = 30; lastNote = "three timers inserted in order"; render();
+})();
+</script>
+</body>
+</html>

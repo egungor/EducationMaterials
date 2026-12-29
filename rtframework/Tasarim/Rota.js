@@ -16,8 +16,8 @@ RtTasarim.kaydet("rota", function (kap, veri, y) {
     return sira;
   }
   var oneri = ["MessageQueue", "TcpStream", "Logger", "ActiveObject", "RecordManager"].filter(veri.bul);
-  kap.innerHTML = '<div class="tsr-orta"><header class="rot-bas"><div><h1>Nereye varmak istiyorsun?</h1><p class="tsr-giris">Bir bileşen seç. Yol, onu anlamak için önce okuman gerekenlerden geçer; her durağın dayandığı parçalar ondan önce gelir.</p></div>' +
-    '<div class="rot-sec"><label for="rotHedef">Varış</label><select id="rotHedef"><option value="*">Bütün bileşenler</option>' + veri.katmanlar.slice().reverse().map(function (k) {
+  kap.innerHTML = '<div class="tsr-orta"><header class="rot-bas"><div><h1>' + y.d("Nereye varmak istiyorsun?", "Where do you want to arrive?") + '</h1><p class="tsr-giris">' + y.d("Bir bileşen seç. Yol, onu anlamak için önce okuman gerekenlerden geçer; her durağın dayandığı parçalar ondan önce gelir.", "Choose a component. The road passes through what you need to read first to understand it; the parts a stop rests on come before it.") + '</p></div>' +
+    '<div class="rot-sec"><label for="rotHedef">' + y.d("Varış", "Destination") + '</label><select id="rotHedef"><option value="*">' + y.d("Bütün bileşenler", "All components") + '</option>' + veri.katmanlar.slice().reverse().map(function (k) {
       return '<optgroup label="' + k.ad + '">' + k.bilesenler.map(function (b) { return '<option value="' + y.kacir(b.kok) + '">' + y.kacir(b.kok) + "</option>"; }).join("") + "</optgroup>";
     }).join("") + '</select><div class="rot-oneri">' + oneri.map(function (k) { return '<button type="button" data-hedef="' + y.kacir(k) + '">' + y.kacir(k) + "</button>"; }).join("") + "</div></div></header>" +
     '<div class="rot-durum"><p id="rotDurum" aria-live="polite"></p><div class="rot-cubuk"><i></i></div><a id="rotSiradaki" class="tsr-ac" href="#tasarim"></a></div>' +
@@ -49,9 +49,10 @@ RtTasarim.kaydet("rota", function (kap, veri, y) {
   }
   function durum() {
     var biten = liste.filter(function (b) { return okunan[b.kok]; }).length, sirada = liste.filter(function (b) { return !okunan[b.kok]; })[0], a = kap.querySelector("#rotSiradaki");
-    kap.querySelector("#rotDurum").textContent = liste.length + " durak, " + (biten ? biten + " tanesini okudun." : "henüz hiçbirini işaretlemedin.");
+    kap.querySelector("#rotDurum").textContent = y.d(liste.length + " durak, " + (biten ? biten + " tanesini okudun." : "henüz hiçbirini işaretlemedin."),
+      liste.length + (liste.length === 1 ? " stop, " : " stops, ") + (biten ? "you have read " + biten + "." : "none marked as read yet."));
     kap.querySelector(".rot-cubuk i").style.width = biten / liste.length * 100 + "%";
-    a.hidden = !sirada; if (sirada) { a.href = sirada.href; a.dataset.oku = sirada.kok; a.className = "tsr-ac k-" + sirada.katman.id; a.innerHTML = "Sıradaki: " + y.kacir(sirada.kok) + ' <span aria-hidden="true">→</span>'; }
+    a.hidden = !sirada; if (sirada) { a.href = sirada.href; a.dataset.oku = sirada.kok; a.className = "tsr-ac k-" + sirada.katman.id; a.innerHTML = y.d("Sıradaki: ", "Next: ") + y.kacir(sirada.kok) + ' <span aria-hidden="true">→</span>'; }
     Array.prototype.forEach.call(ol.children, function (li, i) {
       var b = liste[i], ok = !!okunan[b.kok]; li.classList.toggle("okundu", ok); li.classList.toggle("sirada", b === sirada);
       li.querySelector("button").setAttribute("aria-pressed", String(ok));
@@ -63,7 +64,7 @@ RtTasarim.kaydet("rota", function (kap, veri, y) {
     kap.querySelectorAll("[data-hedef]").forEach(function (d) { d.setAttribute("aria-pressed", String(d.dataset.hedef === h)); });
     liste = duraklar(h);
     ol.innerHTML = liste.map(function (b, i) {
-      return '<li class="k-' + b.katman.id + (h !== HEPSI && i === liste.length - 1 ? " varis" : "") + '"><a href="' + y.kacir(b.href) + '" data-oku="' + y.kacir(b.kok) + '" title="' + y.kacir(b.ozet) + '"><span class="lev">' + (i + 1) + "</span><b>" + y.bol(b.kok) + "</b><small>" + y.kacir(b.katman.ad) + '</small></a><button type="button" data-isaret="' + y.kacir(b.kok) + '" aria-label="' + y.kacir(b.kok) + ' okundu">✓</button></li>';
+      return '<li class="k-' + b.katman.id + (h !== HEPSI && i === liste.length - 1 ? " varis" : "") + '"><a href="' + y.kacir(b.href) + '" data-oku="' + y.kacir(b.kok) + '" title="' + y.kacir(b.ozet) + '"><span class="lev">' + (i + 1) + "</span><b>" + y.bol(b.kok) + "</b><small>" + y.kacir(b.katman.ad) + '</small></a><button type="button" data-isaret="' + y.kacir(b.kok) + '" aria-label="' + y.kacir(b.kok) + '' + y.d(" okundu", " read") + '">✓</button></li>';
     }).join("");
     yerlestir(); durum();
   }

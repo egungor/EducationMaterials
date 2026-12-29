@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · SlotMap and Handle</title>
+<link rel="alternate" hreflang="tr" href="../SlotMap.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; margin: 12px 0 }
+.slot { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--bg2); font: 500 12px var(--mono); color: var(--dim); min-width: 0; text-align: left; cursor: default }
+.slot b { display: block; font: 600 15px var(--mono); color: var(--strong); margin: 2px 0 }
+.slot.used { border-color: var(--ok-line); background: var(--ok-bg); cursor: pointer }
+.slot.retired { border-color: var(--err-line); color: var(--err) }
+.slot.retired b { color: var(--err); text-decoration: line-through }
+.held { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 12px }
+.hnd { border: 1px solid var(--ok-line); background: var(--ok-bg); color: var(--strong); border-radius: 8px; padding: 5px 8px; font: 500 12.5px var(--mono) }
+.hnd.stale { border-color: var(--err-line); background: transparent; color: var(--err); text-decoration: line-through }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>SlotMap<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · SLOTMAP / HANDLE</div>
+  <h1>A <span class="grad">handle</span><br>that knows a removed element</h1>
+  <p class="lead"><code>rt::SlotMap&lt;T, N&gt;</code> is a container of fixed capacity: for every element you add it gives an <code>rt::Handle&lt;T&gt;</code>, and with that handle you find and remove the element in O(1). When an element is removed, all its handles become stale: <code>Find</code> returns <code>nullptr</code> instead of reaching some other element. It is for things that "can go away while someone still points at them", such as timers, subscriptions and pending requests.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="8">0</b><span>bytes: one handle</span></div>
+    <div class="stat"><b data-count="1">0</b><span>O(1): add, find, remove</span></div>
+    <div class="stat"><b data-count="12">0</b><span>bytes: bookkeeping per slot</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations (in the run phase)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/container/Handle.hpp</code>, <code>SlotMap.hpp</code> (header only), tests: <code>Src/RtBase/tests/container/SlotMapTest.cpp</code>, <code>HandleSlotsTest.cpp</code>. The ordered container that uses the same handle is <a href="StaticList.html"><code>rt::StaticList</code></a>. Using the handle with pools (<code>rt::ObjectPool</code>) is at the <span class="soon">DESIGN</span> stage.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">A pointer to an element still looks valid after the element has been removed. When the slot is used again, another element is at the same address, and the old pointer silently reaches it.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ pointer</span><span>does not know it was removed</span></div>
+<pre class="hl">Timer* timer = timers.Add(period);
+// ... the timer expires and is removed;
+// a new Timer is added at the same place
+
+timer->Cancel();   // compiles, runs:
+                   // cancels ANOTHER timer</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::Handle</span><span>says "it no longer exists"</span></div>
+<pre class="hl">#include &lt;rt/container/SlotMap.hpp&gt;
+
+rt::SlotMap&lt;Timer, 32&gt; timers;
+const rt::Handle&lt;Timer&gt; handle{timers.Emplace(period).GetValue()};
+// ... it is removed, the slot is used again
+
+timers.Remove(handle);   // false: nothing happens
+timers.Find(handle);     // nullptr</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <p class="sub">Keep the handle, not the pointer.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Adding</button><button>Finding</button><button>Removing</button><button>Iteration</button><button>Cancellation pattern</button><button>Capacity at start-up</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/SlotMap.hpp&gt;
+
+rt::SlotMap&lt;Request, MaxRequests&gt; requests;   // a member or static: it does not move
+
+// By copying or moving
+rt::Result&lt;rt::Handle&lt;Request&gt;&gt; added{requests.Insert(request)};
+
+// By constructing in place: Request(id, deadline)
+RT_TRY_ASSIGN(const rt::Handle&lt;Request&gt; handle, requests.Emplace(id, deadline));
+
+// Full container: rt::ErrKind::NoResources; nothing changes
+if (requests.IsFull()) { /* ... */ }</pre></div>
+    <div class="tab">
+<pre class="hl">// It may be gone: Find, with a check for nullptr
+if (Request* request = requests.Find(handle))
+{
+    request-&gt;Complete();
+}
+
+// You are sure it exists: Get. If not, a programming error (RT_ASSERT).
+requests.Get(handle).Touch();
+
+requests.Contains(handle);                 // only the question
+rt::Handle&lt;Request&gt; none;                  // default: empty, valid in no container
+none.IsNull();                             // true</pre></div>
+    <div class="tab">
+<pre class="hl">// O(1). The element's destructor runs, all its handles become stale.
+const bool removed{requests.Remove(handle)};   // true
+
+// If it is already gone, no problem: it returns false, and you may ignore the result.
+requests.Remove(handle);                       // false
+
+requests.Clear();                              // all of them; every handle is stale</pre></div>
+    <div class="tab">
+<pre class="hl">// In slot number order: NOT the order of adding. If you need an order, rt::StaticList.
+for (Request&amp; request : requests)
+{
+    if (request.IsExpired(now))
+    {
+        requests.Remove(requests.GetHandle(request));   // removing the current element is allowed
+    }
+}
+// Do NOT ADD elements while iterating: a new element may or may not be visited.</pre></div>
+    <div class="tab">
+<pre class="hl">// The elements are in the SlotMap, only their handles travel through the queue.
+rt::SlotMap&lt;Job, MaxJobs&gt; jobs;
+
+// The side that cancels: does not touch the queue, O(1)
+jobs.Remove(handle);
+
+// The side that consumes: takes the handle whose turn it is
+Job* job{jobs.Find(nextHandle)};
+if (job == nullptr)
+{
+    continue;          // cancelled: skip it
+}
+job-&gt;Run();
+jobs.Remove(nextHandle);</pre></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicSlotMap&lt;Request&gt; requests;
+
+rt::Status Server::StartUp(const Config&amp; config)
+{
+    RT_TRY(requests.StartUp(config.RequestCount));   // the only allocation is here
+    return rt::Ok();
+}
+// After StartUp() the same as rt::SlotMap; no allocation in the run phase.</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>A handle is 8 bytes and is copied as plain data: it easily fits in a message field, an element of another container or a log line (<code>text &lt;&lt; handle</code> → <code>#12.g3</code>).</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">Every slot has a generation counter. A handle is "slot number + the generation at that moment". When the slot becomes free, its generation goes up by one; the generation of an old handle no longer matches. Below is an <code>rt::SlotMap&lt;int, 6&gt;</code>: add, click an occupied slot to remove it, and watch what happens to the handles you got. It behaves the same as the C++ code.</p>
+  <div class="card">
+    <div class="controls"><button class="btn pri" id="mAdd">Insert(value)</button><button class="btn" id="mAge">Bring slot 0 to its last generation</button><button class="btn" id="mClear">Clear()</button><button class="btn" id="mReset">Reset</button></div>
+    <div class="slots" id="mSlots"></div>
+    <div class="cap">The handles you got (green: <code>Find</code> finds the element · struck through: stale, <code>Find</code> → <code>nullptr</code>)</div>
+    <div class="held" id="mHeld"></div>
+    <div class="out" id="mOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Order of free slots</h3>
+      <p class="sub" style="margin:0">Free slots wait in a queue: the one that has been free the longest is given first. That spreads the use over all slots, and the generation counters wear evenly. Remove and add: the new element goes not to the slot just freed but to the next one in the queue.</p></div>
+    <div class="card"><h3>Retired slot</h3>
+      <p class="sub" style="margin:0">The generation counter has 32 bits. When a slot that has reached its last generation becomes free, it does not wrap around, it is retired: it is never used again, and the usable capacity goes down by one. A stale handle never looks valid, under any condition. It takes about four billion uses for a single slot to get there.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Keep the handle, not the pointer</h3><p class="sub" style="margin:0">The pointer you get from <code>Find</code> and <code>Get</code> is valid until that element is removed; use it inside a function, do not keep it in a member or a message.</p></div></div>
+    <div class="step"><div><h3>Use the handle with the container that gave it</h3><p class="sub" style="margin:0">The type protects the element type (a <code>Handle&lt;Motor&gt;</code> does not go into a <code>Sensor</code> container), but it does not tell two containers of the same type apart. A handle given to the wrong container is usually not found, and sometimes finds another element.</p></div></div>
+    <div class="step"><div><h3><code>Find</code> if it may be gone, <code>Get</code> if it cannot be</h3><p class="sub" style="margin:0">A stale handle is a normal condition; <code>Find</code> tells you with <code>nullptr</code>. <code>Get</code> is used only where it is certain that the element exists.</p></div></div>
+    <div class="step"><div><h3>The container does not move</h3><p class="sub" style="margin:0">It is neither copied nor moved: it is a member or static. Its destructor destroys the remaining elements.</p></div></div>
+    <div class="step"><div><h3>In the cancellation pattern, make the queue large enough</h3><p class="sub" style="margin:0">The handle of a cancelled element takes up a place in the queue until its turn comes. Choose the capacity of the queue with that in mind.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Programming errors stop in <code>RT_ASSERT</code>: <code>Get</code> with a stale handle, <code>GetHandle</code> with an object that does not belong to the container, adding before <code>StartUp()</code>, a second <code>StartUp()</code>. The container is for a single thread; it has no lock.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Insert</code>, <code>Emplace</code></td><td class="yes">✓</td><td>O(1) plus <code>T</code>'s constructor; no heap.</td></tr>
+      <tr><td><code>Find</code>, <code>Get</code>, <code>Contains</code>, <code>GetHandle</code></td><td class="yes">✓</td><td>One array access and two comparisons.</td></tr>
+      <tr><td><code>Remove</code></td><td class="yes">✓</td><td>O(1) plus <code>T</code>'s destructor.</td></tr>
+      <tr><td>Iteration, <code>Clear</code></td><td class="mid">~</td><td>O(capacity): free slots are scanned too. Bounded, but grows with the capacity.</td></tr>
+      <tr><td><code>DynamicSlotMap::StartUp</code></td><td class="no">✗</td><td>Allocates memory; only in the start-up phase.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why 8 bytes, with a 32-bit generation?</h3><div class="why"><p>With 1000 uses per second a 16-bit generation would wrap around in 65 seconds, and a stale handle could look valid again. 32 bits put that out of reach in practice, and the retired-slot rule closes it completely.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a retired slot and not a wrap-around?</h3><div class="why"><p>The whole value of a handle is its promise "I tell you if I am stale". Wrap-around turns that promise into "almost always"; the bug appears months later and cannot be reproduced. A retired slot takes one from the capacity and is visible through <code>GetRetiredCount()</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why do the elements stay in place?</h3><div class="why"><p>A packed layout makes iteration faster, but it moves an element at every removal, changes addresses and forces <code>T</code> to be movable. With elements that stay in place, the cost of removal does not depend on the size of <code>T</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>Remove</code> not return an error code?</h3><div class="why"><p>"Already gone" is the most common use (cancelling). Making that an error would make every call write an empty check. It returns a <code>bool</code>, and you are free to ignore it.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no separate mechanism for lazy removal?</h3><div class="why"><p>A stale handle is already the "cancelled" mark. A separate flag in the container would do the generation's work a second time and add a third state, "removed or hidden".</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the user type not derive from a base class?</h3><div class="why"><p>User types do not derive from the framework and do not carry framework hooks. The links and the generation counter are not in the element but in the container's own records.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> using the handle with <code>rt::ObjectPool</code>. There is no ready-made queue type with cancellation: the pattern is <a href="StaticQueue.html">on the StaticQueue page</a>.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">Open sessions are kept in a <code>SlotMap</code>; other pieces of code reach a session by its handle. One user leaves, but someone who still has the old handle keeps trying to count messages.</p>
+  <div class="codehead"><span>SlotMapExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Track sessions by handle: the handle of a removed session becomes stale and never reaches the wrong session.
+#include &lt;rt/container/SlotMap.hpp&gt;
+
+#include &lt;cstdio&gt;
+
+struct Session
+{
+    int UserId;
+    int MessageCount;
+};
+
+using SessionHandle = rt::Handle&lt;Session&gt;;
+
+rt::SlotMap&lt;Session, 4&gt; sessions;
+
+void CountMessage(SessionHandle handle)
+{
+    Session* const session = sessions.Find(handle); // nullptr for a stale handle
+    if (session == nullptr)
+    {
+        std::printf("  handle (slot %u, generation %u) is no longer valid: message dropped\n",
+                    static_cast&lt;unsigned&gt;(handle.GetSlot()), static_cast&lt;unsigned&gt;(handle.GetGeneration()));
+        return;
+    }
+    ++session-&gt;MessageCount;
+    std::printf("  user %d: %d messages\n", session-&gt;UserId, session-&gt;MessageCount);
+}
+
+int main()
+{
+    const auto ali = sessions.Insert(Session{100, 0});
+    const auto veli = sessions.Insert(Session{200, 0});
+    if (!ali.IsOk() || !veli.IsOk())
+    {
+        return 1;
+    }
+
+    CountMessage(*ali);
+    CountMessage(*veli);
+
+    std::printf("user 100 left: %s\n", sessions.Remove(*ali) ? "removed" : "not found");
+    CountMessage(*ali); // an old handle that was kept
+
+    // Even if a new session takes the same slot, its generation differs: the old handle cannot reach it.
+    const auto ayse = sessions.Insert(Session{300, 0});
+    if (ayse.IsOk())
+    {
+        CountMessage(*ayse);
+        CountMessage(*ali);
+    }
+
+    std::printf("open sessions:");
+    for (const Session&amp; session : sessions)
+    {
+        std::printf(" %d", session.UserId);
+    }
+    std::printf("  (%zu / %zu)\n", sessions.size(), sessions.GetCapacity());
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>  user 100: 1 messages
+  user 200: 1 messages
+user 100 left: removed
+  handle (slot 0, generation 1) is no longer valid: message dropped
+  user 300: 1 messages
+  handle (slot 0, generation 1) is no longer valid: message dropped
+open sessions: 200 300  (2 / 4)</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> With the handle of the removed session, <code>Find</code> returned <code>nullptr</code>: no dangling pointer, no writing to the wrong session. After the new session (300) was added, the old handle still could not reach it; the generation number ties the handle to that one element.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · SlotMap / Handle · code: <code>Src/RtBase/include/rt/container/</code> · <a href="index.html">All components</a></footer>
+
+<script>
+"use strict";
+// Model: rt::SlotMap<int, 6>. The same behaviour as HandleSlots.h: FIFO queue of free slots, generation, retired slot.
+(function () {
+  const CAPACITY = 6, LAST = 4294967295;
+  let slots, freeQueue, held, nextValue, lastNote;
+  function reset() {
+    slots = []; freeQueue = []; held = []; nextValue = 10; lastNote = "ready";
+    for (let i = 0; i < CAPACITY; ++i) { slots.push({ state: "free", generation: 1, value: 0 }); freeQueue.push(i); }
+  }
+  function isCurrent(handle) { const s = slots[handle.slot]; return s.state === "used" && s.generation === handle.generation; }
+  function release(index) {               // HandleSlots::Release
+    const s = slots[index];
+    if (s.generation === LAST) { s.state = "retired"; return; }
+    s.generation += 1; s.state = "free"; freeQueue.push(index);
+  }
+  function insert() {                     // SlotMapBase::Emplace
+    if (freeQueue.length === 0) { lastNote = "Insert → NoResources (container full)"; return; }
+    const index = freeQueue.shift();
+    const s = slots[index];
+    s.state = "used"; s.value = nextValue++;
+    held.push({ slot: index, generation: s.generation });
+    if (held.length > 14) { held.shift(); }
+    lastNote = "Insert → #" + index + ".g" + s.generation;
+  }
+  function removeSlot(index) {            // SlotMapBase::Remove
+    if (slots[index].state !== "used") { return; }
+    lastNote = "Remove(#" + index + ".g" + slots[index].generation + ") → true";
+    release(index);
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const box = document.getElementById("mSlots");
+    box.innerHTML = "";
+    slots.forEach(function (s, index) {
+      const cell = document.createElement("button");
+      cell.type = "button";
+      cell.className = "slot " + s.state;
+      const text = s.state === "used" ? String(s.value) : (s.state === "retired" ? "retired" : "free");
+      cell.innerHTML = "slot " + index + "<b></b>generation " + s.generation;
+      cell.querySelector("b").textContent = text;
+      if (s.state === "used") { cell.title = "Remove"; cell.onclick = function () { removeSlot(index); render(); }; }
+      box.appendChild(cell);
+    });
+    const heldBox = document.getElementById("mHeld");
+    heldBox.innerHTML = "";
+    held.forEach(function (handle) {
+      const tag = document.createElement("span");
+      tag.className = "hnd" + (isCurrent(handle) ? "" : " stale");
+      tag.textContent = "#" + handle.slot + ".g" + handle.generation;
+      heldBox.appendChild(tag);
+    });
+    const used = slots.filter(function (s) { return s.state === "used"; }).length;
+    const retired = slots.filter(function (s) { return s.state === "retired"; }).length;
+    document.getElementById("mOut").innerHTML =
+      row("last operation", lastNote) +
+      row("size() · GetFreeCount() · GetRetiredCount()", used + " · " + freeQueue.length + " · " + retired) +
+      row("GetCapacity() · IsFull()", CAPACITY + " · " + (freeQueue.length === 0)) +
+      row("queue of free slots (next one first)", freeQueue.length ? freeQueue.join(" → ") : "—");
+  }
+  document.getElementById("mAdd").onclick = function () { insert(); render(); };
+  document.getElementById("mClear").onclick = function () {
+    for (let i = 0; i < CAPACITY; ++i) { if (slots[i].state === "used") { release(i); } }
+    lastNote = "Clear()"; render();
+  };
+  document.getElementById("mAge").onclick = function () {   // like SetGenerationForTest in the tests
+    if (slots[0].state !== "free") { lastNote = "free slot 0 first"; }
+    else { slots[0].generation = LAST; lastNote = "slot 0 is in its last generation: it will be used once more and then retired"; }
+    render();
+  };
+  document.getElementById("mReset").onclick = function () { reset(); render(); };
+  reset(); insert(); insert(); insert(); lastNote = "three elements added"; render();
+})();
+</script>
+</body>
+</html>

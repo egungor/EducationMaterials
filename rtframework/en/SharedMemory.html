@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · SharedMemory</title>
+<link rel="alternate" hreflang="tr" href="../SharedMemory.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tokens { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; min-height: 40px; align-items: center }
+.token { min-width: 40px; height: 34px; padding: 0 6px; display: flex; align-items: center; justify-content: center; font: 500 12px var(--mono); color: var(--ink); border-radius: 9px; border: 1px dashed var(--line); background: var(--bg2); cursor: pointer }
+.token.on { border: 1px solid var(--ok-line); background: var(--ok-bg) }
+.token.sel { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.procs { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 12px }
+.proc { border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: var(--bg2); min-width: 0 }
+.proc h4 { margin: 0 0 4px; font: 600 14px var(--mono); color: var(--ink) }
+.proc .state { font: 500 12px var(--mono); color: var(--dim); margin-bottom: 10px; overflow-wrap: anywhere }
+.proc.down { border-style: dashed; opacity: .75 }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+.none { font: 500 13px var(--mono); color: var(--dim) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>SharedMemory<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · SHAREDMEMORY</div>
+  <h1>The same bytes<br><span class="grad">in several processes</span></h1>
+  <p class="lead"><code>rt::os::SharedMemory</code> is a memory region that several processes see. The region lives in the operating system under a name; every process that gives the name sees the same bytes in its own address space. What one process writes, another reads without a copy and without a system call: this is the way to carry large data between processes.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>copies: the bytes written are visible directly</span></div>
+    <div class="stat"><b data-count="0">0</b><span>system calls while reading and writing</span></div>
+    <div class="stat"><b data-count="1">0</b><span>call both opens and creates</span></div>
+    <div class="stat"><b data-count="0">0</b><span>locks: the user sets up the ordering</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/SharedMemory.h</code>, POSIX back end: <code>Src/RtOs/src/posix/SharedMemory.cpp</code> (<code>shm_open</code> and <code>mmap</code>), tests: <code>Src/RtOs/tests/SharedMemoryTest.cpp</code> (with real processes). There is no back end on Windows yet: the type compiles, <code>StartUp()</code> returns <code>NotSupported</code>. For small messages use <a href="IpcQueue.html"><code>rt::os::IpcQueue</code></a>. The type that divides a region into blocks of fixed size and manages their ownership: <a href="IpcPool.html"><code>rt::os::IpcPool</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">The memory of processes is separate. Sending a camera frame or a block of records through a queue copies it twice (into the kernel and back), and the queue's limit on the message size is small. In shared memory the data stays in place; only "where it is" travels between the processes.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Sending large data through a queue</span><span>two copies, a small limit</span></div>
+<pre class="hl">struct Frame
+{
+    std::uint32_t Number;
+    std::array&lt;std::uint8_t, 1'000'000&gt; Pixels;
+};
+
+rt::os::IpcQueue&lt;Frame&gt; frames;
+// StartUp() refuses: the message size is far above
+// the system's limit (8 KB on Linux).
+
+// Even if the limit is raised, every frame is copied
+// into the kernel when sent and out of the kernel
+// when received: 2 MB of copying per frame.</pre></div>
+    <div class="good"><div class="codehead"><span>✓ The data in shared memory, its place in the queue</span><span>no copy</span></div>
+<pre class="hl">rt::os::SharedMemory region;
+RT_TRY(region.StartUp("camera-frames", RegionSize));
+
+struct FrameReady          // a small message
+{
+    std::uint32_t Number;
+    std::uint32_t Offset;  // its place in the region
+};
+rt::os::IpcQueue&lt;FrameReady&gt; ready;
+
+// Writer: writes the frame into the region, sends its place.
+// Reader: receives the message, reads the frame in place.</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Open</button><button>Write and read</button><button>An offset, not a pointer</button><button>Atomic</button><button>Delete</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/SharedMemory.h&gt;
+
+rt::os::SharedMemory region;
+
+rt::Status Recorder::StartUp()
+{
+    // Creates the region if it does not exist (filled with zeros), opens it if it does; then maps it into this process.
+    // Every process writes the same line; which one starts first does not matter.
+    RT_TRY(region.StartUp("camera-frames", 4 * 1024 * 1024));
+    return rt::Ok();
+}
+// Name: 1-31 characters; letters, digits, '_' and '-'. Otherwise ErrKind::InvalidArgument.
+// Size 0: ErrKind::InvalidArgument.
+// If a region with the same name but another size exists: ErrKind::AlreadyExists.
+// If the operating system refuses (no memory, no permission), its error code is returned.
+// The names of regions and of IpcQueues are separate: the two can carry the same name.</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Span&lt;std::byte&gt; bytes = region.GetData();   // the bytes of the region in this process
+
+// The writing process: copies a trivially copyable object to its place in the region.
+Header header{.Version = 1, .SampleCount = 500};
+std::memcpy(bytes.GetSubspan(HeaderOffset, sizeof(Header)).data(), &amp;header, sizeof(Header));
+
+// The reading process: reads from the same place.
+Header received;
+std::memcpy(&amp;received, bytes.GetSubspan(HeaderOffset, sizeof(Header)).data(), sizeof(Header));
+
+// GetSubspan() checks the bounds: a request that goes beyond the region is a programming error.
+// The Span that GetData() gives is valid until the object is destroyed.</pre></div>
+    <div class="tab">
+<pre class="hl">// Every process sees the region at another address. A pointer written into the region
+// is a random address in the other process.
+
+struct Node
+{
+    std::uint32_t NextOffset{0};   // ✓ distance from the start of the region; 0: "none"
+    std::int32_t Value{0};
+    // Node* Next;                 // ✗ has a meaning only in the process that wrote it
+};
+
+// From offset to address: the start address in this process + the offset.
+std::byte* const address = region.GetData().GetSubspan(node.NextOffset, sizeof(Node)).data();</pre></div>
+    <div class="tab">
+<pre class="hl">// A lock-free atomic can be inside the region and works between processes:
+// a counter, a flag, "the last index written".
+static_assert(std::atomic&lt;std::uint32_t&gt;::is_always_lock_free);
+
+// Zeros are a valid atomic with the value 0; it is constructed in place.
+auto* writeIndex = ::new (region.GetData().data()) std::atomic&lt;std::uint32_t&gt;{0};
+
+writeIndex-&gt;fetch_add(1, std::memory_order_release);   // the writing process
+
+// rt::os::Mutex and rt::os::Semaphore are not put into the region: they do not work between processes.
+// To manage the ownership of blocks of fixed size, use rt::os::IpcPool.</pre></div>
+    <div class="tab">
+<pre class="hl">// When the object is destroyed, the region only leaves the memory of this process; the region and its bytes stay.
+// Deleting the region is a separate call:
+RT_TRY(rt::os::SharedMemory::Remove("camera-frames"));
+
+// Returns Ok even if there is no region: "this name is free now".
+// Processes that have mapped the region go on using the nameless memory until they let go of it;
+// the next StartUp() creates a new region filled with zeros.
+
+// The side that starts the system from the beginning first deletes the regions left by the previous run;
+// otherwise the processes see the old bytes.</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Using the region raw means that you decide who writes where. For blocks of fixed size and the question "whose block is this", wait for <code>rt::os::IpcPool</code>; the raw region is for simple layouts such as a table, a header or a buffer with a single writer.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The region lives in the operating system; every process maps it into its own address space. Choose a cell below and write from one process: the same byte appears at a different address in the two processes, but at the same offset. Crash B and start it again: the bytes are in place, B's address is another.</p>
+  <div class="card">
+    <div class="procs">
+      <div class="proc" id="pA"><h4>Process A</h4><div class="state" id="pAState"></div>
+        <div class="controls"><button class="btn pri" id="aWrite">Write to the chosen offset</button></div></div>
+      <div class="proc" id="pB"><h4>Process B</h4><div class="state" id="pBState"></div>
+        <div class="controls"><button class="btn pri" id="bWrite">Write to the chosen offset</button><button class="btn" id="bToggle"></button></div></div>
+    </div>
+    <div class="controls"><button class="btn" id="mRemove">Remove("frames")</button><button class="btn" id="mReset">Reset</button></div>
+    <div class="cap">The region "frames" in the operating system, 12 bytes (click a cell to choose the offset)</div>
+    <div class="tokens" id="mCells"></div>
+    <div class="out" id="mInfo"></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th>Call</th><th>What it is in the POSIX back end</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp(name, size)</code></td><td><code>shm_open("/name", O_RDWR | O_CREAT, 0600)</code>; if the size of the object is 0, it is set with <code>ftruncate</code> (which fills it with zeros), otherwise it is compared with the requested size; then <code>mmap(MAP_SHARED)</code></td></tr>
+      <tr><td><code>GetData()</code></td><td>The mapped address and size; no system call</td></tr>
+      <tr><td>Destructor</td><td><code>munmap</code></td></tr>
+      <tr><td><code>Remove(name)</code></td><td><code>shm_unlink</code></td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:14px">Reading and writing are ordinary memory accesses. The first access to a page causes a page fault, and that happens in every process separately; a real-time process should go through the region once in the start-up phase (locking the memory will be the job of a separate component).</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Do not write pointers into the region</h3><p class="sub" style="margin:0">Every process sees the region at another address. Keep the places inside the region as an offset or an index. For the same reason types that contain pointers (<code>std::string</code>, <code>std::vector</code>, <code>rt::Owned&lt;T&gt;</code>, types with virtual functions) are not put into the region.</p></div></div>
+    <div class="step"><div><h3>You set up the ordering</h3><p class="sub" style="margin:0">There is no lock in the region. Two processes that write to the same bytes at the same time corrupt them. Give each part one writer at a time: hand over the ownership with an <code>IpcQueue</code> message, or use a lock-free atomic. <code>rt::os::Mutex</code> does not work between processes.</p></div></div>
+    <div class="step"><div><h3>Allow for data that is half written</h3><p class="sub" style="margin:0">A process that crashes while writing leaves the bytes as they are at that moment. The reader must learn from a sign by the writer that a record is complete: first the data is written, then a "ready" message is sent or an atomic index is advanced.</p></div></div>
+    <div class="step"><div><h3>Two processes use the same size and the same layout</h3><p class="sub" style="margin:0">If the sizes do not match, <code>StartUp()</code> returns <code>AlreadyExists</code>. How the inside of the region is divided (what is at which offset) cannot be checked by the code: define the layout in a common header and build the two processes from the same source.</p></div></div>
+    <div class="step"><div><h3>Allow for old bytes</h3><p class="sub" style="margin:0">The region lives longer than the processes. When the system starts from the beginning, delete the regions of the previous run with <code>Remove()</code>; a new region starts with zeros.</p></div></div>
+    <div class="step"><div><h3>Open it at the start</h3><p class="sub" style="margin:0"><code>StartUp()</code> makes system calls and maps memory: only in the start-up phase. A second <code>StartUp()</code> is a programming error (<code>RT_ASSERT</code>). When the object is destroyed, the bytes that <code>GetData()</code> gave are invalid. The object is neither copied nor moved.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>The threads of one process see the same memory anyway: this type is not needed there.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp</code>, <code>Remove</code>, destructor</td><td class="no">✗</td><td>Creates, maps or lets go of a kernel object. Only in the start-up and shutdown phases.</td></tr>
+      <tr><td><code>GetData</code>, <code>GetSize</code>, <code>IsStarted</code></td><td class="yes">✓</td><td>Only reads two fields.</td></tr>
+      <tr><td>Reading and writing the bytes of the region</td><td class="mid">~</td><td>An ordinary memory access. The first access to a page causes a page fault: go through the region once at the start.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>The cost of the path between processes is not in the region but in the message that carries "ready": every <code>IpcQueue</code> message is a system call, and waking the receiver is a process switch. The data itself is not copied in either structure.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why two separate ways, a queue and shared memory?</h3><div class="why"><p>For small commands a kernel queue survives crashes, but it copies and its message size is limited. For large data shared memory makes no copy, but does not provide the ordering itself. The two together: the data in the region, the "ready" in the queue.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no lock in the region?</h3><div class="why"><p>A process that crashes while holding a lock leaves the shared state half done and the lock locked. Repairing that needs a robust mutex and a recovery protocol. Instead, ownership changes in a single atomic step (<code>IpcPool</code>) or is handed over with a message.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does everyone call "open or create"?</h3><div class="why"><p>The same rule as in <code>IpcQueue</code>: the order of starting does not matter, and a process that is restarted joins again with the same call. A mismatch of the size is still caught.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the destructor not delete the region?</h3><div class="why"><p>If it did, one process shutting down would leave the data of the others without a name, and a process that restarts would find an empty region. Deleting is a deliberate, separate decision: <code>Remove()</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does it give only bytes and no typed access?</h3><div class="why"><p>How the region is divided depends on the use. This type only provides the memory; access with a type and a known owner is the job of <code>IpcPool&lt;T&gt;</code>, which is built on top of it.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does it not tell who created it?</h3><div class="why"><p>A new region is filled with zeros, and the layout is designed so that zeros mean "nothing written yet". That way there is no separate path for "whoever comes first sets it up", and no race in it.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> a Windows back end, mapping read-only, locking the memory (<code>mlock</code>) and touching it in advance, a "last value" buffer with several readers. Not verified on the custom OS: <code>shm_open</code>, <code>mmap</code> and lock-free atomics between processes.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">The program starts two processes, one after the other. The writing process creates the region, writes a frame of 100 readings at a certain offset and exits. The reading process starts after it, opens the same region and finds the frame at the same offset.</p>
+  <div class="codehead"><span>SharedMemoryExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// One process writes readings into shared memory and exits; another process, started after it, reads them.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/SharedMemory.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+
+#include &lt;sys/wait.h&gt;
+#include &lt;unistd.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstring&gt;
+
+constexpr rt::StringView RegionName{"rt-example-frames"};
+constexpr std::size_t RegionSize = 65536;
+constexpr std::size_t FrameOffset = 4096; // the frame's place in the region: not an address but the distance from the start
+
+// Written into the region as bytes: it contains no pointer.
+struct Frame
+{
+    std::uint32_t Number{0};
+    std::uint32_t SampleCount{0};
+    std::array&lt;std::int32_t, 100&gt; Samples{};
+};
+
+int RunWriter()
+{
+    rt::os::SharedMemory region;
+    if (!region.StartUp(RegionName, RegionSize).IsOk()) // there is no region yet: this call creates it
+    {
+        return 1;
+    }
+    Frame frame;
+    frame.Number = 7;
+    frame.SampleCount = 100;
+    for (std::size_t index = 0; index &lt; frame.Samples.size(); ++index)
+    {
+        frame.Samples.at(index) = static_cast&lt;std::int32_t&gt;(index) * 3;
+    }
+    const rt::Span&lt;std::byte&gt; bytes = region.GetData();
+    std::memcpy(bytes.GetSubspan(FrameOffset, sizeof(Frame)).data(), &amp;frame, sizeof(Frame));
+    std::printf("writer: frame %u, %zu bytes, offset %zu\n", frame.Number, sizeof(Frame), FrameOffset);
+    return 0;
+} // the object is destroyed, the process exits; the region and its bytes stay in the operating system
+
+int RunReader()
+{
+    rt::os::SharedMemory region;
+    if (!region.StartUp(RegionName, RegionSize).IsOk()) // the same call: the region exists, it opens it
+    {
+        return 1;
+    }
+    Frame frame;
+    std::memcpy(&amp;frame, region.GetData().GetSubspan(FrameOffset, sizeof(Frame)).data(), sizeof(Frame));
+    std::int64_t sum = 0;
+    for (std::size_t index = 0; index &lt; frame.SampleCount; ++index)
+    {
+        sum += frame.Samples.at(index);
+    }
+    std::printf("reader: frame %u, %u readings, sum %lld\n", frame.Number, frame.SampleCount,
+                static_cast&lt;long long&gt;(sum));
+    std::printf("reader: is a place never written zero: %s\n", region.GetData()[0] == std::byte{0} ? "yes" : "no");
+
+    // Opening with another size is refused: the two processes must give the same size.
+    rt::os::SharedMemory wrongSize;
+    std::printf("reader: StartUp with another size: %s\n",
+                wrongSize.StartUp(RegionName, RegionSize * 2).IsOk() ? "opened" : "refused");
+    return 0;
+}
+
+// Runs `body` in a separate process and returns its exit code.
+int RunInNewProcess(int (*body)())
+{
+    std::fflush(stdout);
+    const pid_t child = fork();
+    if (child == 0)
+    {
+        const int exitCode = body();
+        std::fflush(stdout);
+        _exit(exitCode);
+    }
+    int state = 0;
+    static_cast&lt;void&gt;(waitpid(child, &amp;state, 0));
+    return WIFEXITED(state) ? WEXITSTATUS(state) : -1;
+}
+
+int main()
+{
+    // If a region is left from an earlier run, it is deleted: the new one starts with zeros.
+    if (!rt::os::SharedMemory::Remove(RegionName).IsOk())
+    {
+        std::printf("the region could not be deleted\n");
+        return 1;
+    }
+
+    const int writerExitCode = RunInNewProcess(&amp;RunWriter);
+    std::printf("the writing process ended, exit code %d\n", writerExitCode);
+
+    const int readerExitCode = RunInNewProcess(&amp;RunReader);
+    std::printf("the reading process ended, exit code %d\n", readerExitCode);
+
+    const bool isRemoved = rt::os::SharedMemory::Remove(RegionName).IsOk();
+    std::printf("region deleted: %s\n", isRemoved ? "yes" : "no");
+    return (writerExitCode == 0 &amp;&amp; readerExitCode == 0 &amp;&amp; isRemoved) ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>writer: frame 7, 408 bytes, offset 4096
+the writing process ended, exit code 0
+reader: frame 7, 100 readings, sum 14850
+reader: is a place never written zero: yes
+reader: StartUp with another size: refused
+the reading process ended, exit code 0
+region deleted: yes</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The two processes never run at the same time, and still the reader finds the frame: the region lives in the operating system. The two processes know the place of the frame as an offset, not as an address. Places never written are zero. The request to open it with another size is refused. The example reads the frame by copying it into its own memory; typed access without a copy will come with <code>IpcPool</code>.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · SharedMemory · code: <code>Src/RtOs/include/rt/os/SharedMemory.h</code> · <a href="index.html">All components</a></footer>
+<script>
+// The same rules as in the C++ code: the region is in the operating system; every process maps it at its own address;
+// when a process crashes the bytes stay; Remove() deletes the region and the next StartUp() creates
+// a new one filled with zeros. The addresses are sample values.
+(function () {
+  const Size = 12, BaseA = 0x7f1000000000, Bases = [0x7fa420000000, 0x7f5c88000000, 0x7fe031000000];
+  let cells, selected, bUp, bLife, exists, next, note;
+  function reset() { cells = new Array(Size).fill(0); selected = 3; bUp = true; bLife = 0; exists = true; next = 1; note = "Both processes have opened the region. All bytes are zero."; }
+  function hex(value) { return "0x" + value.toString(16); }
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  function ensure(who) {
+    if (exists) { return ""; }
+    exists = true; cells = new Array(Size).fill(0);
+    return " " + who + " called StartUp(): there was no region, a new one filled with zeros was created.";
+  }
+  function render() {
+    const box = document.getElementById("mCells"); box.innerHTML = "";
+    if (!exists) { box.innerHTML = '<span class="none">no region (deleted)</span>'; }
+    else {
+      cells.forEach(function (value, index) {
+        const cell = document.createElement("div");
+        cell.className = "token" + (value !== 0 ? " on" : "") + (index === selected ? " sel" : "");
+        cell.textContent = value; cell.title = "offset " + index;
+        cell.onclick = function () { selected = index; note = "Offset " + index + " chosen."; render(); };
+        box.appendChild(cell);
+      });
+    }
+    document.getElementById("pAState").textContent = "address of the region: " + hex(BaseA);
+    document.getElementById("pB").className = "proc" + (bUp ? "" : " down");
+    document.getElementById("pBState").textContent = bUp ? "address of the region: " + hex(Bases[bLife % Bases.length]) : "down (crash)";
+    document.getElementById("bToggle").textContent = bUp ? "Crash it" : "Start again";
+    document.getElementById("bWrite").disabled = !bUp;
+    document.getElementById("mInfo").innerHTML =
+      row("last operation", note) + row("chosen offset", selected) +
+      row("its address in A", hex(BaseA + selected)) +
+      row("its address in B", bUp ? hex(Bases[bLife % Bases.length] + selected) : "- (B is down)");
+  }
+  function write(who) {
+    const text = ensure(who); const value = next; next += 1; cells[selected] = value;
+    note = who + " wrote " + value + " to offset " + selected + ". The other process sees the same byte at its own address, without a copy." + text;
+    render();
+  }
+  document.getElementById("aWrite").onclick = function () { write("A"); };
+  document.getElementById("bWrite").onclick = function () { write("B"); };
+  document.getElementById("bToggle").onclick = function () {
+    if (bUp) { bUp = false; note = "B crashed. The region is in the operating system, so the bytes stayed as they were."; }
+    else { bUp = true; bLife += 1; note = "B was started again and mapped the region again: the bytes are the same, the address is another. A pointer written into the region would now point to the wrong place; the offsets are right." + ensure("B"); }
+    render();
+  };
+  document.getElementById("mRemove").onclick = function () {
+    exists = false;
+    note = "Remove(): the name of the region was deleted. In the model the next write behaves like a process that calls StartUp() again: a new region filled with zeros comes into being.";
+    render();
+  };
+  document.getElementById("mReset").onclick = function () { reset(); render(); };
+  reset(); render();
+})();
+</script>
+</body>
+</html>

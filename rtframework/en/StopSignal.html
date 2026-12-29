@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · StopSignal</title>
+<link rel="alternate" hreflang="tr" href="../StopSignal.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>StopSignal<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · STOPSIGNAL</div>
+  <h1>The request "please stop"<br><span class="grad">is awaited in one place</span></h1>
+  <p class="lead"><code>rt::os::StopSignal</code> is the one place where the program waits for a request to stop: the operating system's termination signal, Ctrl+C, or a request from the program's own code. Once it is installed, the signal does not kill the process; it sets a flag and wakes the waiters. Shutting down properly is the program's job.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>object per process</span></div><div class="stat"><b data-count="3">0</b><span>reasons: Request, Interrupt, Terminate</span></div><div class="stat"><b data-count="0">0</b><span>heap allocations</span></div><div class="stat"><b data-count="2">0</b><span>back ends: POSIX and Windows</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/StopSignal.h</code>, common part: <code>Src/RtOs/src/common/StopSignal.cpp</code>, back ends: <code>src/posix/StopSignalNative.cpp</code> and <code>src/windows/StopSignalNative.cpp</code>, tests: <code>Src/RtOs/tests/StopSignalTest.cpp</code> and <code>StopSignalPosixTest.cpp</code>. The Windows back end has been compiled but not run yet.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">A service is stopped with <code>SIGTERM</code>, a program on the console with Ctrl+C. If nothing is done, the operating system ends the process at that moment: destructors do not run, files are not closed, the records in the buffer do not reach the disk. Writing a signal handler is full of traps: inside it no lock can be taken, <code>printf</code> cannot be called, memory cannot be allocated. On Windows the same job is a completely different API.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ A handler written by hand</span><span>forbidden work in the handler</span></div>
+<pre class="hl">void OnSignal(int)
+{
+    std::printf("shutting down\n");   // not signal-safe
+    recorder.Flush();             // takes a lock: deadlock
+    std::exit(0);                 // while other threads are running
+}
+signal(SIGTERM, OnSignal);        // this way does not exist on Windows</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::StopSignal</span><span>the handler only signals</span></div>
+<pre class="hl">static rt::os::StopSignal stop;
+RT_TRY(stop.StartUp());
+
+// ... components are built and started ...
+stop.Wait();                      // the main thread sleeps here
+// ... components are stopped in order and joined ...</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Wait in main()</button><button>Ask in a loop</button><button>Request from code</button><button>Learn the reason</button><button>Wait with a timeout</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/StopSignal.h&gt;
+
+rt::Status Run()
+{
+    static rt::os::StopSignal stop;
+    RT_TRY(stop.StartUp());       // from here on SIGTERM and Ctrl+C do not kill the process
+
+    RT_TRY(system.StartUp());
+    RT_TRY(system.Start());
+
+    stop.Wait();                  // until someone requests a stop
+
+    system.Stop();                // now it is the program's turn
+    system.Join();
+    return rt::Ok();
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// A thread with a loop of its own asks in every round: one atomic read.
+void Run(const rt::os::StopSignal&amp; stop)
+{
+    while (!stop.IsRequested())   // ends: a stop is requested
+    {
+        ProcessOneFrame();
+    }
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// If you have the object:
+stop.Request();
+
+// From code that does not hold the object (the control handler of a Windows service,
+// a component that receives a "stop" message from another program):
+if (!rt::os::StopSignal::RequestProcessStop())
+{
+    // there is no started StopSignal in the process: nobody was told
+}</pre></div>
+    <div class="tab">
+<pre class="hl">stop.Wait();
+RT_LOG_INFO("stopping, cause: ", rt::os::GetStopCauseName(stop.GetCause()));
+// Request    the program's own code
+// Interrupt  SIGINT; on Windows Ctrl+C or Ctrl+Break
+// Terminate  SIGTERM; on Windows the console was closed, logoff, shutdown</pre></div>
+    <div class="tab">
+<pre class="hl">using namespace rt::literals;
+
+// if the main thread also has other work to do in between:
+while (!stop.TryWaitFor(1_s))     // ends: a stop is requested
+{
+    PrintStatistics();
+}</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>A request is not taken back: <code>IsRequested()</code> stays true and every later <code>Wait()</code> returns at once. Any number of threads can wait at the same time; one request wakes them all.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub"><code>StartUp()</code> registers the object as the stop signal of the process and installs the operating system's handlers. The handler does only two things: it writes the first reason into an atomic variable and gives a semaphore. A waiting thread takes the semaphore and gives it back at once for the next one; that way they all wake up.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>POSIX (Linux, custom OS)</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td>Source</td><td><code>sigaction()</code>: <code>SIGTERM</code> and <code>SIGINT</code></td><td><code>SetConsoleCtrlHandler()</code></td></tr>
+      <tr><td>Where the handler runs</td><td>In any thread that does not block the signal, in the middle of whatever that thread is doing</td><td>In a separate thread created by Windows</td></tr>
+      <tr><td><code>Interrupt</code></td><td><code>SIGINT</code> (Ctrl+C)</td><td>Ctrl+C, Ctrl+Break</td></tr>
+      <tr><td><code>Terminate</code></td><td><code>SIGTERM</code></td><td>console closed, logoff, shutdown</td></tr>
+      <tr><td>Time to shut down</td><td>As long as the program wants</td><td>Without limit for Ctrl+C and Ctrl+Break; for the others Windows ends the process after a few seconds</td></tr>
+      <tr><td>A system call that is interrupted</td><td><code>SA_RESTART</code>: the calls that can go on do so by themselves</td><td>Not interrupted</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>Windows service.</b> A service gets no console events. The control handler of the service calls <code>StopSignal::RequestProcessStop()</code> when <code>SERVICE_CONTROL_STOP</code> comes; the rest of the program is the same.</span></div>
+  <div class="note"><b>ℹ</b><span>On the custom OS <code>sigaction()</code> and <code>SA_RESTART</code> have not been tried yet.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>One per process</h3><p class="sub" style="margin:0">The handlers belong to the process. The <code>StartUp()</code> of a second object returns <code>ErrKind::AlreadyExists</code> while one is started. The object is created explicitly in <code>main()</code>; there is no hidden object that creates itself.</p></div></div>
+    <div class="step"><div><h3>Install early, shut down last</h3><p class="sub" style="margin:0">A signal that comes before <code>StartUp()</code> still kills the process: install it before the threads that have to shut down properly. <code>ShutDown()</code> (or the destructor) puts the old handlers back; it is called at the end of <code>main()</code>, after the other threads have been joined.</p></div></div>
+    <div class="step"><div><h3>Stopping is the program's job</h3><p class="sub" style="margin:0">A second signal changes nothing: a program that hangs while shutting down is not ended by a second Ctrl+C. <code>SIGKILL</code> (on Windows the task manager) ends it. Keep the way to shut down short, and with timeouts.</p></div></div>
+    <div class="step"><div><h3>ShutDown() is not called while someone waits</h3><p class="sub" style="margin:0">Shutting the object down while a thread is in <code>Wait()</code> is a programming error (<code>RT_ASSERT</code>).</p></div></div>
+    <div class="step"><div><h3>RT threads can block the signal</h3><p class="sub" style="margin:0">On POSIX the handler interrupts any thread that does not block the signal, for a few microseconds. A thread that does not want this blocks <code>SIGTERM</code> and <code>SIGINT</code> in its own signal mask; the handler then runs in another thread.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>IsRequested()</code>, <code>GetCause()</code></td><td class="yes">✓</td><td>A single atomic read.</td></tr>
+      <tr><td><code>Request()</code>, <code>RequestProcessStop()</code></td><td class="yes">✓</td><td>An atomic write and a <code>Give()</code> of a semaphore; does not wait, uses no heap.</td></tr>
+      <tr><td><code>TryWaitFor()</code>, <code>TryWaitUntil()</code></td><td class="mid">~</td><td>Waits for as long as the duration; uses no heap. Waiting for the stop request is the main thread's job.</td></tr>
+      <tr><td><code>Wait()</code></td><td class="no">✗</td><td>Waits without limit.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>ShutDown()</code></td><td class="no">✗</td><td>Installs and removes handlers: for the start-up and shutdown phases. Uses no heap.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why a handler and not a separate signal thread?</h3><div class="why"><p>A thread that waits for the signal with <code>sigwait()</code> needs the signal to be blocked in all threads: that forces the installation to come before every thread, and costs a thread. What the handler does is two atomic writes and a <code>sem_post()</code>, so neither the order nor the thread is needed.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why an object and not static functions?</h3><div class="why"><p>Like everything the process shares, it is created and registered explicitly: its lifetime is visible, and a test can install and remove it. For code that does not hold the object there is a single static door: <code>RequestProcessStop()</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the second signal not end the process?</h3><div class="why"><p>The behaviour "the second Ctrl+C kills" can cost a half-written file while shutting down, and it is not clear when it will be triggered. There already is a way to end a program that hangs, and it cannot be blocked: <code>SIGKILL</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is only the first reason kept?</h3><div class="why"><p>The question for the log is "what started the shutdown". Requests that come later do not change that.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the handler not return on Windows?</h3><div class="why"><p>When the console is closed, at logoff and at shutdown, Windows ends the process as soon as the handler returns. So the handler sleeps; the main thread stops the program and the process ends when <code>main()</code> returns.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> <code>SIGHUP</code> and <code>SIGQUIT</code>, a helper that blocks the signal in certain threads, a Windows service shell.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A worker thread asks in every round whether a stop was requested; the main thread waits for the request. So that the example ends by itself, a thread makes the request; in a real program the operating system does.</p>
+  <div class="codehead"><span>StopSignalExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A program waits for the "stop" request in one place: SIGTERM, Ctrl+C or the program's own request.
+// So that the example runs by itself, a thread makes the request; in a real program the operating system does.
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/StopSignal.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;atomic&gt;
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+
+using namespace rt::literals;
+
+std::atomic&lt;int&gt; cycleCount{0}; // the number of rounds the worker made: for the output
+
+// A thread that does its work. It asks in every round: one atomic read, safe in an RT thread too.
+void RunWorker(const rt::os::StopSignal&amp; stop)
+{
+    while (!stop.IsRequested()) // ends: main() or the operating system requests a stop
+    {
+        cycleCount.fetch_add(1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
+int main()
+{
+    // static: lives as long as the process. After StartUp(), SIGTERM and Ctrl+C do not kill the process.
+    static rt::os::StopSignal stop;
+    if (!stop.StartUp().IsOk())
+    {
+        std::printf("the stop signal could not be started\n");
+        return 1;
+    }
+    std::printf("started: was a stop requested? %s\n", stop.IsRequested() ? "yes" : "no");
+
+    std::thread worker{&amp;RunWorker, std::cref(stop)};
+
+    // If nobody has requested it, a timed wait times out.
+    std::printf("waiting for 20 ms: %s\n", stop.TryWaitFor(20_ms) ? "stop requested" : "timeout");
+
+    // A request from somewhere else: code that does not hold the object asks the process's stop signal.
+    std::thread operatorThread{[] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        static_cast&lt;void&gt;(rt::os::StopSignal::RequestProcessStop());
+    }};
+
+    stop.Wait(); // the main thread sleeps here
+    std::printf("woke up: reason = %s\n", rt::os::GetStopCauseName(stop.GetCause()).data());
+
+    // Now it is the program's turn: the components are stopped and joined.
+    worker.join();
+    operatorThread.join();
+    std::printf("worker stopped, made at least one round: %s\n", cycleCount.load() &gt; 0 ? "yes" : "no");
+
+    // A request is not taken back: every later wait returns at once.
+    std::printf("waiting again: %s\n", stop.TryWaitFor(0_ms) ? "returned at once" : "timeout");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>started: was a stop requested? no
+waiting for 20 ms: timeout
+woke up: reason = Request
+worker stopped, made at least one round: yes
+waiting again: returned at once</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> Nobody stopped the worker by force: it saw the request and returned by itself; <code>main()</code> joined it. If the same program had received <code>SIGTERM</code> from <code>kill</code>, the reason in the output would be <code>Terminate</code>, with Ctrl+C it would be <code>Interrupt</code>; the rest of the code would not change.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · StopSignal · code: <code>Src/RtOs/include/rt/os/StopSignal.h</code> · <a href="index.html">All components</a></footer>
+</body>
+</html>

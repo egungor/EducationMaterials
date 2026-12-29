@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · AllocGuard</title>
+<link rel="alternate" hreflang="tr" href="../AllocGuard.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>AllocGuard<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · TEST HELPER · ALLOCGUARD</div>
+  <h1>No heap in the run phase.<br><span class="grad">A test proves it</span></h1>
+  <p class="lead"><code>rt::AllocGuard</code> is a test helper: while it lives, it counts every <code>new</code> and <code>delete</code> call in the program. The test runs the run-phase code under it and checks that the count is 0. The sentence "this loop does not allocate" then rests on a test, not on a code review.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>expected number of allocations</span></div>
+    <div class="stat"><b data-count="3">0</b><span>counters: allocations, deallocations, bytes</span></div>
+    <div class="stat"><b data-count="2">0</b><span>modes: count, or stop at the first allocation</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/test/AllocGuard.h&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/test/AllocGuard.h</code> and <code>Src/RtBase/src/test/AllocGuard.cpp</code>; tests: <code>Src/RtBase/tests/test/AllocGuardTest.cpp</code>. It is in a library of its own (<code>Rt::TestSupport</code>), which is linked only to test programs. The rule: <code>Doc/Guides/CppRealtime.md</code>, Memory.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">The rule is clear: allocation happens only in <code>StartUp()</code>, never in the run phase. But an allocation is often invisible: a <code>std::string</code> concatenation, a <code>std::vector</code> that grows, a <code>std::function</code> that holds a large lambda. A code review misses these; the first symptom is a rare delay in the field.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ checking by eye</span><span>a hidden allocation slips through</span></div>
+<pre class="hl">void Recorder::RunOnce()
+{
+    // Looks innocent; if the name is long, it goes to the heap in every cycle.
+    const std::string name = prefix + std::to_string(index);
+    Write(name);
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ the test catches it</span><span>if the count is not 0, the test fails</span></div>
+<pre class="hl">TEST(Recorder, DoesNotAllocateInTheRunPhase)
+{
+    Recorder recorder;
+    ASSERT_TRUE(recorder.StartUp());
+
+    const rt::AllocGuard guard;
+    recorder.RunOnce();
+    EXPECT_EQ(guard.GetAllocationCount(), 0U);
+}</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <p class="sub">Every test program links <code>Rt::TestSupport</code> (<code>rt_add_test_program()</code> does that by itself); in the test it is enough to include the header.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Run-phase test</button><button>Find the place</button><button>Counters</button><button>Nested</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/test/AllocGuard.h&gt;
+
+TEST(Filter, DoesNotAllocateInTheRunPhase)
+{
+    Filter filter;
+    ASSERT_TRUE(filter.StartUp());            // may allocate: BEFORE the guard
+
+    const rt::AllocGuard guard;               // the counters start from 0 here
+    for (int cycle = 0; cycle &lt; 1000; ++cycle)
+    {
+        filter.RunOnce();
+    }
+
+    EXPECT_EQ(guard.GetAllocationCount(), 0U);
+    EXPECT_EQ(guard.GetDeallocationCount(), 0U);   // freeing is not run-phase work either
+}</pre>
+<div class="tip"><b>✓</b><span>One cycle is not enough: a container grows only when it is full, a cache is built only at its first use. Run a few hundred cycles.</span></div></div>
+    <div class="tab">
+<pre class="hl">// The count is not 0, but where is the allocation? In "Stop" mode the program stops at the first one.
+TEST(Filter, FindTheAllocation)
+{
+    Filter filter;
+    ASSERT_TRUE(filter.StartUp());
+
+    const rt::AllocGuard guard{rt::AllocGuard::OnAllocation::Stop};
+    filter.RunOnce();      // first new: one line to stderr, then abort
+}
+
+// [rt] FATAL: heap allocation under an rt::AllocGuard that stops on allocation</pre>
+<div class="note"><b>ℹ</b><span>Run the test under a debugger (or open the core file): the call stack shows the line that allocates. This mode is for diagnosis; a permanent test uses <code>Count</code>.</span></div></div>
+    <div class="tab">
+<pre class="hl">const rt::AllocGuard guard;
+
+auto values = std::make_unique&lt;std::array&lt;int, 100&gt;&gt;();
+
+guard.GetAllocationCount();      // 1: number of new calls
+guard.GetAllocatedByteCount();   // 400: total bytes requested (not what the heap really took)
+guard.GetDeallocationCount();    // 0: number of delete calls with a non-null pointer</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::AllocGuard whole;            // the whole scenario
+PrepareScenario();                     // allocation is allowed here
+
+{
+    const rt::AllocGuard runPhase;     // only the run phase
+    RunCycles(500);
+    EXPECT_EQ(runPhase.GetAllocationCount(), 0U);
+}
+
+// whole.GetAllocationCount(): the allocations of the preparation; every guard counts from its own start.</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The library <code>Rt::TestSupport</code> replaces the program's global <code>operator new</code> and <code>operator delete</code> with its own (C++ allows this). They increment three atomic counters and get the memory with <code>malloc</code> / <code>free</code>. The guard only stores the counter values at the moment it is constructed; when asked, it returns the difference.</p>
+  <div class="grid g2">
+    <div class="card"><h3>What it sees</h3>
+      <p class="sub" style="margin:0">Every <code>new</code> and <code>delete</code> in the program: the single, array, aligned (<code>alignas</code>) and <code>nothrow</code> forms. So also <code>std::vector</code>, <code>std::string</code>, <code>std::function</code>, <code>std::make_unique</code> and <code>std::thread</code>. <b>All threads</b> are counted.</p></div>
+    <div class="card"><h3>What it does not see</h3>
+      <p class="sub" style="margin:0">A direct call to <code>malloc()</code>, and memory the operating system gives in other ways (<code>mmap</code>, a thread's stack). A <code>new</code> that the compiler removes completely is not counted either, because that allocation really does not happen.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>The guard is constructed after the preparation</h3><p class="sub" style="margin:0"><code>StartUp()</code>, building the test data and starting the threads are finished before the guard. The guard wraps only the run phase.</p></div></div>
+    <div class="step"><div><h3>The test checks the count</h3><p class="sub" style="margin:0">The guard does not fail the test by itself. If <code>EXPECT_EQ(guard.GetAllocationCount(), 0U)</code> is not written, nothing has been checked.</p></div></div>
+    <div class="step"><div><h3>Keep the scope small</h3><p class="sub" style="margin:0">The counters are process-wide: while the guard lives, an allocation made by the test itself (a <code>std::string</code>, the message of a failed <code>EXPECT_</code>) is counted too.</p></div></div>
+    <div class="step"><div><h3>It is not linked into the product</h3><p class="sub" style="margin:0"><code>Rt::TestSupport</code> replaces the global <code>operator new</code>. It is a dependency of test programs only.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>A count of zero only shows that the paths the test ran do not allocate. Write separate tests for error paths and rare branches.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <p class="sub">This component is not part of product code; the table describes how it behaves inside a test.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>Does it allocate</th><th>Note</th></tr></thead>
+    <tbody>
+      <tr><td>Constructing and destroying the guard</td><td class="yes">No</td><td>Reads three counters; does not itself cause a counted allocation.</td></tr>
+      <tr><td><code>GetAllocationCount</code>, <code>GetDeallocationCount</code>, <code>GetAllocatedByteCount</code></td><td class="yes">No</td><td>Atomic read; can be called from any thread.</td></tr>
+      <tr><td>Allocations in other threads</td><td class="yes">Counted</td><td>The counters are atomic; there is no lock.</td></tr>
+      <tr><td>Use in a product program</td><td class="no">✗</td><td>Forbidden: test programs only.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why a separate library?</h3><div class="why"><p>Replacing the global <code>operator new</code> affects the whole program. Inside <code>Rt::Base</code> it would get into every product. <code>Rt::TestSupport</code> exists only when the tests are built (<code>RT_BUILD_TESTS</code>).</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why process-wide and not per thread?</h3><div class="why"><p>The run phase has many threads: the test starts an ActiveObject, and the allocation happens in its thread. Counting only the test thread would miss the very place that matters.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does it not fail the test itself?</h3><div class="why"><p>The library does not depend on GoogleTest, and failing a test in a destructor hides where the error is. An explicit <code>EXPECT_EQ</code> shows both the expected and the actual count.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a "Stop" mode as well?</h3><div class="why"><p>The count says "how many", not "where". Stopping at the first allocation gives the call stack in the debugger; finding the allocation takes minutes, not hours.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is <code>malloc</code> not counted?</h3><div class="why"><p><code>malloc</code> cannot be replaced in a portable way (each platform has a different method). Almost all allocations in C++ code go through <code>new</code>. This guard is for the test build; there is no heap guard that watches the run phase in a release build.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>What happens when memory runs out?</h3><div class="why"><p>There are no exceptions; when the replaced <code>operator new</code> finds no memory, it writes one line to stderr and stops the program. The <code>nothrow</code> form returns <code>nullptr</code>.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">Two functions compute the same sum: one takes an object from the heap for every reading with <code>std::make_unique</code>, the other uses <code>rt::StaticVector</code>. <code>rt::AllocGuard</code> counts how many times each of them calls <code>new</code>.</p>
+  <div class="codehead"><span>AllocGuardExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Measure the claim "this loop does not use the heap": compare two versions that do the same work.
+#include &lt;rt/container/StaticVector.hpp&gt;
+#include &lt;rt/test/AllocGuard.h&gt;
+
+#include &lt;cstdio&gt;
+#include &lt;memory&gt;
+
+struct Reading
+{
+    int Channel;
+    int Value;
+};
+
+// Version 1: every reading is held in an object from the heap. The line looks innocent.
+int SumWithHeap(int count)
+{
+    rt::StaticVector&lt;std::unique_ptr&lt;Reading&gt;, 64&gt; readings;
+    for (int value = 1; value &lt;= count; ++value)
+    {
+        static_cast&lt;void&gt;(readings.PushBack(std::make_unique&lt;Reading&gt;(Reading{0, value}))); // one new per turn
+    }
+    int sum = 0;
+    for (const std::unique_ptr&lt;Reading&gt;&amp; reading : readings)
+    {
+        sum += reading-&gt;Value;
+    }
+    return sum;
+}
+
+// Version 2: the readings are held directly in rt::StaticVector's own memory.
+int SumWithStaticVector(int count)
+{
+    rt::StaticVector&lt;Reading, 64&gt; readings;
+    for (int value = 1; value &lt;= count; ++value)
+    {
+        static_cast&lt;void&gt;(readings.PushBack(Reading{0, value}));
+    }
+    int sum = 0;
+    for (const Reading&amp; reading : readings)
+    {
+        sum += reading.Value;
+    }
+    return sum;
+}
+
+int main()
+{
+    {
+        const rt::AllocGuard guard; // the counters start from 0 here
+        const int sum = SumWithHeap(50);
+        std::printf("make_unique      : sum %d, new %zu times, %zu bytes requested\n", sum, guard.GetAllocationCount(),
+                    guard.GetAllocatedByteCount());
+    }
+    {
+        const rt::AllocGuard guard;
+        const int sum = SumWithStaticVector(50);
+        std::printf("rt::StaticVector : sum %d, new %zu times\n", sum, guard.GetAllocationCount());
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>make_unique      : sum 1275, new 50 times, 400 bytes requested
+rt::StaticVector : sum 1275, new 0 times</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The single line with <code>make_unique</code> allocated memory 50 times in 50 turns; it escapes the eye when you read the code, but not the counter. In a real test the line becomes <code>EXPECT_EQ(guard.GetAllocationCount(), 0U)</code>, and the test breaks when the heap leaks into the run phase. The program links the library <code>Rt::TestSupport</code>; it is never linked into the product.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · AllocGuard · code: <code>Src/RtBase/include/rt/test/AllocGuard.h</code> · <a href="index.html">All components</a></footer>
+</body>
+</html>

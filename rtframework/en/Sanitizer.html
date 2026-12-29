@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Sanitizer</title>
+<link rel="alternate" hreflang="tr" href="../Sanitizer.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.sz { display: grid; gap: 12px }
+.sz .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.sz .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px }
+.sz .box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.sz .box small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px }
+.sz .box b { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere }
+.sz .box.ok { border-color: var(--ok-line); background: var(--ok-bg) }
+.sz .box.ok b { color: var(--ok-ink) }
+.sz .box.now { border-color: var(--info-line); background: var(--info-bg) }
+.sz .box.now b { color: var(--info-ink) }
+.sz .box.retry { border-color: var(--busy-line); background: var(--busy-bg) }
+.sz .box.retry b { color: var(--busy-ink) }
+.sz .box.err { border-color: var(--err-line); background: var(--err-bg) }
+.sz .box.err b { color: var(--err-ink) }
+.sz .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 150px; overflow-wrap: anywhere; white-space: pre-wrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ext<span>::</span>sanitizer<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#ssd">SSD</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · SANITIZER</div>
+  <h1>With a single command,<br><span class="grad">leave no data behind</span></h1>
+  <p class="lead"><code>rt::ext::sanitizer::Sanitizer</code> erases the secret data of a system: keys in memory, the project's own steps (NVRAM, a key in hardware), files and directories. It is an Active Object that runs in its own thread; it tells how far it has got and what could not be erased.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="4">0</b><span>kinds of target: memory, step, file, free space</span></div>
+    <div class="stat"><b data-count="1">0</b><span>call: <code>Erase()</code>, returns at once</span></div>
+    <div class="stat"><b data-count="64">0</b><span>targets at most, all of them checked in <code>StartUp()</code></span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use by the framework while it runs</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtExt/Sanitizer/</code>, CMake target <code>Rt::Ext::Sanitizer</code>. It was written for Windows too, but has not been run there yet.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">When a device is given away, changes hands or is in danger, the data in it has to be erased. Erasing code written by hand mostly falls short in three places: the content of a deleted file stays on the disk, one error stops everything else, and in the end nobody knows what was left.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ By hand</span><span>the name goes, the content stays</span></div>
+<pre class="hl">rt::Status EraseAll()
+{
+    // Only the name is deleted; the content stays on the disk.
+    RT_TRY(FileSystem::Remove("/data/run-0001.rec"));
+    // If the line above returns an error, we never get here:
+    RT_TRY(FileSystem::Remove("/data/device.cfg"));
+    key.fill(std::byte{0}); // the compiler can drop this
+    return rt::Ok();
+}   // the calling thread waited all this time</pre></div>
+    <div class="good"><div class="codehead"><span>✓ Sanitizer</span><span>the targets are a table</span></div>
+<pre class="hl">static const std::array memory{
+    MemoryTarget{.Name = "key", .Region = key}};
+static constexpr std::array Files{
+    FileTarget{.Path = "/data/records"},
+    FileTarget{.Path = "/data/device.cfg"}};
+
+static Sanitizer sanitizer{{.Memory = memory,
+                             .Files = Files,
+                             .Listener = &amp;report}};
+// ...
+RT_TRY(sanitizer.Erase()); // returns at once</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Set-up</button><button>Listen for the result</button><button>A step of your own</button><button>Files and directories</button><button>Free space</button><button>With SysMode</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/sanitizer/Sanitizer.h&gt;
+using namespace rt::ext::sanitizer;
+
+// The tables and the texts in them are not copied: they must outlive the Sanitizer.
+static Sanitizer sanitizer{{.Memory = memory, .Files = Files, .Listener = &amp;report}};
+
+RT_TRY(sanitizer.StartUp({.Thread = {.Name = "sanitizer", .Priority = rt::os::ThreadPriority::Normal()},
+                          .MailboxCapacity = 4,
+                          .UrgentMailboxCapacity = 1,
+                          .TimerCapacity = 1,          // the wait before trying again
+                          .PendingRequestCapacity = 0},
+                         pool));                       // a wrong target returns an error here
+RT_TRY(sanitizer.Start());
+
+RT_TRY(sanitizer.Erase());                             // from any thread, returns at once
+const SanitizerStatus status{sanitizer.GetStatus()};   // from any thread: phase, numbers, bytes written</pre></div>
+    <div class="tab">
+<pre class="hl">class Report final : public ISanitizerListener
+{
+public:
+    // Once for every target that could not be erased even after the last try.
+    virtual void OnTargetFailed(const TargetFailure&amp; failure) override
+    {
+        RT_LOG_ERROR(failure.Name, " could not be erased: ", failure.Error);
+    }
+
+    // When the phase changes and when one more target has been erased.
+    virtual void OnStatusChanged(const SanitizerStatus&amp; status) override
+    {
+        if (status.Phase == SanitizerPhase::Complete)   { /* all of it was erased */ }
+        if (status.Phase == SanitizerPhase::Incomplete) { /* status.FailedCount targets are left */ }
+    }
+};</pre>
+<div class="warn"><b>!</b><span>Both are called in the Sanitizer's thread: be short, do not wait. For long work send a message to the component concerned.</span></div></div>
+    <div class="tab">
+<pre class="hl">// Places that the Sanitizer does not know: NVRAM, a key in a security chip, an object that erases its own memory.
+class NvramStep final : public IEraseStep
+{
+public:
+    [[nodiscard]] virtual rt::Status Erase() override
+    {
+        return nvram.Fill(0); // must return Ok also if it was already erased: can be called again
+    }
+};
+
+static NvramStep nvramStep;
+static const std::array steps{StepTarget{.Name = "nvram", .Step = &amp;nvramStep}};</pre>
+<div class="tip"><b>✓</b><span>The step may wait for the device. Meanwhile only the Sanitizer's own thread waits, but a stop waits for the end of the step too.</span></div></div>
+    <div class="tab">
+<pre class="hl">static constexpr std::array Files{
+    // A directory: everything in it, together with its subdirectories. The directory itself stays.
+    FileTarget{.Path = "/data/records"},
+
+    // Data that was written encrypted anyway: no need to overwrite it, erasing the key is enough.
+    FileTarget{.Path = "/data/video", .Method = EraseMethod::DeleteOnly},
+
+    // A single file. If it is not there, it counts as erased.
+    FileTarget{.Path = "/data/device.cfg"},
+};
+
+// Paths rejected in StartUp() (the error: Err::...)
+//   "/"  "C:/"          PathIsRoot
+//   "records"           PathNotAbsolute   would change with the directory in which the program runs
+//   "/data/../etc"      PathHasParent
+//   ""                  PathInvalid</pre>
+<div class="note"><b>ℹ</b><span>Of a symbolic link in a directory only the link itself is deleted; what it points to is not touched. If the target itself is a link, it is an error (<code>Err::TargetIsLink</code>).</span></div></div>
+    <div class="tab">
+<pre class="hl">// After the other targets are done, fills the free space of the disk with random data and then gives it back.
+static constexpr std::array Disks{
+    FreeSpaceTarget{.Folder = "/data", .Passes = 1}, // 0: off
+};
+static Sanitizer sanitizer{{.Files = Files, .FreeSpace = Disks, .Listener = &amp;report}};
+
+// When SanitizerPhase::FillingFreeSpace comes, the other targets are done.</pre>
+<div class="warn"><b>!</b><span>One pass writes as much as there is free space: on a disk of hundreds of GB it takes long, and at the end of the pass the disk is full. Nothing else may write to that disk meanwhile.</span></div></div>
+    <div class="tab">
+<pre class="hl">// When erasing starts is the project's decision. In a project that uses SysMode:
+//   On entering the Sanitize mode:   sanitizer.Erase()
+//   When Complete comes:             sysMode.PostEvent(EraseDone)
+//   When Incomplete comes:           sysMode.PostEvent(EraseFailed)
+virtual void OnStatusChanged(const SanitizerStatus&amp; status) override
+{
+    if (status.Phase == SanitizerPhase::Complete)
+    {
+        static_cast&lt;void&gt;(sysMode.PostEvent(Device::EraseDone));
+    }
+}</pre>
+<div class="tip"><b>✓</b><span>If the power is cut during the erasure: if the mode is marked with <code>ResumeAfterRestart</code>, <a href="SysMode.html">SysMode</a> starts in Sanitize again and the project calls <code>Erase()</code> once more.</span></div></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The fastest and most important go first: the keys. A target that fails does not keep the others waiting; it is tried again when the round is over. The model below follows the same order (<code>Attempts = 3</code>).</p>
+  <div class="card sz">
+    <div class="boxes" id="szBoxes"></div>
+    <div class="row">
+      <button class="btn pri" data-a="erase">Erase()</button>
+      <button class="btn" data-a="step">Next step</button>
+      <button class="btn" data-a="lock">device.cfg locked</button>
+      <button class="btn" data-a="power">Cut the power</button>
+      <button class="btn" data-a="reset">Reset</button>
+    </div>
+    <div class="log" id="szLog"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Target</th><th>What is done</th></tr></thead>
+    <tbody>
+      <tr><td><code>MemoryTarget</code></td><td><a href="SecureZero.html"><code>rt::SecureZero()</code></a>: a zeroing that the compiler cannot drop</td></tr>
+      <tr><td><code>StepTarget</code></td><td>The project's <code>IEraseStep::Erase()</code></td></tr>
+      <tr><td><code>FileTarget</code>, <code>Overwrite</code></td><td>Zeros are written once over the whole file → <code>fsync</code> → it is deleted. If the write or the <code>fsync</code> returns an error, the file is <b>not deleted</b>: without its name it would be taken for erased</td></tr>
+      <tr><td><code>FileTarget</code>, <code>DeleteOnly</code></td><td>It is only deleted</td></tr>
+      <tr><td><code>FreeSpaceTarget</code></td><td>Random data into the directory <code>.rt-sanitizer-fill</code> until the disk is full → <code>fsync</code> → it is deleted; again for every pass</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>Piece by piece.</b> A file is written in pieces of 64 KB and synced with <code>fsync</code> every 16 MB. The thread runs for at most about 20 ms and then looks at its mailbox. A stop request takes effect when the piece in hand (or the project's step) is done; the erasure ends with <code>Incomplete</code>, and the remaining targets are reported with <code>Err::Stopped</code>.</span></div>
+</section>
+
+<section id="ssd">
+  <div class="eyebrow">04 · LIMITS</div>
+  <h2>On an SSD overwriting is no guarantee</h2>
+  <p class="sub">An SSD, eMMC or SD card puts data written to the same address into another place; the old content stays until the chip uses that place again, and somebody who removes the chip can read it. No program can reach the spare area of the disk.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Method</th><th>Classic disk (HDD)</th><th>SSD, eMMC, SD</th></tr></thead>
+    <tbody>
+      <tr><td>Only deleting</td><td class="no">the content stays</td><td class="no">the content can stay</td></tr>
+      <tr><td><code>Overwrite</code></td><td class="yes">the content goes</td><td class="mid">an old copy can stay for a while</td></tr>
+      <tr><td><code>Overwrite</code> + filling the free space</td><td class="yes">the content goes</td><td class="mid">the probability that something stays drops but does not become zero</td></tr>
+      <tr><td>Writing the data encrypted from the start, then erasing the key</td><td class="yes">✓</td><td class="yes">✓ the safest: if the key was never written to the disk</td></tr>
+    </tbody></table></div>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Advice.</b> Write secret data encrypted (for recordings the encryption of <a href="RecordManager.html">RecordManager</a>) and keep the key in memory or in a security chip. Then erasing takes milliseconds: a <code>MemoryTarget</code> or <code>StepTarget</code> is enough, and the files can be <code>DeleteOnly</code>.</span></div>
+  <div class="warn"><b>!</b><span>On file systems that compress, take snapshots or work with copy-on-write (Btrfs, ZFS, NTFS with compression on), overwriting does not touch the old content at all. Backups, the swap area and core dumps have to be thought about too.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">05 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Close first, then erase</h3><p class="sub" style="margin:0">Before <code>Erase()</code> the application closes the target files (recordings, the log file) and stops using the target memory. On Windows an open file may not be deletable; on POSIX it is deleted, but the program that writes to it goes on taking up space.</p></div></div>
+    <div class="step"><div><h3>Nobody writes during the erasure</h3><p class="sub" style="margin:0">Nobody else may write to the target directories, nor to that disk while the free space is being filled. The application guarantees this, the Sanitizer does not check it. It only notices when a directory is not empty after it was erased: <code>Err::FolderNotEmpty</code>.</p></div></div>
+    <div class="step"><div><h3>After a power cut call it again</h3><p class="sub" style="margin:0">The Sanitizer writes nowhere that an erasure has begun and does not start one by itself. After a restart <code>Erase()</code> is called; it starts from the beginning, what was already erased takes no time, and a fill file left half written is deleted too.</p></div></div>
+    <div class="step"><div><h3>It is not done before <code>Complete</code> comes</h3><p class="sub" style="margin:0"><code>Ok</code> from <code>Erase()</code> only says that it has started. The result comes to the listener; if <code>Incomplete</code> comes, it was reported which target is left and why, and <code>Erase()</code> can be called again.</p></div></div>
+    <div class="step"><div><h3>Know what is in the target directory</h3><p class="sub" style="margin:0">Everything in it is erased; the files of another disk mounted there too. A link in the middle of the path is followed: only the last name of the path cannot be a link. The content of a file with hard links is zeroed under its other names too.</p></div></div>
+    <div class="step"><div><h3>The object is <code>static</code></h3><p class="sub" style="margin:0">It contains the write buffer and has about 80 KB: it is not put on the stack.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">06 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Erase()</code></td><td class="yes">✓</td><td>Sends a message and returns. Takes a mutex for a short time (with priority inheritance).</td></tr>
+      <tr><td><code>GetStatus()</code></td><td class="yes">✓</td><td>A small copy under the same mutex.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Start()</code></td><td class="no">✗</td><td>Start-up phase: allocates memory, creates a thread.</td></tr>
+      <tr><td>The listener and <code>IEraseStep</code></td><td class="mid">~</td><td>Run in the Sanitizer's thread. The listener must not wait; a step may.</td></tr>
+      <tr><td>The erasure itself</td><td class="no">✗</td><td>Waits for the disk. It is in its own thread: give it a low priority.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>The framework uses no heap during the erasure; the C library may use it when it opens a directory. Heavy writing keeps the disk busy: another thread that uses the same disk gets slower.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">07 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why does an error not stop the erasure?</h3><div class="why"><p>The aim of erasing is to leave as little data behind as possible. The other targets must not stay where they are because of one bad sector.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a single round of zeros?</h3><div class="why"><p>On today's disks a second round gains nothing: on an HDD the first round is enough, and on an SSD the problem is not the number of rounds but that what is written goes to another place.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the fill data random?</h3><div class="why"><p>Some SSDs do not store zeros or identical blocks at all; random data really has to be written.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does it not remember an erasure that was cut short?</h3><div class="why"><p>The system decides in which mode it starts. A separate note would be a second source that could contradict that decision.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no cancel?</h3><div class="why"><p>A half-erased system is a state that nobody wants. If the program is to shut down, <code>RequestStop()</code> is enough; the result is <code>Incomplete</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are relative paths and <code>..</code> forbidden?</h3><div class="why"><p>The Sanitizer erases a whole directory. What the path points to must not depend on where the program was started.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a file that cannot be overwritten not deleted?</h3><div class="why"><p>If its name were gone, its content would stay on the disk, but nobody could find it and try again.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does it not depend on SysMode?</h3><div class="why"><p>Programs that do not use SysMode erase data too. The project connects the two with a one-line event.</p></div></div>
+  </div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">08 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A recording device is cleaned: the key in memory, the NVRAM, the directory of recordings and the settings file. At the first try the NVRAM is busy; the Sanitizer finishes the others and comes back to it.</p>
+  <div class="codehead"><span>SanitizerExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Example: a recording device is cleaned before it is given away.
+//
+//   memory    the key that encrypts the recordings
+//   NVRAM     the identity of the device; the project's own step (here the first try fails on purpose)
+//   disk      the directory records/ with everything in it, and the settings file
+//
+// The erasure runs in the Sanitizer's thread. main() only starts it and waits for the end; in a real
+// application nobody waits, the listener sends the result as an event to the component concerned.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/sanitizer/Sanitizer.h&gt;
+#include &lt;rt/os/File.h&gt;
+#include &lt;rt/os/FileSystem.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;filesystem&gt;
+#include &lt;string&gt;
+#include &lt;system_error&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::sanitizer;
+using rt::os::FileSystem;
+
+using Path = rt::FixedString&lt;FileSystem::MaxPathLength&gt;;
+
+struct Limits
+{
+    static constexpr std::uint32_t Attempts{3};
+    static constexpr rt::Duration RetryInterval{50_ms};
+    static constexpr rt::Duration LongestWait{10_s};
+};
+
+// The project's own step. If it returns an error, the Sanitizer goes on to the other targets and tries again later.
+class NvramStep final : public IEraseStep
+{
+public:
+    [[nodiscard]] virtual rt::Status Erase() override
+    {
+        ++attempt;
+        std::printf("nvram: try %d\n", attempt);
+        return attempt == 1 ? rt::Status{rt::ErrKind::Busy} : rt::Ok();
+    }
+
+private:
+    int attempt{0};
+};
+
+// Called in the Sanitizer's thread: is short, waits for nothing.
+class Report final : public ISanitizerListener
+{
+public:
+    [[nodiscard]] rt::Status StartUp() { return ended.StartUp(0, 1); }
+
+    virtual void OnTargetFailed(const TargetFailure&amp; failure) override
+    {
+        std::printf("NOT ERASED: %s: %s\n", failure.Name.data(), failure.Error.GetMessageText().data());
+    }
+
+    virtual void OnStatusChanged(const SanitizerStatus&amp; status) override
+    {
+        std::printf("%-14s %u/%u\n", GetPhaseName(status.Phase).data(), status.ErasedCount, status.TargetCount);
+        if (status.Phase == SanitizerPhase::Complete || status.Phase == SanitizerPhase::Incomplete)
+        {
+            ended.Give();
+        }
+    }
+
+    [[nodiscard]] bool WaitForEnd() { return ended.TryTakeFor(Limits::LongestWait); }
+
+private:
+    rt::os::Semaphore ended;
+};
+
+class Device
+{
+public:
+    rt::Status Prepare();
+    rt::Status Sanitize();
+
+private:
+    rt::Status MakeFile(const Path&amp; path, rt::StringView content);
+
+    std::array&lt;std::byte, 16&gt; key{};
+    Path records;
+    Path record;
+    Path config;
+    NvramStep nvram;
+    Report report;
+
+    std::array&lt;MemoryTarget, 1&gt; memoryTargets{};
+    std::array&lt;StepTarget, 1&gt; stepTargets{};
+    std::array&lt;FileTarget, 2&gt; fileTargets{};
+    rt::core::MessagePool pool;
+};
+
+rt::Status Device::MakeFile(const Path&amp; path, rt::StringView content)
+{
+    rt::os::File file;
+    RT_TRY(file.StartUp(
+        {.Path = path, .Access = rt::os::FileAccess::Write, .Creation = rt::os::FileCreation::CreateOrTruncate}));
+    RT_TRY(file.Write({reinterpret_cast&lt;const std::byte*&gt;(content.data()), content.size()})); // the bytes of the text
+    return file.Close();
+}
+
+// Prepares the data of the example: the key, records/2026/run-0001.rec and device.cfg.
+rt::Status Device::Prepare()
+{
+    std::error_code error;
+    const std::string root{std::filesystem::current_path(error).generic_string()};
+    if (error)
+    {
+        return rt::ErrKind::NotFound;
+    }
+    RT_TRY(records.Assign({root.data(), root.size()}));
+    RT_TRY(records.Append("/rt-example-sanitizer/records"));
+    record = records;
+    RT_TRY(record.Append("/2026"));
+    RT_TRY(FileSystem::MakeDirectories(record));
+    RT_TRY(record.Append("/run-0001.rec"));
+    RT_TRY(config.Assign({root.data(), root.size()}));
+    RT_TRY(config.Append("/rt-example-sanitizer/device.cfg"));
+
+    constexpr std::byte KeyByte{0x5A}; // a real key would be random
+    key.fill(KeyByte);
+    RT_TRY(MakeFile(record, "position, speed, time"));
+    return MakeFile(config, "unit = 17");
+}
+
+rt::Status Device::Sanitize()
+{
+    // The tables and the texts in them are not copied: they outlive the Sanitizer.
+    memoryTargets = {MemoryTarget{.Name = "recording key", .Region = key}};
+    stepTargets = {StepTarget{.Name = "nvram", .Step = &amp;nvram}};
+    fileTargets = {FileTarget{.Path = records}, FileTarget{.Path = config}};
+
+    // static: it contains the write buffer and does not go on the stack.
+    static Sanitizer sanitizer{{.Memory = memoryTargets,
+                                .Steps = stepTargets,
+                                .Files = fileTargets,
+                                // On an SSD .FreeSpace can be given too: the free space of the disk is filled, which takes long.
+                                .Attempts = Limits::Attempts,
+                                .RetryInterval = Limits::RetryInterval,
+                                .Listener = &amp;report}};
+
+    RT_TRY(report.StartUp());
+    RT_TRY(pool.StartUp({16, 0, 0, 0}));
+    RT_TRY(sanitizer.StartUp({.Thread = {.Name = "sanitizer", .Priority = rt::os::ThreadPriority::Normal()},
+                              .MailboxCapacity = 4,
+                              .UrgentMailboxCapacity = 1,
+                              .TimerCapacity = 1,
+                              .PendingRequestCapacity = 0},
+                             pool));
+    RT_TRY(sanitizer.Start());
+
+    // The files are closed and nobody uses the key any more: the erasure can start.
+    const rt::Status started{sanitizer.Erase()}; // returns at once
+    const bool isEnded{started.IsOk() &amp;&amp; report.WaitForEnd()};
+    sanitizer.RequestStop();
+    sanitizer.Join();
+    RT_TRY(started);
+
+    const bool isKeyGone{std::all_of(key.begin(), key.end(), [](std::byte value) { return value == std::byte{0}; })};
+    std::printf("key: %s\n", isKeyGone ? "removed" : "STILL THERE");
+    std::printf("run-0001.rec: %s\n", FileSystem::Exists(record) ? "STILL THERE" : "removed");
+    std::printf("device.cfg: %s\n", FileSystem::Exists(config) ? "STILL THERE" : "removed");
+    std::printf("records/: %s\n", FileSystem::Exists(records) ? "there, empty" : "not there");
+    return isEnded ? rt::Ok() : rt::Status{rt::ErrKind::Timeout};
+}
+
+rt::Status Run()
+{
+    // The Sanitizer writes to the log too. There is no adapter in this example: the lines go nowhere.
+    static rt::core::Logger logger;
+    RT_TRY(logger.StartUp(rt::core::LoggerSettings{}));
+    RT_TRY(logger.Start());
+
+    static Device device;
+    rt::Status status{device.Prepare()};
+    if (status.IsOk())
+    {
+        status = device.Sanitize();
+    }
+    logger.RequestStop();
+    logger.Join();
+    return status;
+}
+
+int main()
+{
+    const rt::Status status{Run()};
+    if (status.HasFailed())
+    {
+        std::printf("error: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>Erasing        0/4
+Erasing        1/4
+nvram: try 1
+Erasing        2/4
+Erasing        3/4
+WaitingToRetry 3/4
+Erasing        3/4
+nvram: try 2
+Erasing        4/4
+Complete       4/4
+key: removed
+run-0001.rec: removed
+device.cfg: removed
+records/: there, empty</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The first try of <code>nvram</code> failed, but the files did not wait for it; the second round was only for <code>nvram</code>. <code>OnTargetFailed()</code> was never called, because the second try worked. The directory <code>records/</code> is there and empty: if the device is used again, the place for recordings is ready.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Sanitizer · code: <code>Src/RtExt/Sanitizer/</code> · <a href="index.html">All components</a></footer>
+<script>
+// The page's own model of the order of an erasure: it follows EraseEngine (Src/RtExt/Sanitizer/src/).
+// Data targets first, in rounds, up to three attempts; then the free space, in the same way.
+(function () {
+  const ATTEMPTS = 3;
+  const NAMES = [["memory", "key"], ["step", "nvram"], ["directory", "records/"], ["file", "device.cfg"], ["free space", "/data"]];
+  const DATA = 4;
+  let gone, state, phase, current, begin, end, attempt, locked, lines;
+  const boxes = document.getElementById("szBoxes"), logBox = document.getElementById("szLog");
+  function init() { gone = [false, false, false, false, false]; locked = false; lines = []; idle(); }
+  function idle() { phase = "Idle"; state = ["", "", "", "", ""]; current = -1; }
+  function log(text) { lines.push(text); if (lines.length > 7) lines.shift(); }
+  function running() { return phase === "Erasing" || phase === "FillingFreeSpace" || phase === "WaitingToRetry"; }
+  function erase() {
+    if (running()) { log("Erase() → Err::AlreadyRunning"); return; }
+    state = ["", "", "", "", ""]; phase = "Erasing"; begin = 0; end = DATA; current = 0; attempt = 1;
+    log("Erase() → Ok; phase: Erasing");
+  }
+  function step() {
+    if (!running()) { log("no erasure is running: Erase()"); return; }
+    if (phase === "WaitingToRetry") { phase = current < DATA ? "Erasing" : "FillingFreeSpace"; log("RetryInterval has passed; phase: " + phase); }
+    while (current < end && state[current] === "ok") current += 1;
+    if (current < end) {
+      if (current === 3 && locked && !gone[3]) { state[3] = "retry"; log("device.cfg: error (try " + attempt + ")"); }
+      else { state[current] = "ok"; log(NAMES[current][1] + (gone[current] && current < DATA ? ": already erased" : current === DATA ? ": the free space was filled and given back" : ": erased")); if (current < DATA) gone[current] = true; }
+      current += 1;
+      return;
+    }
+    let left = 0;
+    for (let i = begin; i < end; i += 1) if (state[i] !== "ok") left += 1;
+    if (left > 0 && attempt < ATTEMPTS) { attempt += 1; current = begin; phase = "WaitingToRetry"; log("phase: WaitingToRetry"); return; }
+    for (let i = begin; i < end; i += 1) if (state[i] !== "ok") { state[i] = "err"; log("OnTargetFailed: " + NAMES[i][1]); }
+    if (end === NAMES.length) {
+      phase = state.indexOf("err") >= 0 ? "Incomplete" : "Complete"; current = -1; log("phase: " + phase); return;
+    }
+    begin = end; end = NAMES.length; current = begin; attempt = 1; phase = "FillingFreeSpace"; log("phase: FillingFreeSpace");
+  }
+  function draw() {
+    boxes.innerHTML = NAMES.map(function (n, i) {
+      const now = running() && phase !== "WaitingToRetry" && i === current && state[i] !== "ok";
+      const text = state[i] === "ok" ? "erased" : state[i] === "err" ? "NOT ERASED" : now ? "next" : state[i] === "retry" ? "will be tried again" : gone[i] ? "was erased" : "still there";
+      return '<div class="box ' + (now ? "now" : state[i]) + '"><small>' + n[0] + " · " + n[1] + "</small><b>" + (i === DATA && text === "erased" ? "filled" : i === DATA && text === "still there" ? "waiting" : text) + "</b></div>";
+    }).join("");
+    logBox.textContent = "phase: " + phase + "\n" + lines.join("\n");
+    document.querySelector('.sz [data-a="lock"]').classList.toggle("on", locked);
+    document.querySelector('.sz [data-a="lock"]').textContent = locked ? "device.cfg locked: unlock" : "lock device.cfg";
+  }
+  document.querySelectorAll(".sz button").forEach(function (b) { b.addEventListener("click", function () {
+    const a = b.dataset.a;
+    if (a === "reset") init();
+    else if (a === "erase") erase();
+    else if (a === "step") step();
+    else if (a === "lock") locked = !locked;
+    else if (a === "power") { log(running() ? "the power was cut and came back: no erasure is running; Erase() must be called again" : "the power was cut and came back"); idle(); }
+    draw();
+  }); });
+  init(); draw();
+})();
+</script>
+</body>
+</html>

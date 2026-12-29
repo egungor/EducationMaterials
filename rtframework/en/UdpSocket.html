@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · UdpSocket</title>
+<link rel="alternate" hreflang="tr" href="../UdpSocket.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.wait { display: grid; gap: 14px }
+.wait label { display: grid; gap: 6px }
+.wait input[type=range] { width: 100%; accent-color: var(--ok) }
+.wait .val { font-family: var(--mono); color: var(--muted) }
+.lane { position: relative; height: 34px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); overflow: hidden }
+.lane .dl { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--busy) }
+.lane .dg { position: absolute; top: 7px; width: 18px; height: 18px; margin-left: -9px; border-radius: 50%; background: var(--ok) }
+.lane .dg.none { display: none }
+.forms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
+.forms div { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-width: 0; overflow-wrap: anywhere }
+.forms b { display: block; font-family: var(--mono); font-size: 13px }
+.forms span { font-family: var(--mono); font-size: 13px; color: var(--muted) }
+.forms div.ok { border-color: var(--ok) }
+.forms div.no { border-color: var(--err) }
+.forms div.hold { border-color: var(--busy) }
+@media (max-width: 560px) { .forms { grid-template-columns: minmax(0, 1fr) } }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>UdpSocket<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · UDPSOCKET</div>
+  <h1>Send a datagram, receive a datagram.<br><span class="grad">A UDP socket with a known timeout</span></h1>
+  <p class="lead"><code>rt::os::UdpSocket</code> is a UDP socket: it sends datagrams to a single receiver, to a multicast group or as a broadcast, and receives them. Sending never waits. Receiving has four forms, and the timed ones wait by the monotonic clock.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="4">0</b><span>receive forms</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations</span></div>
+    <div class="stat"><b data-count="65507">0</b><span>bytes: the largest datagram</span></div>
+    <div class="stat"><b data-count="1">0</b><span>backend: POSIX</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/UdpSocket.h</code>, source: <code>Src/RtOs/src/common/UdpSocket.cpp</code>, platform back end: <code>Src/RtOs/src/posix/SocketNative.cpp</code> and <code>Src/RtOs/src/windows/SocketNative.cpp</code> (Winsock), tests: <code>Src/RtOs/tests/UdpSocketTest.cpp</code> (POSIX) and <code>SocketLoopbackTest.cpp</code> (every platform). Address types: <a href="Ipv4Address.html">the Ipv4Address page</a>. It behaves the same on Linux and on Windows (Winsock).</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">The BSD socket API is a single type that can do everything, and wrong use of it appears only at run time. By default it is blocking: if there is no incoming datagram, <code>recvfrom</code> waits forever. If <code>SO_RCVTIMEO</code> is used for a timeout, the time starts again at every call, and you cannot say "wait until the end of the cycle". A datagram larger than the buffer is cut silently.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ A raw BSD socket</span><span>can wait forever</span></div>
+<pre class="hl">int fd = socket(AF_INET, SOCK_DGRAM, 0);
+bind(fd, ...);               // the result was not checked
+
+char buffer[64];
+// If no datagram comes, the cycle stays here.
+// 136 bytes of a datagram of 200 bytes
+// are thrown away without a word.
+recvfrom(fd, buffer, sizeof(buffer), 0, ...);</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::UdpSocket</span><span>until the deadline, truncation is reported</span></div>
+<pre class="hl">rt::os::UdpSocket telemetry;
+RT_TRY(telemetry.StartUp(settings));
+
+std::array&lt;std::byte, 64&gt; buffer{};
+const rt::Result&lt;rt::os::UdpDatagram&gt; received{
+    telemetry.TryReceiveUntil(buffer, cycleEnd)};
+// Timeout, WouldBlock or a datagram:
+// received.GetValue().IsTruncated</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Build</button><button>Send</button><button>Receive</button><button>Multicast</button><button>Broadcast</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/UdpSocket.h&gt;
+
+rt::os::UdpSocket telemetry;   // the constructor does nothing
+
+// In the start-up phase: opens the socket and binds it to the local endpoint.
+rt::os::UdpSettings settings;
+settings.LocalEndpoint = rt::os::Ipv4Endpoint{rt::os::Ipv4Address::Any(), 5000};
+settings.ReceiveBufferSize = 262144;   // 0: the default of the OS; if the OS gives less, StartUp() fails
+RT_TRY(telemetry.StartUp(settings));
+
+// The port that the OS chose, if port 0 was given:
+const rt::os::Ipv4Endpoint local{telemetry.GetLocalEndpoint()};</pre></div>
+    <div class="tab">
+<pre class="hl">constexpr rt::os::Ipv4Endpoint Controller{rt::os::Ipv4Address{192, 168, 1, 10}, 5000};
+
+// One datagram: either all of it goes or none. Never waits.
+const rt::Status sent{telemetry.SendTo(bytes, Controller)};
+if (sent.HasFailedWith(rt::ErrKind::WouldBlock))
+{
+    ++droppedCount;   // the kernel's send buffer is full: the datagram was refused
+}
+
+// Ok means "the kernel took the datagram"; it does not mean "it arrived".</pre></div>
+    <div class="tab">
+<pre class="hl">std::array&lt;std::byte, 1500&gt; buffer{};
+
+// 1) Never waits: WouldBlock if there is nothing
+rt::Result&lt;rt::os::UdpDatagram&gt; received{telemetry.TryReceive(buffer)};
+
+// 2) Waits at most this long: Timeout if nothing comes
+received = telemetry.TryReceiveFor(buffer, 5_ms);
+
+// 3) Waits until this point in time: the form for a periodic loop
+received = telemetry.TryReceiveUntil(buffer, cycleEnd);
+
+// 4) Waits without limit: only in I/O threads
+received = telemetry.Receive(buffer);
+
+if (received.IsOk())
+{
+    const rt::os::UdpDatagram&amp; datagram{received.GetValue()};
+    Process(rt::Span&lt;const std::byte&gt;{buffer.data(), datagram.Size}, datagram.Sender);
+}</pre></div>
+    <div class="tab">
+<pre class="hl">constexpr rt::os::Ipv4Address Group{239, 1, 2, 3};
+constexpr rt::os::Ipv4Address Lan{192, 168, 1, 20};   // this machine's address in that network
+
+// Receiver: binds to the group's port, then joins the group (start-up phase).
+rt::os::UdpSettings receiving;
+receiving.LocalEndpoint.Port = 6000;
+receiving.IsAddressReused = true;        // so that there can be several receivers on the same machine
+RT_TRY(receiver.StartUp(receiving));
+RT_TRY(receiver.JoinGroup(Group, Lan));  // the interface is chosen by its local address
+
+// Sender: takes the interface to send from and the TTL from the settings.
+rt::os::UdpSettings sending;
+sending.MulticastInterface = Lan;
+sending.MulticastTtl = 1;                // stays in the local network
+RT_TRY(sender.StartUp(sending));
+RT_TRY(sender.SendTo(bytes, rt::os::Ipv4Endpoint{Group, 6000}));</pre></div>
+    <div class="tab">
+<pre class="hl">// Broadcast is off by default: it cannot be done by mistake.
+rt::os::UdpSettings settings;
+settings.IsBroadcastAllowed = true;
+RT_TRY(discovery.StartUp(settings));
+
+RT_TRY(discovery.SendTo(bytes, rt::os::Ipv4Endpoint{rt::os::Ipv4Address::Broadcast(), 7000}));
+
+// On a socket without the permission the same call returns ErrKind::PermissionDenied.</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">Inside, the socket is non-blocking: a call that would wait returns at once. The forms that wait do so with <code>poll</code> and calculate the time left again from the monotonic clock in every round. That is why a timed wait does not end early and is not affected when the system clock is set. The model below shows what the four forms return in the same situation.</p>
+  <div class="card wait">
+    <label><b>When does the datagram arrive?</b> <span class="val" id="wArrV"></span>
+      <input type="range" id="wArr" min="0" max="110" step="5" value="30" aria-label="Arrival time of the datagram"></label>
+    <label><b>Timeout / deadline</b> <span class="val" id="wToV"></span>
+      <input type="range" id="wTo" min="0" max="100" step="5" value="50" aria-label="Timeout"></label>
+    <div class="lane" aria-hidden="true"><div class="dl" id="wDl"></div><div class="dg" id="wDg"></div></div>
+    <div class="forms" id="wForms"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>State</th><th>What happens?</th></tr></thead>
+    <tbody>
+      <tr><td>The datagram is larger than the buffer</td><td>As much as fits into the buffer is copied, the rest is lost. <code>IsTruncated</code> becomes true and <code>GetTruncatedCount()</code> goes up by one.</td></tr>
+      <tr><td>The kernel's receive buffer is full</td><td>New datagrams are dropped in the kernel; the socket cannot see this. The receiver must read often enough, or <code>ReceiveBufferSize</code> must be made larger.</td></tr>
+      <tr><td>The kernel's send buffer is full</td><td><code>SendTo()</code> does not wait: it returns <code>WouldBlock</code>, the datagram does not go.</td></tr>
+      <tr><td>A signal arrives during a wait</td><td>The wait goes on with the same deadline; the total time does not get longer.</td></tr>
+      <tr><td>The buffer size asked for is not given</td><td><code>StartUp()</code> returns <code>NoResources</code>. On Linux the limit is <code>net.core.rmem_max</code> / <code>wmem_max</code>.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Look at the result of every call</h3><p class="sub" style="margin:0">Unlike the other RtOs types, the calls of the run phase return an <code>rt::Result</code> / <code>rt::Status</code>: on a network an error is an ordinary event. <code>Timeout</code> and <code>WouldBlock</code> are not errors; they mean "nothing now".</p></div></div>
+    <div class="step"><div><h3>Do not expect what UDP does not give</h3><p class="sub" style="margin:0">A datagram arrives whole or not at all; but it can be lost, arrive twice or in another order. If you need sequence numbers, sending again or acknowledgement, you add them on top.</p></div></div>
+    <div class="step"><div><h3>One socket is used by one thread</h3><p class="sub" style="margin:0">The only exception: while one thread sends, another can receive. There is no waking from another thread: a receiver that must be stoppable waits with a timed form and looks at a stop flag now and then.</p></div></div>
+    <div class="step"><div><h3>Keep the message within the packet size of the network</h3><p class="sub" style="margin:0">On Ethernet a datagram of more than 1472 bytes is split on the way; if one piece is lost, all of it is lost. <code>MaxPayloadSize</code> is an upper limit, not a goal.</p></div></div>
+    <div class="step"><div><h3>Joining a group belongs to the start-up phase</h3><p class="sub" style="margin:0"><code>JoinGroup()</code> and <code>LeaveGroup()</code> start work in the kernel and on the network; they are not called inside a cycle. When the socket is closed, it leaves its groups by itself.</p></div></div>
+  </div>
+  <div class="warn"><b>!</b><span><b>Programming errors (<code>RT_ASSERT</code>):</b> a second <code>StartUp()</code>, another call before <code>StartUp()</code> has succeeded, a receive into an empty buffer.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>SendTo()</code></td><td class="mid">◐</td><td>Does not wait, uses no heap. Even so it is a system call that goes through the network stack: its time is bounded but not fixed; it should be measured on the target.</td></tr>
+      <tr><td><code>TryReceive()</code></td><td class="mid">◐</td><td>Does not wait; the same note applies.</td></tr>
+      <tr><td><code>TryReceiveUntil()</code>, <code>TryReceiveFor()</code></td><td class="mid">◐</td><td>Waits at most for the given time. Used with the deadline of the cycle.</td></tr>
+      <tr><td><code>Receive()</code></td><td class="no">✗</td><td>Waits without limit: only in I/O threads.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>JoinGroup()</code>, <code>LeaveGroup()</code></td><td class="no">✗</td><td>Work for the start-up phase: allocates resources in the kernel.</td></tr>
+      <tr><td><code>GetTruncatedCount()</code>, <code>IsStarted()</code></td><td class="yes">✓</td><td>Reads a number; can be called from any thread.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>With a C library that has no <code>ppoll</code>, waiting is done with <code>poll</code> and the time is rounded up to milliseconds: a wait can end at most 1 ms late, never early.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why not a single <code>Socket</code> type?</h3><div class="why"><p>On the general socket of the BSD interface not every call is valid in every state, and wrong use appears at run time. One type per role (<code>UdpSocket</code>, <code>TcpStream</code>, <code>TcpListener</code>) keeps wrong use from compiling.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>SendTo()</code> never wait?</h3><div class="why"><p>With UDP the right thing to do when the send buffer is full is to drop the datagram, not to wait: a late measurement is of no use. A send that waits would tie the periodic loop to the state of the network.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why do the calls of the run phase return a <code>Result</code>?</h3><div class="why"><p>With a mutex or a semaphore an error in the run phase is a programming error and an assert. On a network a cable comes loose, the other side is switched off, a buffer fills up: these are ordinary, and the caller has to decide.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does a smaller buffer grant make <code>StartUp()</code> fail?</h3><div class="why"><p>Linux silently lowers the requested size to the system limit. A shortage that stays silent comes back in the field as lost datagrams. The error is seen at start-up and the system setting is corrected.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no waking from another thread?</h3><div class="why"><p>Waking would mean a second descriptor and extra work in every wait. A timed form and a stop flag do the same with a bounded delay. If a real need comes up, it will be added.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the multicast interface chosen by address?</h3><div class="why"><p>The name and index of an interface differ from platform to platform; a local address is given in the same form on every platform and is in the configuration anyway.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> UDP connected to a fixed peer, several datagrams in one call, kernel timestamps, traffic priority (DSCP), source-specific multicast, waking from another thread.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A sensor sends its measurements as datagrams; in every cycle the controller waits for one until its deadline. In the second cycle no measurement comes and the controller goes on without it. Both sockets are in the same program, over loopback; in a real system they would be in separate threads or on separate machines.</p>
+  <div class="codehead"><span>UdpSocketExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A sensor sends its measurements as UDP datagrams; in every cycle the controller waits for one until its deadline.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Ipv4Endpoint.h&gt;
+#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/os/UdpSocket.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstring&gt;
+
+using namespace rt::literals;
+
+// The message that goes over the network: fixed size, contains no pointer. Both ends are on the same machine, so the byte order is the same.
+struct Sample
+{
+    std::uint32_t Sequence{0};
+    std::int32_t Temperature{0}; // 0.1 °C
+};
+
+// Sensor side: sends one measurement as a single datagram. SendTo() never waits.
+bool SendSample(rt::os::UdpSocket&amp; sensor, const rt::os::Ipv4Endpoint&amp; controller, const Sample&amp; sample)
+{
+    std::array&lt;std::byte, sizeof(Sample)&gt; bytes{};
+    std::memcpy(bytes.data(), &amp;sample, sizeof(Sample));
+    return sensor.SendTo(bytes, controller).IsOk();
+}
+
+// Controller side: one cycle. Handles a datagram if one comes; if none comes until the deadline, ends the cycle without it.
+void RunCycle(rt::os::UdpSocket&amp; controller, int cycle, rt::TimePoint deadline)
+{
+    std::array&lt;std::byte, sizeof(Sample)&gt; buffer{};
+    const rt::Result&lt;rt::os::UdpDatagram&gt; received = controller.TryReceiveUntil(buffer, deadline);
+    if (received.HasFailedWith(rt::ErrKind::Timeout))
+    {
+        std::printf("cycle %d: no measurement came, going on with the last value\n", cycle);
+        return;
+    }
+    if (!received.IsOk() || received.GetValue().Size != sizeof(Sample))
+    {
+        std::printf("cycle %d: unexpected datagram\n", cycle);
+        return;
+    }
+    Sample sample;
+    std::memcpy(&amp;sample, buffer.data(), sizeof(Sample));
+    std::printf("cycle %d: measurement %u, temperature %d.%d °C\n", cycle, sample.Sequence, sample.Temperature / 10,
+                sample.Temperature % 10);
+}
+
+int main()
+{
+    // Start-up: both sockets are on loopback, the OS chooses the port (in a real system the port comes from the configuration).
+    const rt::os::UdpSettings settings{.LocalEndpoint{rt::os::Ipv4Address::Loopback(), 0}};
+    rt::os::UdpSocket controller;
+    rt::os::UdpSocket sensor;
+    if (!controller.StartUp(settings).IsOk() || !sensor.StartUp(settings).IsOk())
+    {
+        return 1;
+    }
+    const rt::os::Ipv4Endpoint controllerEndpoint = controller.GetLocalEndpoint();
+    std::printf("the controller listens on loopback: %s\n", controllerEndpoint.Address.IsLoopback() ? "yes" : "no");
+
+    // Three cycles: in the second the sensor sends no measurement.
+    const std::array&lt;bool, 3&gt; isSampleSent{true, false, true};
+    std::uint32_t sequence = 0;
+    for (int cycle = 1; cycle &lt;= 3; ++cycle)
+    {
+        if (isSampleSent.at(static_cast&lt;std::size_t&gt;(cycle - 1)))
+        {
+            ++sequence;
+            const Sample sample{.Sequence = sequence, .Temperature = 215 + static_cast&lt;std::int32_t&gt;(sequence)};
+            if (!SendSample(sensor, controllerEndpoint, sample))
+            {
+                return 2;
+            }
+        }
+        RunCycle(controller, cycle, rt::os::MonotonicClock::Now() + 20_ms);
+    }
+
+    // The form that never waits: WouldBlock if nothing has arrived.
+    std::array&lt;std::byte, sizeof(Sample)&gt; buffer{};
+    std::printf("TryReceive: %s\n",
+                controller.TryReceive(buffer).HasFailedWith(rt::ErrKind::WouldBlock) ? "WouldBlock" : "datagram");
+
+    // A datagram larger than the buffer is cut and counted.
+    if (!SendSample(sensor, controllerEndpoint, Sample{.Sequence = 99, .Temperature = 0}))
+    {
+        return 2;
+    }
+    std::array&lt;std::byte, 4&gt; small{};
+    const rt::Result&lt;rt::os::UdpDatagram&gt; cut = controller.TryReceiveFor(small, 1_s);
+    if (!cut.IsOk())
+    {
+        return 3;
+    }
+    std::printf("small buffer: %zu bytes received, truncated: %s, count: %llu\n", cut.GetValue().Size,
+                cut.GetValue().IsTruncated ? "yes" : "no",
+                static_cast&lt;unsigned long long&gt;(controller.GetTruncatedCount()));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>the controller listens on loopback: yes
+cycle 1: measurement 1, temperature 21.6 °C
+cycle 2: no measurement came, going on with the last value
+cycle 3: measurement 2, temperature 21.7 °C
+TryReceive: WouldBlock
+small buffer: 4 bytes received, truncated: yes, count: 1</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The controller's loop did not depend on the network: the cycle without a measurement ended after 20 ms with <code>Timeout</code>. The sending side never waited. The datagram received into the small buffer was cut; this did not happen silently, it was visible in the result and in the counter. The message was turned into bytes with <code>memcpy</code>: if the two ends are on different machines, the protocol defines the byte order and the field sizes, not the layout of the struct in memory.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · UdpSocket · code: <code>Src/RtOs/include/rt/os/UdpSocket.h</code> · <a href="index.html">All components</a></footer>
+<script>
+// The page's own model of the four receive forms: what each returns when one datagram arrives at
+// `arrival` ms and the timed forms wait `timeout` ms (the same rules as UdpSocket.cpp).
+(function () {
+  const arr = document.getElementById("wArr"), to = document.getElementById("wTo");
+  const arrV = document.getElementById("wArrV"), toV = document.getElementById("wToV");
+  const dl = document.getElementById("wDl"), dg = document.getElementById("wDg"), forms = document.getElementById("wForms");
+  const NEVER = 110, SPAN = 110;
+  function row(name, text, kind) {
+    const cell = document.createElement("div");
+    cell.className = kind;
+    const b = document.createElement("b"); b.textContent = name;
+    const s = document.createElement("span"); s.textContent = text;
+    cell.appendChild(b); cell.appendChild(s);
+    forms.appendChild(cell);
+  }
+  function show() {
+    const arrival = Number(arr.value), timeout = Number(to.value), comes = arrival < NEVER;
+    arrV.textContent = comes ? "t = " + arrival + " ms" : "never comes";
+    toV.textContent = timeout + " ms";
+    dl.style.left = (timeout / SPAN * 100) + "%";
+    dg.className = comes ? "dg" : "dg none";
+    dg.style.left = (arrival / SPAN * 100) + "%";
+    forms.textContent = "";
+    row("TryReceive(buffer)", comes && arrival === 0 ? "datagram, t = 0 ms" : "WouldBlock, t = 0 ms", comes && arrival === 0 ? "ok" : "no");
+    const inTime = comes && arrival <= timeout;
+    row("TryReceiveFor(buffer, " + timeout + "_ms)", inTime ? "datagram, t = " + arrival + " ms" : "Timeout, t = " + timeout + " ms", inTime ? "ok" : "no");
+    row("TryReceiveUntil(buffer, start + " + timeout + "_ms)", inTime ? "datagram, t = " + arrival + " ms" : "Timeout, t = " + timeout + " ms", inTime ? "ok" : "no");
+    row("Receive(buffer)", comes ? "datagram, t = " + arrival + " ms" : "waiting… (does not return)", comes ? "ok" : "hold");
+  }
+  arr.addEventListener("input", show); to.addEventListener("input", show);
+  show();
+})();
+</script>
+</body>
+</html>

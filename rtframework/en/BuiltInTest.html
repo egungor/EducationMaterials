@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · BuiltInTest</title>
+<link rel="alternate" hreflang="tr" href="../BuiltInTest.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .card + h3, main .grid + h3 { margin-top: 26px }
+.bt { display: grid; gap: 12px }
+.bt .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.bt .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px }
+.bt .box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.bt .box small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px }
+.bt .box b { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere }
+.bt .box.ok { border-color: var(--ok-line); background: var(--ok-bg) }
+.bt .box.ok b { color: var(--ok-ink) }
+.bt .box.off { border-color: var(--info-line); background: var(--info-bg) }
+.bt .box.off b { color: var(--info-ink) }
+.bt .box.mid { border-color: var(--busy-line); background: var(--busy-bg) }
+.bt .box.mid b { color: var(--busy-ink) }
+.bt .box.err { border-color: var(--err-line); background: var(--err-bg) }
+.bt .box.err b { color: var(--err-ink) }
+.bt .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 150px; overflow-wrap: anywhere; white-space: pre-wrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ext<span>::</span>builtintest<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#report">Reporting</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · BUILT-IN TEST</div>
+  <h1>What broke,<br><span class="grad">and what can no longer be done</span></h1>
+  <p class="lead"><code>rt::ext::builtintest::BuiltInTest</code> collects the hardware and software tests of a system, judges their results, finds which capabilities were lost and starts what is needed. It is an Active Object. It does not touch the devices itself: it asks for a measurement, and the component that owns the device measures and reports.</p>
+  <div class="tip"><b>→</b><span><b>User guide.</b> A page that sets up one example device step by step, from the first test to the whole scenario, where every step can be tried out: <a href="BuiltInTestGuide.html">BuiltInTest user guide</a>.</span></div>
+  <div class="stats">
+    <div class="stat"><b data-count="5">0</b><span>ways to judge: passed/failed, limit, expected value, flag, project function</span></div>
+    <div class="stat"><b data-count="4">0</b><span>kinds of dependency: all, any one, at least N, helper</span></div>
+    <div class="stat"><b data-count="4">0</b><span>ready-made reactions: fault, function, restart, critical notice</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use while running</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtExt/BuiltInTest/</code>, CMake target <code>Rt::Ext::BuiltInTest</code>. The ready-made connectors (<code>SysModeFaultSink.h</code>, <code>HealthClientRestarter.h</code>, <code>RecordReporter.h</code>) are header only: whoever uses one also links the module it belongs to.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">When a device breaks, the real question is: what can the system no longer do? In test code written by hand, the limits, the "three times in a row" counters and the results are spread over the components; and a device that does not answer at all is mostly taken for a healthy one.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ By hand</span><span>again for every device</span></div>
+<pre class="hl">void Camera::OnMessage(const LinkState&amp; link)
+{
+    if (!link.IsUp &amp;&amp; ++failCount &gt;= 3)
+    {
+        cameraOk = false;
+        trackingOk = false;  // what if the radio is broken too?
+        sysMode.PostEvent(CameraFailed);
+    }
+}
+// If no message ever comes: cameraOk stays true forever.
+// When the camera recovers, who clears the fault?</pre></div>
+    <div class="good"><div class="codehead"><span>✓ BuiltInTest</span><span>the rules are in the table</span></div>
+<pre class="hl">static constexpr std::array Tests{
+    MakePassFailTest(LensLink, "LensLink",
+        {.Confirming = {.FailCount = 3, .Window = 5}})};
+
+static constexpr std::array&lt;Item, 1&gt; CameraNeeds{LensLink};
+static constexpr std::array Capabilities{
+    CapabilityRow{.Id = Camera, .Name = "Camera",
+                  .AllOf = CameraNeeds}};
+
+static constexpr std::array Reactions{
+    MakeFaultReaction(When(Camera, CapabilityLevel::Lost),
+                      Modes::CameraLost)}; // is cleared by itself</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Tests</button><button>Capabilities</button><button>Reactions</button><button>Set-up</button><button>Measure and report</button><button>Ask</button><button>SysMode, restart, recording</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/builtintest/Rows.hpp&gt;
+using namespace rt::ext::builtintest;
+
+struct Device
+{
+    // The key: the number of the row and the type of the measured value.
+    static constexpr TestKey&lt;bool&gt;          LensLink{0};
+    static constexpr TestKey&lt;float&gt;         CpuTemperature{1};
+    static constexpr TestKey&lt;std::uint32_t&gt; Firmware{2};
+    static constexpr TestKey&lt;double&gt;        Pressure{3};
+    static constexpr TestId                 RadioHot{4};
+    static constexpr StatusWordKey&lt;std::uint16_t&gt; RadioStatus{0};
+
+    static constexpr std::array Tests{
+        MakePassFailTest(LensLink, "LensLink", {.Confirming = {.FailCount = 3, .Window = 5, .RecoverCount = 10}}),
+        MakeLimitTest(CpuTemperature, "CpuTemperature", {.WarnAbove = 80.0F, .FailAbove = 90.0F},
+                      {.Unit = "degC", .Timing = {.Period = 1_s, .MaxAge = 5_s}}),
+        MakeExpectedTest(Firmware, "Firmware", 0x0203),
+        MakeFunctionTest&lt;&amp;JudgePressure&gt;(Pressure, "Pressure"), // Verdict JudgePressure(double)
+        MakeFlagTest(RadioHot, "RadioHot", RadioStatus, 3),     // bit 3 of the status word; 1 means bad
+    };
+    static constexpr std::array StatusWords{MakeStatusWord(RadioStatus, "RadioStatus", {.Period = 1_s})};
+};</pre>
+<div class="tip"><b>✓</b><span>Without <code>Confirming</code> the first measurement is enough. In the row above, the test fails if three of the last five measurements are bad, and recovers with ten good measurements in a row.</span></div></div>
+    <div class="tab">
+<pre class="hl">static constexpr CapabilityId Camera{0};
+static constexpr CapabilityId Radio{1};
+static constexpr CapabilityId Tracking{2};
+
+static constexpr std::array&lt;Item, 1&gt; CameraNeeds{LensLink};
+static constexpr std::array&lt;Item, 1&gt; CameraHelpers{CpuTemperature};
+static constexpr std::array&lt;Item, 2&gt; RadioNeeds{RadioA, RadioB};
+static constexpr std::array&lt;Item, 3&gt; Gps{Gps1, Gps2, Gps3};
+static constexpr std::array&lt;Item, 2&gt; TrackingNeeds{Camera, Radio};   // other capabilities can be named too
+
+static constexpr std::array Capabilities{
+    CapabilityRow{.Id = Camera, .Name = "Camera", .AllOf = CameraNeeds, .Helpers = CameraHelpers},
+    CapabilityRow{.Id = Radio, .Name = "Radio", .AnyOf = RadioNeeds},
+    CapabilityRow{.Id = Tracking, .Name = "Tracking",
+                  .AllOf = TrackingNeeds, .AtLeast = {.Count = 2, .Of = Gps}},
+};
+static constexpr TestDefinition Definition{.Tests = Tests, .StatusWords = StatusWords,
+                                           .Capabilities = Capabilities, .Reactions = Reactions};
+static_assert(Validate(Definition).IsOk()); // two capabilities that need each other, an unknown test: does not compile
+
+// What does a test affect? This can be asked at compile time too.
+constexpr CapabilitySet Affected{GetAffectedCapabilities(Definition, LensLink)};</pre></div>
+    <div class="tab">
+<pre class="hl">static constexpr std::array Reactions{
+    // Reports a fault to the project; clears it by itself when the condition ends.
+    MakeFaultReaction(When(Tracking, CapabilityLevel::Lost), Modes::TrackingLost),
+
+    // A function of the project; if the capability stays Degraded for 2 seconds without a break.
+    MakeCallReaction(When(Radio, CapabilityLevel::Degraded, 2_s), &amp;OnRadioReserveLost),
+
+    // A restart of the program. It is limited and asks for permission.
+    MakeRestartReaction(When(Camera, CapabilityLevel::Lost, 10_s)),
+
+    // An Error log line, the listener, and a message to the network at once.
+    MakeCriticalReaction(When(CpuTemperature, TestResult::Failed)),
+};
+
+builtInTest.SetRestartAllowed(true); // a request that waited while there was no permission goes now, if its cause still holds</pre>
+<div class="note"><b>ℹ</b><span>If the restart limit (<code>MaxRestarts</code>) has been reached or there is no supervisor that started the program, the restart request becomes a critical notice.</span></div></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/ext/builtintest/BuiltInTest.h&gt;
+
+static LogReporter logReporter{Device::Definition};
+static UdpReporter udpReporter;
+RT_TRY(udpReporter.StartUp(Device::Definition, {.SystemId = 1, .ProgramId = 2}));
+static const std::array&lt;IBuiltInTestListener*, 2&gt; listeners{&amp;logReporter, &amp;udpReporter};
+
+static BuiltInTest builtInTest{Device::Definition, {.Requester = &amp;devices,
+                                                    .FaultSink = &amp;faults,
+                                                    .Restarter = &amp;restarter,
+                                                    .Listeners = listeners,
+                                                    .PowerUpTimeLimit = 20_s,
+                                                    .SummaryInterval = 1_s}};
+
+RT_TRY(builtInTest.StartUp({.Thread = {.Name = "bit", .Priority = rt::os::ThreadPriority::Normal()},
+                            .MailboxCapacity = 32,
+                            .UrgentMailboxCapacity = 1,
+                            .TimerCapacity = 2,
+                            .PendingRequestCapacity = 0},
+                           pool));       // a wrong table or setting returns an error here too
+RT_TRY(builtInTest.Start());             // the power-up test starts
+
+// The limits can be changed at the start, for example with a value read from Configuration:
+static const std::array overrides{MakeLimitOverride(Device::CpuTemperature, {.FailAbove = config.MaxHeat})};
+// ... .LimitOverrides = overrides</pre></div>
+    <div class="tab">
+<pre class="hl">// 1. BuiltInTest asks. We are in its thread: pass the request to the owner of the device, do not wait.
+virtual void RequestMeasurement(const MeasurementRequest&amp; request) override
+{
+    if (request.IsFor(Device::LensLink))          { static_cast&lt;void&gt;(camera.Post(CheckLink{})); }
+    if (request.IsFor(Device::CpuTemperature))    { static_cast&lt;void&gt;(monitor.Post(ReadTemperature{})); }
+}
+
+// 2. The owner of the device measures in its own thread and reports what it measured. It does not decide whether that is good or bad.
+void Camera::OnMessage(const CheckLink&amp;)
+{
+    const rt::Result&lt;bool&gt; isUp{ReadLinkRegister()};
+    const rt::Status sent{isUp.IsOk() ? builtInTest.Report(Device::LensLink, *isUp)
+                                      : builtInTest.ReportNoAnswer(Device::LensLink)};
+    // sent: ErrKind::NoResources if the mailbox is full; the measurement is lost
+}
+
+// It can also be reported without being asked: a device that sends its status by itself.
+builtInTest.Report(Device::RadioStatus, statusWord);
+
+builtInTest.Report(Device::CpuTemperature, 71);   // does not compile: the key is float, but 71 is an int</pre></div>
+    <div class="tab">
+<pre class="hl">// From any thread, without waiting at all:
+if (builtInTest.IsUsable(Device::Tracking)) { /* Available or Degraded */ }
+const CapabilityLevel level{builtInTest.GetLevel(Device::Tracking)};
+const TestResult result{builtInTest.GetResult(Device::LensLink)};
+
+// Details: value, cause, how many times it failed, first and last failure, last bad value
+const TestStatus status{builtInTest.GetTestStatus(Device::LensLink)};
+
+// Why is it lost?
+std::array&lt;CauseStep, CapabilityChange::MaxCauseSteps&gt; causes{};
+const std::size_t count{builtInTest.GetCauses(Device::Tracking, causes)};
+
+// Test now
+RT_TRY(builtInTest.RequestTest(Device::LensLink));
+RT_TRY(builtInTest.RequestAllTests());
+
+// Operator: it is switched off, not faulty
+RT_TRY(builtInTest.SwitchOff(Device::Camera, "the lens is being cleaned"));
+RT_TRY(builtInTest.SwitchOn(Device::Camera));  // again whatever the tests say</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/ext/builtintest/HealthClientRestarter.h&gt; // Rt::Ext::Supervision
+#include &lt;rt/ext/builtintest/RecordReporter.h&gt;        // Rt::Ext::RecordManager
+#include &lt;rt/ext/builtintest/SysModeFaultSink.h&gt;      // Rt::Ext::SysMode
+
+static SysModeFaultSink faults{sysMode};         // MakeFaultReaction() takes a sysmode::FaultId
+static HealthClientRestarter restarter{health};  // knows the number of restarts from the supervisor
+
+RT_TRY_ASSIGN(const auto channel, recorder.AddChannel({.Prefix = "bit", .BufferSize = 16 * 1024}));
+static RecordReporter recordReporter{recorder, channel, RecordTypes::BuiltInTest, Device::Definition};</pre>
+<div class="tip"><b>✓</b><span>It is not written here which capability is needed in which mode: that is in the rules of <a href="SysMode.html">SysMode</a>. BuiltInTest only reports the fault.</span></div></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">Measurement → judging → confirmation → capability → reaction. The model below follows the same rules: <code>Camera</code> depends on the lens (all) and on the temperature (helper), <code>Radio</code> on one of two radios, <code>Tracking</code> on the camera and the radio. Each button takes its test through passed, failed and unknown in turn.</p>
+  <div class="card bt">
+    <div class="boxes" id="btTests"></div>
+    <div class="boxes" id="btCaps"></div>
+    <div class="row">
+      <button class="btn" data-t="0">LensLink</button>
+      <button class="btn" data-t="1">CpuTemperature</button>
+      <button class="btn" data-t="2">RadioA</button>
+      <button class="btn" data-t="3">RadioB</button>
+      <button class="btn pri" data-a="off">Switch the camera off / on</button>
+      <button class="btn" data-a="reset">Reset</button>
+    </div>
+    <div class="log" id="btLog"></div>
+  </div>
+  <h3>Level of the capability</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Level</th><th>When</th></tr></thead>
+    <tbody>
+      <tr><td><code>Available</code></td><td>Everything needed is fine.</td></tr>
+      <tr><td><code>Degraded</code></td><td>It works, but a spare or a helper is missing, or something it needs is Degraded.</td></tr>
+      <tr><td><code>Lost</code></td><td>It certainly does not work. This is said as soon as it is certain; the remaining tests are not waited for.</td></tr>
+      <tr><td><code>Unknown</code></td><td>It cannot be said yet. It never counts as working.</td></tr>
+      <tr><td><code>SwitchedOff</code></td><td>The operator switched it off. It is not a fault; those that depend on it look the same.</td></tr>
+    </tbody></table></div>
+
+  <h3>When is a test asked for?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>When</th><th>How</th></tr></thead>
+    <tbody>
+      <tr><td>Power-up</td><td>With <code>Start()</code>. It asks again until the result of every test is certain, and at the end <code>OnPowerUpFinished()</code> once. If the time is over (<code>PowerUpTimeLimit</code>), the remaining ones stay <code>Unknown</code>.</td></tr>
+      <tr><td>Periodic</td><td>With <code>Period</code> in the row.</td></tr>
+      <tr><td>On request</td><td><code>RequestTest()</code>, <code>RequestAllTests()</code>.</td></tr>
+      <tr><td>Never</td><td>Tests that are only reported: <code>.IsPowerUp = false</code>, no <code>Period</code>. If <code>MaxAge</code> is given, a device that falls silent is noticed.</td></tr>
+    </tbody></table></div>
+
+  <div class="note"><b>ℹ</b><span><b>If there is no answer.</b> A measurement that is not reported within <code>Timeout</code> counts as bad, and its cause is <code>NoAnswer</code>; if the row wants it, <code>Unknown</code>. A result older than <code>MaxAge</code> becomes <code>Unknown</code>. An <code>IsDisruptive</code> test (one that moves the motor or interrupts the broadcast) is only asked for while <code>SetDisruptiveTestsAllowed(true)</code> holds.</span></div>
+</section>
+
+<section id="report">
+  <div class="eyebrow">04 · REPORTING</div>
+  <h2>How do the results get out?</h2>
+  <p class="sub">Each of them is an <code>IBuiltInTestListener</code>; the project puts those it wants into the list. A project with its own protocol only writes its own listener.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Ready-made part</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>LogReporter</code></td><td>Every change is one log line, with the chain of causes: <code>Tracking: Available -&gt; Lost, because Camera Lost, because LensLink Failed (no answer)</code></td></tr>
+      <tr><td><code>UdpReporter</code></td><td>Changes at once, the whole summary every <code>SummaryInterval</code>. The default address is <code>239.255.77.10:47120</code>. If a datagram is lost, the next summary says everything again.</td></tr>
+      <tr><td><code>RecordReporter</code></td><td>The same messages to a channel of <a href="RecordManager.html">RecordManager</a>.</td></tr>
+      <tr><td><code>WriteCatalog()</code></td><td>Names, units and limits to a JSON file. The messages contain only numbers; <code>CatalogId</code> matches the two.</td></tr>
+    </tbody></table></div>
+
+  <h3>Message format</h3>
+  <p class="sub">Little endian, at most 508 bytes. A header of 32 bytes, then the test entries (40 bytes), then the capability entries (8 bytes). In C++, <code>MessageReader::Open()</code> reads and checks it.</p>
+  <div class="grid g2">
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Offset</th><th>Size</th><th>Header</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td>4</td><td><code>RTBT</code></td></tr>
+      <tr><td>4</td><td>1</td><td>version, 1</td></tr>
+      <tr><td>5</td><td>1</td><td>kind: 1 summary, 2 test changed, 3 capability changed, 4 power-up finished, 5 critical</td></tr>
+      <tr><td>6</td><td>2</td><td>size of the message</td></tr>
+      <tr><td>8</td><td>4</td><td>CRC-32; this field is 0 while it is calculated</td></tr>
+      <tr><td>12</td><td>4</td><td>catalog id</td></tr>
+      <tr><td>16</td><td>4</td><td>sequence number</td></tr>
+      <tr><td>20</td><td>2</td><td>system id</td></tr>
+      <tr><td>22</td><td>2</td><td>program id</td></tr>
+      <tr><td>24</td><td>1 + 1</td><td>part number, number of parts</td></tr>
+      <tr><td>26</td><td>1</td><td>power-up: 0 not started, 1 running, 2 finished, 3 time over</td></tr>
+      <tr><td>27</td><td>1</td><td>cause of a critical notice: 1 reaction, 2 restart limit, 3 no supervisor</td></tr>
+      <tr><td>28</td><td>2 + 2</td><td>number of tests, number of capabilities</td></tr>
+    </tbody></table></div>
+
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Offset</th><th>Size</th><th>Test entry</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td>2</td><td>test</td></tr>
+      <tr><td>2</td><td>1</td><td>result: 0 Unknown, 1 Passed, 2 Degraded, 3 Failed</td></tr>
+      <tr><td>3</td><td>1</td><td>cause: 0 none, 1 measured, 2 no answer, 3 too old</td></tr>
+      <tr><td>4</td><td>1 + 1</td><td>type of the value and of the last bad value: 0 none, 1 bool, 2 signed, 3 unsigned, 4 double</td></tr>
+      <tr><td>6</td><td>2</td><td>0</td></tr>
+      <tr><td>8</td><td>4</td><td>how many times it failed</td></tr>
+      <tr><td>12</td><td>4</td><td>age of the value, ms; <code>0xFFFFFFFF</code> none</td></tr>
+      <tr><td>16</td><td>4 + 4</td><td>age of the first and the last failure</td></tr>
+      <tr><td>24</td><td>8 + 8</td><td>value, last bad value</td></tr>
+    </tbody></table></div>
+
+  </div>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Offset</th><th>Size</th><th>Capability entry</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td>2</td><td>capability</td></tr>
+      <tr><td>2</td><td>1</td><td>level: 0 Unknown, 1 Available, 2 Degraded, 3 Lost, 4 SwitchedOff</td></tr>
+      <tr><td>3</td><td>1</td><td>kind of the cause: 0 test, 1 capability, 255 none</td></tr>
+      <tr><td>4</td><td>2</td><td>number of the cause</td></tr>
+      <tr><td>6</td><td>2</td><td>0</td></tr>
+    </tbody></table></div>
+
+</section>
+
+<section id="rules">
+  <div class="eyebrow">05 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Device code does not judge</h3><p class="sub" style="margin:0">It reports what it measured or says <code>ReportNoAnswer()</code>. The limit, the confirmation and the result are in the table; there is no second limit anywhere else.</p></div></div>
+    <div class="step"><div><h3><code>RequestMeasurement()</code> does not wait</h3><p class="sub" style="margin:0">It is called in the thread of BuiltInTest. It sends a message to the owner of the device and returns. A very short measurement, such as reading a register, can be made and reported right there.</p></div></div>
+    <div class="step"><div><h3>Give the mailbox room</h3><p class="sub" style="margin:0">At least as many answers as <code>MaxOpenRequests</code>, plus those that come without being asked. If there is no room, <code>Report()</code> returns an error and that measurement is lost.</p></div></div>
+    <div class="step"><div><h3>The listener and the project's functions are short</h3><p class="sub" style="margin:0">They are called in the same thread. For long work send a message to the component concerned.</p></div></div>
+    <div class="step"><div><h3>The tables are <code>static constexpr</code></h3><p class="sub" style="margin:0">They are not copied: they must outlive BuiltInTest. <code>static_assert(Validate(...).IsOk())</code> finds a wrong table at compile time.</p></div></div>
+    <div class="step"><div><h3>Remove the cause, do not force the result</h3><p class="sub" style="margin:0">There is no call that makes a lost capability available. Correct the row of the test that you think fails wrongly, or switch the capability off.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">06 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Report()</code>, <code>ReportNoAnswer()</code></td><td class="yes">✓</td><td>Sends a message and returns.</td></tr>
+      <tr><td><code>GetLevel()</code>, <code>IsUsable()</code>, <code>GetResult()</code>, <code>GetPowerUpPhase()</code></td><td class="yes">✓</td><td>A single atomic read.</td></tr>
+      <tr><td><code>GetTestStatus()</code>, <code>GetCapabilityStatus()</code>, <code>GetCauses()</code></td><td class="yes">✓</td><td>A small copy under a mutex held for a short time (with priority inheritance).</td></tr>
+      <tr><td><code>RequestTest()</code>, <code>SwitchOff()</code>, <code>SetRestartAllowed()</code></td><td class="yes">✓</td><td>A message or an atomic; <code>SwitchOff()</code> takes the same mutex.</td></tr>
+      <tr><td>The listeners, <code>RequestMeasurement()</code></td><td class="mid">~</td><td>Run in the thread of BuiltInTest; they must not wait. <code>UdpReporter</code> makes a system call but does not wait.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Start()</code>, <code>WriteCatalog()</code></td><td class="no">✗</td><td>Start-up phase: allocates memory, creates a thread, writes to the disk.</td></tr>
+    </tbody></table></div>
+
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">07 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why is it not inside SysMode?</h3><div class="why"><p>The loss of a capability is a fact; what it means depends on the mode. With the two apart, a program that does not use SysMode can run its tests too.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the module not measure by itself?</h3><div class="why"><p>A read that waits for a device would keep all other tests waiting too. Besides, two threads would touch the device at the same time.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does no answer mean "failed"?</h3><div class="why"><p>A device that falls silent is the most common fault. If that were "unknown", no reaction would start. A row that wants to can change this.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why not an effect matrix?</h3><div class="why"><p>A matrix that says "this test breaks that capability" cannot say "one of the two radios is enough". The capability says what it needs.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are the reactions not in the row of the test?</h3><div class="why"><p>The same loss calls for a fault in one project and for a restart in another. The test table describes the device, the reaction table the project.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the fault of a silent device not cleared?</h3><div class="why"><p>When the result becomes <code>Unknown</code>, there is no measurement that shows the device has recovered. The reported fault and a waiting restart stay until a good result comes or the operator switches the capability off; the test still needs <code>RecoverCount</code> good measurements too.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does a restart ask for permission?</h3><div class="why"><p>Restarting in the middle of a flight or a recording can do more harm than the fault itself. The request is not lost: when permission comes, it goes, if its cause still holds.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why can a lost capability not be forced on?</h3><div class="why"><p>A capability that the screen shows as "working" but that does not work is more dangerous than a fault.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are there no names in the messages?</h3><div class="why"><p>Names would make every message larger. They are written to a file once; if the catalog id in the message does not match that of the file, the receiver notices.</p></div></div>
+  </div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">08 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A tracking device with a camera: first one radio breaks, then the lens link, both recover, and at the end the operator switches the camera off.</p>
+  <div class="codehead"><span>BuiltInTestExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Example: a tracking device with a camera tests itself.
+//
+//   tests         the lens link, the CPU temperature, two radios (two bits of one status word)
+//   capabilities  Camera, Radio (one of the radios is enough), Tracking (needs both the camera and the radio)
+//   result        if tracking is lost, a fault is reported to the project; it is cleared by itself on recovery
+//
+// The devices are fakes here: they report the requested measurement at once. In a real application the request goes as
+// a message to the Active Object that owns the device; that one measures and reports the result from its own thread.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/builtintest/BuiltInTest.h&gt;
+#include &lt;rt/ext/builtintest/CauseText.h&gt;
+#include &lt;rt/ext/builtintest/Rows.hpp&gt;
+#include &lt;rt/ext/builtintest/Validate.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;atomic&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::builtintest;
+
+enum class ProjectFault : std::uint16_t
+{
+    TrackingLost = 1,
+};
+
+// All rules are in one place, as tables. A mistake in a table does not compile (the static_assert at the bottom).
+struct Device
+{
+    static constexpr TestKey&lt;bool&gt; LensLink{0}; // the key also carries the type of the measured value
+    static constexpr TestKey&lt;float&gt; CpuTemperature{1};
+    static constexpr TestId RadioA{2};
+    static constexpr TestId RadioB{3};
+    static constexpr StatusWordKey&lt;std::uint16_t&gt; RadioStatus{0};
+
+    static constexpr CapabilityId Camera{0};
+    static constexpr CapabilityId Radio{1};
+    static constexpr CapabilityId Tracking{2};
+
+    static constexpr std::array Tests{
+        // Fails if two of the last three measurements are bad: a single lost message is not a fault.
+        MakePassFailTest(LensLink, "LensLink", {.Confirming = {.FailCount = 2, .Window = 3}}),
+        MakeLimitTest(CpuTemperature,
+                      "CpuTemperature",
+                      {.WarnAbove = 80.0F, .FailAbove = 90.0F},
+                      {.Unit = "degC", .Timing = {.Period = 1_s, .MaxAge = 5_s}}),
+        MakeFlagTest(RadioA, "RadioA", RadioStatus, 0), // faulty if the bit is 1
+        MakeFlagTest(RadioB, "RadioB", RadioStatus, 1),
+    };
+    static constexpr std::array StatusWords{MakeStatusWord(RadioStatus, "RadioStatus")};
+
+    static constexpr std::array&lt;Item, 1&gt; CameraNeeds{LensLink};
+    static constexpr std::array&lt;Item, 1&gt; CameraHelpers{CpuTemperature}; // works without it too, but with limits
+    static constexpr std::array&lt;Item, 2&gt; RadioNeeds{RadioA, RadioB};
+    static constexpr std::array&lt;Item, 2&gt; TrackingNeeds{Camera, Radio};
+    static constexpr std::array Capabilities{
+        CapabilityRow{.Id = Camera, .Name = "Camera", .AllOf = CameraNeeds, .Helpers = CameraHelpers},
+        CapabilityRow{.Id = Radio, .Name = "Radio", .AnyOf = RadioNeeds},
+        CapabilityRow{.Id = Tracking, .Name = "Tracking", .AllOf = TrackingNeeds},
+    };
+    static constexpr std::array Reactions{
+        MakeFaultReaction(When(Tracking, CapabilityLevel::Lost), ProjectFault::TrackingLost)};
+
+    static constexpr TestDefinition Definition{.Tests = Tests,
+                                               .StatusWords = StatusWords,
+                                               .Capabilities = Capabilities,
+                                               .Reactions = Reactions};
+};
+static_assert(Validate(Device::Definition).IsOk());
+
+struct Simulation
+{
+    static constexpr float CpuTemperature{54.5F};
+    static constexpr std::size_t MaxLineLength{255};
+    static constexpr rt::Duration LongestWait{10_s};
+};
+
+// The fake devices. Called in the module's thread: only reports, waits for nothing.
+class Devices final : public IMeasurementRequester
+{
+public:
+    virtual void RequestMeasurement(const MeasurementRequest&amp; request) override
+    {
+        rt::Status status;
+        if (request.IsFor(Device::LensLink))
+        {
+            status = Test-&gt;Report(Device::LensLink, HasLens.load());
+        }
+        else if (request.IsFor(Device::CpuTemperature))
+        {
+            status = Test-&gt;Report(Device::CpuTemperature, Simulation::CpuTemperature);
+        }
+        else if (request.IsFor(Device::RadioStatus))
+        {
+            status = Test-&gt;Report(Device::RadioStatus, Radios.load());
+        }
+        else
+        {
+            // A test that is in the table but forgotten here: it stays without an answer and fails when its time is over.
+        }
+        if (status.HasFailed())
+        {
+            std::printf("could not report: %s\n", status.GetError().GetMessageText().data());
+        }
+    }
+
+    BuiltInTest* Test{nullptr};
+    std::atomic&lt;bool&gt; HasLens{true};
+    std::atomic&lt;std::uint16_t&gt; Radios{0};
+};
+
+// Writes every change with its cause and receives the faults; all of it is called in the module's thread. Give() after
+// the last line of a step: only then does main() go on to the next step.
+//
+// In reality the faults go to the project's fault handling; a project that uses SysMode gives the ready-made SysModeFaultSink.
+class Display final : public IBuiltInTestListener, public IFaultSink
+{
+public:
+    [[nodiscard]] rt::Status StartUp()
+    {
+        constexpr std::uint32_t MostSteps{100};
+        return stepDone.StartUp(0, MostSteps);
+    }
+
+    virtual void OnCapabilityChanged(const CapabilityChange&amp; change) override
+    {
+        const CapabilityStatus&amp; status{change.Status};
+        rt::FixedString&lt;Simulation::MaxLineLength&gt; line;
+        rt::TextBuilder text{line};
+        text &lt;&lt; GetItemName(Device::Definition, status.Capability) &lt;&lt; ": " &lt;&lt; GetLevelName(status.Level);
+        PutCauses(text, Device::Definition, change.Causes);
+        std::printf("  %s\n", line.data());
+        if (status.Capability == Device::Tracking &amp;&amp;
+            (status.Level == CapabilityLevel::Degraded || status.Level == CapabilityLevel::SwitchedOff))
+        {
+            stepDone.Give();
+        }
+    }
+
+    virtual void OnPowerUpFinished(const PowerUpReport&amp; report) override
+    {
+        std::printf("  power-up test finished: %u passed, %u failed\n", report.PassedCount, report.FailedCount);
+        stepDone.Give();
+    }
+
+    [[nodiscard]] virtual rt::Status ReportFault(std::uint16_t fault) override
+    {
+        std::printf("  fault %d reported\n", int{fault});
+        stepDone.Give();
+        return rt::Ok();
+    }
+
+    [[nodiscard]] virtual rt::Status ReportFaultCleared(std::uint16_t fault) override
+    {
+        std::printf("  fault %d cleared\n", int{fault});
+        stepDone.Give();
+        return rt::Ok();
+    }
+
+    [[nodiscard]] rt::Status WaitForStep()
+    {
+        return stepDone.TryTakeFor(Simulation::LongestWait) ? rt::Ok() : rt::Status{rt::ErrKind::Timeout};
+    }
+
+private:
+    rt::os::Semaphore stepDone;
+};
+
+rt::Status RunSteps(BuiltInTest&amp; builtInTest, Devices&amp; devices, Display&amp; display)
+{
+    RT_TRY(display.WaitForStep()); // power-up test
+
+    std::printf("one of the radios broke\n");
+    devices.Radios = 0b01;
+    RT_TRY(builtInTest.RequestAllTests());
+    RT_TRY(display.WaitForStep());
+
+    std::printf("the lens link was lost\n");
+    devices.HasLens = false;
+    RT_TRY(builtInTest.RequestTest(Device::LensLink));   // first bad measurement: nothing changes yet
+    RT_TRY(builtInTest.Report(Device::LensLink, false)); // it can be reported without being asked too: the second one
+    RT_TRY(display.WaitForStep());
+    std::printf("  is tracking available: %s\n", builtInTest.IsUsable(Device::Tracking) ? "yes" : "no");
+
+    std::printf("both recovered\n");
+    devices.HasLens = true;
+    devices.Radios = 0;
+    RT_TRY(builtInTest.Report(Device::RadioStatus, std::uint16_t{0}));
+    RT_TRY(builtInTest.RequestTest(Device::LensLink));
+    RT_TRY(display.WaitForStep());
+
+    std::printf("the operator switched the camera off\n");
+    RT_TRY(builtInTest.SwitchOff(Device::Camera, "the lens is being cleaned"));
+    return display.WaitForStep();
+}
+
+rt::Status Run()
+{
+    // The module writes to the log too. There is no adapter in this example: the lines go nowhere.
+    static rt::core::Logger logger;
+    RT_TRY(logger.StartUp(rt::core::LoggerSettings{}));
+    RT_TRY(logger.Start());
+
+    static rt::core::MessagePool pool;
+    static Devices devices;
+    static Display display;
+    static constexpr std::array&lt;IBuiltInTestListener*, 1&gt; Listeners{&amp;display}; // LogReporter, UdpReporter... go here too
+    static BuiltInTest builtInTest{Device::Definition,
+                                   {.Requester = &amp;devices, .FaultSink = &amp;display, .Listeners = Listeners}};
+    devices.Test = &amp;builtInTest;
+
+    RT_TRY(display.StartUp());
+    RT_TRY(pool.StartUp({32, 0, 0, 0}));
+    RT_TRY(builtInTest.StartUp({.Thread = {.Name = "bit", .Priority = rt::os::ThreadPriority::Normal()},
+                                .MailboxCapacity = 16,
+                                .UrgentMailboxCapacity = 1,
+                                .TimerCapacity = 2,
+                                .PendingRequestCapacity = 0},
+                               pool));
+    std::printf("power-up\n");
+    RT_TRY(builtInTest.Start()); // the power-up test starts
+
+    const rt::Status status{RunSteps(builtInTest, devices, display)};
+    builtInTest.RequestStop();
+    builtInTest.Join();
+    logger.RequestStop();
+    logger.Join();
+    return status;
+}
+
+int main()
+{
+    const rt::Status status{Run()};
+    if (status.HasFailed())
+    {
+        std::printf("error: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>power-up
+  Radio: Available
+  Camera: Available
+  Tracking: Available
+  power-up test finished: 4 passed, 0 failed
+one of the radios broke
+  Radio: Degraded, because RadioA Failed
+  Tracking: Degraded, because Radio Degraded, because RadioA Failed
+the lens link was lost
+  Camera: Lost, because LensLink Failed
+  Tracking: Lost, because Camera Lost, because LensLink Failed
+  fault 1 reported
+  is tracking available: no
+both recovered
+  Radio: Available
+  Camera: Available
+  Tracking: Available
+  fault 1 cleared
+the operator switched the camera off
+  Camera: SwitchedOff
+  Tracking: SwitchedOff, because Camera SwitchedOff</pre>
+</section>
+</main>
+
+<footer>RtFramework · BuiltInTest · code: <code>Src/RtExt/BuiltInTest/</code> · <a href="index.html">All components</a></footer>
+<script>
+// The page's own model of the capability levels: it follows JudgeCapability() (Src/RtExt/BuiltInTest/src/),
+// without the power-up run and without results that are Degraded.
+(function () {
+  const TESTS = ["LensLink", "CpuTemperature", "RadioA", "RadioB"];
+  const NEXT = { Passed: "Failed", Failed: "Unknown", Unknown: "Passed" };
+  let tests, isOff, caps, lines;
+  const testBox = document.getElementById("btTests"), capBox = document.getElementById("btCaps"), logBox = document.getElementById("btLog");
+  function t(i) { return { name: TESTS[i], level: tests[i] === "Passed" ? "Available" : tests[i] === "Failed" ? "Lost" : "Unknown", word: tests[i], why: "" }; }
+  function says(x) { return x.name + " " + x.word + x.why; }
+  function make(name, level, cause) { return { name: name, level: level, word: level, why: cause ? ", because " + says(cause) : "" }; }
+  function allOf(name, needs, helpers) {
+    for (const level of ["Lost", "SwitchedOff", "Unknown", "Degraded"]) {
+      const hit = needs.find(function (x) { return x.level === level; });
+      if (hit) return make(name, level, hit);
+    }
+    const weak = helpers.find(function (x) { return x.level !== "Available"; });
+    return weak ? make(name, "Degraded", weak) : make(name, "Available", null);
+  }
+  function anyOf(name, needs) {
+    const usable = needs.filter(function (x) { return x.level === "Available"; });
+    const bad = needs.find(function (x) { return x.level !== "Available"; });
+    if (usable.length) return bad ? make(name, "Degraded", needs.find(function (x) { return x.level === "Lost"; }) || bad) : make(name, "Available", null);
+    const open = needs.find(function (x) { return x.level === "Unknown"; });
+    return open ? make(name, "Unknown", open) : make(name, "Lost", needs[0]);
+  }
+  function judge() {
+    const camera = isOff ? make("Camera", "SwitchedOff", null) : allOf("Camera", [t(0)], [t(1)]);
+    const radio = anyOf("Radio", [t(2), t(3)]);
+    const now = [camera, radio, allOf("Tracking", [camera, radio], [])];
+    now.forEach(function (c, i) {
+      if (caps && caps[i].level !== c.level) {
+        lines.push(says(c));
+        if (i === 2 && c.level === "Lost") lines.push("  → fault reported");
+        if (i === 2 && caps[i].level === "Lost") lines.push("  → fault cleared");
+      }
+    });
+    caps = now;
+    while (lines.length > 8) lines.shift();
+  }
+  const COLOR = { Passed: "ok", Available: "ok", Failed: "err", Lost: "err", Degraded: "mid", SwitchedOff: "off", Unknown: "" };
+  function box(kind, name, word) { return '<div class="box ' + COLOR[word] + '"><small>' + kind + " · " + name + "</small><b>" + word + "</b></div>"; }
+  function draw() {
+    testBox.innerHTML = TESTS.map(function (n, i) { return box("test", n, tests[i]); }).join("");
+    capBox.innerHTML = caps.map(function (c) { return box("capability", c.name, c.level); }).join("");
+    logBox.textContent = lines.join("\n");
+  }
+  function init() { tests = ["Passed", "Passed", "Passed", "Passed"]; isOff = false; caps = null; lines = ["all tests passed"]; judge(); }
+  document.querySelectorAll(".bt button").forEach(function (b) { b.addEventListener("click", function () {
+    if (b.dataset.a === "reset") init();
+    else if (b.dataset.a === "off") { isOff = !isOff; judge(); }
+    else { const i = Number(b.dataset.t); tests[i] = NEXT[tests[i]]; lines.push(TESTS[i] + " " + tests[i]); judge(); }
+    draw();
+  }); });
+  init(); draw();
+})();
+</script>
+</body>
+</html>

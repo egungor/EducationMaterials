@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · WallTime</title>
+<link rel="alternate" hreflang="tr" href="../WallTime.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>WallTime<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · WALLTIME</div>
+  <h1>When was this record written?<br><span class="grad">A point on the calendar</span></h1>
+  <p class="lead"><code>rt::WallTime</code> is a point in calendar time: the time elapsed since 1970-01-01 00:00:00 UTC. It is for the time stamps of log lines, records and files. The value inside is always UTC; a time zone is only a fixed offset added when the value is shown.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="8">0</b><span>bytes</span></div><div class="stat"><b data-count="1">0</b><span>ns resolution</span></div><div class="stat"><b data-count="32">0</b><span>characters: the longest text</span></div><div class="stat"><b data-count="0">0</b><span>heap allocations</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/time/WallTime.h</code> (header only), tests: <code>Src/RtBase/tests/time/WallTimeTest.cpp</code>. The clock that gives "now": <a href="WallClock.html">the WallClock page</a>. Monotonic point and duration: <a href="Duration.html">the Duration page</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">A log line, a record or a file has to say "when"; people read it and compare it with the records of other machines. <a href="Duration.html"><code>rt::TimePoint</code></a> is not suitable for this: its zero is system boot, and it loses its meaning after a restart. <code>rt::WallTime</code> is a point on the calendar: the time elapsed since 1970-01-01 00:00:00 UTC. Instead of a bare <code>time_t</code> or <code>struct tm</code>, one typed value that is always UTC.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ A bare number and the C library</span><span>unit and time zone unclear</span></div>
+<pre class="hl">std::time_t stamp = std::time(nullptr);   // seconds? UTC?
+std::tm parts{};
+localtime_r(&amp;stamp, &amp;parts);   // depends on the machine's time zone
+char text[32];
+std::strftime(text, sizeof(text), "%F %T", &amp;parts);
+// nothing below a second; locale files may be read</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::WallTime</span><span>typed, UTC, nanoseconds</span></div>
+<pre class="hl">#include &lt;rt/time/WallTime.h&gt;
+
+const rt::WallTime stamp{rt::os::WallClock::Now()};
+text &lt;&lt; rt::InZone(stamp, 3_h);
+// 2026-12-24 15:04:31.250123+03:00
+// the offset is written in the line; the value inside is always UTC</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Write as text</button><button>Calendar fields</button><button>From a date to a point</button><button>Arithmetic</button><button>Store, send</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/text/TextBuilder.h&gt;
+#include &lt;rt/time/WallTime.h&gt;
+
+using namespace rt::literals;
+
+std::array&lt;char, 64&gt; buffer{};
+rt::TextBuilder text{buffer};
+
+text &lt;&lt; stamp;                    // 2026-12-24 12:04:31.250123Z        (UTC, Z at the end)
+text &lt;&lt; rt::InZone(stamp, 3_h);   // 2026-12-24 15:04:31.250123+03:00  (what a UTC+3 clock shows)
+// At most rt::WallTime::MaxTextLength (32) characters; if it does not fit, nothing is written.</pre></div>
+    <div class="tab">
+<pre class="hl">// Get the date and time fields from a point.
+const rt::CalendarTime utc{stamp.ToCalendar()};        // UTC
+const rt::CalendarTime local{stamp.ToCalendar(3_h)};   // what a UTC+3 clock shows
+
+if (local.Hour &gt;= 22)
+{
+    StartNightMode();
+}
+// Fields: Year, Month (1-12), Day (1-31), Hour, Minute, Second, Nanosecond</pre></div>
+    <div class="tab">
+<pre class="hl">// Turn a date into a point. Without an offset the fields are taken as UTC.
+const rt::WallTime launch{rt::WallTime::FromCalendar(
+    rt::CalendarTime{.Year = 2027, .Month = 3, .Day = 1, .Hour = 9, .Minute = 30})};
+
+// If the same fields were read on a UTC+3 clock: the point is 3 hours earlier.
+const rt::WallTime localLaunch{rt::WallTime::FromCalendar(
+    rt::CalendarTime{.Year = 2027, .Month = 3, .Day = 1, .Hour = 9, .Minute = 30}, 3_h)};</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Duration age{rt::os::WallClock::Now() - record.Stamp};   // point - point = duration
+const rt::WallTime expiry{record.Stamp + 24_h};                    // point + duration = point
+
+if (rt::os::WallClock::Now() &gt; expiry)
+{
+    Remove(record);
+}
+// rt::WallTime + rt::WallTime and rt::WallTime - rt::TimePoint do not compile.</pre></div>
+    <div class="tab">
+<pre class="hl">// The value that goes to a file or the network: nanoseconds since 1970 (64 bits, UTC).
+header.StampNanoseconds = stamp.GetSinceEpoch().GetNanoseconds();
+
+// The reading side:
+const rt::WallTime stamp{rt::WallTime::FromSinceEpoch(
+    rt::Duration::FromNanoseconds(header.StampNanoseconds))};</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>The clock that gives "now" is in RtOs: <a href="WallClock.html"><code>rt::os::WallClock::Now()</code></a>. The type on this page is only a value; it does not touch the operating system, and every function of it is <code>constexpr</code>.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">Inside there is a single <code>rt::Duration</code>: the time elapsed since 1970-01-01 00:00:00 UTC, in 64-bit nanoseconds. Turning it into a date is nothing but integer division: there is no table, no locale and no time zone database.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>Value</th></tr></thead>
+    <tbody>
+      <tr><td>Size</td><td>8 bytes, trivially copyable</td></tr>
+      <tr><td>Resolution</td><td>1 nanosecond (microseconds in the text, truncated)</td></tr>
+      <tr><td>Range</td><td>from 1677-09-21 to 2262-04-11; it does not overflow, it saturates like <code>Duration</code></td></tr>
+      <tr><td>Calendar</td><td>Gregorian; the full leap year rule (4, 100, 400)</td></tr>
+      <tr><td>Leap second</td><td>None: every day has 86 400 seconds, as operating systems count</td></tr>
+      <tr><td>Time zone</td><td>Only a fixed offset (<code>rt::Duration</code>); added when converting to a date or to text</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">Text format</h3>
+  <p class="sub">The format is fixed: the columns stay aligned, and sorting as text gives the order in time.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Call</th><th>What is written</th></tr></thead>
+    <tbody>
+      <tr><td><code>text &lt;&lt; time</code></td><td><code>2026-12-24 12:04:31.250123Z</code></td></tr>
+      <tr><td><code>text &lt;&lt; rt::InZone(time, 3_h)</code></td><td><code>2026-12-24 15:04:31.250123+03:00</code></td></tr>
+      <tr><td><code>text &lt;&lt; rt::InZone(time, -5_h)</code></td><td><code>2026-12-24 07:04:31.250123-05:00</code></td></tr>
+      <tr><td><code>text &lt;&lt; rt::InZone(time, 5_h + 30_min)</code></td><td><code>2026-12-24 17:34:31.250123+05:30</code></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>It is not for measuring durations or for deadlines</h3><p class="sub" style="margin:0">When the calendar clock is set, it jumps forwards or backwards. Timeouts, periods and durations are measured with <code>rt::TimePoint</code> and <code>rt::os::MonotonicClock</code>.</p></div></div>
+    <div class="step"><div><h3>The value is always UTC</h3><p class="sub" style="margin:0">The value that is stored, sent and compared is UTC. The offset is added only when it is shown; the records of two systems with different settings can then be compared.</p></div></div>
+    <div class="step"><div><h3>The offset is fixed</h3><p class="sub" style="margin:0">There is no daylight saving rule and no zone name ("Europe/Istanbul"). The offset comes from the configuration, and when it changes, the configuration changes.</p></div></div>
+    <div class="step"><div><h3>The fields are not checked</h3><p class="sub" style="margin:0"><code>FromCalendar()</code> does not refuse month 13 or day 0; it returns the point the arithmetic gives (January of the next year, the day before the 1st of the month). Check fields that come from outside yourself first.</p></div></div>
+    <div class="step"><div><h3>Do not trust it before the clock is set</h3><p class="sub" style="margin:0">On a system that has no real-time clock or has not been synchronised yet, the value may come out around 1970 or 2000. That is a matter of the clock, not of this type.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Arithmetic and comparison</td><td class="yes">✓</td><td>Only integer operations; saturates instead of overflowing.</td></tr>
+      <tr><td><code>ToCalendar()</code>, <code>FromCalendar()</code></td><td class="yes">✓</td><td>A fixed number of integer divisions; no loop, no table, no heap.</td></tr>
+      <tr><td><code>FormatTo()</code>, <code>text &lt;&lt; time</code></td><td class="yes">✓</td><td>A local buffer of fixed size; no <code>snprintf</code>, no locale, no heap.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why a type separate from <code>TimePoint</code>?</h3><div class="why"><p>The two clocks measure different things: one never goes back but does not know the date, the other knows the date but jumps. Thanks to separate types, code that mixes them does not compile.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why always UTC?</h3><div class="why"><p>A value stored in local time cannot be interpreted without knowing the offset it was written with. A UTC value has one meaning; the offset is added only when it is shown, and is written in the line.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why only a fixed offset?</h3><div class="why"><p>Daylight saving rules need a database (tzdata) and its updates; our targets are offline. One offset from the configuration covers the need.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why not <code>std::chrono::system_clock</code> and <code>&lt;ctime&gt;</code>?</h3><div class="why"><p>Interfaces need one concrete type. <code>localtime</code> and <code>strftime</code> read the machine's time zone and locale, and some of them use shared state. The conversion here is only integer arithmetic.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> reading a point from text (parse), time zones with rules, the day of the week.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">The time stamp of a record is printed in UTC and with two different offsets, its calendar fields are read, the time between two points is found, and the value is stored and read back. The point is built by hand so that the output is the same in every run.</p>
+  <div class="codehead"><span>WallTimeExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Turns the time stamp of a record into a calendar date, writes it with an offset of +3 hours and finds the time between two records.
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/WallTime.h&gt;
+
+#include &lt;cstdio&gt;
+
+using namespace rt::literals; // to be able to write 3_h, 90_min (only in a .cpp file)
+
+void Print(const char* label, rt::WallTime time, rt::Duration utcOffset)
+{
+    rt::FixedString&lt;48&gt; text;
+    rt::TextBuilder builder{text};
+    builder &lt;&lt; rt::InZone(time, utcOffset);
+    std::printf("%s %s\n", label, text.GetCString());
+}
+
+int main()
+{
+    // The time comes from RtOs (rt::os::WallClock::Now()); here we build it by hand so that the output is always the same.
+    const rt::WallTime started{rt::WallTime::FromCalendar(rt::CalendarTime{
+        .Year = 2026, .Month = 12, .Day = 31, .Hour = 21, .Minute = 30, .Second = 15, .Nanosecond = 250'123'000})};
+    const rt::Duration localOffset{3_h}; // the offset from the configuration: UTC+3
+
+    Print("UTC            :", started, rt::Duration::Zero());
+    Print("local (+3)      :", started, localOffset); // the same point; only the time shown changes
+    Print("local (-5)      :", started, -5_h);
+
+    // Calendar fields: the year has changed in local time, but not in UTC.
+    const rt::CalendarTime utc{started.ToCalendar()};
+    const rt::CalendarTime local{started.ToCalendar(localOffset)};
+    std::printf("UTC year / local year: %d / %d\n", static_cast&lt;int&gt;(utc.Year), static_cast&lt;int&gt;(local.Year));
+
+    // point + duration = point, point - point = duration: the same rules as rt::TimePoint.
+    const rt::WallTime finished{started + 90_min + 4_s};
+    Print("end (+3)        :", finished, localOffset);
+    std::printf("duration            : %lld seconds\n", static_cast&lt;long long&gt;((finished - started).GetSeconds()));
+
+    // The value that goes to a file or the network: the time since 1970, always UTC.
+    std::printf("stored value        : %lld ns\n", static_cast&lt;long long&gt;(started.GetSinceEpoch().GetNanoseconds()));
+    const rt::WallTime restored{rt::WallTime::FromSinceEpoch(started.GetSinceEpoch())};
+    std::printf("read back the same  : %s\n", restored == started ? "yes" : "no");
+
+    // Leap year: 2024 has a 29 February, 2100 does not.
+    Print("28 Feb 2024 + 1 :", rt::WallTime::FromCalendar(rt::CalendarTime{.Year = 2024, .Month = 2, .Day = 28}) + 24_h,
+          rt::Duration::Zero());
+    Print("28 Feb 2100 + 1 :", rt::WallTime::FromCalendar(rt::CalendarTime{.Year = 2100, .Month = 2, .Day = 28}) + 24_h,
+          rt::Duration::Zero());
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>UTC            : 2026-12-31 21:30:15.250123Z
+local (+3)      : 2027-01-01 00:30:15.250123+03:00
+local (-5)      : 2026-12-31 16:30:15.250123-05:00
+UTC year / local year: 2026 / 2027
+end (+3)        : 2027-01-01 02:00:19.250123+03:00
+duration            : 5404 seconds
+stored value        : 1798752615250123000 ns
+read back the same  : yes
+28 Feb 2024 + 1 : 2024-02-29 00:00:00.000000Z
+28 Feb 2100 + 1 : 2100-03-01 00:00:00.000000Z</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The three lines show the same point; only the time shown and the offset at the end change. In UTC+3 the year has already become 2027, in UTC it is still 2026: code that looks at the date must know which offset it looks with. The stored value does not depend on the offset. 2100 is not a leap year; the day after 28 February is 1 March.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · WallTime · code: <code>Src/RtBase/include/rt/time/WallTime.h</code> · <a href="index.html">All components</a></footer>
+</body>
+</html>

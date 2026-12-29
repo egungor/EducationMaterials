@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · ActiveObject</title>
+<link rel="alternate" hreflang="tr" href="../ActiveObject.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.applink { display: block; text-decoration: none; color: inherit }
+.applink svg { width: 100%; height: 84px; display: block; border-radius: 8px; background: var(--inset); margin-bottom: 12px }
+.applink h3 { color: var(--info) }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.mb { display: grid; gap: 12px }
+.mb .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.mb .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px }
+.mb .box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.mb .box small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 6px }
+.mb .q { display: flex; flex-wrap: wrap; gap: 6px; min-height: 32px }
+.mb .m { font-family: var(--mono); font-size: 12.5px; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--line) }
+.mb .m.u { border-color: var(--err); color: var(--err) }
+.mb .m.t { border-color: var(--busy); color: var(--busy) }
+.mb .m.n { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ok-ink) }
+.mb .m.e { color: var(--muted); border-style: dashed }
+.mb .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 66px; overflow-wrap: anywhere; white-space: pre-wrap }
+.flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 14px }
+.flow div { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); font-size: 14px }
+.flow b { display: block; font-family: var(--mono); font-size: 13px; margin-bottom: 4px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>core<span>::</span>ActiveObject<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#apps">Applications</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTCORE · ACTIVEOBJECT</div>
+  <h1>A component with a thread of its own:<br><span class="grad">messages arrive, are handled in order, no locks</span></h1>
+  <p class="lead"><code>rt::core::ActiveObject</code> is the skeleton of a component with a thread: one thread, one mailbox and an <code>OnMessage(const T&amp;)</code> for every type of message it handles. Other threads call the public functions of the component; those functions only <code>Post</code> a message and return at once.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>thread + 1 mailbox</span></div><div class="stat"><b data-count="2">0</b><span>levels: urgent, normal</span></div><div class="stat"><b data-count="0">0</b><span>heap: run phase</span></div><div class="stat"><b data-count="0">0</b><span>locks: inside the component</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtCore/include/rt/core/ActiveObject.hpp</code>, <code>System.hpp</code>, <code>MessagePool.h</code> and <code>Src/RtCore/src/</code>; tests: <code>Src/RtCore/tests/</code>. This page describes the core: commands, life cycle, timers and <code>System</code>. One component asking another a question: <a href="ReplyTo.html">ReplyTo</a>; announcing an event to several components: <a href="Topic.html">Topic</a>; sending a message to a component in another process: <a href="IpcReceiver.html">IpcReceiver</a>. The parts underneath: <a href="Thread.html">Thread</a>, <a href="MessagePool.html">MessagePool</a>, <a href="Mutex.html">Mutex</a>, <a href="Semaphore.html">Semaphore</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">The classic form of a component with a thread: a thread, a queue, base class pointers in the queue, and in the handler a cast with a <code>switch</code> on the message type. For every new message somebody writes an enum value, a <code>case</code>, a cast and mostly a factory; a forgotten <code>case</code> is silently ignored.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>By hand: thread + queue + <code>switch</code></th><th><code>rt::core::ActiveObject</code></th></tr></thead>
+    <tbody>
+      <tr><td>A new message type</td><td>An enum value, a <code>case</code>, a cast, a factory</td><td>A struct, a name in the <code>Handles</code> list, an <code>OnMessage</code></td></tr>
+      <tr><td>A forgotten handler</td><td>Silently ignored at run time</td><td>Does not compile</td></tr>
+      <tr><td>A cast to the wrong type</td><td>Possible</td><td>There is no cast: the dispatch is generated from the type</td></tr>
+      <tr><td>Memory of the messages</td><td>A factory per type</td><td>One pool in the process; a block goes back by itself when it has been handled</td></tr>
+      <tr><td>A public function</td><td>Sometimes runs at once, sometimes puts it into the queue</td><td>Always the same: it does a <code>Post</code>, the work is done in the component's thread</td></tr>
+      <tr><td>A full queue</td><td>Mostly the new message is dropped silently</td><td>Returns <code>Busy</code> and is counted</td></tr>
+      <tr><td>Priority</td><td>A single queue</td><td>Two levels: urgent first</td></tr>
+      <tr><td>Timer</td><td>A separate mechanism</td><td>A timer is a message too: the same <code>OnMessage</code></td></tr>
+      </tbody></table></div>
+  <div class="tip"><b>✓</b><span><b>What you gain.</b> Only the component's own thread touches its state; the handlers run one at a time. That is why there is <b>no lock</b> inside the component and no data race can happen.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Write a component</button><button>Start, stop</button><button>Hooks</button><button>Timer</button><button>Results</button><button>System</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/core/ActiveObject.hpp&gt;
+
+struct SetSpeedCommand { int Rpm; };     // the messages: ordinary structs, before the class
+struct EmergencyStopCommand {};
+
+class Motor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SetSpeedCommand, EmergencyStopCommand&gt;&gt;
+{
+public:
+    // Public functions only do a Post; there is no business logic in them.
+    rt::Status SetSpeed(int rpm) { return Post(SetSpeedCommand{.Rpm = rpm}); }
+    rt::Status EmergencyStop()   { return PostUrgent(EmergencyStopCommand{}); }
+
+private:
+    // Runs in the motor's own thread, one at a time.
+    virtual void OnMessage(const SetSpeedCommand&amp; message) override { target = message.Rpm; }
+    virtual void OnMessage(const EmergencyStopCommand&amp; message) override { target = 0; }
+
+    int target{0};                        // without a lock: only this thread touches it
+};</pre></div>
+    <div class="tab">
+<pre class="hl">rt::core::MessagePool pool;               // one per process
+Motor motor;
+
+RT_TRY(pool.StartUp({64, 16, 0, 0}));     // the numbers of blocks of 64 / 256 / 1024 / 4096 bytes
+
+const rt::core::ActiveObjectSettings settings{
+    .Thread = {.Name = "motor", .Priority = rt::os::ThreadPriority::Normal()},
+    .MailboxCapacity = 32,
+    .UrgentMailboxCapacity = 4,
+    .TimerCapacity = 2,
+    .PendingRequestCapacity = 0};         // none of them has a default
+
+RT_TRY(motor.StartUp(settings, pool));    // the mailbox is built, OnInit() runs; there is no thread
+RT_TRY(motor.Start());                    // thread: OnStart(), then the loop
+
+motor.RequestStop();                      // returns at once; what is in the queue is still handled
+motor.Join();                             // OnStop() has run, the thread has ended</pre></div>
+    <div class="tab">
+<pre class="hl">class Sensor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;PollTick&gt;&gt;
+{
+private:
+    // Inside StartUp(), in the caller's thread. Everything that can fail or allocates memory is here.
+    virtual rt::Status OnInit() override
+    {
+        RT_TRY(device.Open("/dev/sensor0"));
+        return rt::Ok();                  // if it returns an error, StartUp() fails with that error
+    }
+
+    // In its own thread, before the first message. Cannot return an error.
+    virtual void OnStart() override { poll = StartPeriodicTimer(10_ms, PollTick{}); }
+
+    // In its own thread, after the last message.
+    virtual void OnStop() override { device.Close(); }
+    ...
+};</pre></div>
+    <div class="tab">
+<pre class="hl">rt::core::TimerHandle poll;
+rt::core::TimerHandle watchdog;
+
+poll = StartPeriodicTimer(10_ms, PollTick{});          // every 10 ms: OnMessage(const PollTick&amp;)
+watchdog = StartOneShotTimer(500_ms, LinkTimeout{});   // once, after 500 ms
+
+if (!poll.IsValid()) { /* the timer list is full or the pool has no block */ }
+
+static_cast&lt;void&gt;(RestartTimer(watchdog));   // start the time again from now (as data comes in)
+CancelTimer(poll);                           // a stale handle does no harm
+if (IsTimerActive(watchdog)) { ... }
+
+// Timer functions are called only from the component's own thread:
+// from a handler, from OnStart() or from OnInit().</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Status status{motor.SetSpeed(1200)};
+
+status.IsOk();                                      // it is in the queue (this does not mean it was handled)
+status.HasFailedWith(rt::ErrKind::Busy);            // the mailbox is full
+status.HasFailedWith(rt::ErrKind::NoResources);     // the pool has no block of that size left
+status.HasFailedWith(rt::ErrKind::InvalidState);    // StartUp() was not called, or it is stopping
+
+// If a loss is acceptable, ignore the result deliberately:
+static_cast&lt;void&gt;(display.ShowSpeed(rpm));
+
+const rt::core::ActiveObjectCounters counters{motor.GetCounters()};
+// HandledCount, RejectedCount, MailboxPeak, UrgentMailboxPeak, LateReplyCount, TimerOverrunCount</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/core/System.hpp&gt;
+
+rt::core::System&lt;3&gt; system;               // an optional helper
+system.Add(logger, loggerSettings);       // the order of Add = the order of starting
+system.Add(motor, motorSettings);
+system.Add(panel, panelSettings);
+
+RT_TRY(system.StartUp(pool));             // the OnInit() of all of them has run; there is no thread
+RT_TRY(system.Start());                   // the threads run
+...
+system.Stop();                            // in reverse order, one by one: panel, motor, logger
+
+// If one of them fails: system.GetFailedName() tells which one.</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">Every component has a mailbox: two queues of fixed capacity (urgent and normal). <code>Post()</code> runs in the caller's thread and has four steps: take a block from the pool, build the message in it, put it into the queue, wake the component. The component's thread looks at these in order: urgent messages, timers that are due, one normal message.</p>
+  <div class="card mb">
+    <div class="cols">
+      <div class="box"><small>urgent queue (capacity 2)</small><div class="q" id="mbU"></div></div>
+      <div class="box"><small>normal queue (capacity 4)</small><div class="q" id="mbN"></div></div>
+      <div class="box"><small>timer list</small><div class="q" id="mbT"></div></div>
+    </div>
+    <div class="row"><button class="btn pri" data-a="post">Post()</button><button class="btn" data-a="urgent">PostUrgent()</button><button class="btn" data-a="timer">Make the timer due</button><button class="btn pri" data-a="step">Thread: one step</button><button class="btn" data-a="stop">RequestStop()</button><button class="btn" data-a="reset">Reset</button></div>
+    <div class="log" id="mbLog"></div>
+    <div class="row" style="color:var(--muted);font-size:13px" id="mbSt"></div>
+  </div>
+  <p class="sub" style="margin-top:14px">Try it: fill the normal queue, then do a <code>PostUrgent()</code> and see with "Thread: one step" which one is handled first. When the queue is full, <code>Post()</code> does not wait: it returns <code>Busy</code>.</p>
+  <div class="card" style="overflow:auto;margin-top:4px"><table class="tbl">
+    <thead><tr><th>Code</th><th>Which thread</th><th>When</th></tr></thead>
+    <tbody>
+      <tr><td><code>OnInit()</code></td><td>The caller's (start-up)</td><td>Inside <code>StartUp()</code>; can return an error, can allocate memory</td></tr>
+      <tr><td><code>OnStart()</code>, <code>OnStop()</code></td><td>The component's own thread</td><td>Before the loop / after the last message</td></tr>
+      <tr><td><code>OnMessage(const T&amp;)</code></td><td>The component's own thread</td><td>One at a time: urgent, timers that are due, then one normal message</td></tr>
+      <tr><td>A public function (<code>motor.SetSpeed()</code>)</td><td>The caller's</td><td>Returns at once</td></tr>
+      </tbody></table></div>
+  <div class="flow"><div><b>StartUp(settings, pool)</b>The mailbox and the timer list are allocated, <code>OnInit()</code> runs. There is no thread; a <code>Post()</code> is accepted and waits.</div><div><b>Start()</b>The thread is created: <code>OnStart()</code>, then the loop.</div><div><b>RequestStop()</b>A new <code>Post()</code> is refused, timers do not run; what is in the queues is handled.</div><div><b>Join()</b><code>OnStop()</code> has run, the thread has ended. A component lives once.</div></div>
+  <div class="note" style="margin-top:16px"><b>ℹ</b><span><b>Timers.</b> There is no separate timer thread: the loop waits "until a message comes or until the nearest timer". The message of a timer is built once, when the timer is started; when it is due it needs neither a block from the pool nor a place in the mailbox, so a tick cannot be lost. A periodic timer stays on the grid of its first tick (no drift); if the component is late by more than a period, the missed ticks are not run one after the other but skipped, and counted by <code>GetTimerOverrunCount()</code>.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>A public function only does a <code>Post</code></h3><p class="sub" style="margin:0">There is no business logic in it and it does not touch the component's state. There is no function that "sometimes does it at once, sometimes puts it into the queue": the caller always knows in which thread the work runs.</p></div></div>
+    <div class="step"><div><h3>A handler does not wait</h3><p class="sub" style="margin:0">No sleep, no blocking receive, no <code>Join()</code>, no long file work. While a handler runs, all other messages and timers of the component wait. What has to be waited for is a timer or a reply message (<a href="ReplyTo.html">ReplyTo</a>).</p></div></div>
+    <div class="step"><div><h3>Do not keep the message, copy it</h3><p class="sub" style="margin:0">When <code>OnMessage(const T&amp;)</code> returns, the block goes back to the pool. Copy what you need later into a member; do not keep a reference to it or its address.</p></div></div>
+    <div class="step"><div><h3>Look at the result of Post</h3><p class="sub" style="margin:0"><code>Busy</code> and <code>NoResources</code> are mistakes in sizing and are visible in the counters. Where a loss is acceptable, ignore the result deliberately with <code>static_cast&lt;void&gt;</code>.</p></div></div>
+    <div class="step"><div><h3>Message names must not clash with the functions of the base class</h3><p class="sub" style="margin:0">A message struct named <code>Start</code>, <code>Join</code> or <code>StartUp</code> cannot be seen inside the component: the member function of the same name hides it. Use names such as <code>StartCommand</code>, <code>SpeedChanged</code>.</p></div></div>
+    <div class="step"><div><h3>Large data goes in the message as an <code>rt::Owned&lt;T&gt;</code></h3><p class="sub" style="margin:0">A message can have at most 4096 bytes (a larger one does not compile). Take a large buffer from your own <a href="SharedPool.html"><code>rt::SharedPool</code></a> and put its owner into the message: it moves without a copy.</p></div></div>
+    <div class="step"><div><h3>The pool is built first and destroyed last</h3><p class="sub" style="margin:0"><code>StartUp()</code> of <code>rt::core::MessagePool</code> is called before all components, and it outlives all of them.</p></div></div>
+    <div class="step"><div><h3>A tight control loop is not an ActiveObject</h3><p class="sub" style="margin:0">Timers are for periods of milliseconds and above. A loop with microsecond accuracy is written with a plain <a href="Thread.html"><code>rt::os::Thread</code></a> and <a href="ThisThread.html"><code>SleepUntil()</code></a>.</p></div></div>
+  </div>
+  <div class="warn"><b>!</b><span><b>Programming errors (<code>RT_ASSERT</code>):</b> destroying a running component without a <code>Join()</code>; <code>Start()</code> before <code>StartUp()</code>; a second <code>StartUp()</code>; calling timer functions from another thread; a timer duration that is zero or infinite.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Post()</code>, <code>PostUrgent()</code></td><td class="yes">✓</td><td>Does not wait, uses no heap. The pool is lock-free; the mutex of the mailbox is held for a few instructions and has priority inheritance.</td></tr>
+      <tr><td><code>OnMessage()</code> dispatch</td><td class="yes">✓</td><td>A call through a function pointer; no <code>switch</code> and no search.</td></tr>
+      <tr><td>Start / cancel / restart a timer</td><td class="yes">✓</td><td>Walks through a list of fixed size (as many steps as the capacity); no heap.</td></tr>
+      <tr><td><code>RequestStop()</code>, <code>GetCounters()</code></td><td class="yes">✓</td><td>Does not wait.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Start()</code></td><td class="no">✗</td><td>Allocates memory, creates a thread: only in the start-up phase.</td></tr>
+      <tr><td><code>Join()</code>, <code>TryJoinFor()</code></td><td class="no">✗</td><td>Waits for the thread to end: at shutdown.</td></tr>
+      <tr><td><code>Post()</code> from an interrupt</td><td class="no">✗</td><td>The mailbox uses a mutex. On the supported targets application code does not run in an interrupt.</td></tr>
+      </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>A test verifies that the heap is not used in the run phase: <code>ActiveObjectTest.RunPhaseDoesNotUseTheHeap</code> (<a href="AllocGuard.html">AllocGuard</a>).</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why a template and not a code generator?</h3><div class="why"><p>The compiler generates the dispatch from the <code>Handles&lt;...&gt;</code> list: no tool, no YAML, no build step is needed. If a generator is added later, it will sit on top of this form (a message catalog, a thin base, a system model); a component written by hand does not change.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why do messages have no numbers?</h3><div class="why"><p>A component's own messages concern nobody else; a common enum would make everybody recompile for every new message. Only messages that cross the process boundary get a number.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why two levels and not three?</h3><div class="why"><p>Two are enough to solve the problem "stop waits because of a flood of data". A third lane would burden every component with one more capacity and one more decision.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does a full mailbox not block?</h3><div class="why"><p>A sender that waits takes the slowness of the receiver into its own deadline, and if two components wait for each other there is a deadlock. Refusing makes the problem visible: a result and a counter.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does starting have two steps?</h3><div class="why"><p>The mailboxes of all components are ready before the first thread runs: a message sent from <code>OnStart()</code> to another component is not lost. And everything that can fail is done in one place, while there are no threads.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>RequestStop()</code> empty the queues?</h3><div class="why"><p>It would be a surprise if a message that was accepted (that returned <code>Ok</code>) were not handled. For work that must stop at once, use an urgent message and a flag in the handler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a timer a message?</h3><div class="why"><p>A single mechanism: the work of a timer also runs in the same thread, with the same form of handler, in line with the others. There is no separate <code>OnTick()</code> or callback thread.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is <code>Post()</code> protected?</h3><div class="why"><p>What a component offers to the outside is its functions, not its message types. So the callers do not change when the messages do.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> an executor that runs several components in one thread, a last-value channel, rate groups, measuring the waiting time in the mailbox, a code generator.</span></div>
+</section>
+
+<section id="apps">
+  <div class="eyebrow">07 · EXAMPLE APPLICATIONS</div>
+  <h2>Two larger examples</h2>
+  <p class="sub">The small example below shows a single component. To see how the parts are used together there are two complete applications; each has a page of its own that explains the code, the architecture and the flow step by step. Both are run by <code>ctest</code> every time.</p>
+  <div class="grid g2">
+    <a class="card applink" href="AppThermostat.html">
+      <svg viewBox="0 0 240 70" aria-hidden="true"><rect x="0" y="0" width="92" height="70" fill="var(--busy-bg)"/><rect x="132" y="0" width="14" height="70" fill="var(--busy-bg)"/><rect x="184" y="0" width="14" height="70" fill="var(--busy-bg)"/><line x1="0" y1="14" x2="240" y2="14" stroke="var(--info)" stroke-width="1.5" stroke-dasharray="6 4"/><polyline points="0,62 92,12 132,26 146,14 184,26 198,14 232,24" fill="none" stroke="var(--ok)" stroke-width="2.5" stroke-linejoin="round"/></svg>
+      <h3>1 · Tank heating control</h3>
+      <p>One process, four components: a simulated tank, a controller with hysteresis, a panel, a recorder. Commands, periodic and one-shot timers (a watchdog), two topics, request / reply and <code>System</code>, all together. When the sensor fails, the watchdog puts the system into a safe state.</p>
+    </a>
+    <a class="card applink" href="AppRecorder.html">
+      <svg viewBox="0 0 240 70" aria-hidden="true"><rect x="4" y="8" width="70" height="54" rx="8" fill="none" stroke="var(--line)" stroke-width="1.5" stroke-dasharray="5 4"/><rect x="166" y="8" width="70" height="54" rx="8" fill="none" stroke="var(--err)" stroke-width="1.5" stroke-dasharray="5 4"/><rect x="94" y="8" width="52" height="16" rx="5" fill="var(--busy-bg)" stroke="var(--busy)"/><rect x="94" y="34" width="52" height="28" rx="5" fill="var(--info-bg)" stroke="var(--info-line)"/><rect x="100" y="41" width="8" height="8" rx="2" fill="var(--ok-bg)" stroke="var(--ok-line)"/><rect x="112" y="41" width="8" height="8" rx="2" fill="var(--busy-bg)" stroke="var(--busy)"/><rect x="124" y="41" width="8" height="8" rx="2" fill="var(--busy-bg)" stroke="var(--busy)"/><rect x="136" y="41" width="6" height="8" rx="2" fill="var(--err-bg)" stroke="var(--err)"/><path d="M74 16H94M146 16H166" stroke="var(--muted)" stroke-width="1.5"/><path d="M74 48H94M146 48H166" stroke="var(--info)" stroke-width="1.5" stroke-dasharray="2 3"/></svg>
+      <h3>2 · Recording with two processes</h3>
+      <p>A time-critical sampler and a slow recorder in separate processes. The data is in an <code>IpcPool</code> in shared memory; only its handle goes between the processes. The recorder crashes and starts again; the sampler goes on working without waiting. POSIX only.</p>
+    </a>
+  </div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">08 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A motor component: it takes speed commands, ramps towards the target with a periodic timer, and locks on an emergency stop. Five messages are sent before the thread starts; that is why the output is the same in every run.</p>
+  <div class="codehead"><span>ActiveObjectExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A motor component: it has its own thread and mailbox. Other threads only call its public
+// functions; the work is done in the motor's own thread, in order.
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+// The component's own messages: ordinary structs. They have no numbers and are not in a shared file.
+struct SetSpeedCommand
+{
+    int Rpm{0};
+};
+struct EmergencyStopCommand
+{
+};
+struct ResetCommand
+{
+};
+struct RampTick // the message of the timer
+{
+};
+
+class Motor final
+    : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SetSpeedCommand, EmergencyStopCommand, ResetCommand, RampTick&gt;&gt;
+{
+public:
+    // Public functions only do a Post: the caller does not wait, the work is done later in the motor's thread.
+    rt::Status SetSpeed(int rpm) { return Post(SetSpeedCommand{.Rpm = rpm}); }
+    rt::Status Reset() { return Post(ResetCommand{}); }
+    rt::Status EmergencyStop() { return PostUrgent(EmergencyStopCommand{}); } // goes ahead of those in line
+
+    bool WaitUntilTargetReached() { return targetReached.TryTakeFor(5_s); }
+
+private:
+    // Runs inside StartUp(), in the caller's thread: everything that can return an error is here.
+    virtual rt::Status OnInit() override { return targetReached.StartUp(0, 1); }
+
+    // In the motor's own thread, before the first message.
+    virtual void OnStart() override { std::printf("[motor] the thread runs\n"); }
+
+    virtual void OnStop() override { std::printf("[motor] stopping: speed %d rpm\n", speed); }
+
+    virtual void OnMessage(const SetSpeedCommand&amp; message) override
+    {
+        if (isLocked)
+        {
+            std::printf("[motor] SetSpeed(%d) ignored: locked after the emergency stop\n", message.Rpm);
+            return;
+        }
+        target = message.Rpm;
+        std::printf("[motor] target %d rpm\n", target);
+        if (!IsTimerActive(ramp))
+        {
+            ramp = StartPeriodicTimer(2_ms, RampTick{}); // OnMessage(const RampTick&amp;) every 2 ms
+        }
+    }
+
+    virtual void OnMessage(const EmergencyStopCommand&amp; /*message*/) override
+    {
+        CancelTimer(ramp);
+        speed = 0;
+        target = 0;
+        isLocked = true;
+        std::printf("[motor] EMERGENCY STOP: speed 0, locked\n");
+    }
+
+    virtual void OnMessage(const ResetCommand&amp; /*message*/) override
+    {
+        isLocked = false;
+        std::printf("[motor] reset: unlocked\n");
+    }
+
+    virtual void OnMessage(const RampTick&amp; /*message*/) override
+    {
+        speed += (target &gt; speed) ? RampStep : -RampStep;
+        std::printf("[motor] tick: speed %d rpm\n", speed);
+        if (speed == target)
+        {
+            CancelTimer(ramp); // cancelling it from its own handler is allowed
+            targetReached.Give();
+        }
+    }
+
+    static constexpr int RampStep{100};
+
+    // Only the motor's thread touches these: no lock is needed.
+    int speed{0};
+    int target{0};
+    bool isLocked{false};
+    rt::core::TimerHandle ramp;
+    rt::os::Semaphore targetReached; // to tell main
+};
+
+rt::core::MessagePool pool; // the only message pool of the process
+Motor motor;
+
+int main()
+{
+    // Start-up phase: the pool, then the component. The heap is not used after this.
+    if (!pool.StartUp({16, 0, 0, 0}).IsOk()) // 16 blocks of 64 bytes are enough
+    {
+        return 1;
+    }
+    const rt::core::ActiveObjectSettings settings{
+        .Thread = {.Name = "motor", .Priority = rt::os::ThreadPriority::Normal()},
+        .MailboxCapacity = 8,
+        .UrgentMailboxCapacity = 2,
+        .TimerCapacity = 1,
+        .PendingRequestCapacity = 0};
+    if (!motor.StartUp(settings, pool).IsOk()) // the mailbox is built, OnInit() has run; there is no thread yet
+    {
+        return 1;
+    }
+
+    // What is sent while there is no thread waits in the mailbox. EmergencyStop is sent last, but it is urgent.
+    const bool isQueued{motor.SetSpeed(200).IsOk() &amp;&amp; motor.SetSpeed(400).IsOk() &amp;&amp; motor.Reset().IsOk() &amp;&amp;
+                        motor.SetSpeed(300).IsOk() &amp;&amp; motor.EmergencyStop().IsOk()};
+    std::printf("[main] 5 messages are in the queue: %s (none of them handled yet)\n", isQueued ? "yes" : "no");
+
+    if (!motor.Start().IsOk()) // the thread starts: the urgent one first, then the others in the order in which they were sent
+    {
+        return 1;
+    }
+    if (!motor.WaitUntilTargetReached())
+    {
+        return 1;
+    }
+
+    motor.RequestStop(); // no new message is accepted; what is in the queues is handled, then the thread ends
+    motor.Join();
+
+    const rt::Status late{motor.SetSpeed(100)};
+    std::printf("[main] SetSpeed after the stop: %s\n",
+                late.HasFailedWith(rt::ErrKind::InvalidState) ? "InvalidState" : "unexpected result");
+
+    const rt::core::ActiveObjectCounters counters{motor.GetCounters()};
+    std::printf("[main] handled: %llu, refused: %u, most waiting in the mailbox: %zu normal + %zu urgent\n",
+                static_cast&lt;unsigned long long&gt;(counters.HandledCount), counters.RejectedCount, counters.MailboxPeak,
+                counters.UrgentMailboxPeak);
+    std::printf("[main] blocks still out of the pool: %zu\n", pool.GetUsedCount(0));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>[main] 5 messages are in the queue: yes (none of them handled yet)
+[motor] the thread runs
+[motor] EMERGENCY STOP: speed 0, locked
+[motor] SetSpeed(200) ignored: locked after the emergency stop
+[motor] SetSpeed(400) ignored: locked after the emergency stop
+[motor] reset: unlocked
+[motor] target 300 rpm
+[motor] tick: speed 100 rpm
+[motor] tick: speed 200 rpm
+[motor] tick: speed 300 rpm
+[motor] stopping: speed 300 rpm
+[main] SetSpeed after the stop: InvalidState
+[main] handled: 8, refused: 0, most waiting in the mailbox: 4 normal + 1 urgent
+[main] blocks still out of the pool: 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> <code>EmergencyStop()</code> was sent last but handled first: the urgent queue is always emptied first. The two <code>SetSpeed</code> sent before it were ignored because of the lock; <code>Reset</code> and the third <code>SetSpeed</code> were handled in the order in which they were sent. The three ticks are the same <code>RampTick</code> block given to the handler three times: no new block was taken from the pool. "handled: 8" is five messages and three ticks. The <code>SetSpeed</code> after the stop was not lost silently: it returned <code>InvalidState</code>. No member of <code>Motor</code> has a lock: only the motor's thread touches <code>speed</code>, <code>target</code> and <code>isLocked</code>.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · ActiveObject · code: <code>Src/RtCore/include/rt/core/ActiveObject.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+// The page's own model of the mailbox and the loop (rt::core::detail::Mailbox, ActiveObjectCore::Run):
+// two bounded queues, urgent first, then due timers, then one normal message; a full queue refuses.
+(function () {
+  const CAP = 4, UCAP = 2;
+  let normal, urgent, timerDue, open, next, lines, handled, rejected;
+  const qn = document.getElementById("mbN"), qu = document.getElementById("mbU"), qt = document.getElementById("mbT"), log = document.getElementById("mbLog"), st = document.getElementById("mbSt");
+  function init() { normal = []; urgent = []; timerDue = false; open = true; next = 1; lines = ["StartUp() + Start(): the thread sleeps, the mailbox is empty"]; handled = 0; rejected = 0; }
+  function say(t) { lines.push(t); if (lines.length > 3) { lines.shift(); } }
+  function fill(el, items, cls, cap) {
+    el.innerHTML = "";
+    items.forEach(function (x) { const e = document.createElement("span"); e.className = "m " + cls; e.textContent = x; el.appendChild(e); });
+    for (let i = items.length; i < cap; i += 1) { const e = document.createElement("span"); e.className = "m e"; e.textContent = "empty"; el.appendChild(e); }
+  }
+  function draw() {
+    fill(qu, urgent, "u", UCAP); fill(qn, normal, "n", CAP); fill(qt, timerDue ? ["PollTick: due"] : [], "t", 1);
+    log.textContent = lines.join("\n");
+    st.textContent = "handled:" + handled + " · refused:" + rejected + " · " + (open ? "accepts messages" : "RequestStop() was called");
+  }
+  function post(q, cap, name, label) {
+    if (!open) { say(label + " → InvalidState: the component is stopping"); return; }
+    if (q.length === cap) { rejected += 1; say(label + " → Busy: the queue is full, the message was refused and counted"); return; }
+    q.push(name + next); next += 1; say(label + " → Ok: in the queue (not handled yet)");
+  }
+  function act(a) {
+    if (a === "reset") { init(); }
+    else if (a === "post") { post(normal, CAP, "Cmd", "Post()"); }
+    else if (a === "urgent") { post(urgent, UCAP, "Urg", "PostUrgent()"); }
+    else if (a === "timer") { if (!open) { say("no timer runs in a component that is stopping"); } else { timerDue = true; say("the timer is due: it does not go into the mailbox, it waits in the list"); } }
+    else if (a === "stop") { open = false; timerDue = false; say("RequestStop(): no new messages, no timers; what is in the queues will be handled"); }
+    else if (a === "step") {
+      if (urgent.length > 0) { handled += 1; say("thread: OnMessage(" + urgent.shift() + ")  ← urgent always first"); }
+      else if (timerDue) { timerDue = false; handled += 1; say("thread: OnMessage(PollTick)  ← a due timer, before the normal messages"); }
+      else if (normal.length > 0) { handled += 1; say("thread: OnMessage(" + normal.shift() + ")  ← one normal message, then it looks at urgent again"); }
+      else if (!open) { say("the queues are empty and the component is stopping: OnStop(), the thread ends"); }
+      else { say("nothing to do: the thread sleeps (until a message or the nearest timer)"); }
+    }
+    draw();
+  }
+  document.querySelectorAll(".mb button").forEach(function (b) { b.addEventListener("click", function () { act(b.dataset.a); }); });
+  init(); draw();
+})();
+</script>
+</body>
+</html>

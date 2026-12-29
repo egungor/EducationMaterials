@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · IpcPool</title>
+<link rel="alternate" hreflang="tr" href="../IpcPool.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.blocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 10px 0 12px }
+.block { border: 1px dashed var(--line); border-radius: 10px; padding: 8px 10px; background: var(--bg2); font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.block b { display: block; color: var(--ink); font-weight: 600; margin-bottom: 2px }
+.block.own1 { border: 1px solid var(--ok-line); background: var(--ok-bg) }
+.block.own2 { border: 1px solid var(--busy-line); background: var(--busy-bg) }
+.block.transit { border: 2px dotted var(--busy-line) }
+.procs { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-bottom: 12px }
+.proc { border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: var(--bg2); min-width: 0 }
+.proc h4 { margin: 0 0 4px; font: 600 14px var(--mono); color: var(--ink) }
+.proc .state { font: 500 12px var(--mono); color: var(--dim); margin-bottom: 10px; overflow-wrap: anywhere }
+.proc.down { border-style: dashed; opacity: .75 }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>IpcPool<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · IPCPOOL</div>
+  <h1>Hand over large data<br><span class="grad">without copying it</span></h1>
+  <p class="lead"><code>rt::os::IpcPool&lt;T&gt;</code> is a pool of blocks of a fixed size that is shared between processes. A process takes a block and fills it, sends the block's small handle in an <a href="IpcQueue.html"><code>IpcQueue</code></a> message, and the other process takes the block over, reads it in place and frees it. The data is never copied; every block has a single owner at every moment.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>copies: the data stays in the block</span></div>
+    <div class="stat"><b data-count="8">0</b><span>bytes: the handle that goes through the queue</span></div>
+    <div class="stat"><b data-count="1">0</b><span>atomic step: every change of ownership</span></div>
+    <div class="stat"><b data-count="0">0</b><span>locks and system calls in the run phase</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/IpcPool.hpp</code> and <code>Src/RtOs/src/common/IpcPool.cpp</code>, tests: <code>Src/RtOs/tests/IpcPoolTest.cpp</code> (with real processes), measuring program: <code>Src/RtOs/benchmarks/IpcBenchmark.cpp</code>. The memory is an <a href="SharedMemory.html"><code>rt::os::SharedMemory</code></a> region; because that has no back end on Windows, <code>StartUp()</code> returns <code>NotSupported</code> there. Between the threads of one process this type is not needed: use <a href="ObjectPool.html"><code>rt::ObjectPool</code></a> and <a href="MessageQueue.html"><code>rt::os::MessageQueue</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Raw <code>SharedMemory</code> gives only bytes: which part is free, who writes, and what happens to the parts held by a process that crashes has to be solved by every project itself. That is the hardest part, and <code>IpcPool</code> solves it once.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Managing a raw region by hand</span><span>unclear ownership</span></div>
+<pre class="hl">// An "in use" flag is in the region.
+if (!slot.IsUsed)        // two processes can both
+{                        // see "free" at the same time
+    slot.IsUsed = true;
+    Fill(slot.Data);
+}
+
+// If the process crashes here, the slot stays
+// "in use" forever.
+// The reader can read before the writer has finished.
+// An old offset can point to
+// a slot that has been reused.</pre></div>
+    <div class="good"><div class="codehead"><span>✓ IpcPool</span><span>a single owner at every moment</span></div>
+<pre class="hl">const rt::os::IpcHandle&lt;Frame&gt; block{frames.Acquire()};
+if (!block.IsValid()) { /* the pool is empty */ }
+
+Fill(frames.Get(block));     // only its owner accesses it
+frames.Detach(block);        // in transit
+ready.TrySend(FrameReady{block});
+
+// The other process:
+if (frames.Attach(message.Block))   // now it belongs to it
+{
+    Process(frames.Get(message.Block));
+    frames.Release(message.Block);  // free again
+}</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Open</button><button>Send</button><button>Receive</button><button>If the message does not go</button><button>Crash and restart</button><button>Monitor</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/IpcPool.hpp&gt;
+
+struct Frame                       // the type of the block: trivially copyable, contains no pointer
+{
+    std::uint32_t Number{0};
+    std::array&lt;std::uint8_t, 65536&gt; Pixels{};
+};
+
+rt::os::IpcPool&lt;Frame&gt; frames;
+
+rt::Status Camera::StartUp()
+{
+    // Creates the pool if it does not exist (all blocks free), opens it if it does.
+    // The last parameter is this process's identity in the pool: 1-255, the same at every start,
+    // and used by no other process that runs at the same time.
+    RT_TRY(frames.StartUp("camera-frames", 8, CameraParticipantId));
+    return rt::Ok();
+}
+// A bad name, a block count of 0 or above 65535, an identity of 0 or above 255: ErrKind::InvalidArgument.
+// If a pool with the same name but another block count or block size exists: ErrKind::AlreadyExists.</pre></div>
+    <div class="tab">
+<pre class="hl">struct FrameReady                  // the small message that goes through the queue
+{
+    rt::os::IpcHandle&lt;Frame&gt; Block;
+};
+rt::os::IpcQueue&lt;FrameReady&gt; ready;
+
+const rt::os::IpcHandle&lt;Frame&gt; block{frames.Acquire()};   // does not wait
+if (!block.IsValid())
+{
+    return;                        // the pool is empty: the receiver cannot keep up; GetExhaustedCount() counts it
+}
+Frame&amp; frame{frames.Get(block)};   // the block belongs to this process: it is filled in place
+frame.Number = number;
+ReadSensor(frame.Pixels);
+
+frames.Detach(block);              // let go FIRST: the block is now "in transit" and belongs to nobody
+static_cast&lt;void&gt;(ready.TrySend(FrameReady{block}));   // then send the handle (see "If the message does not go")
+// After Detach() the frame reference is not used.</pre></div>
+    <div class="tab">
+<pre class="hl">FrameReady message;
+ready.Receive(message);
+
+if (!frames.Attach(message.Block))     // take the block over
+{
+    // The handle does not point to a block in transit (a corrupt message, a pool deleted and created again).
+    // Not a programming error: the handle comes from another process. It is counted and passed over.
+    return;
+}
+const Frame&amp; frame{frames.Get(message.Block)};   // no copy: the same bytes
+Process(frame);
+frames.Release(message.Block);         // the block is free again for all processes
+
+// A block can also be passed on to another process: Detach() instead of Release(), and a new message.</pre></div>
+    <div class="tab">
+<pre class="hl">frames.Detach(block);
+if (!ready.TrySend(FrameReady{block}))
+{
+    // The queue is full: the message did not go, the block stayed "in transit" and nobody will take it.
+    // The sender takes it back; otherwise the block is lost until the system starts from the beginning.
+    const bool isMine{frames.Attach(block)};
+    RT_ASSERT(isMine);                 // nobody else has seen the handle
+    frames.Release(block);             // or keep it and try again later
+    ++droppedFrameCount;
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// When a process crashes, the blocks it holds stay marked as "its own" in the pool.
+// When it is restarted with the same identity, StartUp() frees them:
+
+RT_TRY(frames.StartUp("camera-frames", 8, CameraParticipantId));
+if (frames.GetReclaimedCount() != 0)
+{
+    // The previous run left blocks behind: most likely a crash. It can be logged.
+}
+
+// Blocks that were detached and sent before the crash are not taken back: they belong to the receiver,
+// their messages are in the queue, and the receiver handles them as usual.
+
+// When the system starts from the beginning, the side that starts the processes first deletes the pool:
+RT_TRY(rt::os::IpcPool&lt;Frame&gt;::Remove("camera-frames"));</pre></div>
+    <div class="tab">
+<pre class="hl">frames.GetBlockCount();       // number of blocks
+frames.GetFreeCount();        // number of blocks free now (looks at all blocks; for monitoring)
+frames.GetExhaustedCount();   // how many times Acquire() on this object found no free block
+frames.GetReclaimedCount();   // how many blocks from this identity's previous run StartUp() freed
+frames.GetParticipantId();    // the identity given to StartUp()
+
+block.GetIndex();             // the number of the block in the pool (for the log)</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Choose the number of blocks like this: those being filled at the same time + those waiting in the queue + those the receiver is working on. If the pool runs empty (<code>GetExhaustedCount()</code> goes up), the receiver cannot keep up; what to do (drop the frame, slow down) is the sender's decision.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">Every block has a state word in shared memory: its owner (free, a participant id or "in transit") and its generation. Every operation is a single compare-and-swap on this word. Below, A produces and B consumes. Send B a block, then crash B and start it again: the ones B held come back, the block in transit is not touched.</p>
+  <div class="card">
+    <div class="procs">
+      <div class="proc" id="pA"><h4>Process A (id 1)</h4><div class="state" id="pAState"></div>
+        <div class="controls"><button class="btn pri" id="aAcquire">Acquire()</button><button class="btn pri" id="aSend">Detach() + send</button></div></div>
+      <div class="proc" id="pB"><h4>Process B (id 2)</h4><div class="state" id="pBState"></div>
+        <div class="controls"><button class="btn pri" id="bAttach">Receive + Attach()</button><button class="btn pri" id="bRelease">Release()</button><button class="btn" id="bToggle"></button></div></div>
+    </div>
+    <div class="controls"><button class="btn" id="mReset">Reset</button></div>
+    <div class="cap">The pool "frames": 4 blocks (in shared memory)</div>
+    <div class="blocks" id="mBlocks"></div>
+    <div class="out" id="mInfo"></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th>Operation</th><th>Change in the state word</th><th>If the condition does not hold</th></tr></thead>
+    <tbody>
+      <tr><td><code>Acquire()</code></td><td>Free → mine; the generation goes up by one</td><td>An invalid handle if there is no free block</td></tr>
+      <tr><td><code>Detach(handle)</code></td><td>Mine → in transit</td><td><code>RT_ASSERT</code></td></tr>
+      <tr><td><code>Attach(handle)</code></td><td>In transit → mine</td><td><code>false</code></td></tr>
+      <tr><td><code>Release(handle)</code></td><td>Mine → free</td><td><code>RT_ASSERT</code></td></tr>
+      <tr><td><code>Get(handle)</code></td><td>Does not change; checks that it is "mine"</td><td><code>RT_ASSERT</code></td></tr>
+      <tr><td><code>StartUp(…, id)</code></td><td>Every block whose owner is <code>id</code> → free</td><td></td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:14px">The generation changes every time the block is taken: a handle left from an old use does not open the block, although it points to the same one. If a process crashes in the middle of an operation, the compare-and-swap has either been done or not: the pool cannot stay half changed.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Every process has its own participant id</h3><p class="sub" style="margin:0">Hand out the identities once in the system design (in a common header) and give a process the same identity at every start. If two processes that run at the same time use the same identity, the one that starts second frees the blocks held by the first: the code cannot catch this.</p></div></div>
+    <div class="step"><div><h3>First Detach, then send</h3><p class="sub" style="margin:0">If the receiver handles the message before your <code>Detach()</code>, <code>Attach()</code> fails. Do not touch the block after <code>Detach()</code>: it is no longer yours.</p></div></div>
+    <div class="step"><div><h3>Take back the block of a message that did not go</h3><p class="sub" style="margin:0">Nobody collects a block that is "in transit": it is not known which process will take it. If the message was refused, the sender takes the block back with <code>Attach()</code>.</p></div></div>
+    <div class="step"><div><h3>No pointers in a block</h3><p class="sub" style="margin:0"><code>T</code> must be trivially copyable (the compiler checks it) and must contain no pointer or reference (that is up to you): every process sees the block at another address.</p></div></div>
+    <div class="step"><div><h3>A block you take is not clean</h3><p class="sub" style="margin:0">A block is not constructed or cleaned: it contains what its previous owner left (zeros the first time). Write the fields you will use.</p></div></div>
+    <div class="step"><div><h3>Open it at the start</h3><p class="sub" style="margin:0"><code>StartUp()</code> and <code>Remove()</code> make system calls: only in the start-up and shutdown phases. When the object is destroyed, the references that <code>Get()</code> gave are invalid; the blocks you hold stay yours in the pool (<code>Release()</code> them first, or leave them to the next <code>StartUp()</code>).</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>A handle is a name, not ownership: copying it does not copy the block, and the block is not freed when the handle is gone. A process that forgets to call <code>Release()</code> holds the block until it crashes and starts again.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp</code>, <code>Remove</code>, destructor</td><td class="no">✗</td><td>Opens, maps or lets go of the shared memory. In the start-up and shutdown phases.</td></tr>
+      <tr><td><code>Detach</code>, <code>Attach</code>, <code>Release</code>, <code>Get</code></td><td class="yes">✓</td><td>A single atomic operation. No system call, lock or wait.</td></tr>
+      <tr><td><code>Acquire</code></td><td class="yes">✓</td><td>Lock-free; looks for a free block: at most as many steps as there are blocks (bounded). It starts the search where it last found one.</td></tr>
+      <tr><td><code>GetFreeCount</code></td><td class="mid">~</td><td>Looks at all blocks: for monitoring.</td></tr>
+      <tr><td><code>GetBlockCount</code>, <code>GetExhaustedCount</code>, <code>GetReclaimedCount</code></td><td class="yes">✓</td><td>Only reads a field.</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">Cost compared with a design of threads</h3>
+  <p class="sub">The measuring program (<code>RtOsIpcBenchmark</code>) gives a payload of 4 KB to the other side and gets it back; it measures three ways. The numbers below were taken while this page was written, on a Linux virtual machine with 4 cores, with a Release build and normal (not real-time) scheduling; they are the times of 50 000 round trips in microseconds.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Way</th><th>Mean</th><th>Median</th><th>p99</th></tr></thead>
+    <tbody>
+      <tr><td>Threads: a pointer, with <code>MessageQueue</code></td><td>33.7</td><td>31.6</td><td>72.4</td></tr>
+      <tr><td>Processes: an <code>IpcPool</code> handle, with <code>IpcQueue</code></td><td>32.2</td><td>31.3</td><td>71.3</td></tr>
+      <tr><td>Processes: the payload itself, with <code>IpcQueue</code> (a copy)</td><td>37.3</td><td>35.8</td><td>78.2</td></tr>
+    </tbody></table></div>
+  <div class="note" style="margin-top:14px"><b>ℹ</b><span><b>How to read it?</b> On this machine the three ways came out very close to each other, and the difference between one run and the next (about 10%) was larger than the difference between the ways: the time is set by waking the other side (twice per round trip), and that is the same kernel work for threads and processes. The pool's own operations and the copy of 4 KB are too small to be measured beside it. The difference opens up as the payload grows: the cost of the way with a copy grows with the size and stops at the queue's limit on the message size (8 KB by default on Linux); the cost of the pool does not depend on the size. The numbers depend on the machine, the load and the scheduling policy: measure on your own target.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no reference count?</h3><div class="why"><p>A process that raises the counter and crashes leaves it too high forever, and it is not known who did it. A single owner and the owner's identity keep the question "who was left with this block" answerable at every moment.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a participant id and not the PID?</h3><div class="why"><p>The PID of a restarted process changes, and the old PID can be given to another process. With a fixed identity a process collects its own old blocks in its own <code>StartUp()</code>, without asking anybody.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a separate state "in transit"?</h3><div class="why"><p>The message in the queue is valid even if the sender crashes: if the block stayed the sender's, a sender that restarts would take it away from the receiver.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a scan and not a free list?</h3><div class="why"><p>A lock-free free list changes in two steps, and a process that crashes in between can leave the list broken. A scan uses only steps of a single word; because the number of blocks is small and fixed, its cost is bounded.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is somebody else's block an RT_ASSERT, but Attach a bool?</h3><div class="why"><p>A handle given to <code>Get/Detach/Release</code> comes from this process's own code: if it is wrong, that is a bug. A handle given to <code>Attach</code> comes from another process: it is external input, and it must be possible to reject it.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are the blocks not constructed?</h3><div class="why"><p>Several processes see a block as bytes; it would be unclear in which process the constructor and destructor run. A trivially copyable type makes the question disappear.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> a Windows back end (together with <code>SharedMemory</code>), blocks of variable size, giving a block to several readers at once, catching two running processes that use the same identity. Not verified on the custom OS: lock-free 64-bit atomics between processes.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">The program starts two processes, one after the other. The producer writes three frames into blocks of the pool, sends their handles through the queue and exits. The consumer starts after it, takes the blocks over, reads them in place and frees them.</p>
+  <div class="codehead"><span>IpcPoolExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// One process writes frames into blocks of the pool and sends their handles through the queue; the other reads
+// them without a copy and frees the blocks.
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/IpcPool.hpp&gt;
+#include &lt;rt/os/IpcQueue.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;sys/wait.h&gt;
+#include &lt;unistd.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+// The type of the block: shared as bytes, contains no pointer.
+struct Frame
+{
+    std::uint32_t Number{0};
+    std::array&lt;std::int32_t, 1000&gt; Samples{};
+};
+
+// The small message that goes through the queue: not the frame itself but the handle of its block.
+struct FrameReady
+{
+    rt::os::IpcHandle&lt;Frame&gt; Block;
+};
+
+constexpr rt::StringView Name{"rt-example-frames"};
+constexpr std::size_t BlockCount = 4;
+constexpr std::uint32_t ProducerId = 1; // each process's identity in the pool: the same at every start
+constexpr std::uint32_t ConsumerId = 2;
+
+// The objects the two processes share: both open them with the same names.
+struct Channel
+{
+    rt::os::IpcPool&lt;Frame&gt; Frames;
+    rt::os::IpcQueue&lt;FrameReady&gt; Ready;
+
+    rt::Status StartUp(std::uint32_t participantId)
+    {
+        RT_TRY(Frames.StartUp(Name, BlockCount, participantId));
+        RT_TRY(Ready.StartUp(Name, BlockCount));
+        return rt::Ok();
+    }
+};
+
+int RunProducer()
+{
+    Channel channel;
+    if (!channel.StartUp(ProducerId).IsOk())
+    {
+        return 1;
+    }
+    for (std::uint32_t number = 1; number &lt;= 3; ++number)
+    {
+        const rt::os::IpcHandle&lt;Frame&gt; block = channel.Frames.Acquire();
+        if (!block.IsValid()) // the pool is empty: does not happen in this example
+        {
+            return 2;
+        }
+        Frame&amp; frame = channel.Frames.Get(block); // written into the block in place
+        frame.Number = number;
+        frame.Samples.fill(static_cast&lt;std::int32_t&gt;(number));
+
+        channel.Frames.Detach(block); // no longer mine: in transit
+        if (!channel.Ready.TrySend(FrameReady{block}))
+        {
+            // The message did not go: taking the block back and freeing it is up to the sender.
+            static_cast&lt;void&gt;(channel.Frames.Attach(block));
+            channel.Frames.Release(block);
+            return 3;
+        }
+        std::printf("producer: frame %u sent in block %u\n", number, block.GetIndex());
+    }
+    std::printf("producer: free blocks %zu\n", channel.Frames.GetFreeCount());
+    return 0;
+}
+
+int RunConsumer()
+{
+    Channel channel;
+    if (!channel.StartUp(ConsumerId).IsOk())
+    {
+        return 1;
+    }
+    FrameReady message;
+    while (channel.Ready.TryReceiveFor(message, 100_ms))
+    {
+        if (!channel.Frames.Attach(message.Block)) // the block is mine now; false: the handle is not valid
+        {
+            return 2;
+        }
+        const Frame&amp; frame = channel.Frames.Get(message.Block); // no copy: the block is read in place
+        std::int64_t sum = 0;
+        for (const std::int32_t sample : frame.Samples)
+        {
+            sum += sample;
+        }
+        std::printf("consumer: frame %u, sum %lld\n", frame.Number, static_cast&lt;long long&gt;(sum));
+        channel.Frames.Release(message.Block); // the block is free again for everyone
+    }
+    std::printf("consumer: free blocks %zu\n", channel.Frames.GetFreeCount());
+    return 0;
+}
+
+// Runs `body` in a separate process and returns its exit code.
+int RunInNewProcess(int (*body)())
+{
+    std::fflush(stdout);
+    const pid_t child = fork();
+    if (child == 0)
+    {
+        const int exitCode = body();
+        std::fflush(stdout);
+        _exit(exitCode);
+    }
+    int state = 0;
+    static_cast&lt;void&gt;(waitpid(child, &amp;state, 0));
+    return WIFEXITED(state) ? WEXITSTATUS(state) : -1;
+}
+
+int main()
+{
+    // If a pool and a queue are left from an earlier run, they are deleted.
+    if (!rt::os::IpcPool&lt;Frame&gt;::Remove(Name).IsOk() || !rt::os::IpcQueue&lt;FrameReady&gt;::Remove(Name).IsOk())
+    {
+        std::printf("the old objects could not be deleted\n");
+        return 1;
+    }
+
+    const int producerExitCode = RunInNewProcess(&amp;RunProducer);
+    std::printf("the producer process ended, exit code %d\n", producerExitCode);
+
+    const int consumerExitCode = RunInNewProcess(&amp;RunConsumer);
+    std::printf("the consumer process ended, exit code %d\n", consumerExitCode);
+
+    const bool isRemoved =
+        rt::os::IpcPool&lt;Frame&gt;::Remove(Name).IsOk() &amp;&amp; rt::os::IpcQueue&lt;FrameReady&gt;::Remove(Name).IsOk();
+    std::printf("pool and queue deleted: %s\n", isRemoved ? "yes" : "no");
+    return (producerExitCode == 0 &amp;&amp; consumerExitCode == 0 &amp;&amp; isRemoved) ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>producer: frame 1 sent in block 0
+producer: frame 2 sent in block 1
+producer: frame 3 sent in block 2
+producer: free blocks 1
+the producer process ended, exit code 0
+consumer: frame 1, sum 1000
+consumer: frame 2, sum 2000
+consumer: frame 3, sum 3000
+consumer: free blocks 4
+the consumer process ended, exit code 0
+pool and queue deleted: yes</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The message that goes through the queue is 8 bytes; the frame of 4 KB is never copied. When the producer exits, the number of free blocks is 1: three blocks are "in transit", and the end of the producer does not take them back. After the consumer has handled them all, the number is 4 again. The pool and the queue can carry the same name, because their names are kept in separate places.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · IpcPool · code: <code>Src/RtOs/include/rt/os/IpcPool.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+// The same rules as in the C++ code: Acquire takes a free block and raises its generation; Detach turns "mine" into
+// "in transit"; Attach turns "in transit" into "mine"; Release frees; StartUp with the same identity frees the blocks
+// of that identity and does not touch those in transit. In the model the queue is an ordered list of handles.
+(function () {
+  const Count = 4, Free = 0, Transit = -1;
+  let owner, generation, queue, aHeld, bHeld, bUp, note, reclaimed;
+  function reset() {
+    owner = new Array(Count).fill(Free); generation = new Array(Count).fill(0);
+    queue = []; aHeld = []; bHeld = []; bUp = true; reclaimed = 0;
+    note = "Both processes called StartUp(). All blocks are free.";
+  }
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  function name(handle) { return "block " + handle.index + " (gen " + handle.generation + ")"; }
+  function render() {
+    const box = document.getElementById("mBlocks"); box.innerHTML = "";
+    owner.forEach(function (who, index) {
+      const cell = document.createElement("div");
+      cell.className = "block" + (who === 1 ? " own1" : who === 2 ? " own2" : who === Transit ? " transit" : "");
+      cell.innerHTML = "<b>block " + index + "</b>" +
+        (who === Free ? "free" : who === Transit ? "in transit" : "owner: " + (who === 1 ? "A" : "B")) + "<br>gen " + generation[index];
+      box.appendChild(cell);
+    });
+    document.getElementById("pAState").textContent = "holds: " + (aHeld.length ? aHeld.map(name).join(", ") : "none");
+    document.getElementById("pB").className = "proc" + (bUp ? "" : " down");
+    document.getElementById("pBState").textContent = bUp ? "holds: " + (bHeld.length ? bHeld.map(name).join(", ") : "none") : "down (crash)";
+    document.getElementById("bToggle").textContent = bUp ? "Crash it" : "Start again";
+    document.getElementById("aSend").disabled = aHeld.length === 0;
+    document.getElementById("bAttach").disabled = !bUp || queue.length === 0;
+    document.getElementById("bRelease").disabled = !bUp || bHeld.length === 0;
+    const free = owner.filter(function (who) { return who === Free; }).length;
+    document.getElementById("mInfo").innerHTML =
+      row("last operation", note) + row("handles in the queue", queue.length ? queue.map(name).join(", ") : "none") +
+      row("GetFreeCount()", free) + row("B: GetReclaimedCount()", reclaimed);
+  }
+  document.getElementById("aAcquire").onclick = function () {
+    const index = owner.indexOf(Free);
+    if (index < 0) { note = "A: Acquire() returned an invalid handle: there is no free block."; render(); return; }
+    owner[index] = 1; generation[index] += 1;
+    const handle = { index: index, generation: generation[index] }; aHeld.push(handle);
+    note = "A: Acquire() " + name(handle) + " given. The block is A's: only A can write.";
+    render();
+  };
+  document.getElementById("aSend").onclick = function () {
+    const handle = aHeld.shift(); owner[handle.index] = Transit; queue.push(handle);
+    note = "A: with Detach() " + name(handle) + " is in transit; the handle of 8 bytes was put into the queue. Even if A crashes, this block reaches the receiver.";
+    render();
+  };
+  document.getElementById("bAttach").onclick = function () {
+    const handle = queue.shift();
+    if (owner[handle.index] === Transit && generation[handle.index] === handle.generation) {
+      owner[handle.index] = 2; bHeld.push(handle);
+      note = "B: received the message, Attach() returned true. " + name(handle) + " is B's now; the data was not copied.";
+    } else { note = "B: Attach() returned false: the handle does not point to a block in transit."; }
+    render();
+  };
+  document.getElementById("bRelease").onclick = function () {
+    const handle = bHeld.shift(); owner[handle.index] = Free;
+    note = "B: with Release() " + name(handle) + " is free again for all processes.";
+    render();
+  };
+  document.getElementById("bToggle").onclick = function () {
+    if (bUp) {
+      bUp = false; const count = bHeld.length; bHeld = [];
+      note = "B crashed. The " + count + " blocks it held are still marked \"owner: B\" in the pool: nobody can use them. The messages in the queue are in place.";
+    } else {
+      bUp = true; reclaimed = 0;
+      owner.forEach(function (who, index) { if (who === 2) { owner[index] = Free; reclaimed += 1; } });
+      note = "B started again with the same identity (2): StartUp() freed " + reclaimed + " blocks. The blocks in transit were not touched.";
+    }
+    render();
+  };
+  document.getElementById("mReset").onclick = function () { reset(); render(); };
+  reset(); render();
+})();
+</script>
+</body>
+</html>

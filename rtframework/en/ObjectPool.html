@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · ObjectPool</title>
+<link rel="alternate" hreflang="tr" href="../ObjectPool.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ObjectPool<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · OBJECTPOOL</div>
+  <h1>A <span class="grad">newly constructed</span><br>object at every take, without the heap</h1>
+  <p class="lead"><code>rt::ObjectPool&lt;T, N&gt;</code> holds raw memory for <code>N</code> objects. <code>Acquire(args...)</code> constructs a <code>T</code> in a free slot; when its owner (<a href="Owned.html"><code>rt::Owned&lt;T&gt;</code></a>) ends, the object is destroyed and the slot becomes free. It behaves like <code>new</code> and <code>delete</code>, but never goes to the heap, and its time is constant.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>heap allocations in the run phase</span></div>
+    <div class="stat"><b data-count="1">0</b><span>constructor call / <code>Acquire()</code></span></div>
+    <div class="stat"><b data-count="2">0</b><span>forms: a fixed <code>N</code> or <code>StartUp(count)</code></span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/memory/ObjectPool.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/memory/ObjectPool.hpp</code> (header only), tests: <code>Src/RtBase/tests/memory/ObjectPoolTest.cpp</code>. The pool shared between threads: <a href="SharedPool.html"><code>rt::SharedPool</code></a>; the message pool with size classes: <a href="MessagePool.html"><code>rt::MessagePool</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">The run phase needs short-lived objects whose number is not known in advance: a reading, a record, a request. <code>new</code> is forbidden; taking places in a fixed array by hand bypasses the constructor and destructor, and old data leaks into the new object.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ heap</span><span>unknown time, fragments</span></div>
+<pre class="hl">auto sample = std::make_unique&lt;Sample&gt;(channel, value);
+Process(*sample);
+// delete: the heap in the run phase, a breach of the rule</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::ObjectPool</span><span>the same use, no heap</span></div>
+<pre class="hl">RT_TRY_ASSIGN(rt::Owned&lt;Sample&gt; sample, samples.Acquire(channel, value));
+Process(*sample);
+// ~Sample() runs, the slot becomes free: O(1)</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Construct and use</button><button>Constructor arguments</button><button>Size at run time</button><button>On error</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/memory/ObjectPool.hpp&gt;
+
+class Sampler
+{
+public:
+    rt::Status OnReading(int channel, int value)
+    {
+        RT_TRY_ASSIGN(rt::Owned&lt;Sample&gt; sample, samples.Acquire(channel, value));
+        RT_TRY(pending.PushBack(std::move(sample)));   // the ownership moved into the container
+        return rt::Ok();
+    }
+
+private:
+    rt::ObjectPool&lt;Sample, MaxSamples&gt; samples;                 // first the pool
+    rt::StaticVector&lt;rt::Owned&lt;Sample&gt;, MaxSamples&gt; pending;    // then those that take from it
+};</pre>
+<div class="tip"><b>✓</b><span>The counters are the same as in <a href="ResourcePool.html">ResourcePool</a>: <code>GetUsedCount()</code>, <code>GetFreeCount()</code>, <code>GetPeakUsedCount()</code>, <code>GetExhaustedCount()</code>, <code>ResetCounters()</code>.</span></div></div>
+    <div class="tab">
+<pre class="hl">struct Sample { int Channel{0}; int Value{0}; };
+
+samples.Acquire();              // Sample{}: value-initialised, the fields are 0
+samples.Acquire(3, 12);         // Sample{3, 12}
+
+// A type without a default constructor, that can be neither copied nor moved, works too:
+// the object is constructed in place and does not move.
+class Request
+{
+public:
+    Request(Connection&amp; connection, std::uint32_t id);
+    Request(const Request&amp;) = delete;
+};
+rt::ObjectPool&lt;Request, MaxRequests&gt; requests;
+requests.Acquire(connection, 17);
+
+samples.Acquire("x");           // DOES NOT COMPILE: a Sample cannot be constructed with this argument</pre></div>
+    <div class="tab">
+<pre class="hl">class Sampler
+{
+public:
+    rt::Status StartUp(const Config&amp; config)
+    {
+        RT_TRY(samples.StartUp(config.SampleCount));   // allocates the space; no object is constructed
+        return rt::Ok();
+    }
+
+private:
+    rt::DynamicObjectPool&lt;Sample&gt; samples;
+};</pre>
+<div class="note"><b>ℹ</b><span><code>StartUp(0)</code> or a number above the limit returns <code>ErrKind::InvalidArgument</code>; if there is no memory, <code>ErrKind::NoResources</code>.</span></div></div>
+    <div class="tab">
+<pre class="hl">rt::ObjectPool&lt;Sample, 1&gt; samples;
+
+auto first = samples.Acquire(1, 2);
+auto second = samples.Acquire(3, 4);  // error: ErrKind::NoResources; no object is constructed
+
+rt::DynamicObjectPool&lt;Sample&gt; later;
+(void)later.Acquire();                // RT_ASSERT: StartUp() was not called
+
+// A pool destroyed while an object is outside: RT_ASSERT (fault handler, abort)</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The management of free slots is the same core as in <a href="ResourcePool.html">ResourcePool</a> (a stack of free slots, O(1) take and release). The difference is what is inside the slot:</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th><code>rt::ObjectPool</code></th><th><code>rt::ResourcePool</code></th></tr></thead>
+    <tbody>
+      <tr><td>In a free slot</td><td>raw memory, no object</td><td>a constructed object that waits</td></tr>
+      <tr><td>When the constructor runs</td><td>at every <code>Acquire(args...)</code> call</td><td>once, when the pool is built</td></tr>
+      <tr><td>On coming back</td><td>the destructor runs</td><td>stays as it is (or the cleaning function)</td></tr>
+      <tr><td>What <code>T</code> needs</td><td>can be constructed with the given arguments</td><td>a default constructor</td></tr>
+      <tr><td>Where it fits</td><td>small, short-lived data; clean every time</td><td>permanent objects that are expensive to build</td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:12px">Both give the same <code>rt::Owned&lt;T&gt;</code>; code that uses the object does not know which kind of pool it came from.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>The pool does not move and outlives what it gives</h3><p class="sub" style="margin:0">It is a member or a static object. In a class, define the pool <b>before</b> the members that take from it: members are destroyed in reverse order.</p></div></div>
+    <div class="step"><div><h3>Single thread</h3><p class="sub" style="margin:0">The pool and the <code>Owned&lt;T&gt;</code> objects taken from it are used in the same thread. There is no lock. If the object is to go to another thread, use <a href="SharedPool.html"><code>rt::SharedPool</code></a>.</p></div></div>
+    <div class="step"><div><h3>The constructor and destructor run in the run phase</h3><p class="sub" style="margin:0">Both should be short and bounded in time: no allocation, no lock, no wait. If they are expensive, the right type is <code>ResourcePool</code>.</p></div></div>
+    <div class="step"><div><h3>Decide the size by measuring</h3><p class="sub" style="margin:0"><code>GetPeakUsedCount()</code> tells the capacity you need, <code>GetExhaustedCount()</code> the times it was not enough.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Acquire(args...)</code></td><td class="yes">✓</td><td>O(1) to find a slot, plus <code>T</code>'s constructor (your code); no heap.</td></tr>
+      <tr><td>Giving back (<code>Owned&lt;T&gt;</code> goes out of scope)</td><td class="yes">✓</td><td><code>T</code>'s destructor, one indirect call, O(1) to give the slot back.</td></tr>
+      <tr><td>Counters, <code>ResetCounters()</code></td><td class="yes">✓</td><td>A few reads and assignments.</td></tr>
+      <tr><td>Building an <code>ObjectPool&lt;T, N&gt;</code></td><td class="yes">✓</td><td>No object is constructed; only <code>N</code> numbers are written. It is still work for the start-up phase.</td></tr>
+      <tr><td><code>DynamicObjectPool::StartUp()</code></td><td class="no">✗</td><td>Allocates from the heap: only in the start-up phase.</td></tr>
+      <tr><td>The same pool from two threads</td><td class="no">✗</td><td>It has no lock; for that there is <a href="SharedPool.html"><code>rt::SharedPool</code></a>.</td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:12px">Its tests: <code>ObjectPool.AcquireAndReleaseDoNotAllocate</code> and <code>DynamicObjectPool.AllocatesOnlyInStartUpAndFreesInItsDestructor</code> run 200 cycles under <a href="AllocGuard.html"><code>rt::AllocGuard</code></a>.</p>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why two separate pool types?</h3><div class="why"><p>The two behaviours have different interfaces (<code>Acquire()</code> and <code>Acquire(args...)</code>) and want different things from <code>T</code>. An option parameter on a single type would be a detail carried through every use. The names tell the behaviour: a resource is permanent, an object is new every time.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why construct in place?</h3><div class="why"><p>The object is constructed directly in the slot; there is no copy or move. So types that cannot be moved can live in the pool too, and the object's address is fixed for its whole life.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are the arguments not touched when it is full?</h3><div class="why"><p>If no slot is found, the constructor is never called; an argument passed by moving stays with the caller. The caller can try another way.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Is this the message pool?</h3><div class="why"><p>No. The message pool, which works with size classes and is shared between threads, will be a separate design. <code>ObjectPool</code> is the pool of one type and one thread.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">There is a pool for two connections. The program builds two connections, tries a third, closes one early and tries again. The constructor and destructor print when they run.</p>
+  <div class="codehead"><span>ObjectPoolExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Construct and destroy connection objects without new / delete.
+#include &lt;rt/memory/ObjectPool.hpp&gt;
+
+#include &lt;cstdio&gt;
+
+class Connection
+{
+public:
+    Connection(int peer, int port) :
+        peer(peer),
+        port(port)
+    {
+        std::printf("  + connection %d:%d built\n", peer, port);
+    }
+    ~Connection() { std::printf("  - connection %d:%d closed\n", peer, port); }
+
+    [[nodiscard]] int GetPeer() const { return peer; }
+
+private:
+    int peer;
+    int port;
+};
+
+int main()
+{
+    rt::ObjectPool&lt;Connection, 2&gt; connections; // at most 2 connections; none is constructed at the start
+
+    auto first = connections.Acquire(10, 5000); // the constructor arguments are given to Acquire
+    auto second = connections.Acquire(11, 5000);
+
+    const auto third = connections.Acquire(12, 5000); // no room: nothing is constructed
+    std::printf("third connection: %s\n", third.HasFailedWith(rt::ErrKind::NoResources) ? "NoResources" : "built");
+
+    if (first.IsOk())
+    {
+        std::printf("peer of the first connection: %d\n", (*first)-&gt;GetPeer());
+        first.GetValue().Reset(); // release early: the destructor runs, the slot becomes free
+    }
+
+    const auto retry = connections.Acquire(12, 5000); // now there is room
+    std::printf("second try: %s\n", retry.IsOk() ? "built" : "failed");
+
+    std::printf("used %zu / %zu, peak %zu, times exhausted %u\n", connections.GetUsedCount(), connections.GetCapacity(),
+                connections.GetPeakUsedCount(), static_cast&lt;unsigned&gt;(connections.GetExhaustedCount()));
+    return 0;
+} // the remaining connections close here, then the pool is destroyed</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>  + connection 10:5000 built
+  + connection 11:5000 built
+third connection: NoResources
+peer of the first connection: 10
+  - connection 10:5000 closed
+  + connection 12:5000 built
+second try: built
+used 2 / 2, peak 2, times exhausted 1
+  - connection 12:5000 closed
+  - connection 11:5000 closed</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> With no room, <code>Acquire</code> constructed nothing (there is no "built" line for 12) and returned <code>NoResources</code>. <code>Reset()</code> ran the destructor at once and freed the slot. When <code>main</code> ended, the remaining connections closed in the reverse of the order they were built, and the pool was destroyed last.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · ObjectPool · code: <code>Src/RtBase/include/rt/memory/ObjectPool.hpp</code> · <a href="index.html">All components</a></footer>
+</body>
+</html>

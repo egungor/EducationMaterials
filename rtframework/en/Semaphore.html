@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Semaphore</title>
+<link rel="alternate" hreflang="tr" href="../Semaphore.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.tokens { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; min-height: 40px; align-items: center }
+.token { width: 34px; height: 34px; border-radius: 9px; border: 1px dashed var(--line); background: var(--bg2) }
+.token.on { border: 1px solid var(--ok-line); background: var(--ok-bg) }
+.waiters { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 12px; min-height: 34px; align-items: center }
+.waiter { border: 1px solid var(--busy-line); border-radius: 9px; padding: 5px 10px; font: 500 12px var(--mono); color: var(--dim); background: var(--bg2) }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+.none { font: 500 13px var(--mono); color: var(--dim) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>Semaphore<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · SEMAPHORE</div>
+  <h1>One thread gives the signal,<br><span class="grad">the other wakes up</span></h1>
+  <p class="lead"><code>rt::os::Semaphore</code> is a counter that threads wait on: <code>Give()</code> adds one to the counter and wakes one waiter, <code>Take()</code> waits until the counter is above zero and takes one away. It is for signalling between threads and for counting "how many things are ready". It has no owner; it is not a lock.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="4">0</b><span>ways to take: without limit, without waiting, with a timeout, until a point in time</span></div>
+    <div class="stat"><b data-count="1">0</b><span>upper limit: a binary semaphore</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations</span></div>
+    <div class="stat"><b data-count="2">0</b><span>backends: POSIX and Windows</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/Semaphore.h</code>, back ends: <code>Src/RtOs/src/posix/Semaphore.cpp</code> and <code>src/windows/Semaphore.cpp</code>, tests: <code>Src/RtOs/tests/SemaphoreTest.cpp</code> (with real threads). To protect data: <a href="Mutex.html"><code>rt::os::Mutex</code></a>. For deadlines: <a href="MonotonicClock.html"><code>rt::os::MonotonicClock</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">One thread produces data, another handles it. How does the handling thread learn that the data has arrived? If it looks all the time (polling), it wastes the processor; if it sleeps in between, it sees the data late. A semaphore is the third way: the handling thread sleeps and is woken exactly when the data arrives.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Polling</span><span>either the processor burns or it is late</span></div>
+<pre class="hl">while (isRunning)
+{
+    Sample sample;
+    if (samples.TryPop(sample))
+    {
+        Process(sample);
+    }
+    else
+    {
+        Sleep(1_ms);   // a delay of up to 1 ms,
+    }                  // 1000 wake-ups a second even when idle
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::Semaphore</span><span>wakes up when the data arrives</span></div>
+<pre class="hl">// The producing side
+static_cast&lt;void&gt;(samples.TryPush(sample));
+sampleReady.Give();
+
+// The handling side
+while (isRunning)
+{
+    sampleReady.Take();   // sleeps until the data arrives
+    Sample sample;
+    static_cast&lt;void&gt;(samples.TryPop(sample));
+    Process(sample);
+}</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Build</button><button>Signal and wait</button><button>Wait with a timeout</button><button>Periodic work</button><button>Give from an interrupt</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/Semaphore.h&gt;
+
+rt::os::Semaphore sampleReady;
+
+rt::Status Recorder::StartUp()
+{
+    // (initial count, upper limit)
+    RT_TRY(sampleReady.StartUp(0, 64));   // starts empty; at most 64 waiting signals
+    return rt::Ok();
+}
+// StartUp(0, 1): a binary semaphore ("something happened").  StartUp(1, 1): the first Take() passes at once.
+// If the upper limit is 0 or above MaxCountLimit, or the initial count is above the limit: ErrKind::InvalidArgument.
+// If the operating system refuses, its error code is returned; the semaphore stays "not started".</pre></div>
+    <div class="tab">
+<pre class="hl">void Sensor::OnSample(const Sample&amp; sample)   // thread 1
+{
+    static_cast&lt;void&gt;(samples.TryPush(sample));
+    sampleReady.Give();                       // counter +1, a waiter wakes up if there is one; never waits
+}
+
+void Recorder::Run()                          // thread 2
+{
+    while (isRunning)                         // ends: Stop() sets isRunning to false and calls Give()
+    {
+        sampleReady.Take();                   // waits if the counter is 0; then counter -1
+        Sample sample;
+        if (samples.TryPop(sample))
+        {
+            Write(sample);
+        }
+    }
+}</pre></div>
+    <div class="tab">
+<pre class="hl">using namespace rt::literals;
+
+if (!replyReady.TryTakeFor(50_ms))            // waits at most 50 ms
+{
+    return rt::ErrKind::Timeout;              // no answer came
+}
+
+if (commandReady.TryTake())                   // does not wait at all
+{
+    HandleCommand();
+}
+// A zero or negative duration: tries once. rt::Duration::Infinite(): waits without limit.
+// A wait is never shorter than asked.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/MonotonicClock.h&gt;
+
+// Runs every 10 ms; wakes up at once if a command arrives in between.
+rt::TimePoint next{rt::os::MonotonicClock::Now()};
+while (isRunning)                             // ends: Stop() sets isRunning to false
+{
+    next += 10_ms;                            // "the previous point + the period": no drift builds up
+    if (commandReady.TryTakeUntil(next))      // waits until that moment
+    {
+        HandleCommand();
+        continue;                             // go back to waiting with the same deadline
+    }
+    DoCycle();
+}
+// A point in the past: tries once. rt::TimePoint::Max(): waits without limit.</pre></div>
+    <div class="tab">
+<pre class="hl">// An interrupt or signal handler: only signals, wakes the thread.
+void OnTimerInterrupt()
+{
+    tick.GiveFromInterrupt();
+}
+
+void Controller::Run()
+{
+    while (isRunning)                         // ends: Stop() sets isRunning to false
+    {
+        tick.Take();
+        DoCycle();
+    }
+}
+// On the supported platforms GiveFromInterrupt() does the same as Give();
+// the separate name shows in the code where the call is made from.</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>A semaphore carries only the signal, not the data. For the data put a queue beside it (<a href="SpscQueue.html"><code>rt::SpscQueue</code></a>, or <a href="StaticQueue.html"><code>rt::StaticQueue</code></a> and a lock).</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">A semaphore is a counter and a line of waiters. Try it below: change the upper limit, give and take. Whoever takes while the counter is zero waits; a signal given at the limit does not count. This model shows the rules of the counter; which waiter wakes up first is decided by the operating system.</p>
+  <div class="card">
+    <div class="fields">
+      <label>upper limit (maxCount)<input id="sMax" type="number" min="1" max="8" value="3"></label>
+    </div>
+    <div class="controls"><button class="btn pri" id="sGive">Give()</button><button class="btn" id="sTake">A thread that calls Take()</button><button class="btn" id="sTry">TryTake()</button><button class="btn" id="sReset">Reset</button></div>
+    <div class="cap">Counter</div>
+    <div class="tokens" id="sTokens"></div>
+    <div class="cap">Threads waiting in Take()</div>
+    <div class="waiters" id="sWaiters"></div>
+    <div class="out" id="sInfo"></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th></th><th>POSIX (Linux, the custom OS)</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td>The object underneath</td><td><code>sem_t</code> and a lock-free counter beside it</td><td>A Win32 semaphore object</td></tr>
+      <tr><td>Upper limit</td><td>The counter keeps it: <code>Give()</code> first raises the counter, and at the limit it does not call <code>sem_post</code></td><td>The operating system keeps it</td></tr>
+      <tr><td>Timed wait</td><td>With the monotonic clock (<code>sem_clockwait</code>); if the C library lacks it, with the wall clock</td><td>A wait loop measured with the monotonic clock</td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:14px">The operating system object is built in an aligned byte array inside the <code>Semaphore</code> (the same pattern as in <a href="Mutex.html#how"><code>Mutex</code></a>): no heap, and no operating system header in the public header.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Do not use it as a lock</h3><p class="sub" style="margin:0">A semaphore has no owner, so it has no priority inheritance either: while a thread of low priority holds the "lock", one of high priority can wait without limit. Shared data is protected with <a href="Mutex.html"><code>rt::os::Mutex</code></a>.</p></div></div>
+    <div class="step"><div><h3>Choose the upper limit on purpose</h3><p class="sub" style="margin:0">A signal given at the limit is lost, and that is not an error. If every signal stands for a piece of data, the limit must be the capacity of the queue that holds the data. If saying "something happened" is enough, the limit is 1.</p></div></div>
+    <div class="step"><div><h3>Check the state again when you wake up</h3><p class="sub" style="margin:0">A signal that was taken means "it was given at least once"; in a binary semaphore several events may have fitted into one signal. The thread that wakes up must work until the queue is empty, or read the state itself.</p></div></div>
+    <div class="step"><div><h3>Prepare the way to stop an unlimited wait</h3><p class="sub" style="margin:0">A thread in <code>Take()</code> is woken only by a <code>Give()</code>. On shutdown change the flag and give the semaphore, or use the form with a timeout.</p></div></div>
+    <div class="step"><div><h3>Build it at the start, do not destroy it while someone waits</h3><p class="sub" style="margin:0">Using it before <code>StartUp()</code>, calling <code>StartUp()</code> a second time and destroying the semaphore while a thread waits on it are programming errors (<code>RT_ASSERT</code>). A semaphore is neither copied nor moved.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>There is no function that reads the counter, on purpose: the value is out of date the moment it is read. Decide by the result of <code>TryTake()</code>.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp</code></td><td class="no">✗</td><td>Builds the operating system object; only in the start-up phase. Uses no heap.</td></tr>
+      <tr><td><code>Give</code>, <code>GiveFromInterrupt</code></td><td class="yes">✓</td><td>Never waits; if someone is waiting, the operating system wakes them. Can be called from an interrupt or signal handler too.</td></tr>
+      <tr><td><code>TryTake</code></td><td class="yes">✓</td><td>Never waits.</td></tr>
+      <tr><td><code>TryTakeFor</code>, <code>TryTakeUntil</code></td><td class="mid">~</td><td>Waits at most for the given duration or until the given point; never shorter. Fits as the waiting point of a cycle.</td></tr>
+      <tr><td><code>Take</code></td><td class="mid">~</td><td>Waits without limit: only in a thread whose job is "to run when the signal comes".</td></tr>
+      <tr><td><code>Take</code> and its variants from an interrupt</td><td class="no">✗</td><td>An interrupt cannot wait.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>The calls of the run phase do not return an <code>rt::Status</code>: the normal results are a <code>bool</code> (taken / not taken). A signal that interrupts the wait (<code>EINTR</code>) is retried inside; any other error of the operating system stops with <code>RT_ASSERT</code>.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why one type and not two?</h3><div class="why"><p>A binary semaphore is a counting semaphore with an upper limit of 1. A separate type would mean writing the same interface a second time. The limit is given in <code>StartUp()</code> and is exact on every platform.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a <code>Give()</code> at the limit not an error?</h3><div class="why"><p>In a binary semaphore this is the normal case: the event happened again and there already is a signal waiting. If it returned an error, every caller would have to ignore it. That is why <code>Give()</code> returns nothing.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a separate <code>GiveFromInterrupt()</code>?</h3><div class="why"><p>On some operating systems giving from an interrupt is a separate call. On the platforms supported today the two do the same; the separate name documents the context of the call for the reader and makes it easy to separate the behaviour later.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why both a duration and a point in time?</h3><div class="why"><p>"Wait at most 5 ms" is a duration. In periodic work every wait must last until the same deadline; written with a duration, the time left has to be computed again at every wake-up, and errors add up. <code>TryTakeUntil</code> takes the point directly.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> a counter for the signals lost at the limit. Whether the C library of the custom OS has <code>sem_clockwait</code> has not been verified yet; if it does not, timed waits follow the wall clock and the build says so with a warning.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">The producer thread puts 1000 readings into a queue and gives the semaphore for each; the main thread waits for the semaphore and handles the reading. Then a wait on an empty semaphore and a binary semaphore are tried.</p>
+  <div class="codehead"><span>SemaphoreExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// The producer gives the semaphore for every reading; the consumer waits for the semaphore and handles the reading. No polling.
+#include &lt;rt/container/SpscQueue.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+
+using namespace rt::literals;
+
+constexpr int SampleCount = 1000;
+
+rt::SpscQueue&lt;int, 64&gt; samples; // the queue carries the data
+rt::os::Semaphore sampleReady;  // the counter "how many readings are in the queue": it wakes the consumer
+
+void RunProducer()
+{
+    int value = 1;
+    while (value &lt;= SampleCount) // ends: the consumer empties the queue
+    {
+        if (!samples.TryPush(value))
+        {
+            std::this_thread::yield(); // queue full: let the consumer catch up
+            continue;
+        }
+        sampleReady.Give(); // a reading is ready
+        ++value;
+    }
+}
+
+int main()
+{
+    // The counter starts at 0; the queue holds 64 readings, so the upper limit is 64 too.
+    if (!sampleReady.StartUp(0, 64).IsOk())
+    {
+        std::printf("the semaphore could not be started\n");
+        return 1;
+    }
+
+    std::thread producer{&amp;RunProducer};
+    long long sum = 0;
+    for (int received = 0; received &lt; SampleCount; ++received)
+    {
+        sampleReady.Take(); // sleeps until a reading arrives
+        int value = 0;
+        static_cast&lt;void&gt;(samples.TryPop(value)); // if the semaphore was taken, there is at least one reading in the queue
+        sum += value;
+    }
+    producer.join();
+    std::printf("readings handled: %d, sum: %lld\n", SampleCount, sum);
+
+    // Nobody gives any more: the timed wait times out, the try without waiting returns at once.
+    std::printf("waiting for 20 ms: %s\n", sampleReady.TryTakeFor(20_ms) ? "taken" : "timeout");
+    std::printf("without waiting: %s\n", sampleReady.TryTake() ? "taken" : "empty");
+
+    // A binary semaphore: the upper limit is 1. Even if it is given three times, only one signal waits.
+    rt::os::Semaphore event;
+    if (!event.StartUp(0, 1).IsOk())
+    {
+        return 1;
+    }
+    event.Give();
+    event.Give();
+    event.Give();
+    int signalCount = 0;
+    while (event.TryTake()) // ends: the semaphore gets empty
+    {
+        ++signalCount;
+    }
+    std::printf("taken from a binary semaphore given three times: %d\n", signalCount);
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>readings handled: 1000, sum: 500500
+waiting for 20 ms: timeout
+without waiting: empty
+taken from a binary semaphore given three times: 1</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The consumer never polls: it sleeps while there is no reading. The upper limit of the semaphore is the same as the capacity of the queue (64), so no signal is lost and there is a reading in the queue after every <code>Take()</code>. In the binary semaphore three <code>Give()</code> calls fit into one signal: it carries "it happened", not "how many times it happened".</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Semaphore · code: <code>Src/RtOs/include/rt/os/Semaphore.h</code> · <a href="index.html">All components</a></footer>
+<script>
+// The counter rules of the semaphore: the same as in the C++ code (a Give at the limit does not count, a Take at zero waits).
+// The order in which waiters wake up is "first come" here; in reality the operating system decides.
+(function () {
+  let count = 0, waiters = 0, dropped = 0, note = "Empty semaphore.";
+  function max() {
+    const value = parseInt(document.getElementById("sMax").value, 10);
+    return Math.min(8, Math.max(1, isNaN(value) ? 1 : value));
+  }
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  function render() {
+    const tokens = document.getElementById("sTokens"); tokens.innerHTML = "";
+    for (let slot = 0; slot < max(); slot += 1) {
+      const box = document.createElement("div"); box.className = "token" + (slot < count ? " on" : ""); tokens.appendChild(box);
+    }
+    const list = document.getElementById("sWaiters"); list.innerHTML = "";
+    if (waiters === 0) { list.innerHTML = '<span class="none">nobody waiting</span>'; }
+    for (let index = 0; index < waiters; index += 1) {
+      const chip = document.createElement("span"); chip.className = "waiter"; chip.textContent = "thread " + (index + 1); list.appendChild(chip);
+    }
+    document.getElementById("sInfo").innerHTML =
+      row("last operation", note) + row("counter / upper limit", count + " / " + max()) + row("Give() at the limit, not counted", dropped);
+  }
+  document.getElementById("sGive").onclick = function () {
+    if (waiters > 0) { waiters -= 1; note = "Give(): a waiting thread woke up and took the signal."; }
+    else if (count >= max()) { dropped += 1; note = "Give(): the counter is at the limit and did not change. Not an error."; }
+    else { count += 1; note = "Give(): the counter went up by one."; }
+    render();
+  };
+  document.getElementById("sTake").onclick = function () {
+    if (count > 0) { count -= 1; note = "Take(): the counter was above zero, taken without waiting."; }
+    else { waiters += 1; note = "Take(): the counter is zero, the thread waits."; }
+    render();
+  };
+  document.getElementById("sTry").onclick = function () {
+    if (count > 0) { count -= 1; note = "TryTake(): true, the counter went down by one."; }
+    else { note = "TryTake(): false, returned without waiting."; }
+    render();
+  };
+  document.getElementById("sReset").onclick = function () { count = 0; waiters = 0; dropped = 0; note = "Empty semaphore."; render(); };
+  document.getElementById("sMax").oninput = function () { count = Math.min(count, max()); render(); };
+  render();
+})();
+</script>
+</body>
+</html>

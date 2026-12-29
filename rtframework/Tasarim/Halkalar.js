@@ -48,9 +48,9 @@ RtTasarim.kaydet("halkalar", function (kap, veri, y) {
   var toplam = veri.bilesenler.length;
   var gobek = '<g class="gobek"><circle r="' + (IC - 7) + '"/><g id="hlkGobek"></g></g>';
 
-  kap.innerHTML = '<div class="tsr-orta hlk-duzen"><div class="hlk-yazi"><h1>Framework’ün kesiti</h1><p class="tsr-giris">Göbekte RtBase, dışta RtExt. Her halka yalnızca kendisini ve içindekileri kullanır. ' +
-    (telefon ? "Halkaları yana kaydırarak döndür, bir dilime dokun." : "Bir dilime tıkla: üzerine kurulduğu parçalar yanar.") + "</p>" + y.api(veri) + "</div>" +
-    '<div class="hlk-cizim"><svg viewBox="' + (telefon ? [-195, -DIS - 4, 390, DIS + 4].join(" ") : [-DIS - 2, -DIS - 2, 2 * DIS + 4, 2 * DIS + 4].join(" ")) + '" role="group" aria-label="Katman halkaları"><defs>' + tanim +
+  kap.innerHTML = '<div class="tsr-orta hlk-duzen"><div class="hlk-yazi"><h1>' + y.d("Framework’ün kesiti", "A cut through the framework") + '</h1><p class="tsr-giris">' + y.d("Göbekte RtBase, dışta RtExt. Her halka yalnızca kendisini ve içindekileri kullanır.", "RtBase at the core, RtExt outside. Each ring uses only itself and those inside it.") + ' ' +
+    (telefon ? y.d("Halkaları yana kaydırarak döndür, bir dilime dokun.", "Swipe sideways to turn the rings, touch a slice.") : y.d("Bir dilime tıkla: üzerine kurulduğu parçalar yanar.", "Click a slice: the parts it is built on light up.")) + "</p>" + y.api(veri) + "</div>" +
+    '<div class="hlk-cizim"><svg viewBox="' + (telefon ? [-195, -DIS - 4, 390, DIS + 4].join(" ") : [-DIS - 2, -DIS - 2, 2 * DIS + 4, 2 * DIS + 4].join(" ")) + '" role="group" aria-label="' + y.d("Katman halkaları", "Layer rings") + '"><defs>' + tanim +
     '</defs><g id="hlkDon">' + s + '<g id="hlkBag"></g>' + yazilar + etiketler + "</g>" + gobek + "</svg></div>" +
     '<div class="hlk-yan"><div id="hlkTanitim" aria-live="polite"></div><dl class="hlk-katman">' + veri.katmanlar.slice().reverse().map(function (k) {
       return '<div class="k-' + k.id + '"><dt><i></i>' + k.ad + " <span>" + k.bilesenler.length + "</span></dt><dd>" + k.ne + "</dd></div>";
@@ -59,8 +59,8 @@ RtTasarim.kaydet("halkalar", function (kap, veri, y) {
   var svg = kap.querySelector("svg"), donen = kap.querySelector("#hlkDon"), bag = kap.querySelector("#hlkBag"), gob = kap.querySelector("#hlkGobek"), yan = kap.querySelector("#hlkTanitim");
   function gobekYaz(b) {
     gob.setAttribute("transform", telefon ? "translate(0 -42)" : "");
-    gob.innerHTML = b ? '<g class="k-' + b.katman.id + '"><g class="gs" transform="translate(-21 -33) scale(1.75)" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' + b.simge + '</g><text text-anchor="middle" y="32" font-size="13">' + (b.kullanir.length ? b.kullanir.length + " parça üzerine" : "Temel parça") + "</text></g>"
-      : '<text class="buyuk" text-anchor="middle" y="4" font-size="46">' + toplam + '</text><text text-anchor="middle" y="28" font-size="15">bileşen</text>';
+    gob.innerHTML = b ? '<g class="k-' + b.katman.id + '"><g class="gs" transform="translate(-21 -33) scale(1.75)" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' + b.simge + '</g><text text-anchor="middle" y="32" font-size="13">' + (b.kullanir.length ? y.d(b.kullanir.length + " parça üzerine", "on " + b.kullanir.length + (b.kullanir.length === 1 ? " part" : " parts")) : y.d("Temel parça", "Basic part")) + "</text></g>"
+      : '<text class="buyuk" text-anchor="middle" y="4" font-size="46">' + toplam + '</text><text text-anchor="middle" y="28" font-size="15">' + y.d("bileşen", "components") + '</text>';
   }
   function goster(b) {
     kap.querySelectorAll(".dlm, .yz").forEach(function (e) {
@@ -76,7 +76,7 @@ RtTasarim.kaydet("halkalar", function (kap, veri, y) {
       var r1 = bas * 0.62, r2 = ayni ? r1 : son * 1.1;
       return '<path class="k-' + k.katman.id + '" d="M' + nokta(bas, d.orta) + "C" + nokta(ayni ? r1 : bas * 0.8, d.orta) + " " + nokta(r2, h.orta) + " " + nokta(son, h.orta) + '"/><circle class="k-' + k.katman.id + '" r="3.6" cx="' + nokta(son, h.orta).split(" ")[0] + '" cy="' + nokta(son, h.orta).split(" ")[1] + '"/>';
     }).join("");
-    yan.innerHTML = y.tanitim(b) + (b.kullanir.length ? '<p class="hlk-ust">Üzerine kurulduğu: ' + b.kullanir.map(function (k) { return '<a href="' + y.kacir(k.href) + '">' + y.kacir(k.kok) + "</a>"; }).join(", ") + "</p>" : "");
+    yan.innerHTML = y.tanitim(b) + (b.kullanir.length ? '<p class="hlk-ust">' + y.d("Üzerine kurulduğu:", "Built on:") + ' ' + b.kullanir.map(function (k) { return '<a href="' + y.kacir(k.href) + '">' + y.kacir(k.kok) + "</a>"; }).join(", ") + "</p>" : "");
     gobekYaz(b);
   }
   function halkasi(b) { return halkalar.filter(function (h) { return h.k.id === b.katman.id; })[0]; }
@@ -85,7 +85,7 @@ RtTasarim.kaydet("halkalar", function (kap, veri, y) {
     kap.querySelectorAll(".dlm, .yz").forEach(function (e) { e.classList.remove("sec", "alt"); });
     gobekYaz(null); yan.innerHTML = BOS;
   }
-  var BOS = '<p class="hlk-bos">' + (telefon ? "Bir dilime dokununca bileşenin ne işe yaradığı burada görünür." : "Bir dilime tıklayınca bileşenin ne işe yaradığı burada görünür.") + "</p>";
+  var BOS = '<p class="hlk-bos">' + (telefon ? y.d("Bir dilime dokununca bileşenin ne işe yaradığı burada görünür.", "Touch a slice and what the component is for appears here.") : y.d("Bir dilime tıklayınca bileşenin ne işe yaradığı burada görünür.", "Click a slice and what the component is for appears here.")) + "</p>";
 
   birak();
   if (!telefon) { y.tanit(kap, veri, y.sinyal, goster, birak); return; }

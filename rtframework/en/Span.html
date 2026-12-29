@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Span</title>
+<link rel="alternate" hreflang="tr" href="../Span.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+.cells { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; margin: 14px 0 6px }
+.cell { border: 1px solid var(--line); border-radius: 8px; padding: 8px 0 6px; text-align: center; background: var(--bg2); font: 600 14px var(--mono); color: var(--dim) }
+.cell small { display: block; font: 500 10.5px var(--mono); color: var(--dim); margin-top: 2px }
+.cell.in { border-color: var(--ok-line); background: var(--ok-bg); color: var(--strong) }
+.cell.bad { border-color: var(--err-line); background: var(--err-bg); color: var(--err) }
+.cell.out { border-style: dashed; opacity: .6 }
+.knob { display: grid; grid-template-columns: 150px 1fr 44px; gap: 10px; align-items: center; font-size: 14px; margin-bottom: 6px }
+.knob span { color: var(--muted) } .knob b { font: 600 14px var(--mono); color: var(--strong); text-align: right }
+.knob input { width: 100%; accent-color: var(--info) }
+@media (max-width: 640px) { .knob { grid-template-columns: 96px 1fr 30px } .cell { font-size: 12px } }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>Span<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · SPAN</div>
+  <h1>A <span class="grad">bounds-checked</span><br>view of part of an array</h1>
+  <p class="lead"><code>rt::Span&lt;T&gt;</code> looks at consecutive elements that belong to someone else: a pointer and a length. It is the parameter of functions that "take some elements"; a <code>std::array</code>, an <code>rt::StaticVector</code>, a C array or another view is passed directly. How it differs from <code>std::span</code>: every access out of bounds is caught by <code>RT_ASSERT</code>.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="16">0</b><span>bytes (64-bit): pointer + length</span></div>
+    <div class="stat"><b data-count="6">0</b><span>checked access functions</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations, copies</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/container/Span.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/container/Span.hpp</code> (header only), tests: <code>Src/RtBase/tests/container/</code>. The error system uses it too now (<code>ErrCode::Format()</code>, <code>ErrorDomain::GetEntries()</code>).</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Passing a pointer and a length separately lets the two come apart. <code>std::span</code> joins them, but <code>operator[]</code>, <code>front()</code> and <code>first(n)</code> do not check bounds: a mistake silently reads or corrupts the memory next to it.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ pointer + length</span><span>the two can come apart, no check</span></div>
+<pre class="hl">void Decode(const std::uint8_t* bytes, std::size_t length);
+
+std::array&lt;std::uint8_t, 12&gt; packet{};
+Decode(packet.data(), 16);        // compiles; 4 bytes past the end</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::Span</span><span>the length comes from the source, access is checked</span></div>
+<pre class="hl">#include &lt;rt/container/Span.hpp&gt;
+
+void Decode(rt::Span&lt;const std::uint8_t&gt; bytes);
+
+std::array&lt;std::uint8_t, 12&gt; packet{};
+Decode(packet);                   // length 12, by itself</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <p class="sub">The view is two words; it is always passed <b>by value</b> (not <code>const&amp;</code>).</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Parameter</button><button>Sources</button><button>Splitting</button><button>With std::span</button><button>On error</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/Span.hpp&gt;
+
+// Read-only: Span&lt;const T&gt;
+std::uint32_t Sum(rt::Span&lt;const std::uint8_t&gt; bytes)
+{
+    std::uint32_t sum{0};
+    for (const std::uint8_t byte : bytes)   // range-for is always within bounds
+    {
+        sum += byte;
+    }
+    return sum;
+}
+
+// Writable: Span&lt;T&gt;
+void Clear(rt::Span&lt;std::uint8_t&gt; out)
+{
+    for (std::uint8_t&amp; byte : out)
+    {
+        byte = 0;
+    }
+}</pre>
+<div class="tip"><b>✓</b><span><code>Span&lt;T&gt;</code> converts to <code>Span&lt;const T&gt;</code> by itself; the reverse does not compile.</span></div></div>
+    <div class="tab">
+<pre class="hl">std::array&lt;std::uint8_t, 12&gt; packet{};
+std::uint8_t raw[4]{};                       // C array (old code, a driver)
+const std::array&lt;std::uint8_t, 3&gt; table{1, 2, 3};
+
+Clear(packet);                               // std::array
+Clear(raw);                                  // C array: the length comes from the type
+Clear({packet.data(), 4});                   // pointer + length
+Sum(table);                                  // const source -&gt; only Span&lt;const T&gt;
+Sum({});                                     // empty view
+
+rt::Span view(packet);                       // type deduction: rt::Span&lt;std::uint8_t&gt;
+
+// Any container with data() and size() can be passed (rt::StaticVector too).</pre>
+<div class="warn"><b>⚠</b><span>A view of a temporary container <b>does not compile</b>: <code>rt::Span&lt;const int&gt; view = std::array&lt;int, 3&gt;{1, 2, 3};</code> would be a dangling pointer at the end of the line.</span></div></div>
+    <div class="tab">
+<pre class="hl">rt::Result&lt;Header&gt; ParseFrame(rt::Span&lt;const std::uint8_t&gt; frame)
+{
+    // A length from outside is a run-time fault: not an assert, an error is returned.
+    if (frame.size() &lt; HeaderSize + CrcSize)
+    {
+        return rt::ErrKind::InvalidArgument;
+    }
+
+    const rt::Span&lt;const std::uint8_t&gt; header  = frame.GetFirst(HeaderSize);
+    const rt::Span&lt;const std::uint8_t&gt; crc     = frame.GetLast(CrcSize);
+    const rt::Span&lt;const std::uint8_t&gt; payload =
+        frame.GetSubspan(HeaderSize, frame.size() - HeaderSize - CrcSize);
+
+    const std::uint8_t type = header[0];     // checked
+    const std::uint8_t last = payload.empty() ? 0 : payload.GetBack();
+    ...
+}</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;algorithm&gt;
+#include &lt;span&gt;
+
+void SortSamples(rt::Span&lt;int&gt; samples)
+{
+    // A standard algorithm wants a std::span: the conversion happens by itself.
+    std::ranges::sort(std::span&lt;int&gt;(samples));
+}
+
+std::span&lt;const int&gt; fromLibrary = ThirdPartyGetSamples();
+const rt::Span&lt;const int&gt; samples = fromLibrary;   // std::span -&gt; rt::Span</pre>
+<div class="note"><b>ℹ</b><span>The <code>std::span</code> you get from the conversion <b>does not check</b> bounds; use it only to pass to standard functions.</span></div></div>
+    <div class="tab">
+<pre class="hl">std::array&lt;int, 3&gt; values{1, 2, 3};
+const rt::Span&lt;int&gt; view(values);
+
+view[3];              // RT_ASSERT: index &lt; count        -&gt; fault handler, abort
+view.GetFirst(4);     // RT_ASSERT: length &lt;= count
+view.GetSubspan(2, 2);// RT_ASSERT: length &lt;= count - offset
+rt::Span&lt;int&gt;().GetFront();   // RT_ASSERT: count &gt; 0
+
+static constexpr int Bad = rt::Span&lt;const int&gt;(Table)[3];   // at compile time: A COMPILE ERROR</pre>
+<div class="note"><b>ℹ</b><span>These are programming errors, they are not returned in a <code>Result</code>. What happens: <a href="FaultHandler.html">RT_ASSERT and the fault handler</a>.</span></div></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">Take a piece with <code>GetSubspan(offset, length)</code> from a view of a buffer of 8 elements. The model applies the two checks in <code>Span.hpp</code> exactly.</p>
+  <div class="card">
+    <div class="knob"><span>offset</span><input type="range" id="kOffset" min="0" max="10" value="2"><b id="vOffset">2</b></div>
+    <div class="knob"><span>length</span><input type="range" id="kLength" min="0" max="10" value="4"><b id="vLength">4</b></div>
+    <div class="cells" id="cells"></div>
+    <div class="out" id="spanOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Checked</h3>
+      <p class="sub" style="margin:0"><code>operator[]</code>, <code>GetFront()</code>, <code>GetBack()</code>, <code>GetFirst(n)</code>, <code>GetLast(n)</code>, <code>GetSubspan(offset[, n])</code> and <code>Span(pointer, length)</code> (a null pointer with a length greater than zero). One comparison each.</p></div>
+    <div class="card"><h3>Not checked</h3>
+      <p class="sub" style="margin:0"><code>data()</code>, <code>begin()</code>, <code>end()</code> are plain pointers; arithmetic done on them by hand is not checked. A range-<code>for</code> is safe. Nothing is checked after a conversion to <code>std::span</code> either.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>An array parameter is an <code>rt::Span</code></h3><p class="sub" style="margin:0">In real-time code, instead of a <code>std::span</code> or a pointer + length pair. <code>std::span</code> only when a standard function wants it.</p></div></div>
+    <div class="step"><div><h3>The view is not the owner</h3><p class="sub" style="margin:0">The elements must outlive the view. Do not keep a view of a local buffer in a member, do not return it from the function.</p></div></div>
+    <div class="step"><div><h3>A function that reads takes <code>Span&lt;const T&gt;</code></h3><p class="sub" style="margin:0">If you will not write, <code>const T</code>: then <code>const</code> sources can be passed, and the intent is visible in the signature.</p></div></div>
+    <div class="step"><div><h3>Check the length first for data from outside</h3><p class="sub" style="margin:0">A length from the network or a driver can be wrong: check it with <code>size()</code> and return an error. An assert only catches the code's own mistake.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>On an access out of bounds the program stops (fault handler, then <code>std::abort()</code>): that is better than going on with corrupt memory, but it is not a way to recover.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Building, copying, converting</td><td class="yes">✓</td><td>Two words are copied; no element is copied, no heap.</td></tr>
+      <tr><td><code>operator[]</code>, <code>GetFront()</code>, <code>GetBack()</code></td><td class="yes">✓</td><td>O(1): one comparison and one access.</td></tr>
+      <tr><td><code>GetFirst()</code>, <code>GetLast()</code>, <code>GetSubspan()</code></td><td class="yes">✓</td><td>O(1): returns a new view, no data is moved.</td></tr>
+      <tr><td>Range-<code>for</code></td><td class="yes">✓</td><td>A plain pointer loop; no check per element.</td></tr>
+      <tr><td>Access to the same elements from two threads</td><td class="no">✗</td><td>The view has no lock; the concurrency rule belongs to whoever owns the elements.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why not <code>std::span</code>?</h3><div class="why"><p>Access through <code>std::span</code> is unchecked; the compiler switches that turn checks on differ between toolchains and do not exist on all targets. In our own type the check is the same with every compiler and ends in the project's fault handler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Is it hard to go back to <code>std::span</code> later?</h3><div class="why"><p>No: the member names are from the same family (<code>data</code>, <code>size</code>, <code>begin</code>, <code>end</code>), and there is a conversion in both directions. Going back is one <code>using</code> line and a change of a few names such as <code>GetFirst</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no version with a fixed length?</h3><div class="why"><p>A compile-time length, as in <code>std::span&lt;T, N&gt;</code>, brings a second template parameter and twice as many rules. Code that wants the length in the type can take <code>std::array&lt;T, N&gt;&amp;</code>. It will be added if a real need appears.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why can it not be built from a temporary container?</h3><div class="why"><p>The container constructor binds only to a permanent object (an lvalue). <code>std::span</code> accepts a temporary <code>std::array</code> and dangles when the line ends; here that is a compile error. <code>std::span</code> and <code>rt::Span</code> are views already, so they are taken by value.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does an array of <code>Derived</code> not become a <code>Span&lt;Base&gt;</code>?</h3><div class="why"><p>The element size differs: <code>view[1]</code> would fall in the middle of the second object. Only a conversion that adds <code>const</code> is allowed.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no <code>==</code>?</h3><div class="why"><p>"Does it look at the same elements, or are the elements equal" is unclear; <code>std::span</code> does not define it for the same reason. To compare the content, use <code>std::equal</code>.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A function that adds up and a function that fills are written; neither knows where the memory comes from. The same functions are called for a C array, a <code>std::array</code>, an <code>rt::StaticVector</code> and only the data part of a packet.</p>
+  <div class="codehead"><span>SpanExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// One function; it works the same way for an array, a StaticVector and part of a packet.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/container/StaticVector.hpp&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+// One parameter instead of a pointer + length pair. const: it only reads.
+std::uint32_t ComputeSum(rt::Span&lt;const std::uint8_t&gt; bytes)
+{
+    std::uint32_t sum = 0;
+    for (const std::uint8_t byte : bytes)
+    {
+        sum += byte;
+    }
+    return sum;
+}
+
+// A non-const Span: writes to the caller's memory.
+void Fill(rt::Span&lt;std::uint8_t&gt; bytes, std::uint8_t value)
+{
+    for (std::uint8_t&amp; byte : bytes)
+    {
+        byte = value;
+    }
+}
+
+int main()
+{
+    std::uint8_t raw[4] = {1, 2, 3, 4};
+    const std::array&lt;std::uint8_t, 3&gt; fixed{10, 20, 30};
+    rt::StaticVector&lt;std::uint8_t, 8&gt; growing{5, 5};
+
+    std::printf("C array      : %u\n", ComputeSum(raw));
+    std::printf("std::array   : %u\n", ComputeSum(fixed));
+    std::printf("StaticVector : %u\n", ComputeSum(growing));
+
+    // Packet: 2 bytes header + 4 bytes data + 1 byte sum. Split it into parts without copying.
+    std::uint8_t packet[7] = {0xAA, 0x04, 1, 2, 3, 4, 10};
+    const rt::Span&lt;std::uint8_t&gt; whole{packet};
+    const rt::Span&lt;std::uint8_t&gt; payload = whole.GetSubspan(2, 4);
+
+    std::printf("data sum     : %u, written in the packet: %u\n", ComputeSum(payload), whole.GetBack());
+
+    Fill(payload, 0); // only the data part is cleared
+    std::printf("cleared      : %u, the header is still there: 0x%02X\n", ComputeSum(payload), whole.GetFront());
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>C array      : 10
+std::array   : 60
+StaticVector : 10
+data sum     : 10, written in the packet: 10
+cleared      : 0, the header is still there: 0xAA</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> No data was copied anywhere: <code>GetSubspan(2, 4)</code> is a view into the packet. A function that takes <code>Span&lt;const T&gt;</code> only reads, one that takes <code>Span&lt;T&gt;</code> writes to the caller's memory; the signature says so.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Span · code: <code>Src/RtBase/include/rt/container/Span.hpp</code> · <a href="index.html">All components</a></footer>
+
+<script>
+"use strict";
+// Model: the same two checks as Span::GetSubspan(offset, length), in the same order (count = 8).
+(function () {
+  const count = 8;
+  const offsetInput = document.getElementById("kOffset"), lengthInput = document.getElementById("kLength");
+
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+
+  function render() {
+    const offset = Number(offsetInput.value), length = Number(lengthInput.value);
+    document.getElementById("vOffset").textContent = offset;
+    document.getElementById("vLength").textContent = length;
+
+    const offsetHolds = offset <= count;
+    const lengthHolds = offsetHolds && length <= count - offset;
+    const shown = Math.max(count, Math.min(offset + length, 12));
+    let cells = "";
+    for (let i = 0; i < shown; ++i) {
+      const inside = i >= offset && i < offset + length;
+      const cls = i >= count ? (inside ? "cell bad out" : "cell out") : inside ? (lengthHolds ? "cell in" : "cell bad") : "cell";
+      cells += '<div class="' + cls + '">' + (i < count ? i * 11 : "?") + "<small>[" + i + "]</small></div>";
+    }
+    const cellBox = document.getElementById("cells");
+    cellBox.style.gridTemplateColumns = "repeat(" + shown + ", minmax(0, 1fr))";
+    cellBox.innerHTML = cells;
+
+    let out = row("call", "view.GetSubspan(" + offset + ", " + length + ")");
+    out += row("RT_ASSERT(offset <= count)", offset + " <= " + count + (offsetHolds ? " ✓" : " ✗ fault handler, abort"));
+    if (offsetHolds) {
+      out += row("RT_ASSERT(length <= count - offset)", length + " <= " + (count - offset) + (lengthHolds ? " ✓" : " ✗ fault handler, abort"));
+    }
+    out += row("result", lengthHolds ? "data() = address of &view[" + offset + "], size() = " + length + (length === 0 ? " (empty view, valid)" : "") : "the program stops; the memory next to it is not touched");
+    document.getElementById("spanOut").innerHTML = out;
+  }
+
+  offsetInput.addEventListener("input", render);
+  lengthInput.addEventListener("input", render);
+  render();
+})();
+</script>
+</body>
+</html>

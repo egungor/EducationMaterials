@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · FileLogAdapter</title>
+<link rel="alternate" hreflang="tr" href="../FileLogAdapter.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: normal }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ext<span>::</span>logadapters<span>::</span>FileLogAdapter<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · LOGADAPTERS</div>
+  <h1>Log lines in a file,<br><span class="grad">without the Logger waiting</span></h1>
+  <p class="lead"><code>rt::ext::logadapters::FileLogAdapter</code> writes the Logger's lines to files. The lines are collected in a buffer and written in <code>Flush()</code>; the files are named after the session of the run (<code>sys_20261116T142530Z_c0000.log</code>) and split into chunks. If the time becomes known later, the files are renamed; if a file cannot be written, the adapter counts and tries again.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="64">0</b><span>KiB: buffer (default)</span></div><div class="stat"><b data-count="1">0</b><span>MiB: chunk (default)</span></div><div class="stat"><b data-count="5">0</b><span>s: retry</span></div><div class="stat"><b data-count="0">0</b><span>heap (Write / Flush)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/<wbr>RtExt/<wbr>LogAdapters/<wbr>include/<wbr>rt/<wbr>ext/<wbr>logadapters/<wbr>FileLogAdapter.h</code>; tests: <code>Src/<wbr>RtExt/<wbr>LogAdapters/<wbr>tests/<wbr>FileLogAdapterTest.cpp</code>; CMake target: <code>Rt::Ext::LogAdapters</code>. Naming rule and session: <a href="RecordSession.html">RecordSession</a>; adapters that send to the network: <a href="NetworkLogAdapters.html">Network log adapters</a>; where the lines come from: <a href="Logger.html">Logger</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Log lines have to be permanent, but writing to a file is slow and can wait. If the Logger's only thread goes to the disk for every line, the queue fills up. Besides, files grow, the disk fills up, and on some devices the time becomes known late. All of this is solved in a single adapter; the code that logs knows nothing about files.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Write to the file for every line</span><span>a system call per line</span></div>
+<pre class="hl">void Write(const rt::core::LogLine&amp; line) override
+{
+    FormatLine(line);
+    std::fwrite(text, 1, length, file);
+    std::fflush(file);    // to the disk for every line
+}
+// - a single file grows without limit
+// - it is not clear what happens when the disk is full
+// - if the clock starts at 1970, every boot writes to the same name</pre></div>
+    <div class="good"><div class="codehead"><span>✓ FileLogAdapter</span><span>buffer, chunks, session name</span></div>
+<pre class="hl">rt::ext::logadapters::FileLogAdapter file;
+RT_TRY(file.StartUp({.Session = &amp;session,
+                     .Directory = "/data/log",
+                     .Prefix = "sys"}));
+RT_TRY(logger.AddAdapter(file));
+// - Write() copies into the buffer, Flush() writes to the file
+// - chunks of 1 MiB; every run is a new series
+// - if it cannot write, it counts and tries again; it overwrites no file</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Set-up</button><button>Settings</button><button>The time becomes known later</button><button>The disk fills up</button><button>Counters</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/RecordSession.h&gt;
+#include &lt;rt/ext/logadapters/FileLogAdapter.h&gt;
+
+int main()
+{
+    rt::core::RecordSession session;                 // this run: the time in the file names comes from here
+    RT_ASSERT(session.StartUp().IsOk());
+
+    rt::ext::logadapters::FileLogAdapter file;       // must outlive the Logger
+    RT_ASSERT(file.StartUp(rt::ext::logadapters::FileLogAdapterSettings{
+        .Session = &amp;session, .Directory = "/data/log", .Prefix = "sys"}).IsOk());
+    // creates /data/log if it does not exist; opens the first file: /data/log/sys_20261116T142530Z_c0000.log
+
+    rt::core::Logger logger;
+    RT_ASSERT(logger.StartUp(rt::core::LoggerSettings{.UtcOffset = 3_h}).IsOk());
+    RT_ASSERT(logger.AddAdapter(file).IsOk());
+    RT_ASSERT(logger.Start().IsOk());
+
+    // ... the program runs: RT_LOG_INFO(...) ...
+
+    logger.RequestStop();
+    logger.Join();
+    static_cast&lt;void&gt;(file.Close());   // writes the buffer, syncs, closes (the destructor calls it too)
+}
+// CMake: target_link_libraries(&lt;target&gt; PRIVATE Rt::Ext::LogAdapters)</pre></div>
+    <div class="tab">
+<pre class="hl">rt::ext::logadapters::FileLogAdapterSettings settings;
+settings.Session = &amp;session;          // required
+settings.Directory = "/data/log";     // required; StartUp() creates it if it does not exist
+settings.Prefix = "sys";              // required; the first part of the name
+settings.Extension = "log";           // without a dot
+settings.ChunkSize = 1024 * 1024;     // 1 MiB; 0: a single file, no _cNNNN in the name
+settings.BufferSize = 64 * 1024;      // the lines that wait for Flush(); allocated once, in StartUp()
+settings.IsSyncedOnError = true;      // File::Sync() after an Error; false: only at shutdown
+settings.RetryPeriod = 5_s;           // the interval for trying a write, a rename and the check of the free space again
+settings.LowSpaceThreshold = 100ULL * 1024 * 1024;   // 100 MiB; 0: the free space is not watched
+settings.LineEnd = "\n";              // or "\r\n"
+// The three texts (Directory, Prefix, Extension) are copied.
+// Smallest BufferSize 2048, smallest ChunkSize 1024 (except 0); anything else is InvalidArgument.</pre></div>
+    <div class="tab">
+<pre class="hl">// A device that waits for GPS: the session starts as "the time is not valid".
+rt::core::RecordSession session;
+RT_ASSERT(session.StartUp(rt::core::RecordSessionSettings{.IsUtcValidAtStart = false}).IsOk());
+//   sys_19700101T000012Z_unsynced_c0000.log
+//   sys_19700101T000012Z_unsynced_c0001.log
+
+// When the GPS thread learns the time (it does not have to know the adapter):
+session.SetUtcTime(gpsTime);
+
+// The adapter sees this in the Logger's next round (Poll()), in the Logger's thread:
+//   1) looks in the directory whether the target name is taken (then it gets -N)
+//   2) patches the header line of every chunk (start=..., utc=1)
+//   3) renames all files of this run:
+//        sys_20261116T142530Z_c0000.log, sys_20261116T142530Z_c0001.log
+//   4) puts a note line into the file:
+//        # time set: session start 20261116T142530Z, was 19700101T000012Z unsynced; step 1794839118 s
+// What is inside the lines does not change: the real time of the old lines is calculated with this "step".</pre></div>
+    <div class="tab">
+<pre class="hl">// 1) When the free space drops below LowSpaceThreshold, the adapter logs one Warning:
+//      log file: the disk is nearly full: 87 MiB free, less than 100 MiB
+// 2) The application watches the disk itself too and tells the operator. If the operator says "overwrite":
+session.SetOverwrite(true);     // from any thread; off by default
+
+// From then on, until the free space is above the threshold again, the adapter deletes its OWN oldest files:
+//   - first the files of earlier runs (the one with the oldest modification time first)
+//   - then the closed chunks of this run
+//   - never the open file, nor files with another prefix (nav_...) or another extension (.idx)
+// Every deletion is a Warning line:  log file: removed to make room: sys_20261101T081500Z_c0000.log
+
+session.SetOverwrite(false);    // the permission can be taken back</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::ext::logadapters::FileLogAdapterCounters counters{file.GetCounters()};   // from any thread
+
+counters.WrittenLineCount;   // lines that reached the file
+counters.LostLineCount;      // lines given up because they could not be written
+counters.ChunkCount;         // files opened in this run
+counters.RemovedFileCount;   // old files deleted by overwrite
+counters.RenamedFileCount;   // files renamed when the time became known
+counters.IsWriting;          // false: the file cannot be written at the moment (and before StartUp())
+
+if (!counters.IsWriting)
+{
+    // for example an alarm to the operator: the log file cannot be written
+}</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · HOW IT WORKS</div>
+  <h2>The way of a line to the file</h2>
+  <p class="sub">The adapter has no thread of its own: everything happens in the Logger's thread, inside <code>Write()</code> and <code>Flush()</code>.</p>
+  <div class="steps">
+    <div class="step"><div><h3>1 · Write(): copy into the buffer</h3><p class="sub" style="margin:0">The line is built in the usual layout (<code>FormatLogLine</code>) and added to the buffer. The file is not touched. If the buffer is full, it is written to the file first.</p></div></div>
+    <div class="step"><div><h3>2 · Is the chunk full?</h3><p class="sub" style="margin:0">If the line would take the chunk above <code>ChunkSize</code>, the buffer is written first, the file is closed and the next chunk is opened. A line is not split: every file ends with a complete line.</p></div></div>
+    <div class="step"><div><h3>3 · Flush(): write to the file</h3><p class="sub" style="margin:0">The Logger calls <code>Flush()</code> when its queue is empty, after every Error and at shutdown. The buffer goes to the file with a single <code>write</code>. If an Error was written since the last flush, <code>File::Sync()</code> is called after it.</p></div></div>
+    <div class="step"><div><h3>4 · Poll(): maintenance</h3><p class="sub" style="margin:0">The Logger's thread calls it in every round, even if no line is written (every <code>DrainPeriod</code> at the latest): if the session has its time, the files are renamed; if writing failed, it is tried again when <code>RetryPeriod</code> is over; the free space is looked at.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">Inside the file</h3>
+<pre># rt-log 1 session=0x85affbe9bf747daf start=20261116T142742Z utc=1 chunk=0000000002
+# time set: session start 20261116T142742Z, was 20261225T123540Z unsynced; step -3362877 s
+2026-12-25 15:35:40.112357+03:00 INFO    LogAdapters/FileLogAdapter: log file: renamed to sys_20261116T142742Z_c0002.log
+2026-12-25 15:35:40.113892+03:00 INFO    Example/Pump: reading 15: pressure 4015 mbar, speed 1450 rpm, temp 61 C
+2026-12-25 15:35:40.113893+03:00 INFO    Example/Pump: reading 16: pressure 4016 mbar, speed 1450 rpm, temp 61 C</pre>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Line</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code># rt-log 1 session=… start=… utc=… chunk=…</code></td><td>The first line of every file, of fixed width: the version of the format, the identity of the session, the start of the session (UTC), whether that time is real (<code>utc=1</code>), the number of the chunk. When the time becomes known, it is patched in place. A reading tool joins the series from here and not from the name: the same <code>session</code>, increasing <code>chunk</code>.</td></tr>
+      <tr><td><code># time set: …</code></td><td>The session got its time: the new and the old start and the difference between them (seconds). The log lines before this line are stamped with the old clock.</td></tr>
+      <tr><td><code># N lines could not be written</code></td><td>The file could not be written for a while; N lines were lost meanwhile.</td></tr>
+      <tr><td>The others</td><td>Log lines, in the same layout as on the console. The adapter's own notices (unit <code>LogAdapters</code>) come through the Logger too: they are also visible on the console and in the other adapters.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>Limits and behaviour</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>State</th><th>What happens?</th></tr></thead>
+    <tbody>
+      <tr><td>The file cannot be written (disk full, write error, the name of the next chunk is taken)</td><td>The adapter logs one Error (<code>log file: open failed (…): …</code>), keeps what is in its buffer, drops and counts the lines that come in when there is no room left (<code>LostLineCount</code>), and tries again every <code>RetryPeriod</code>. When it works again, it goes on and writes to the file and to the log how many lines were lost.</td></tr>
+      <tr><td>The code that logs and the other adapters</td><td>Not affected at all: the Logger goes on working and writing to the console.</td></tr>
+      <tr><td>A file that already exists</td><td>Is never opened and never overwritten. Files are opened only with "create new"; if the name is taken, the series gets <code>-N</code>.</td></tr>
+      <tr><td>A second run with the same name</td><td><code>StartUp()</code> looks in the directory; if the time part is in use, the series gets <code>-1</code>, <code>-2</code> … and keeps it in all its chunks.</td></tr>
+      <tr><td><code>StartUp()</code> fails</td><td>An invalid setting is <code>InvalidArgument</code>; if the directory cannot be created or the file cannot be opened, its error. Nothing is kept; the adapter can be started again.</td></tr>
+      <tr><td>The time became known, but the directory cannot be read</td><td>Nothing changes; it is tried again after <code>RetryPeriod</code>. If the rename is cut short, the remaining chunks are moved at the next try.</td></tr>
+      <tr><td>A second <code>SetUtcTime()</code> that falls into the same second</td><td>Only the headers are patched; the name does not change, so nothing is renamed.</td></tr>
+      <tr><td>Overwrite is on, there is no file left to delete</td><td>The adapter goes on writing to its open file; if the disk really fills up, it goes to the state "cannot be written".</td></tr>
+      <tr><td>When is the maintenance done?</td><td>Inside <code>Poll()</code>: the Logger's thread calls it in every round, even if no log lines come. So the rename, the retry and the check of the free space start within one <code>DrainPeriod</code> (10 ms) at the latest.</td></tr>
+      <tr><td>A line that comes after <code>Close()</code></td><td>Is dropped. <code>Close()</code> is called after the Logger's <code>Join()</code>.</td></tr>
+      <tr><td>Size of a chunk</td><td>A chunk does not exceed <code>ChunkSize</code>; the only exception is when the lines waiting in the buffer after a time without writing are written to the same file.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>A log call (<code>RT_LOG_INFO</code> …)</td><td class="yes">✓</td><td>Does not touch the adapter at all: the line goes into the queue (see Logger).</td></tr>
+      <tr><td><code>GetCounters</code></td><td class="yes">✓</td><td>Atomic reads.</td></tr>
+      <tr><td><code>RecordSession::SetUtcTime</code>, <code>SetOverwrite</code></td><td class="yes">✓</td><td>Only writes to the session; the adapter does the file work in the Logger's thread.</td></tr>
+      <tr><td><code>Write</code>, <code>Flush</code></td><td class="no">✗</td><td>They belong to the Logger's thread. They use no heap, but write to a file, read a directory, rename: they can wait for the disk.</td></tr>
+      <tr><td><code>StartUp</code>, <code>Close</code></td><td class="no">✗</td><td>Allocates memory, creates a directory, opens / syncs a file: start-up and shutdown phase.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>If the disk gets slow, it is the Logger's thread that waits; the threads that log are not affected, only if the queue is full are lines dropped and counted. By default the Logger's thread runs with <code>ThreadPriority::Background()</code>. Not tried yet on the POSIX-based custom OS and on the target hardware.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why a buffer and Flush?</h3><div class="why"><p>A system call per line slows down the Logger's only thread and fills the queue. With a buffer there is one write per drain round; because it is flushed right after an Error, an important line is not delayed.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why Sync only on an Error and at shutdown?</h3><div class="why"><p><code>Sync()</code> takes the data to the disk itself and is expensive. After a power cut the lines most wanted are those right before the error; they will be on the disk.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a new file and chunks in every run?</h3><div class="why"><p>The log of one run is not mixed with that of another; instead of a single huge file there are pieces that can be moved and deleted.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is nothing deleted by default?</h3><div class="why"><p>Losses are not wanted. Old files are deleted only on the operator's command (<code>SetOverwrite</code>); even then the oldest runs go first.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does it not stop when it cannot write, but try again?</h3><div class="why"><p>The disk may have been full for a short time, or somebody may have made room. Stopping for good means losing the log file until the next restart. The memory stays fixed: if there is no room, a line is dropped and counted.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the rename in the Logger's thread?</h3><div class="why"><p>When the thread that writes the file and the one that renames it are the same, there is no race and no separate thread is needed. The price: in a long series the rename makes that flush longer.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a header line in the file?</h3><div class="why"><p>The name can change (the time becomes known, a rename that was cut short splits the series into two names). The header of fixed width is patched in place and joins the series independently of the name.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the adapter report its error through the Logger?</h3><div class="why"><p>If the file cannot be written, writing that to the file does not help. A line that goes through the Logger is visible on the console and in the other adapters.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> a tool that reads the header line and joins a series.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">On a device that gets its time from GPS, the pump code writes a log. The chunk size was chosen small (1024 bytes) so that the example produces several files. The program creates the files below the directory in which it runs and deletes them at the end; because the output shows no time, it is the same in every run.</p>
+  <div class="codehead"><span>FileLogAdapterExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// FileLogAdapter: writes the Logger's lines to a file. In this example the device gets its time from GPS
+// later: the files are first opened with the name "_unsynced"; when the time is known, the adapter renames them.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/core/Log.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/RecordFileName.h&gt;
+#include &lt;rt/core/RecordSession.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/logadapters/FileLogAdapter.h&gt;
+#include &lt;rt/os/FileSystem.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/WallTime.h&gt;
+
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+RT_LOG_OBJECT("Pump")
+
+namespace
+{
+
+using namespace rt::literals;
+using rt::core::RecordFileName;
+using rt::core::RecordPath;
+using rt::core::RecordSeries;
+using rt::ext::logadapters::FileLogAdapter;
+using rt::ext::logadapters::FileLogAdapterCounters;
+
+constexpr rt::StringView Klasor{"FileLogAdapterExample.tmp"};
+constexpr std::uint64_t EnCokChunk{8};
+
+// The device's counter, which keeps counting across boots (in reality read from NVRAM).
+class GecenSure final : public rt::core::IElapsedTime
+{
+public:
+    rt::Result&lt;std::uint64_t&gt; GetElapsedSeconds() override { return Saniye; }
+
+private:
+    static constexpr std::uint64_t Saniye{4'567'890};
+};
+
+// A helper that builds the names of the "sys" series for the given time of the session.
+RecordSeries SeriOf(const rt::core::RecordSessionTime&amp; zaman)
+{
+    RecordSeries seri{.Directory = Klasor, .Prefix = "sys", .Extension = "log"};
+    seri.SetTime(zaman);
+    return seri;
+}
+
+// Prints the files of the series that are on the disk, without the directory.
+void Listele(const char* baslik, const rt::core::RecordSessionTime&amp; zaman)
+{
+    const RecordSeries seri{SeriOf(zaman)};
+    std::printf("%s\n", baslik);
+    for (std::uint64_t chunk = 0; chunk &lt; EnCokChunk; ++chunk) // ends: EnCokChunk
+    {
+        RecordPath yol;
+        if (RecordFileName::Build(yol, seri, chunk).IsOk() &amp;&amp; rt::os::FileSystem::Exists(yol))
+        {
+            std::printf("  %s\n", yol.GetCString() + Klasor.size() + 1);
+        }
+    }
+}
+
+void Temizle(const rt::core::RecordSessionTime&amp; zaman)
+{
+    const RecordSeries seri{SeriOf(zaman)};
+    for (std::uint64_t chunk = 0; chunk &lt; EnCokChunk; ++chunk) // ends: EnCokChunk
+    {
+        RecordPath yol;
+        if (RecordFileName::Build(yol, seri, chunk).IsOk())
+        {
+            static_cast&lt;void&gt;(rt::os::FileSystem::Remove(yol));
+        }
+    }
+    static_cast&lt;void&gt;(rt::os::FileSystem::RemoveEmptyDirectory(Klasor));
+}
+
+// Waits until the Logger's thread has written the lines to the file (for example so that the output is always the same).
+template &lt;typename TCondition&gt;
+void Bekle(const FileLogAdapter&amp; dosya, TCondition kosul)
+{
+    constexpr int EnCokTur{5000};
+    for (int tur = 0; tur &lt; EnCokTur &amp;&amp; !kosul(dosya.GetCounters()); ++tur) // ends: the condition, or EnCokTur
+    {
+        rt::os::ThisThread::SleepFor(1_ms);
+    }
+}
+
+void OlcumleriLogla(int ilk, int adet)
+{
+    for (int i = ilk; i &lt; ilk + adet; ++i) // ends: adet
+    {
+        RT_LOG_INFO("reading ", i, ": pressure ", 4000 + i, " mbar, speed 1450 rpm, temp 61 C");
+    }
+}
+
+// The working part of the program: writes a log, the time comes, writes a log again; shows the file names in between.
+void Calis(rt::core::RecordSession&amp; oturum, FileLogAdapter&amp; dosya, rt::core::Logger&amp; logger)
+{
+    constexpr int IlkAdet{15};
+    OlcumleriLogla(0, IlkAdet);
+    Bekle(dosya, [](const FileLogAdapterCounters&amp; sayaclar) { return sayaclar.WrittenLineCount &gt;= IlkAdet; });
+    const rt::core::RecordSessionTime ilkZaman{oturum.GetTime()}; // the names were built from this
+    Listele("before the clock is set:", ilkZaman);
+
+    // 4) GPS told the time. The adapter sees this in the Logger's next round (Poll()): it patches the headers and renames
+    //    all files of this run.
+    constexpr std::uint32_t YarimSaniye{500'000'000};
+    oturum.SetUtcTime(rt::WallTime::FromCalendar(rt::CalendarTime{
+        .Year = 2026, .Month = 11, .Day = 16, .Hour = 14, .Minute = 27, .Second = 42, .Nanosecond = YarimSaniye}));
+    RT_LOG_INFO("GPS time received");
+    // Expected: the GPS line and the adapter's own "renamed" line are in the file too.
+    Bekle(dosya, [](const FileLogAdapterCounters&amp; sayaclar) {
+        return sayaclar.RenamedFileCount != 0 &amp;&amp; sayaclar.WrittenLineCount &gt;= IlkAdet + 2;
+    });
+
+    // 5) The lines after this go to the files with the new names.
+    constexpr int SonAdet{10};
+    OlcumleriLogla(IlkAdet, SonAdet);
+    logger.RequestStop();
+    logger.Join();
+    RT_ASSERT(dosya.Close().IsOk());
+
+    Listele("after the clock is set:", oturum.GetTime());
+    const FileLogAdapterCounters sayaclar{dosya.GetCounters()};
+    std::printf("lines written %llu, lost %llu, files opened %llu, renamed %llu\n",
+                static_cast&lt;unsigned long long&gt;(sayaclar.WrittenLineCount),
+                static_cast&lt;unsigned long long&gt;(sayaclar.LostLineCount),
+                static_cast&lt;unsigned long long&gt;(sayaclar.ChunkCount),
+                static_cast&lt;unsigned long long&gt;(sayaclar.RenamedFileCount));
+
+    Temizle(ilkZaman);
+    Temizle(oturum.GetTime());
+}
+
+} // namespace
+
+int main()
+{
+    // 1) The session: the time is not valid yet, the names are to be built from the device's counter.
+    GecenSure sayac;
+    rt::core::RecordSession oturum;
+    RT_ASSERT(oturum
+                  .StartUp(rt::core::RecordSessionSettings{.IsUtcValidAtStart = false,
+                                                           .Naming = rt::core::UnsyncedNaming::ElapsedTime,
+                                                           .ElapsedTime = &amp;sayac})
+                  .IsOk());
+
+    // 2) The file adapter: creates the directory and opens the first file. A small chunk: the example is to produce several files.
+    constexpr std::uint64_t ChunkBoyu{1024};
+    FileLogAdapter dosya;
+    RT_ASSERT(dosya
+                  .StartUp(rt::ext::logadapters::FileLogAdapterSettings{
+                      .Session = &amp;oturum, .Directory = Klasor, .Prefix = "sys", .ChunkSize = ChunkBoyu})
+                  .IsOk());
+
+    // 3) The Logger: the adapter is added; the code that logs knows nothing about files.
+    rt::core::Logger logger;
+    RT_ASSERT(logger.StartUp(rt::core::LoggerSettings{.DrainPeriod = 1_ms, .UtcOffset = 3_h}).IsOk());
+    RT_ASSERT(logger.AddAdapter(dosya).IsOk());
+    RT_ASSERT(logger.Start().IsOk());
+
+    Calis(oturum, dosya, logger);
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>before the clock is set:
+  sys_ETI0004567890_unsynced_c0000.log
+  sys_ETI0004567890_unsynced_c0001.log
+after the clock is set:
+  sys_20261116T142742Z_c0000.log
+  sys_20261116T142742Z_c0001.log
+  sys_20261116T142742Z_c0002.log
+  sys_20261116T142742Z_c0003.log
+lines written 27, lost 0, files opened 4, renamed 2</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The code that logs (<code>OlcumleriLogla</code>) knows neither the file nor the adapter. The call of <code>SetUtcTime()</code>, which stands in for the GPS thread, does not know the adapter either: it only writes to the session, and the adapter moves the files itself. The two files opened before the time was known were renamed; those opened later got the new name from the start. The number of lines written is 27: 25 measurements, the GPS line and the adapter's own "renamed" line.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · FileLogAdapter · code: <code>Src/<wbr>RtExt/<wbr>LogAdapters/<wbr>include/<wbr>rt/<wbr>ext/<wbr>logadapters/<wbr>FileLogAdapter.h</code> · <a href="index.html">All components</a></footer>
+</body>
+</html>

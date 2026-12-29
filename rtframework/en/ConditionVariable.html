@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · ConditionVariable</title>
+<link rel="alternate" hreflang="tr" href="../ConditionVariable.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 12px 0 }
+.lane { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--bg2); min-width: 0 }
+.lane h4 { margin: 0 0 8px; font: 600 12px var(--mono); color: var(--dim); letter-spacing: .04em }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 34px; align-items: center }
+.chip { border: 1px solid var(--line); border-radius: 9px; padding: 5px 10px; font: 500 12px var(--mono); color: var(--ink); background: var(--bg) }
+.chip.wait { border-color: var(--busy-line) }
+.chip.done { border-color: var(--ok-line); background: var(--ok-bg) }
+.chip.item { border-color: var(--ok-line); background: var(--ok-bg) }
+.none { font: 500 13px var(--mono); color: var(--dim) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>ConditionVariable<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · CONDITIONVARIABLE</div>
+  <h1>Release the lock, sleep,<br><span class="grad">wake up when the data changes</span></h1>
+  <p class="lead"><code>rt::os::ConditionVariable</code> lets a thread that holds a mutex wait "until the protected data reaches this state". The wait releases the mutex, puts the thread to sleep and takes the mutex again before it returns; the thread that changes the data notifies with <code>NotifyOne()</code> or <code>NotifyAll()</code>. There is no polling.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="3">0</b><span>ways to wait: without limit, with a timeout, until a deadline</span></div>
+    <div class="stat"><b data-count="1">0</b><span>mutex: every condition variable is used with a single mutex</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations</span></div>
+    <div class="stat"><b data-count="2">0</b><span>back ends: POSIX and Windows</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/ConditionVariable.h</code>, back ends: <code>Src/RtOs/src/posix/ConditionVariable.cpp</code> and <code>src/windows/ConditionVariable.cpp</code>, tests: <code>Src/RtOs/tests/ConditionVariableTest.cpp</code> (with real threads). The lock it is used with: <a href="Mutex.html"><code>rt::os::Mutex</code></a>. Only to signal, with no data to protect: <a href="Semaphore.html"><code>rt::os::Semaphore</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">A thread waits until data protected by a mutex reaches a certain state: there is work in the queue, there is room in the buffer, the flush is finished. It cannot wait while holding the mutex, because the thread that will change the data wants the same mutex. If it releases the mutex and looks now and then (polling), it either wastes the CPU or sees the change late.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Polling</span><span>either the CPU burns or it is late</span></div>
+<pre class="hl">while (true)
+{
+    {
+        const rt::os::MutexLock guard{lock};
+        if (!works.empty())
+        {
+            break;
+        }
+    }
+    Sleep(1_ms);   // a delay of up to 1 ms,
+}                  // 1000 wake-ups a second even when idle
+// no lock is held here: the work may have been taken in the meantime</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::ConditionVariable</span><span>wakes up on a change, with the lock in hand</span></div>
+<pre class="hl">const rt::os::MutexLock guard{lock};
+changed.Wait(lock, [this] { return !works.empty(); });
+// the condition is true AND the lock is held: the work is taken safely
+static_cast&lt;void&gt;(works.TryPopFront(work));
+
+
+// The side that changes the data
+{
+    const rt::os::MutexLock guard{lock};
+    static_cast&lt;void&gt;(works.PushBack(work));
+}
+changed.NotifyOne();</pre></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th>What is waited for?</th><th>The right tool</th></tr></thead>
+    <tbody>
+      <tr><td>A single event; no data to protect ("a reading is ready", "the tick came")</td><td><a href="Semaphore.html"><code>Semaphore</code></a>: simpler, can be given from an interrupt too</td></tr>
+      <tr><td>Messages between threads</td><td><a href="MessageQueue.html"><code>MessageQueue</code></a></td></tr>
+      <tr><td>A state of data under a mutex ("the queue is not empty <b>or</b> it is closed", "there is room for at least N bytes")</td><td><code>ConditionVariable</code></td></tr>
+      <tr><td>Several threads that wait for the same change, all of which must wake up</td><td><code>ConditionVariable</code> and <code>NotifyAll()</code></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Build</button><button>Wait and notify</button><button>Wait with a timeout</button><button>Wait until a deadline</button><button>The form without a condition</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/ConditionVariable.h&gt;
+#include &lt;rt/os/Mutex.h&gt;
+
+class WorkBox
+{
+public:
+    rt::Status StartUp()
+    {
+        RT_TRY(lock.StartUp());
+        return changed.StartUp();   // in the start-up phase, before any other thread uses it
+    }
+
+private:
+    rt::os::Mutex lock;                  // protects: works
+    rt::os::ConditionVariable changed;   // the notice "works has changed"; always used with this lock
+    rt::StaticQueue&lt;int, 4&gt; works;
+};
+// If the operating system refuses, its error code is returned; the object stays "not started".</pre></div>
+    <div class="tab">
+<pre class="hl">bool WorkBox::Take(int&amp; work)                 // the waiting thread
+{
+    const rt::os::MutexLock guard{lock};      // first the lock is taken
+    changed.Wait(lock, [this] { return !works.empty(); });
+    // Wait: if the condition is false, releases the lock and sleeps; when it wakes up, takes the lock and tries the condition again.
+    return works.TryPopFront(work);           // the condition is true, the lock is in hand
+}
+
+void WorkBox::Put(int work)                   // the thread that changes the data
+{
+    {
+        const rt::os::MutexLock guard{lock};
+        static_cast&lt;void&gt;(works.PushBack(work));   // the data changes under the lock
+    }
+    changed.NotifyOne();                      // one waiting thread wakes up; if nobody waits, nothing happens
+}</pre></div>
+    <div class="tab">
+<pre class="hl">using namespace rt::literals;
+
+const rt::os::MutexLock guard{lock};
+if (!changed.WaitFor(lock, 50_ms, [this] { return isFlushed; }))
+{
+    return rt::ErrKind::Timeout;              // 50 ms have passed and the condition is still false
+}
+// The returned value is the last state of the condition: if it is true, the condition is true.
+// A zero or negative duration: looks at the condition once, does not wait. rt::Duration::Infinite(): waits without limit.
+// A wait is never shorter than asked.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/MonotonicClock.h&gt;
+
+// Writer: sleeps at most until the next flush; wakes up at once if a request comes in between.
+const rt::TimePoint nextFlush{rt::os::MonotonicClock::Now() + 1_s};
+const rt::os::MutexLock guard{lock};
+if (changed.WaitUntil(lock, nextFlush, [this] { return hasRequest; }))
+{
+    HandleRequest();                          // a request came
+}
+else
+{
+    FlushAll();                               // the deadline came
+}
+// A point in the past: looks at the condition once. rt::TimePoint::Max(): waits without limit.</pre></div>
+    <div class="tab">
+<pre class="hl">// The forms that do not take isReady: the caller writes the loop.
+const rt::os::MutexLock guard{lock};
+while (!isStopRequested &amp;&amp; works.empty())   // ends: Put() or Stop() changes the condition and notifies
+{
+    changed.Wait(lock);                       // can return without a notice too (spurious wake-up)
+}
+
+// The form with a timeout: false means only "the time is up"; true does not say that the condition is true.
+const bool isInTime{changed.WaitFor(lock, 10_ms)};
+// A zero or negative duration: does not wait at all, returns false.</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Use the forms that take <code>isReady</code> first: they do the loop and the checking again. The form without a condition is needed only when the condition does not fit in a lambda.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The box below shows a work box used with <code>Take()</code> and <code>Put()</code>. Try it: while the box is empty, call <code>Take()</code> with a few threads, then put in work. If you notify without putting in work, the thread that wakes up tries the condition again and goes back to sleep: that is why the condition is checked again at every wake-up. This model shows the rules; which waiter wakes up first is decided by the operating system.</p>
+  <div class="card">
+    <div class="controls"><button class="btn" id="cTake">A thread that calls Take()</button><button class="btn pri" id="cPutOne">Put() + NotifyOne()</button><button class="btn" id="cPutAll">2 × Put() + NotifyAll()</button><button class="btn" id="cBare">Only NotifyAll() (no work)</button><button class="btn" id="cReset">Reset</button></div>
+    <div class="lanes">
+      <div class="lane"><h4>WORK IN THE BOX (under the lock)</h4><div class="chips" id="cItems"></div></div>
+      <div class="lane"><h4>THREADS ASLEEP IN WAIT (lock released)</h4><div class="chips" id="cWaiters"></div></div>
+      <div class="lane"><h4>THREADS THAT GOT THEIR WORK</h4><div class="chips" id="cDone"></div></div>
+    </div>
+    <div class="out" id="cInfo"></div>
+  </div>
+  <div class="steps" style="margin-top:16px">
+    <div class="step"><div><h3>Wait does three things</h3><p class="sub" style="margin:0">It releases the mutex, puts the thread to sleep and takes the mutex again on waking up. The first two are a single step: a notice that comes after the mutex is released but before the thread sleeps is not missed.</p></div></div>
+    <div class="step"><div><h3>A notice is not stored</h3><p class="sub" style="margin:0">A <code>NotifyOne()</code> or <code>NotifyAll()</code> given while nobody waits leaves no trace (that is the difference from a <a href="Semaphore.html"><code>Semaphore</code></a>). The information is not in the notice but in the data under the mutex; that is why the waiter first looks at the condition and then sleeps.</p></div></div>
+    <div class="step"><div><h3>Waking up does not mean that the condition is true</h3><p class="sub" style="margin:0">Until the thread that woke up has taken the mutex, another thread may have taken the work; the operating system can also wake it without a notice (spurious wake-up). The forms that take <code>isReady</code> try the condition again at every wake-up.</p></div></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th></th><th>POSIX (Linux, custom OS)</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td>The object underneath</td><td><code>pthread_cond_t</code>; waits on the <code>pthread_mutex_t</code> inside the <code>Mutex</code></td><td>A Win32 <code>CONDITION_VARIABLE</code> and a small slim lock of its own. The <code>Mutex</code> here is a Win32 mutex object, and <code>CONDITION_VARIABLE</code> does not work with it directly</td></tr>
+      <tr><td>Release and sleep</td><td><code>pthread_cond_wait</code></td><td>The inner lock is taken, the <code>Mutex</code> is released, <code>SleepConditionVariableSRW</code> releases the inner lock and sleeps. The notifier first passes through the inner lock: it waits for a thread that has released the mutex but does not sleep yet</td></tr>
+      <tr><td>Timed wait</td><td>With the monotonic clock (<code>pthread_condattr_setclock</code>); if the C library lacks it, with the wall clock, and the build says so with a warning</td><td>A wait loop measured with the monotonic clock</td></tr>
+      <tr><td>Order of waking up</td><td>With real-time scheduling, the waiter of the highest priority first</td><td>No guarantee of an order</td></tr>
+      <tr><td>Notifying</td><td><code>pthread_cond_signal</code> / <code>pthread_cond_broadcast</code></td><td><code>WakeConditionVariable</code> / <code>WakeAllConditionVariable</code></td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:14px">The operating system object is built in an aligned byte array inside the <code>ConditionVariable</code> (the same pattern as in <a href="Mutex.html#how"><code>Mutex</code></a>): no heap, and no operating system header in the public header.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Take the mutex before you wait</h3><p class="sub" style="margin:0">Every wait is called with a mutex that the calling thread holds; waiting without holding it is a programming error (<code>RT_ASSERT</code>). The mutex is taken with a <code>MutexLock</code> as usual; the wait takes the same <code>Mutex</code> object.</p></div></div>
+    <div class="step"><div><h3>Change the condition under the mutex</h3><p class="sub" style="margin:0">The thread that notifies changes the data while it holds the mutex. If it changes it without the mutex, the waiter misses a change that comes after it looked at the condition but before it sleeps, and may sleep forever.</p></div></div>
+    <div class="step"><div><h3>Notify after you have released the mutex</h3><p class="sub" style="margin:0"><code>NotifyOne()</code> and <code>NotifyAll()</code> can be called while the mutex is held, but then the thread that wakes up runs into the mutex at once. Close the scope first, then notify.</p></div></div>
+    <div class="step"><div><h3>One condition variable, one mutex</h3><p class="sub" style="margin:0">Do not use the same condition variable with two different mutexes. One mutex can have several condition variables ("there is room" and "work has come" separately).</p></div></div>
+    <div class="step"><div><h3>If you are not sure, <code>NotifyAll()</code></h3><p class="sub" style="margin:0"><code>NotifyOne()</code> is right only if every waiter waits for the same condition and one change is enough for one waiter. If waiters for different conditions share the same condition variable, the wrong thread wakes up and the notice is lost.</p></div></div>
+    <div class="step"><div><h3>Prepare the way to stop an unlimited wait</h3><p class="sub" style="margin:0">Add a "closed" flag to the condition (<code>!works.empty() || isClosed</code>); on shutdown change the flag under the mutex and call <code>NotifyAll()</code>.</p></div></div>
+    <div class="step"><div><h3>Build it at start-up, do not destroy it while someone waits</h3><p class="sub" style="margin:0">Using it before <code>StartUp()</code>, calling <code>StartUp()</code> a second time and destroying it while a thread waits on it are programming errors (<code>RT_ASSERT</code>). It is neither copied nor moved.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>None of its functions is called from an interrupt or signal handler, notifying included: use <a href="Semaphore.html"><code>Semaphore::GiveFromInterrupt()</code></a> there.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp</code></td><td class="no">✗</td><td>Builds the operating system object; only in the start-up phase. Uses no heap.</td></tr>
+      <tr><td><code>NotifyOne</code>, <code>NotifyAll</code></td><td class="yes">✓</td><td>Does not wait; if someone is waiting, the operating system wakes them. Uses no heap.</td></tr>
+      <tr><td><code>WaitFor</code>, <code>WaitUntil</code></td><td class="mid">~</td><td>Waits at most for the given duration or until the given point; never shorter. Takes the mutex again before it returns: it can also wait for as long as another thread holds that mutex.</td></tr>
+      <tr><td><code>Wait</code></td><td class="mid">~</td><td>Waits without limit: only in a thread whose job is "to run when the condition comes true".</td></tr>
+      <tr><td>Any call from an interrupt</td><td class="no">✗</td><td>An interrupt cannot wait and cannot enter the locks of this object.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>The calls of the run phase do not return an <code>rt::Status</code>: the normal result is a <code>bool</code> (in time / the time is up). Any other error of the operating system stops with <code>RT_ASSERT</code>. Priority inheritance is the job of the <code>Mutex</code>: a waiting thread does not hold the mutex while it sleeps, so it raises nobody's priority.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why does a wait take a <code>Mutex&amp;</code> and not a <code>MutexLock</code>?</h3><div class="why"><p><code>MutexLock</code> is only a scope lock: it has no releasing and taking again, and stays that simple. The wait takes the mutex itself; the answer to "is the lock held in this line" is still the scope, because the lock is held when the wait returns.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why the forms that take <code>isReady</code>?</h3><div class="why"><p>The most common mistake with a condition variable is not checking the condition again on waking up. The forms that take the condition do the loop themselves; in those with a timeout the returned value is directly the last state of the condition.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why our own construction on Windows?</h3><div class="why"><p>On Windows <code>Mutex</code> is a Win32 mutex object, because that can be waited for with a timeout; Win32's <code>CONDITION_VARIABLE</code> works only with a critical section or a slim lock. So the wait is done on the Win32 condition variable with a small inner lock of its own, and the user's mutex is released and taken around it. <code>Mutex</code> is not touched. The first draft, built from a semaphore and a counter, was dropped because threads waiting for different conditions could use up each other's wake-ups.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Verified, and still open:</b> on the POSIX-based custom OS a mutex with priority inheritance, a condition variable bound to the monotonic clock, a timed wait, signal and broadcast were tried with a separate check program and passed. The Windows back end was written but could not be run in this environment; it will be tested on Windows separately.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A box that holds four pieces of work: the main thread puts in 1000, two workers take and process them. The producer sleeps while the box is full, the workers while it is empty. First a timed wait on an empty box is tried, and at the end a closed box.</p>
+  <div class="codehead"><span>ConditionVariableExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A bounded work box: the producer sleeps while the box is full, the consumers while it is empty. No polling.
+#include &lt;rt/container/StaticQueue.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/ConditionVariable.h&gt;
+#include &lt;rt/os/Mutex.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;atomic&gt;
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+
+using namespace rt::literals;
+
+class WorkBox
+{
+public:
+    rt::Status StartUp()
+    {
+        RT_TRY(lock.StartUp());
+        return changed.StartUp();
+    }
+
+    // Waits until there is room in the box, then puts in the work.
+    void Put(int work)
+    {
+        {
+            const rt::os::MutexLock guard{lock};
+            changed.Wait(lock, [this] { return !works.IsFull(); }); // releases the lock while it waits
+            static_cast&lt;void&gt;(works.PushBack(work));                // there is room: it cannot fail
+        }
+        changed.NotifyAll(); // the waiting consumers try the condition again
+    }
+
+    // Waits until work comes or the box is closed. Returns false if the box is closed and empty.
+    bool Take(int&amp; work)
+    {
+        {
+            const rt::os::MutexLock guard{lock};
+            changed.Wait(lock, [this] { return !works.empty() || isClosed; });
+            if (!works.TryPopFront(work))
+            {
+                return false;
+            }
+        }
+        changed.NotifyAll(); // there is room: the waiting producer tries the condition again
+        return true;
+    }
+
+    // Like Take(), but waits at most for `timeout`. Returns false if the time is up.
+    bool TakeFor(int&amp; work, rt::Duration timeout)
+    {
+        const rt::os::MutexLock guard{lock};
+        if (!changed.WaitFor(lock, timeout, [this] { return !works.empty(); }))
+        {
+            return false;
+        }
+        return works.TryPopFront(work);
+    }
+
+    void Close()
+    {
+        {
+            const rt::os::MutexLock guard{lock};
+            isClosed = true;
+        }
+        changed.NotifyAll(); // everyone who waits wakes up and sees that it is closed
+    }
+
+private:
+    rt::os::Mutex lock; // protects: works, isClosed
+    rt::os::ConditionVariable changed;
+    rt::StaticQueue&lt;int, 4&gt; works;
+    bool isClosed{false};
+};
+
+constexpr int WorkCount = 1000;
+
+WorkBox box;
+std::atomic&lt;long long&gt; sum{0};
+std::atomic&lt;int&gt; doneCount{0};
+
+void RunWorker()
+{
+    int work = 0;
+    while (box.Take(work)) // ends: the box is closed and gets empty
+    {
+        sum.fetch_add(work);
+        doneCount.fetch_add(1);
+    }
+}
+
+int main()
+{
+    if (!box.StartUp().IsOk())
+    {
+        std::printf("the work box could not be started\n");
+        return 1;
+    }
+
+    // The box is empty and nobody puts in work yet: the timed wait times out.
+    int work = 0;
+    std::printf("waiting 20 ms on the empty box: %s\n", box.TakeFor(work, 20_ms) ? "got work" : "timeout");
+
+    std::thread first{&amp;RunWorker};
+    std::thread second{&amp;RunWorker};
+    for (int next = 1; next &lt;= WorkCount; ++next) // ends: WorkCount pieces of work are put in
+    {
+        box.Put(next); // the box holds 4; if it is full, sleeps until the workers catch up
+    }
+    box.Close();
+    first.join();
+    second.join();
+    std::printf("work processed: %d, sum: %lld\n", doneCount.load(), sum.load());
+
+    // A closed and empty box: Take() returns false without waiting.
+    std::printf("from the closed box: %s\n", box.Take(work) ? "got work" : "no work");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>waiting 20 ms on the empty box: timeout
+work processed: 1000, sum: 500500
+from the closed box: no work</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> One condition variable carries two separate conditions ("there is room" and "work has come or the box is closed"), so <code>NotifyAll()</code> is called at every change: <code>NotifyOne()</code> could wake the wrong side. Every wait gives its condition as a lambda; a thread that wakes up tries the condition again. <code>Close()</code> changes the flag under the mutex and wakes everyone: that is how the workers' loops end. The data always changes under the mutex, and the notice is given after the mutex is released.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · ConditionVariable · code: <code>Src/RtOs/include/rt/os/ConditionVariable.h</code> · <a href="index.html">All components</a></footer>
+<script>
+// Model of the work box: the same rules as Take()/Put() in the C++ example (condition: there is work in the box).
+// The order in which waiters wake up is "first come" here; in reality the operating system decides.
+(function () {
+  let items = 0, waiters = [], done = [], nextThread = 1, note = "The box is empty, nobody waits.";
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  function fill(id, list, className, empty) {
+    const box = document.getElementById(id); box.innerHTML = "";
+    if (list.length === 0) { box.innerHTML = '<span class="none">' + empty + "</span>"; return; }
+    list.forEach(function (text) {
+      const chip = document.createElement("span"); chip.className = "chip " + className; chip.textContent = text; box.appendChild(chip);
+    });
+  }
+  function render() {
+    const works = []; for (let index = 0; index < items; index += 1) { works.push("work"); }
+    fill("cItems", works, "item", "empty");
+    fill("cWaiters", waiters.map(function (id) { return "thread " + id; }), "wait", "nobody waiting");
+    fill("cDone", done.map(function (id) { return "thread " + id; }), "done", "none yet");
+    document.getElementById("cInfo").innerHTML = row("last operation", note) + row("work in the box", items) + row("sleeping threads", waiters.length);
+  }
+  // The `count` threads that wake up take the lock in turn and try the condition again.
+  function wake(count) {
+    const woken = waiters.splice(0, count); let served = 0;
+    woken.forEach(function (id) {
+      if (items > 0) { items -= 1; done.push(id); served += 1; } else { waiters.push(id); }
+    });
+    return { woken: woken.length, served: served };
+  }
+  document.getElementById("cTake").onclick = function () {
+    const id = nextThread; nextThread += 1;
+    if (items > 0) { items -= 1; done.push(id); note = "Take(): the condition is already true, thread " + id + " took the work without waiting."; }
+    else { waiters.push(id); note = "Take(): the box is empty, thread " + id + " released the lock and went to sleep."; }
+    render();
+  };
+  document.getElementById("cPutOne").onclick = function () {
+    items += 1; const result = wake(1);
+    note = result.woken === 0 ? "Put() + NotifyOne(): nobody waits; the notice is not stored, the work stays in the box."
+                              : "Put() + NotifyOne(): one thread woke up, tried the condition and took the work.";
+    render();
+  };
+  document.getElementById("cPutAll").onclick = function () {
+    items += 2; const result = wake(waiters.length);
+    note = "2 × Put() + NotifyAll(): " + result.woken + " threads woke up, " + result.served + " of them got work" +
+           (result.woken > result.served ? "; the others found the condition false and went back to sleep." : ".");
+    render();
+  };
+  document.getElementById("cBare").onclick = function () {
+    const result = wake(waiters.length);
+    note = result.woken === 0 ? "NotifyAll(): nobody waits, nothing happened."
+                              : "NotifyAll(): " + result.woken + " threads woke up, " + result.served + " of them got work; those that found the condition false went back to sleep.";
+    render();
+  };
+  document.getElementById("cReset").onclick = function () { items = 0; waiters = []; done = []; nextThread = 1; note = "The box is empty, nobody waits."; render(); };
+  render();
+})();
+</script>
+</body>
+</html>

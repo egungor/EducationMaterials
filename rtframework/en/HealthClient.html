@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · HealthClient</title>
+<link rel="alternate" hreflang="tr" href="../HealthClient.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code, footer code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.paths { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 12px; align-items: center }
+.paths .box { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--card) }
+.paths .box > b:first-child { display: block; margin-bottom: 4px }
+.paths .ways { display: grid; gap: 10px; min-width: 0 }
+.paths .way { border-left: 3px solid var(--busy); padding: 4px 10px; font-size: .92em }
+.paths .way.net { border-left-color: var(--dom) }
+@media (max-width: 720px) { .paths { grid-template-columns: 1fr } }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ext<span>::</span>supervision<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#listen">Listening side</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · SUPERVISION</div>
+  <h1>"I am alive and this is my state"<br><span class="grad">at every beat, over two paths</span></h1>
+  <p class="lead"><code>rt::ext::supervision::HealthClient</code> is the side of a program that faces the Supervisor. From its own thread it sends a <code>HealthMessage</code> in every beat period: ready, health level, mode, a checkpoint that has gone silent, a restart request. It listens for two messages from the Supervisor: it turns a <code>StopMessage</code> into the program's <code>StopSignal</code>; if the program's own <code>SupervisorStatus</code> line stops coming, it logs the loss of the Supervisor and the program goes on running. If the program was not started by the Supervisor, it does nothing.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="184">0</b><span>bytes: a HealthMessage</span></div><div class="stat"><b data-count="2">0</b><span>paths: inside the machine and network</span></div><div class="stat"><b data-count="16">0</b><span>checkpoints, at most</span></div><div class="stat"><b data-count="0">0</b><span>heap allocations</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtExt/Supervision/include/rt/ext/supervision/</code> (<code>HealthClient.h</code>, <code>Checkpoint.h</code>, <code>CommonMode.h</code>, <code>HealthMessage.h</code>, <code>StopMessage.h</code>, <code>SupervisorStatus.h</code>, <code>Wire.h</code>, <code>EnvironmentNames.h</code>, <code>DuplicateFilter.h</code>), tests: <code>Src/RtExt/Supervision/tests/</code>. The byte-by-byte definition of the messages and a C example for programs that do not use the framework: <a href="SupervisionProtocol.html">the supervision protocol</a>. Tried on Linux; compiled on Windows but not run there yet. The Supervisor application is not in this repository.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">In a system several programs run together, and a Supervisor starts them, watches them and restarts them when needed. There are three things the Supervisor has to know: is the program alive, is it doing its work, does it shut down when asked to. Looking only at "is the process there" is not enough: a program whose main loop hangs is still alive as a process.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Every program in its own way</span><span>the thread that does the work sends the beat</span></div>
+<pre class="hl">while (isRunning)
+{
+    ProcessOneFrame();
+    SendHeartbeat();      // a socket call in the RT loop
+}
+// If the loop hangs, the beat stops too:
+// the Supervisor cannot know "did it die, does it hang, where?".</pre></div>
+    <div class="good"><div class="codehead"><span>✓ HealthClient</span><span>the loop only touches</span></div>
+<pre class="hl">while (!stop.IsRequested())
+{
+    ProcessOneFrame();
+    cycle.Touch();        // a single atomic increment
+}
+// HealthClient's thread sends the message. If the loop hangs,
+// the messages do not stop: they say "stalled, checkpoint: Cycle".</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>The flow goes one way: the program tells, the Supervisor observes. The Supervisor sends the program only two things: the request to shut down, and the program's own status line, from which the program knows that the Supervisor is alive.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Starting</button><button>Checkpoint</button><button>Ready, health, mode</button><button>Waiting for shutdown</button><button>Asking for a restart</button><button>What did the Supervisor say?</button><button>If the Supervisor is lost</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/supervision/HealthClient.h&gt;
+
+using namespace rt::ext::supervision;
+
+// A member of the program's main object (or static): it has about 2 KB and is not a local.
+HealthClient health;
+
+rt::Status StartUp()
+{
+    // Only values that the code alone knows are given; the Supervisor gives the addresses and the period
+    // with environment variables, and those replace the ones here.
+    RT_TRY(health.StartUp({.ApplicationName = "Tracker"}));
+
+    // Returns Ok even if the program was started by hand: IsSupervised() is false,
+    // no thread and no socket is opened, and none of the calls below does anything.
+    return rt::Ok();
+}</pre></div>
+    <div class="tab">
+<pre class="hl">using namespace rt::literals;
+
+Checkpoint cycle;                        // a small value: it is copied and kept
+
+rt::Status StartUp()
+{
+    // "This loop must come round at least every 500 ms."
+    RT_TRY_ASSIGN(cycle, health.AddCheckpoint("Cycle", 500_ms));
+    return rt::Ok();
+}
+
+void RunCycle()
+{
+    ProcessOneFrame();
+    cycle.Touch();                       // no lock, no clock, no system call
+}</pre></div>
+    <div class="tab">
+<pre class="hl">health.ReportReady();                    // start-up is over: ready in every message from now on
+
+health.SetHealth(HealthLevel::Degraded); // Healthy, Degraded, Failed
+
+// Mode: the number in the common numbering and the name to show on a screen (at most 15 characters).
+// Common modes: Startup 1, Standby 2, Operational 3, Maintenance 4, Test 5, Sanitize 6, Shutdown 7.
+RT_TRY(health.SetMode(CommonMode::Operational, GetCommonModeName(CommonMode::Operational)));
+
+// 8-254 are the project's own modes; the name is free.
+RT_TRY(health.SetMode(CommonMode::FirstProjectMode + 2, "Calibrate"));
+
+// 255 (CommonMode::NotReported) means "I do not report a mode". 0 is not a mode: SetMode() rejects it.
+
+// A program that uses SysMode calls neither itself: SysModeReporter reports every change.
+// #include &lt;rt/ext/supervision/SysModeReporter.h&gt;, link: Rt::Ext::Supervision and Rt::Ext::SysMode
+static SysModeReporter reporter{health};
+static rt::ext::sysmode::SysMode sysMode{Device::Definition, {.User = &amp;device, .Listener = &amp;reporter}};</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/StopSignal.h&gt;
+
+static rt::os::StopSignal stop;
+RT_TRY(stop.StartUp());
+RT_TRY(health.StartUp({.ApplicationName = "Tracker"}));
+
+// SIGTERM, Ctrl+C and the Supervisor's StopMessage arrive at the same place.
+stop.Wait();
+
+if (health.IsStopRequested())            // the Supervisor asked for the shutdown
+{
+    RT_LOG_INFO("stopping: the supervisor asked");
+}
+// ... the components are stopped ...
+health.ShutDown();                       // last: the beat should go on during the shutdown too</pre></div>
+    <div class="tab">
+<pre class="hl">// A program cannot restart itself; it asks the Supervisor.
+health.RequestRestart("configuration changed");   // does not wait at all
+
+// From now on EVERY message carries the request and its reason (the stalled ones too).
+// The program goes on running: the Supervisor sends a StopMessage,
+// the program shuts down in the usual way, the Supervisor starts it again.</pre></div>
+    <div class="tab">
+<pre class="hl">if (health.IsSupervised())
+{
+    RT_LOG_INFO("launch ", health.GetLaunchId(), ", restart count ", health.GetRestartCount(),
+                ", last exit: ", health.GetLastExitReason());
+}
+// All three come from the environment variables that the Supervisor gave at this start.
+// If GetRestartCount() > 0, the program was started again after a crash.</pre></div>
+    <div class="tab">
+<pre class="hl">// If the Supervisor crashes, the program does not shut down: it goes on running and sending beats.
+// HealthClient logs the situation itself (one ERROR, and one INFO when it comes back);
+// a program that wants to can also ask.
+if (health.IsSupervisorLost())           // a single atomic read
+{
+    ShowOnStatusScreen("no supervisor");
+}
+
+// How many restarts of the Supervisor were seen?
+const std::uint32_t restarts{health.GetSupervisorRestartCount()};
+
+// How much silence counts as "lost"? Default 5 s; the Supervisor
+// can change it with RT_SUPERVISOR_TIMEOUT_MS.
+RT_TRY(health.StartUp({.ApplicationName = "Tracker", .SupervisorTimeout = 10_s}));</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">What makes a program supervised is the launch id that the Supervisor puts into the environment when it starts it. There is no registration step: the system designer writes into the Supervisor's configuration which programs are watched. If there is a launch id, <code>StartUp()</code> opens the sockets and starts a thread of low priority; if not, it starts nothing.</p>
+
+  <h3>The same message, two paths</h3>
+  <div class="paths card">
+    <div class="box"><b>Program</b>HealthClient's thread sends one message in every beat period, twice, with the same sequence number.</div>
+    <div class="ways">
+      <div class="way"><b>Copy inside the machine</b><br>From 127.0.0.1, over the loopback interface. No failure of a cable, switch or interface can cut it.</div>
+      <div class="way net"><b>Network copy</b><br>From the address of the network interface, with a TTL of 1 (can be set).</div>
+    </div>
+    <div class="box"><b>Listeners</b>For its <b>decisions</b> the Supervisor looks only at the copy inside the machine. A screen on another machine listens to the network copy to <b>watch</b>.</div>
+  </div>
+  <p class="sub" style="margin-top:14px">The two paths are not visible in the API: a single <code>HealthClient</code>, a single message. The target is a multicast group (default <code>239.255.77.9:47110</code>); it can also be the address of a single machine, then the copy inside the machine goes to 127.0.0.1 on the same port. It is not an error if the network interface is not there at start-up or goes down later: the copy inside the machine goes on, and the network socket is tried again every <code>NetworkRetryPeriod</code>.</p>
+
+  <h3>A beat or stalled?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>State</th><th>What is sent</th><th>What the Supervisor understands</th></tr></thead>
+    <tbody>
+      <tr><td>All checkpoints were touched within their limits</td><td><code>BeatKind::Alive</code></td><td>The program is alive and doing its work.</td></tr>
+      <tr><td>A checkpoint has been silent for longer than its limit</td><td><code>BeatKind::Stalled</code> + the name of the checkpoint</td><td>The process is alive but hangs somewhere; it is known where.</td></tr>
+      <tr><td>No message comes at all</td><td>—</td><td>There is no process, or not even HealthClient's thread can run.</td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:14px"><code>Touch()</code> increments a counter, it does not read a clock. HealthClient's thread measures the time: at every beat it looks at the counters; one that has changed is fresh, one that has not changed for longer than its limit is silent. So the limit is measured in steps of the beat period: silence is noticed at most one beat period after the limit has run out. If more than one checkpoint is silent, the message names the first in the order in which they were added.</p>
+
+  <h3>Which value comes from where?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Value</th><th>In the code (<code>HealthClientSettings</code>)</th><th>From the Supervisor (environment variable)</th></tr></thead>
+    <tbody>
+      <tr><td>Launch id</td><td>—</td><td><code>RT_SUPERVISOR_LAUNCH_ID</code> (required: without it the program is not supervised)</td></tr>
+      <tr><td>Restart count, reason of the last exit</td><td>—</td><td><code>RT_SUPERVISOR_RESTART_COUNT</code>, <code>RT_SUPERVISOR_LAST_EXIT</code></td></tr>
+      <tr><td>System id</td><td><code>SystemId</code> (0)</td><td><code>RT_SUPERVISOR_SYSTEM_ID</code></td></tr>
+      <tr><td>Application name</td><td><code>ApplicationName</code></td><td><code>RT_SUPERVISOR_APPLICATION</code></td></tr>
+      <tr><td>Target address</td><td><code>Destination</code> (<code>239.255.77.9:47110</code>)</td><td><code>RT_SUPERVISOR_HEALTH_ADDRESS</code></td></tr>
+      <tr><td>Network interface</td><td><code>Interface</code> (<code>Any()</code>: the system chooses)</td><td><code>RT_SUPERVISOR_HEALTH_INTERFACE</code></td></tr>
+      <tr><td>TTL</td><td><code>Ttl</code> (1)</td><td><code>RT_SUPERVISOR_HEALTH_TTL</code></td></tr>
+      <tr><td>Copy inside the machine</td><td><code>IsLocalCopyEnabled</code> (true)</td><td><code>RT_SUPERVISOR_HEALTH_LOCAL</code></td></tr>
+      <tr><td>Beat period</td><td><code>BeatPeriod</code> (200 ms)</td><td><code>RT_SUPERVISOR_BEAT_PERIOD_MS</code></td></tr>
+      <tr><td>Supervisor timeout</td><td><code>SupervisorTimeout</code> (5 s)</td><td><code>RT_SUPERVISOR_TIMEOUT_MS</code></td></tr>
+      <tr><td>Interval for trying the network again, thread priority</td><td><code>NetworkRetryPeriod</code> (2 s), <code>Priority</code> (<code>Background()</code>)</td><td>—</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>The environment wins.</b> If the Supervisor gave a variable, it replaces the value in the code: addresses and the period belong to the system design and must be changeable without compiling the program again. A variable that cannot be read (<code>RT_SUPERVISOR_HEALTH_TTL=abc</code>) stops <code>StartUp()</code> with <code>Err::EnvironmentInvalid</code>. The constants for the names are in <code>EnvironmentNames.h</code>; the Supervisor side puts the same constants into <code>rt::os::ProcessSettings::Environment</code>.</span></div>
+
+  <h3>The stop request</h3>
+  <p class="sub">HealthClient listens on the socket from which it sends the copy inside the machine. A datagram that arrives there is a stop only if three things are true together: it is an intact <code>StopMessage</code>, its sender is on this machine (127.0.0.0/8), and its launch id is the program's own launch id. Then <code>IsStopRequested()</code> becomes true and <code>rt::os::StopSignal::RequestProcessStop()</code> is called. HealthClient does not end the process itself; it also goes on sending messages until <code>ShutDown()</code>.</p>
+
+  <h3>If the Supervisor is lost</h3>
+  <p class="sub">About once a second the Supervisor sends every program it runs that program's own <code>SupervisorStatus</code> line, to the address from which the copy inside the machine comes, like a stop. HealthClient listens for it on the same socket and checks the same two conditions as for a stop: the sender is on this machine, the launch id is the program's own. This message is the Supervisor's sign of life. If it stops, the program <b>does not shut down</b>: it goes on with its work and with sending beats and only logs the situation; a Supervisor that starts again takes the program over.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>What happened?</th><th>Log</th><th><code>IsSupervisorLost()</code></th><th><code>GetSupervisorRestartCount()</code></th></tr></thead>
+    <tbody>
+      <tr><td>No status has come yet</td><td>—</td><td>false</td><td>0</td></tr>
+      <tr><td>Status comes</td><td>—</td><td>false</td><td>does not change</td></tr>
+      <tr><td>After it was heard once, no status for <code>SupervisorTimeout</code></td><td>one <b>ERROR</b></td><td>true</td><td>does not change</td></tr>
+      <tr><td>Status came again after a loss</td><td>one <b>INFO</b></td><td>false</td><td>+1 if the sequence became smaller</td></tr>
+      <tr><td>Without a loss the sequence came smaller than the previous one (the Supervisor restarted before the timeout ran out)</td><td>one <b>ERROR</b></td><td>false</td><td>+1</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>One break, one ERROR.</b> If the Supervisor is silent for longer than the timeout, the line about the loss is written; when it comes back, no second ERROR is written even if the sequence became smaller, only an INFO. If it comes back before the timeout runs out, no loss is written at all; that it restarted is seen from the smaller sequence, and then an ERROR is written. The sequence is not expected to increase, and a message with a smaller one is accepted too: because the Supervisor counts every status message, a program sees the numbers with gaps. <b>Limit:</b> if the Supervisor crashes a few seconds after it started and comes back at once, the new sequence may not be smaller than the old one; that restart is not noticed, not logged and not counted.</span></div>
+  <p class="sub" style="margin-top:14px">The silence is checked once per beat: a loss is noticed at most one beat period after the timeout has run out. Until the first status has come, no loss is looked for; in a program that works with a Supervisor that sends no status, nothing is logged. A stop is listened for during a loss too.</p>
+</section>
+
+<section id="listen">
+  <div class="eyebrow">04 · LISTENING SIDE</div>
+  <h2>Who reads the messages, and how?</h2>
+  <p class="sub">Whoever writes the Supervisor or a monitoring screen uses the same headers: <code>DecodeHealthMessage()</code> checks the size, the mark, the version, the CRC, the ranges of the enums and the text fields; a datagram that does not pass comes back as an error. Because every message comes twice, the listener needs two helpers.</p>
+<pre class="hl">#include &lt;rt/ext/supervision/DuplicateFilter.h&gt;
+#include &lt;rt/ext/supervision/HealthMessage.h&gt;
+
+DuplicateFilter filter;                  // remembers the last 64 (launch id, sequence) pairs
+
+void OnDatagram(rt::Span&lt;const std::byte&gt; data, const rt::os::Ipv4Endpoint&amp; sender)
+{
+    const rt::Result&lt;HealthMessage&gt; message{DecodeHealthMessage(data)};
+    if (message.HasFailed())
+    {
+        return;                          // corrupt, another version, another kind: dropped
+    }
+    if (IsFromThisMachine(sender))       // the sender is 127.0.0.0/8: the program is on this machine
+    {
+        Decide(message.GetValue());      // the Supervisor decides only by this copy
+    }
+    if (filter.IsNew(message.GetValue().LaunchId, message.GetValue().Sequence))
+    {
+        Show(message.GetValue());        // every message appears on the screen once
+    }
+}</pre>
+  <p class="sub" style="margin-top:14px">The listening socket binds to the group's port with <code>IsAddressReused = true</code> and joins the group twice: once on the loopback interface (<code>JoinGroup(group, Ipv4Address::Loopback())</code>), once on the network interface. The Supervisor publishes its own state with <code>SupervisorStatus</code> messages in the same group over the same two paths: one message per program. In addition it sends every running program its own line, about once a second, to the address from which the program's copy inside the machine comes: from this the program knows that the Supervisor is alive. It builds a stop with <code>Encode(StopMessage{...})</code> and sends it to the address from which the program's copy inside the machine comes; it repeats it until the process has ended.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">05 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>The work itself touches the checkpoint</h3><p class="sub" style="margin:0"><code>Touch()</code> is called inside the loop that is watched, at the place where the work is done. Touching from a timer or from another thread tells the lie "I am alive". Choose a limit larger than the longest normal round of the loop.</p></div></div>
+    <div class="step"><div><h3>Set up the StopSignal before HealthClient</h3><p class="sub" style="margin:0">If no <code>StopSignal</code> has been started in the process when a stop arrives, only <code>IsStopRequested()</code> becomes true; nobody wakes up. Because the Supervisor repeats the stop, a <code>StopSignal</code> set up later is triggered by the next request.</p></div></div>
+    <div class="step"><div><h3>At shutdown, ShutDown() last</h3><p class="sub" style="margin:0">The beat must go on while the program shuts down; that is how the Supervisor tells "shutting down properly" from "dead". <code>ShutDown()</code> takes at most one beat period. There is no farewell message: the Supervisor sees that the process has ended.</p></div></div>
+    <div class="step"><div><h3>Checkpoints are added in the start-up phase</h3><p class="sub" style="margin:0"><code>AddCheckpoint()</code> is called from a single thread in the start-up phase; that can be before or after <code>StartUp()</code>. At most <code>HealthClient::MaxCheckpoints</code> (16). A <code>Checkpoint</code> is not touched after the <code>HealthClient</code> is gone.</p></div></div>
+    <div class="step"><div><h3>Asking for a restart is not shutting down</h3><p class="sub" style="margin:0">After <code>RequestRestart()</code> the program goes on running and waits for the stop. If it calls <code>exit()</code> by itself, the Supervisor sees that as a crash.</p></div></div>
+    <div class="step"><div><h3>If you switch off the copy inside the machine, neither a stop nor a status comes</h3><p class="sub" style="margin:0">With <code>IsLocalCopyEnabled = false</code> the socket that listens is not opened either. The Supervisor can then stop that program only with a signal of the operating system and has to decide by the network copy. The program cannot notice the loss of the Supervisor either: <code>IsSupervisorLost()</code> always stays false. The Supervisor switches this copy off for no program; the setting is for systems built with another monitor.</p></div></div>
+    <div class="step"><div><h3>The mode number comes from the common list</h3><p class="sub" style="margin:0">1-7 have the same meaning in every program (<code>CommonMode</code>); the project's own modes are chosen from 8-254 and written down in the system design. 0 is not used, 255 means "not reported". The name is only for display: decisions are made by the number.</p></div></div>
+    <div class="step"><div><h3>Losing the Supervisor is no reason to shut down</h3><p class="sub" style="margin:0">Do not shut the program down when <code>IsSupervisorLost()</code> becomes true: when the Supervisor starts again, it takes over the programs that are running. During the loss nobody watches the program; if that matters, show it on your own status screen.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">06 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Checkpoint::Touch()</code></td><td class="yes">✓</td><td>A single atomic increment: no lock, no clock, no system call.</td></tr>
+      <tr><td><code>ReportReady()</code>, <code>SetHealth()</code>, <code>IsStopRequested()</code>, <code>IsSupervisorLost()</code>, <code>GetSupervisorRestartCount()</code></td><td class="yes">✓</td><td>A single atomic write or read.</td></tr>
+      <tr><td><code>RequestRestart()</code></td><td class="yes">✓</td><td>An atomic compare-exchange and a copy of at most 63 characters; never waits.</td></tr>
+      <tr><td><code>SetMode()</code></td><td class="mid">~</td><td>Holds a mutex with priority inheritance for as long as it takes to copy 16 bytes. On the other side is the low-priority thread that builds the message.</td></tr>
+      <tr><td><code>IsSupervised()</code>, <code>GetLaunchId()</code>, <code>GetRestartCount()</code>, <code>GetLastExitReason()</code></td><td class="yes">✓</td><td>Reads values that do not change after <code>StartUp()</code>.</td></tr>
+      <tr><td><code>AddCheckpoint()</code></td><td class="no">✗</td><td>For the start-up phase; uses no heap.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>ShutDown()</code></td><td class="no">✗</td><td>Reads the environment, opens sockets and a thread; <code>ShutDown()</code> waits for the thread for up to one beat period.</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span>The heap is not used in any phase: the checkpoints and the two sockets are inside the object. The thread that sends the messages runs with <code>ThreadPriority::Background()</code>; socket calls are only in that thread.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">07 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why two paths?</h3><div class="why"><p>If the Supervisor decides wrongly, it kills a program that is running. If it listened only to the network, a pulled cable would make all programs look "dead". The path inside the machine depends on no hardware: decisions are made from there. The network path makes it possible to watch from another machine, and losing it harms nobody.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a stalled message and not silence?</h3><div class="why"><p>If a program whose loop hangs stopped the beat, the Supervisor could not tell that from death and could not learn where it hangs. Because the message is sent from a separate thread, the program can say "I am here, <code>Cycle</code> is not coming round".</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does Touch() not read a clock?</h3><div class="why"><p>The tightest loops touch a checkpoint. An atomic increment takes a few nanoseconds on every platform and never waits; reading a clock is a system call on some platforms. The time is measured by the low-priority thread, which wakes at every beat anyway.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the mode a number and a name?</h3><div class="why"><p>Every program manages its own mode itself; the common set of modes that the Supervisor understands belongs to the system design. That is why HealthClient carries the mode without interpreting it: the number is the value in the common numbering, the name is only for display. The common numbers (<code>CommonMode</code>) are not an enum but named constants: the list is open, 8-254 are left to the projects. Without knowing the programs the Supervisor can show those in the same mode side by side.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the program not shut down when the Supervisor is lost?</h3><div class="why"><p>A crash of the Supervisor is not the fault of the programs that do their work; shutting them down too would turn a single failure into a stop of the whole system. The program goes on running and logs the loss as an ERROR; a Supervisor that starts again takes over the running programs. If a decision to shut down is needed, it is the program's.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a smaller sequence not rejected?</h3><div class="why"><p>A Supervisor that restarts begins to count at 1. A rule "the sequence must increase" would throw away its messages exactly when it comes back. So the number only carries information: when it becomes smaller, "the Supervisor restarted", and that puts even a short break into the log.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why environment variables and not a registration message?</h3><div class="why"><p>The Supervisor starts the program; it can tell it everything when it does. A separate "hello" message would be one more step that can be lost or come out of order. The first <code>HealthMessage</code> introduces the program anyway.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a stop accepted only from this machine?</h3><div class="why"><p>Everybody on the network can write to the group. A datagram whose sender address is in 127.0.0.0/8 can only come from a process on this machine; and the launch id belongs to that one start only. Together they keep an old stop, or one sent to the wrong address, from shutting down another program.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the health level a separate enum?</h3><div class="why"><p>So that the Supervision module does not depend on SysMode. The three values and their numbers are the same, and a test pins that down: <code>SysModeReporter</code> passes SysMode's level on as it is.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does HealthClient not end the process itself?</h3><div class="why"><p>Shutting down properly is the program's job: files are closed, recordings go to the disk, threads are joined. HealthClient only carries the request to where the program is waiting anyway, the <code>StopSignal</code>.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> signing or encrypting the messages, IPv6, removing a checkpoint later. Multicast over the loopback interface has not been tried yet on the custom OS and on Windows.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">08 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">The same program runs in two roles. Started by hand, it sees that it is not supervised and takes the place of the Supervisor: it opens the listening socket, starts itself as a child with a launch id, waits for the child's ready message, sends it its own <code>SupervisorStatus</code> line and then a stop. The child is an ordinary program: it touches its checkpoint and waits for its <code>StopSignal</code>. The example is for POSIX.</p>
+  <div class="codehead"><span>HealthClientExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A supervised program and the side that watches it. So that the example stays in one file, the same program
+// plays both roles: first it takes the place of the Supervisor, then it starts itself as a child, with the launch id
+// in the environment. The copy that finds a launch id is in the role "program".
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/supervision/Checkpoint.h&gt;
+#include &lt;rt/ext/supervision/CommonMode.h&gt;
+#include &lt;rt/ext/supervision/DuplicateFilter.h&gt;
+#include &lt;rt/ext/supervision/EnvironmentNames.h&gt;
+#include &lt;rt/ext/supervision/Error.h&gt;
+#include &lt;rt/ext/supervision/HealthClient.h&gt;
+#include &lt;rt/ext/supervision/HealthMessage.h&gt;
+#include &lt;rt/ext/supervision/StopMessage.h&gt;
+#include &lt;rt/ext/supervision/SupervisorStatus.h&gt;
+#include &lt;rt/os/Process.h&gt;
+#include &lt;rt/os/StopSignal.h&gt;
+#include &lt;rt/os/UdpSocket.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::supervision; // NOLINT(google-build-using-namespace): the example of this namespace
+
+// ---- the program's side --------------------------------------------------------------------------
+
+// Its main loop touches the checkpoint in every round; it waits for the shutdown request in one place, the StopSignal:
+// SIGTERM, Ctrl+C and the Supervisor's StopMessage arrive at the same place.
+rt::Status RunProgram(HealthClient&amp; health, rt::os::StopSignal&amp; stop)
+{
+    RT_TRY_ASSIGN(const Checkpoint cycle, health.AddCheckpoint("Cycle", 500_ms));
+    health.ReportReady();
+    // The mode number is from the common list; 8-254 are for the project's own modes.
+    RT_TRY(health.SetMode(CommonMode::Operational, GetCommonModeName(CommonMode::Operational)));
+    while (!stop.TryWaitFor(5_ms)) // ends: SIGTERM, Ctrl+C or the Supervisor's stop request
+    {
+        cycle.Touch(); // "the loop comes round": a single atomic increment
+    }
+    // If the Supervisor were lost, the program would go on: the loss is only logged, IsSupervisorLost() becomes true.
+    const bool isSupervisorThere{!health.IsSupervisorLost()};
+    health.ShutDown();
+    return health.IsStopRequested() &amp;&amp; isSupervisorThere ? rt::Ok() : rt::Status{Err::NotStarted};
+}
+
+// ---- the watching side (in place of the Supervisor) ------------------------------------------------
+
+// The socket, the Process and the buffer together do not fit into a stack frame (limit 1024 bytes): they are members of an object.
+class Watcher
+{
+public:
+    rt::Status Run(rt::StringView ownPath);
+
+private:
+    rt::os::UdpSocket listener{};
+    rt::os::Process program{};
+    std::array&lt;std::byte, Wire::MaxMessageSize&gt; buffer{};
+};
+
+rt::Status Watcher::Run(rt::StringView ownPath)
+{
+    // The listening socket: hears the group on the loopback interface. The system chooses the port; the child gets it with the address.
+    constexpr rt::os::Ipv4Address Group{239, 255, 77, 9};
+    RT_TRY(listener.StartUp({.LocalEndpoint{rt::os::Ipv4Address::Any(), 0}, .IsAddressReused = true}));
+    RT_TRY(listener.JoinGroup(Group, rt::os::Ipv4Address::Loopback()));
+    rt::FixedString&lt;rt::os::Ipv4Endpoint::MaxTextLength&gt; address{};
+    rt::TextBuilder text{address};
+    text &lt;&lt; rt::os::Ipv4Endpoint{Group, listener.GetLocalEndpoint().Port};
+
+    // This is what makes the program supervised: the launch id in the environment.
+    const std::array environment{
+        rt::os::EnvironmentVariable{EnvironmentNames::LaunchId, "4711"},
+        rt::os::EnvironmentVariable{EnvironmentNames::SystemId, "7"},
+        rt::os::EnvironmentVariable{EnvironmentNames::RestartCount, "0"},
+        rt::os::EnvironmentVariable{EnvironmentNames::HealthAddress, address},
+    };
+    RT_TRY(program.StartUp({.Path = ownPath, .Environment = environment}));
+
+    // Waits for the first message that says ready. The decision is made only by the copy from inside the machine.
+    rt::os::Ipv4Endpoint programAddress{};
+    bool isReady{false};
+    while (!isReady) // ends: the program says ready; if it does not, TryReceiveFor returns an error with a timeout
+    {
+        RT_TRY_ASSIGN(const rt::os::UdpDatagram datagram, listener.TryReceiveFor(buffer, 10_s));
+        const rt::Result&lt;HealthMessage&gt; message{
+            DecodeHealthMessage(rt::Span&lt;const std::byte&gt;{buffer.data(), datagram.Size})};
+        if (message.IsOk() &amp;&amp; IsFromThisMachine(datagram.Sender) &amp;&amp; message.GetValue().IsReady &amp;&amp;
+            message.GetValue().ModeNumber == CommonMode::Operational)
+        {
+            const HealthMessage&amp; heard{message.GetValue()};
+            std::printf("program: %s, system %u, launch %llu\n", heard.ApplicationName.GetCString(),
+                        static_cast&lt;unsigned&gt;(heard.SystemId), static_cast&lt;unsigned long long&gt;(heard.LaunchId));
+            std::printf("beat: %s, ready, mode %u (%s), period %lld ms\n",
+                        heard.Kind == BeatKind::Alive ? "alive" : "stalled", static_cast&lt;unsigned&gt;(heard.ModeNumber),
+                        heard.ModeName.GetCString(), static_cast&lt;long long&gt;(heard.BeatPeriod.GetMilliseconds()));
+            programAddress = datagram.Sender;
+            isReady = true;
+        }
+    }
+
+    // Both things that the Supervisor sends to the program go to the address from which the beat comes. One is the
+    // program's own SupervisorStatus line (once a second): from it the program knows that the Supervisor is alive.
+    std::array&lt;std::byte, Wire::SupervisorStatusSize&gt; status{};
+    RT_TRY(Encode(SupervisorStatus{.SystemId = 7, .Sequence = 1, .ApplicationCount = 1, .LaunchId = 4711}, status));
+    RT_TRY(listener.SendTo(status, programAddress));
+
+    // The other is the StopMessage.
+    std::array&lt;std::byte, Wire::StopMessageSize&gt; stop{};
+    RT_TRY(Encode(StopMessage{.SystemId = 7, .LaunchId = 4711}, stop));
+    RT_TRY(listener.SendTo(stop, programAddress));
+    RT_TRY_ASSIGN(const rt::os::ProcessExit exit, program.TryWaitFor(10_s));
+    std::printf("stop sent; the program ended: exit code %u\n", static_cast&lt;unsigned&gt;(exit.Code));
+    return rt::Ok();
+}
+
+int main(int /*argc*/, char** argv)
+{
+    // HealthClient is an object of about 2 KB: not a local, but a member or static.
+    static rt::os::StopSignal stop{};
+    static HealthClient health{};
+    if (stop.StartUp().HasFailed() || health.StartUp({.ApplicationName = "Tracker", .BeatPeriod = 20_ms}).HasFailed())
+    {
+        return 1;
+    }
+    if (health.IsSupervised())
+    {
+        return RunProgram(health, stop).IsOk() ? 0 : 1; // started by a Supervisor
+    }
+    // Started by hand: StartUp() succeeded, but there is no thread and no socket; no call does anything.
+    std::printf("started by hand: IsSupervised() false, nothing is sent\n");
+    static Watcher watcher{};
+    const rt::Status watched{watcher.Run(argv[0])}; // NOLINT(*-pointer-arithmetic): the program's own path
+    return watched.IsOk() ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>started by hand: IsSupervised() false, nothing is sent
+program: Tracker, system 7, launch 4711
+beat: alive, ready, mode 3 (Operational), period 20 ms
+stop sent; the program ended: exit code 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The first line was written by the copy started by hand: <code>StartUp()</code> succeeded, but nothing was sent. There is no address and no period in the child's code: it got the group and the port from the environment. Nobody killed the child: the stop arrived at its <code>StopSignal</code>, its loop ended, and it left by itself with exit code 0.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · HealthClient · code: <code>Src/RtExt/Supervision/include/rt/ext/supervision/HealthClient.h</code> · <a href="SupervisionProtocol.html">the supervision protocol</a> · <a href="index.html">All components</a></footer>
+</body>
+</html>

@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · RingBuffer</title>
+<link rel="alternate" hreflang="tr" href="../RingBuffer.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0; min-height: 46px }
+.node { border: 1px solid var(--ok-line); background: var(--ok-bg); border-radius: 10px; padding: 7px 10px; font: 500 12px var(--mono); color: var(--dim) }
+.node b { display: block; font: 600 15px var(--mono); color: var(--strong) }
+.arrow { font: 500 14px var(--mono); color: var(--dim) }
+.emptylist { font: 500 13px var(--mono); color: var(--dim) }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; background: var(--bg2); font: 500 11.5px var(--mono); color: var(--dim); min-width: 0 }
+.slot.used { border-color: var(--ok-line) }
+.slot.front { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>RingBuffer<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · RINGBUFFER</div>
+  <h1>The last N elements,<br><span class="grad">overwriting the oldest when full</span></h1>
+  <p class="lead"><code>rt::RingBuffer&lt;T, N&gt;</code> is a fixed-capacity buffer that holds the last <code>N</code> elements. An element added when it is full takes the place of the oldest; adding never fails. The number of overwritten elements is counted. It is for the last samples of a sensor, the last log lines before a fault, a trace.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>O(1): every add and every take</span></div>
+    <div class="stat"><b data-count="0">0</b><span>failed adds: <code>Push</code> always gets in</span></div>
+    <div class="stat"><b data-count="64">0</b><span>bits: the overwrite counter</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations (in the run phase)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/container/RingBuffer.hpp</code> (header only), tests: <code>Src/RtBase/tests/container/RingBufferTest.cpp</code>. It shares its ring core with <a href="StaticQueue.html"><code>rt::StaticQueue</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">When a buffer that keeps a history is full, there are two choices: the new element is refused, or the oldest is dropped. For a history the second is right: at the moment of a fault the newest data is the most valuable. Writing it by hand invites the same wrap-around mistakes every time.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ a ring by hand</span><span>again in every project</span></div>
+<pre class="hl">Sample samples[256];
+std::size_t next = 0;
+bool wrapped = false;
+
+samples[next] = sample;
+next = (next + 1) % 256;       // a division
+if (next == 0) { wrapped = true; }
+// which is the oldest? how many are there?
+// how many were lost? every reader works it out again</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::RingBuffer</span><span>order and counter are ready</span></div>
+<pre class="hl">#include &lt;rt/container/RingBuffer.hpp&gt;
+
+rt::RingBuffer&lt;Sample, 256&gt; history;
+
+history.Push(sample);          // the 257th drops the oldest
+
+for (const Sample&amp; sample : history) { ... }  // from oldest to newest
+history.GetOverwrittenCount(); // how many are gone</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Adding</button><button>Reading</button><button>Loss counter</button><button>Taking the oldest</button><button>Capacity at start-up</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/RingBuffer.hpp&gt;
+
+rt::RingBuffer&lt;Sample, HistoryLength&gt; history;
+
+history.Push(sample);                 // copies or moves; no result, because it cannot fail
+history.Emplace(timestamp, value);    // constructs in place
+
+// When full: the oldest element is destroyed and the new one is constructed in its place.</pre></div>
+    <div class="tab">
+<pre class="hl">const Sample&amp; oldest = history.GetOldest();   // a programming error on an empty buffer (RT_ASSERT)
+const Sample&amp; newest = history.GetNewest();
+
+const Sample&amp; third = history[2];             // 0 = the oldest; size() and above: RT_ASSERT
+
+for (const Sample&amp; sample : history)          // from oldest to newest
+{
+    Record(sample);
+}
+
+history.size();          // held
+history.IsFull();        // true: the next Push drops the oldest
+history.GetCapacity();</pre></div>
+    <div class="tab">
+<pre class="hl">// Every overwritten element is counted.
+const std::uint64_t lost{history.GetOverwrittenCount()};
+
+if (lost &gt; 0)
+{
+    Report(lost);
+    history.ResetCounters();   // the counter is reset, the elements stay
+}
+
+// Those removed by Clear() and PopOldest() are not counted: you removed them.</pre></div>
+    <div class="tab">
+<pre class="hl">// The buffer can also be consumed: take from the oldest on.
+Sample sample;
+while (history.TryPopOldest(sample))   // an empty buffer is not an error: returns false
+{
+    Send(sample);
+}
+
+history.PopOldest();    // drop it without looking; a programming error on an empty buffer (RT_ASSERT)
+history.Clear();        // destroys all of them</pre></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicRingBuffer&lt;Sample&gt; history;
+
+rt::Status Recorder::StartUp(const Config&amp; config)
+{
+    RT_TRY(history.StartUp(config.HistoryLength));   // the only allocation is here
+    return rt::Ok();
+}
+// After StartUp() the same as rt::RingBuffer; no allocation in the run phase.
+// Adding before StartUp() is a programming error (RT_ASSERT).</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>If losing elements is not acceptable, use <a href="StaticQueue.html"><code>rt::StaticQueue</code></a>: when it is full it refuses the new element and reports that with an <code>rt::Status</code>.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The elements are in a ring. When the buffer is full, <code>Push</code> first destroys the oldest, then constructs the new element in the place that became free, and adds one to the counter. Below is an <code>rt::RingBuffer&lt;int, 5&gt;</code>. It behaves the same as the C++ code.</p>
+  <div class="card">
+    <div class="fields">
+      <label>Value <input id="rValue" type="number" step="1" value="4"></label>
+    </div>
+    <div class="controls"><button class="btn pri" id="rPush">Push</button><button class="btn" id="rPop">PopOldest</button><button class="btn" id="rCounters">ResetCounters</button><button class="btn" id="rClear">Clear</button><button class="btn" id="rReset">Reset</button></div>
+    <div class="cap">What is held (the oldest on the left)</div>
+    <div class="chain" id="rChain"></div>
+    <div class="cap">Places in memory (the framed one: the oldest)</div>
+    <div class="slots" id="rSlots"></div>
+    <div class="out" id="rOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Overwriting is not assigning</h3>
+      <p class="sub" style="margin:0">The old element is destroyed with its destructor, and the new one is constructed with its constructor. So a type used with <code>Emplace</code> does not have to be copyable or movable, and elements that hold a resource release it properly.</p></div>
+    <div class="card"><h3>The counter does not overflow</h3>
+      <p class="sub" style="margin:0">The counter has 64 bits: with a million overwrites per second it would take hundreds of thousands of years to fill. It is the same on a 32-bit target.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Use it where a loss is acceptable</h3><p class="sub" style="margin:0">This type drops data silently; that is its design. For things that must each be handled, such as commands, requests and events, <code>rt::StaticQueue</code> is the right type.</p></div></div>
+    <div class="step"><div><h3>Make the loss visible</h3><p class="sub" style="margin:0">If you consume the buffer, look at <code>GetOverwrittenCount()</code> and report it when it is greater than zero: the consumer cannot keep up with the producer.</p></div></div>
+    <div class="step"><div><h3>Check for empty before touching the ends</h3><p class="sub" style="margin:0"><code>GetOldest</code>, <code>GetNewest</code> and <code>PopOldest</code> are a programming error on an empty buffer (<code>RT_ASSERT</code>). Where empty is normal, use <code>TryPopOldest</code>.</p></div></div>
+    <div class="step"><div><h3>Do not pass the oldest element to <code>Emplace</code></h3><p class="sub" style="margin:0">On a full buffer <code>Emplace</code> destroys the oldest element before it uses its arguments. <code>Emplace(history.GetOldest().Value)</code> reads a destroyed object. <code>Push(history.GetOldest())</code> is safe: it copies first.</p></div></div>
+    <div class="step"><div><h3>No adding or taking while iterating; the buffer is not copied</h3><p class="sub" style="margin:0">Do not call <code>Push</code> or <code>PopOldest</code> while iterating. The buffer is neither copied nor moved; pass it by reference.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>The buffer is for a single thread; it has no lock. If it is written from an interrupt and read from a task, this is not the type; you need <a href="SpscQueue.html"><code>rt::SpscQueue</code></a>.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Push</code>, <code>Emplace</code></td><td class="yes">✓</td><td>O(1); when full, one destructor and one constructor. No heap.</td></tr>
+      <tr><td><code>PopOldest</code>, <code>TryPopOldest</code></td><td class="yes">✓</td><td>O(1) plus <code>T</code>'s destructor (in <code>TryPopOldest</code> also a move assignment).</td></tr>
+      <tr><td><code>GetOldest</code>, <code>GetNewest</code>, <code>operator[]</code>, counters</td><td class="yes">✓</td><td>A few integer operations; no division.</td></tr>
+      <tr><td>Iteration, <code>Clear</code></td><td class="mid">~</td><td>O(n): at most as many steps as the capacity.</td></tr>
+      <tr><td><code>DynamicRingBuffer::StartUp</code></td><td class="no">✗</td><td>Allocates memory; only in the start-up phase.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>Push</code> return nothing?</h3><div class="why"><p>If a function that cannot fail returned an <code>rt::Status</code>, every caller would be forced into a needless check. A loss is not an error but this type's normal behaviour; so there is a counter instead of a result.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a type of its own and not an option of <code>StaticQueue</code>?</h3><div class="why"><p>The two have different interfaces for adding: one can refuse, the other cannot. The names differ too: front and back in a queue, oldest and newest in a history. The name of the type tells the reader of the code that data can be lost.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why can you take only from the oldest end?</h3><div class="why"><p>The buffer is a history: the only way to consume it without breaking the order is to start from the oldest. Taking the newest back or adding at the front is a queue's job; those are in <code>rt::StaticQueue</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>Clear</code> not reset the counter?</h3><div class="why"><p>The counter counts elements "lost without wanting to". Emptying the buffer is done on purpose and should not wipe out past losses. They are two separate calls: <code>Clear()</code> and <code>ResetCounters()</code>.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">The moving average of the last four readings is computed. Six readings arrive; from the fifth on, the oldest reading drops out by itself.</p>
+  <div class="codehead"><span>RingBufferExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// The average of the last 4 readings: old readings drop out by themselves.
+#include &lt;rt/container/RingBuffer.hpp&gt;
+
+#include &lt;cstdio&gt;
+
+rt::RingBuffer&lt;double, 4&gt; lastSamples;
+
+double GetAverage()
+{
+    double sum = 0.0;
+    for (const double sample : lastSamples) // from oldest to newest
+    {
+        sum += sample;
+    }
+    return lastSamples.empty() ? 0.0 : sum / static_cast&lt;double&gt;(lastSamples.size());
+}
+
+int main()
+{
+    const double measurements[] = {20.0, 21.0, 22.0, 23.0, 30.0, 31.0};
+    for (const double measurement : measurements)
+    {
+        lastSamples.Push(measurement); // never fails: when full, it overwrites the oldest
+        std::printf("reading %.1f -&gt; window %zu elements, average %.2f\n", measurement, lastSamples.size(), GetAverage());
+    }
+
+    std::printf("oldest %.1f, newest %.1f\n", lastSamples.GetOldest(), lastSamples.GetNewest());
+    std::printf("number of overwritten readings: %llu\n",
+                static_cast&lt;unsigned long long&gt;(lastSamples.GetOverwrittenCount()));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>reading 20.0 -&gt; window 1 elements, average 20.00
+reading 21.0 -&gt; window 2 elements, average 20.50
+reading 22.0 -&gt; window 3 elements, average 21.00
+reading 23.0 -&gt; window 4 elements, average 21.50
+reading 30.0 -&gt; window 4 elements, average 24.00
+reading 31.0 -&gt; window 4 elements, average 26.50
+oldest 22.0, newest 31.0
+number of overwritten readings: 2</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> <code>Push</code> never failed, and nowhere did anyone ask "is it full?". Once the window was full, the average reflected only the last four readings. How many readings were overwritten is read from <code>GetOverwrittenCount()</code>: the loss of data does not stay hidden.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · RingBuffer · code: <code>Src/RtBase/include/rt/container/RingBuffer.hpp</code> · <a href="index.html">All components</a></footer>
+
+<script>
+"use strict";
+// Model: rt::RingBuffer<int, 5>. The same behaviour as RingBuffer.hpp and detail/Ring.hpp.
+(function () {
+  const CAPACITY = 5;
+  let cells, front, count, overwritten, lastNote;
+  function reset() { cells = new Array(CAPACITY).fill(null); front = 0; count = 0; overwritten = 0; lastNote = "ready"; }
+  function place(index) { const untilEnd = CAPACITY - front; return index < untilEnd ? front + index : index - untilEnd; }
+  function readValue() {
+    const value = Math.trunc(Number(document.getElementById("rValue").value));
+    return Number.isFinite(value) ? value : 0;
+  }
+  function destroyFront() { cells[front] = null; front = front + 1 === CAPACITY ? 0 : front + 1; --count; }
+  function push() {
+    const value = readValue();
+    lastNote = "Push(" + value + ")";
+    if (count === CAPACITY) { lastNote += ": " + cells[front] + " was overwritten"; destroyFront(); ++overwritten; }
+    cells[place(count)] = value; ++count;
+    document.getElementById("rValue").value = value + 1;
+  }
+  function pop() {
+    if (count === 0) { lastNote = "PopOldest: empty buffer, programming error (RT_ASSERT)"; return; }
+    lastNote = "PopOldest: " + cells[front] + " came out";
+    destroyFront();
+  }
+  function clear() { while (count > 0) { destroyFront(); } front = 0; lastNote = "Clear: buffer empty, counter unchanged"; }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const chain = document.getElementById("rChain");
+    chain.innerHTML = "";
+    if (count === 0) { chain.innerHTML = '<span class="emptylist">empty buffer</span>'; }
+    for (let index = 0; index < count; ++index) {
+      if (index > 0) { const arrow = document.createElement("span"); arrow.className = "arrow"; arrow.textContent = "→"; chain.appendChild(arrow); }
+      const node = document.createElement("div");
+      node.className = "node";
+      node.innerHTML = "<b></b>";
+      node.querySelector("b").textContent = cells[place(index)];
+      node.appendChild(document.createTextNode("[" + index + "]" + (index === 0 ? " oldest" : "") + (index === count - 1 ? " newest" : "")));
+      chain.appendChild(node);
+    }
+    const box = document.getElementById("rSlots");
+    box.innerHTML = "";
+    cells.forEach(function (value, index) {
+      const cell = document.createElement("div");
+      cell.className = "slot" + (value !== null ? " used" : "") + (index === front && count > 0 ? " front" : "");
+      cell.textContent = "place " + index + " · " + (value !== null ? value : "empty");
+      box.appendChild(cell);
+    });
+    document.getElementById("rOut").innerHTML =
+      row("last operation", lastNote) +
+      row("size() · IsFull()", count + " · " + (count === CAPACITY)) +
+      row("GetOldest() · GetNewest()", count ? cells[front] + " · " + cells[place(count - 1)] : "empty buffer: RT_ASSERT") +
+      row("overwritten", overwritten);
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("rPush", push); on("rPop", pop); on("rClear", clear);
+  on("rCounters", function () { overwritten = 0; lastNote = "ResetCounters: counter is zero, elements unchanged"; });
+  on("rReset", function () { reset(); document.getElementById("rValue").value = 1; });
+  reset();
+  [1, 2, 3].forEach(function (value) { document.getElementById("rValue").value = value; push(); });
+  lastNote = "three elements added"; render();
+})();
+</script>
+</body>
+</html>

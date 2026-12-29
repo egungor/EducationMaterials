@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · NetworkLogAdapters</title>
+<link rel="alternate" hreflang="tr" href="../NetworkLogAdapters.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: normal }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ext<span>::</span>logadapters<span>::</span>Udp / TcpServer / TcpClient<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · LOGADAPTERS</div>
+  <h1>Log lines on the network,<br><span class="grad">without the Logger waiting</span></h1>
+  <p class="lead">Three adapters carry the Logger's lines to the network: <code>UdpLogAdapter</code> sends every line as a datagram, <code>TcpServerLogAdapter</code> sends to the viewers that connect, <code>TcpClientLogAdapter</code> connects to a log server itself. None of them waits: a line that the socket does not take stays in the buffer; if the buffer is full, the line is dropped, counted and reported to the other side.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="3">0</b><span>adapter: UDP, TCP server, TCP client</span></div><div class="stat"><b data-count="64">0</b><span>KiB: TCP buffer (default)</span></div><div class="stat"><b data-count="32">0</b><span>byte: binary header</span></div><div class="stat"><b data-count="0">0</b><span>waiting and heap (Write / Flush / Poll)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/<wbr>RtExt/<wbr>LogAdapters/<wbr>include/<wbr>rt/<wbr>ext/<wbr>logadapters/<wbr></code> (<code>UdpLogAdapter.h</code>, <code>TcpServerLogAdapter.h</code>, <code>TcpClientLogAdapter.h</code>, <code>LogWire.h</code>); tests: <code>Src/<wbr>RtExt/<wbr>LogAdapters/<wbr>tests/<wbr></code>; CMake target: <code>Rt::Ext::LogAdapters</code>. Where the lines come from: <a href="Logger.html">Logger</a>; the sockets it uses: <a href="UdpSocket.html">UdpSocket</a>, <a href="TcpStream.html">TcpStream</a>; the adapter that writes to a file: <a href="FileLogAdapter.html">FileLogAdapter</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">While a device works in the field, somebody has to watch its log live from another machine or collect it in a central place. But the network can get slow, a cable can come loose, the other side can be switched off. If the Logger's only thread waits on a socket, the queue fills up and the other adapters (console, file) stop too.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Writing with a blocking socket</span><span>if the network gets slow, the Logger stops</span></div>
+<pre class="hl">void Write(const rt::core::LogLine&amp; line) override
+{
+    FormatLine(line);
+    ::send(socket, text, length, 0);   // waits if the other side does not read
+}
+// - if there is no server, the program hangs at start-up
+// - who sets the connection up again when it breaks?
+// - one slow viewer stops the whole log</pre></div>
+    <div class="good"><div class="codehead"><span>✓ The network log adapters</span><span>never wait; count the lines that do not fit</span></div>
+<pre class="hl">rt::ext::logadapters::TcpServerLogAdapter viewers;
+RT_TRY(viewers.StartUp({.ListenEndpoint =
+    rt::os::Ipv4Endpoint{rt::os::Ipv4Address::Any(), 5514}}));
+RT_TRY(logger.AddAdapter(viewers));
+// - it sends as much as the socket takes, the rest waits in the buffer
+// - if the buffer is full, a line is dropped, counted and reported to the other side
+// - connecting, accepting, trying again: in the Logger's thread, inside Poll()</pre></div>
+  </div>
+  <h3 style="margin-top:22px">Which adapter?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Adapter</th><th>What does it do?</th><th>When?</th></tr></thead>
+    <tbody>
+      <tr><td><code>UdpLogAdapter</code></td><td>Sends every line as a UDP datagram to the configured address (a single receiver, multicast or broadcast). There is no connection and no buffer.</td><td>When losses are acceptable; when there are several listeners; when you want the least work.</td></tr>
+      <tr><td><code>TcpServerLogAdapter</code></td><td>Listens on a port; sends the lines to the viewers that connect (at most 4). Every viewer sees the lines from the moment it connected.</td><td>When an engineer connects to the device and watches the log live.</td></tr>
+      <tr><td><code>TcpClientLogAdapter</code></td><td>Connects to the configured log server itself; keeps the lines in the buffer while there is no connection, connects again when it breaks.</td><td>When logs are collected on a central server.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">UDP</button><button>TCP server</button><button>TCP client</button><button>Binary</button><button>Counters</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/logadapters/UdpLogAdapter.h&gt;
+
+rt::ext::logadapters::UdpLogAdapter udp;            // must outlive the Logger
+RT_ASSERT(udp.StartUp(rt::ext::logadapters::UdpLogAdapterSettings{
+    .Target = rt::os::Ipv4Endpoint{rt::os::Ipv4Address{192, 168, 1, 20}, 5514}}).IsOk());
+RT_ASSERT(logger.AddAdapter(udp).IsOk());
+
+// Other settings:
+//   .LocalEndpoint       the local address and port to send from (default: the system chooses)
+//   .IsBroadcastAllowed  must be true if Target is a broadcast address
+//   .MulticastInterface  if Target is a multicast group: from which interface
+//   .MulticastTtl        how many routers a multicast datagram may pass (default 1)
+//   .Format              LogWireFormat::Text (default) or ::Binary
+//   .LineEnd             "\n" (default) or "\r\n"
+
+// What the receiver sees (every datagram is one line; the number at the front is the Logger's sequence number):
+//   #41 2026-12-25 15:35:40.113892Z INFO    Example/Pump: pump switched on
+//   #42 2026-12-25 15:35:40.113950Z WARNING Example/Pump: pressure high
+//   #44 ...          &lt;- 43 was lost on the way: the receiver sees the gap from the number
+// CMake: target_link_libraries(&lt;target&gt; PRIVATE Rt::Ext::LogAdapters)</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/ext/logadapters/TcpServerLogAdapter.h&gt;
+
+rt::ext::logadapters::TcpServerLogAdapter viewers;
+RT_ASSERT(viewers.StartUp(rt::ext::logadapters::TcpServerLogAdapterSettings{
+    .ListenEndpoint = rt::os::Ipv4Endpoint{rt::os::Ipv4Address::Any(), 5514},
+    .MaxClientCount = 2}).IsOk());                  // default 1, at most 4
+RT_ASSERT(logger.AddAdapter(viewers).IsOk());
+
+// Other settings:
+//   .Format      LogWireFormat::Text (default) or ::Binary
+//   .LineEnd     "\n" (default) or "\r\n"
+//   .BufferSize  bytes that can wait for one client (default 64 KiB, at least 4 KiB);
+//                StartUp() allocates this much memory for every client place
+
+// If port 0 is given, the system chooses:  viewers.GetLocalEndpoint().Port
+
+// What a viewer that connects sees (for example: nc 192.168.1.10 5514):
+//   # rt-log 1
+//   2026-12-25 15:35:41.002113Z INFO    LogAdapters/TcpServerLogAdapter: log over TCP: client 192.168.1.20:51844 connected
+//   2026-12-25 15:35:41.250871Z INFO    Example/Pump: pump switched on
+// Lines written while there is no viewer are not kept: a viewer sees what comes after it connected.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/ext/logadapters/TcpClientLogAdapter.h&gt;
+
+rt::ext::logadapters::TcpClientLogAdapter remote;
+RT_ASSERT(remote.StartUp(rt::ext::logadapters::TcpClientLogAdapterSettings{
+    .RemoteEndpoint = rt::os::Ipv4Endpoint{rt::os::Ipv4Address{192, 168, 1, 20}, 5514}}).IsOk());
+RT_ASSERT(logger.AddAdapter(remote).IsOk());
+// StartUp() does not touch the network: it succeeds even if the server is not up.
+// The first try to connect starts when the Logger runs (the first Poll()).
+
+// Other settings:
+//   .LocalEndpoint  the local address and port to connect from (default: the system chooses)
+//   .Format         LogWireFormat::Text (default) or ::Binary
+//   .LineEnd        "\n" (default) or "\r\n"
+//   .BufferSize     bytes that can wait (default 64 KiB, at least 4 KiB); fills up without a connection too
+//   .RetryPeriod    interval for trying again after a connection that failed or broke (default 5_s)
+
+// While there is no server: the lines wait in the buffer; one Warning is logged:
+//   log over TCP: cannot connect to 192.168.1.20:5514 (Connection refused); trying again every 5 s
+// When the server comes: it connects, starts with "# rt-log 1" and sends the waiting lines.
+// If the connection breaks: an Info is logged, the lines wait again, it tries again after RetryPeriod.</pre></div>
+    <div class="tab">
+<pre class="hl">// The same setting in all three adapters: a binary record is sent instead of a line.
+settings.Format = rt::ext::logadapters::LogWireFormat::Binary;
+
+// On the receiving side (a tool, a test): reading a record from the bytes that arrive
+#include &lt;rt/ext/logadapters/LogWire.h&gt;
+
+rt::Span&lt;const std::byte&gt; bytes{/* what was read from the socket */};
+const rt::Result&lt;rt::ext::logadapters::LogWireRecord&gt; read{rt::ext::logadapters::LogWire::Read(bytes)};
+if (read.IsOk())
+{
+    const rt::ext::logadapters::LogWireRecord&amp; record{read.GetValue()};
+    record.Level;      // rt::core::LogLevel
+    record.Sequence;   // the Logger's sequence number
+    record.Time;       // rt::WallTime, UTC
+    record.Unit;       // the views point into bytes
+    record.Object;
+    record.Text;
+    record.IsNotice;   // true: a notice of the adapter ("3 lines dropped")
+    record.Size;       // the next record is this many bytes further on
+}
+else if (read.HasFailedWith(rt::ErrKind::EndOfFile))
+{
+    // the record has not arrived completely: wait for more bytes (ordinary with TCP)
+}
+else
+{
+    // ErrKind::ProtocolError: these bytes are not a record
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// In all three GetCounters() can be called from any thread; it returns a copy.
+const rt::ext::logadapters::UdpLogAdapterCounters u{udp.GetCounters()};
+u.SentLineCount;      // datagrams that the system took (not those that arrived)
+u.DroppedLineCount;   // lines that the system did not take
+u.SentByteCount;
+
+const rt::ext::logadapters::TcpServerLogAdapterCounters s{viewers.GetCounters()};
+s.SentLineCount;            // lines sent completely to clients (the sum over the clients)
+s.DroppedLineCount;         // lines that did not fit into a client's buffer
+s.SentByteCount;
+s.ConnectionCount;          // clients accepted
+s.RefusedConnectionCount;   // connections closed at once because there was no place
+s.ClientCount;              // connected now
+
+const rt::ext::logadapters::TcpClientLogAdapterCounters c{remote.GetCounters()};
+c.SentLineCount;
+c.DroppedLineCount;   // lines that did not fit into the buffer or were left half sent by a connection that broke
+c.SentByteCount;
+c.ConnectionCount;    // how many times the connection was made
+c.IsConnected;
+
+if (!c.IsConnected)
+{
+    // for example to the operator: not connected to the log server
+}</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · HOW IT WORKS</div>
+  <h2>The way of a line to the network</h2>
+  <p class="sub">The adapters have no thread of their own: everything happens in the Logger's thread, inside <code>Write()</code>, <code>Flush()</code> and <code>Poll()</code>. All sockets are non-blocking.</p>
+  <div class="steps">
+    <div class="step"><div><h3>1 · Write(): convert the line to the wire format</h3><p class="sub" style="margin:0">The line is built in the configured format (<code>LogWire::PutLine</code>): a line of text or a binary record. At most 1088 bytes.</p></div></div>
+    <div class="step"><div><h3>2 · UDP: send at once</h3><p class="sub" style="margin:0">A single <code>SendTo()</code>. If the system does not take it (send buffer full, no route), the line is dropped and counted; the first one is reported with a Warning.</p></div></div>
+    <div class="step"><div><h3>3 · TCP: put it into the buffer, send as much as the socket takes</h3><p class="sub" style="margin:0">The line goes as a whole into the buffer of that connection; then <code>TrySendSome()</code> sends as much as the socket takes. The rest goes on in the next <code>Write()</code>, <code>Flush()</code> or <code>Poll()</code>. If there is no room in the buffer, the line is dropped and counted.</p></div></div>
+    <div class="step"><div><h3>4 · Poll(): connection work</h3><p class="sub" style="margin:0">The Logger's thread calls it in every round (every <code>DrainPeriod</code> at the latest), even if no line is written. The server adapter accepts waiting connections; the client adapter starts connecting, finishes it or tries again when <code>RetryPeriod</code> is over. Both read and throw away what the other side sends and go on sending the waiting bytes.</p></div></div>
+    <div class="step"><div><h3>5 · When there is room again: a notice</h3><p class="sub" style="margin:0">If lines were dropped, a notice goes out before the next line as soon as there is room in the buffer again: <code># 3 lines dropped</code>. The other side sees that there is a gap in the log and how large it is.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">Text format</h3>
+<pre># rt-log 1
+2026-12-25 15:35:41.250871Z INFO    Example/Pump: pump switched on, target 4 bar
+2026-12-25 15:35:41.250913Z WARNING Example/Pump: pressure high: 6 bar
+# 3 lines dropped
+2026-12-25 15:35:44.801220Z INFO    Example/Pump: pump switched off</pre>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Line</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code># rt-log 1</code></td><td>The first line of every TCP connection: the version of the format. Not there with UDP.</td></tr>
+      <tr><td><code># N lines dropped</code></td><td>A notice of the adapter: N lines before this point could not be sent. Every line that starts with <code>#</code> belongs to the adapter, not to the program.</td></tr>
+      <tr><td><code>#41 2026-…</code> (only UDP)</td><td>The line starts with the Logger's sequence number; if a datagram is lost, the receiver notices it from the gap in the numbers.</td></tr>
+      <tr><td>The others</td><td>Log lines, in the same layout as on the console (<code>FormatLogLine</code>), with the configured line end.</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">Binary record</h3>
+  <p class="sub">A header of 32 bytes (little-endian), then the unit name, the object name and the text (UTF-8, no terminator). Every record is read on its own; with TCP there is no greeting line.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Offset</th><th>Size</th><th>Field</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td>4</td><td>magic: <code>RTLG</code></td></tr>
+      <tr><td>4</td><td>1</td><td>version: 1</td></tr>
+      <tr><td>5</td><td>1</td><td>level (<code>rt::core::LogLevel</code>: 0 Trace … 4 Error)</td></tr>
+      <tr><td>6</td><td>2</td><td>flags: bit 0 the text was cut, bit 1 a notice of the adapter</td></tr>
+      <tr><td>8</td><td>8</td><td>sequence number (0 in a notice)</td></tr>
+      <tr><td>16</td><td>8</td><td>time: UTC, nanoseconds since 1970</td></tr>
+      <tr><td>24</td><td>1</td><td>length of the unit name</td></tr>
+      <tr><td>25</td><td>1</td><td>length of the object name</td></tr>
+      <tr><td>26</td><td>2</td><td>length of the text</td></tr>
+      <tr><td>28</td><td>4</td><td>reserved (0)</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>Limits and behaviour</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>State</th><th>What happens?</th></tr></thead>
+    <tbody>
+      <tr><td>The other side reads slowly (TCP)</td><td>The socket fills up, then the buffer of that connection, then lines are dropped and counted. When there is room again, <code># N lines dropped</code> is sent. The code that logs, the Logger and the other adapters are not affected.</td></tr>
+      <tr><td>Several clients on the server adapter</td><td>Every client has a buffer of its own: a slow one loses only its own lines.</td></tr>
+      <tr><td>Nobody is connected to the server adapter</td><td>The lines are not kept and not counted. To see the past there is the file adapter.</td></tr>
+      <tr><td><code>MaxClientCount</code> is reached and one more connects</td><td>The connection is accepted and closed at once, <code>RefusedConnectionCount</code> goes up and an Info line is logged.</td></tr>
+      <tr><td>A client closed the connection</td><td>Its place becomes free, what waits in its buffer is dropped, an Info line is logged. A new client can take that place.</td></tr>
+      <tr><td>The client adapter has no server</td><td><code>StartUp()</code> still succeeds. The lines wait in the buffer; one Warning is logged; it tries again every <code>RetryPeriod</code>. A try that does not finish is given up after <code>RetryPeriod</code> too.</td></tr>
+      <tr><td>The connection of the client adapter broke</td><td>An Info line is logged; the waiting lines stay. The new connection starts with the greeting line and a complete line: a line of which half was sent is dropped and counted.</td></tr>
+      <tr><td>The other side sends something</td><td>It is read and thrown away. The adapters only send; commands such as changing the level from a distance are the job of the application.</td></tr>
+      <tr><td>A UDP datagram was lost on the way</td><td>The adapter cannot know. The receiver sees it from the gap in the sequence numbers.</td></tr>
+      <tr><td><code>StartUp()</code> fails</td><td>An invalid setting is <code>InvalidArgument</code>; if the socket cannot be opened or the port is taken, its error (UDP and server). Nothing is kept; it can be called again.</td></tr>
+      <tr><td>A long line</td><td>A line or record has at most 1088 bytes: the names are cut at 255 bytes, the text where the room ends (marked with a flag in binary). A UDP datagram is not split on Ethernet.</td></tr>
+      <tr><td>Security</td><td>There is no encryption and no authentication: the log goes as clear text, and everybody who connects to the server adapter can read it. It is for closed networks.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>A log call (<code>RT_LOG_INFO</code> …)</td><td class="yes">✓</td><td>Does not touch the adapter at all: the line goes into the queue (see Logger).</td></tr>
+      <tr><td><code>GetCounters</code></td><td class="yes">✓</td><td>Atomic reads.</td></tr>
+      <tr><td><code>Write</code>, <code>Flush</code>, <code>Poll</code></td><td class="no">✗</td><td>They belong to the Logger's thread. They use no heap and do not wait, but make system calls (<code>send</code>, <code>recv</code>, <code>accept</code>, <code>connect</code>).</td></tr>
+      <tr><td><code>StartUp</code></td><td class="no">✗</td><td>Allocates memory, opens a socket: start-up phase.</td></tr>
+      <tr><td><code>LogWire::PutLine</code>, <code>PutNotice</code>, <code>Read</code></td><td class="yes">✓</td><td>Works only on the buffer it is given.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>No call waits for the network; in the worst case a line is dropped and counted. Tried on Linux; the Windows build and tests run in CI. Not tried yet on the POSIX-based custom OS and on the target hardware. Multicast and broadcast have not been tried on a real network (the tests use loopback).</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why three separate adapters?</h3><div class="why"><p>The settings and behaviour of the three uses differ (target address, port to listen on, reconnecting). A "mode" setting in a single class would mean fields of which half make no sense in that mode. A project adds the one it wants; several of them work together.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does it never wait?</h3><div class="why"><p>The Logger's only thread serves all adapters. If it waits on a socket, the console and the file stop too and the queue fills up. That is why, when the network gets slow, only the network adapter loses anything, and it counts what it loses.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a fixed buffer and dropping lines?</h3><div class="why"><p>The memory is allocated once at start-up and does not grow. An unbounded queue would use up the memory when a cable is loose. A dropped line is counted and reported to the other side; the complete log is in the file adapter.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the connection work inside Poll()?</h3><div class="why"><p>Connecting and accepting must go on even if no line is written. Instead of a separate thread, the Logger's thread calls <code>Poll()</code> in every round: only one thread touches the socket, and no lock is needed.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why two forms?</h3><div class="why"><p>Text can be read with any tool (<code>nc</code>, a terminal) and is the default. A binary record gives the fields without parsing: it fits when a program processes the line. The format is chosen in the settings.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does every record stand on its own, and why a header of 32 bytes?</h3><div class="why"><p>A record can be understood alone: with UDP there is no order and no connection, with TCP a viewer connects in the middle of the stream. A fixed header makes it easy to read the lengths and skip a record.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the server adapter keep no lines while there is no viewer?</h3><div class="why"><p>Perhaps nobody ever connects; kept lines would take up room for nothing, and the first viewer would meet a pile of old ones. The client adapter sends to a known server: the buffer covers a short break.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does an adapter report its events through the Logger?</h3><div class="why"><p>If a connection cannot be made, that cannot be said over the same connection. A line that goes through the Logger is visible on the console, in the file and in the other adapters.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> encryption and authentication, IPv6, a viewer tool that reads binary records, a RedisServer adapter.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">The three adapters are added to the same Logger; the other sides are in the program too (loopback): a UDP receiver, a viewer that connects to the server adapter and a log server to which the client adapter connects. The client adapter sends binary records, the other two send text. When printing, the timestamp is taken out and only the program's own lines are shown; so the output is the same in every run.</p>
+  <div class="codehead"><span>NetworkLogAdaptersExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// The three network log adapters in a single program: UdpLogAdapter (text), TcpServerLogAdapter (text) and
+// TcpClientLogAdapter (binary). The other sides are in this program too, over loopback: a UDP
+// receiver, a viewer that connects to the server adapter and a log server to which the client adapter connects.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/core/Log.h&gt;
+#include &lt;rt/core/LogLevel.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/logadapters/LogWire.h&gt;
+#include &lt;rt/ext/logadapters/TcpClientLogAdapter.h&gt;
+#include &lt;rt/ext/logadapters/TcpServerLogAdapter.h&gt;
+#include &lt;rt/ext/logadapters/UdpLogAdapter.h&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Ipv4Endpoint.h&gt;
+#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/os/TcpListener.h&gt;
+#include &lt;rt/os/TcpStream.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/os/UdpSocket.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+#include &lt;string_view&gt;
+
+RT_LOG_OBJECT("Pump")
+
+namespace
+{
+
+using namespace rt::literals;
+using rt::ext::logadapters::LogWire;
+using rt::ext::logadapters::LogWireFormat;
+using rt::ext::logadapters::LogWireRecord;
+using rt::ext::logadapters::TcpClientLogAdapter;
+using rt::ext::logadapters::TcpServerLogAdapter;
+using rt::ext::logadapters::UdpLogAdapter;
+using rt::os::Ipv4Address;
+using rt::os::Ipv4Endpoint;
+
+constexpr rt::Duration Sabir{rt::Duration::FromSeconds(10)};
+constexpr int SatirSayisi{3};                 // log lines written by the program
+constexpr std::string_view Bizim{"/Pump: "}; // we show these, not the adapters' own lines
+
+// The bytes that the other sides read. The example reads from a single thread; they are here so that they take no stack.
+std::array&lt;std::byte, 4096&gt; tampon{};
+std::size_t dolu{0};
+
+std::string_view Metin(std::size_t baslangic, std::size_t uzunluk)
+{
+    return {reinterpret_cast&lt;const char*&gt;(tampon.data()) + baslangic, uzunluk}; // NOLINT(*-reinterpret-cast)
+}
+
+// Prints one line of text. The timestamp is taken out, because it changes in every run:
+// "#5 2026-12-25 10:00:00.000000Z INFO ..." -&gt; "#5 INFO ...". The adapter's '#' lines are printed as they are.
+void SatirYaz(std::string_view satir)
+{
+    const std::size_t damgaSonu{satir.find("Z ")};
+    if (satir.starts_with("# ") || damgaSonu == std::string_view::npos)
+    {
+        std::printf("  %.*s\n", static_cast&lt;int&gt;(satir.size()), satir.data());
+        return;
+    }
+    // With UDP the line starts with "#&lt;sequence&gt; "; that part stays.
+    const std::string_view onEk{satir.substr(0, satir.starts_with("#") ? satir.find(' ') + 1 : 0)};
+    const std::string_view kalan{satir.substr(damgaSonu + 2)};
+    std::printf("  %.*s%.*s\n", static_cast&lt;int&gt;(onEk.size()), onEk.data(), static_cast&lt;int&gt;(kalan.size()),
+                kalan.data());
+}
+
+// The UDP receiver: every datagram is one line.
+void UdpOku(rt::os::UdpSocket&amp; alici)
+{
+    std::printf("UDP receiver (every datagram is one line):\n");
+    const rt::TimePoint sonZaman{rt::os::MonotonicClock::Now() + Sabir};
+    int gorulen{0};
+    while (gorulen &lt; SatirSayisi &amp;&amp; rt::os::MonotonicClock::Now() &lt; sonZaman) // ends: the lines came or patience ran out
+    {
+        const rt::Result&lt;rt::os::UdpDatagram&gt; datagram{alici.TryReceiveFor(tampon, 100_ms)};
+        if (!datagram.IsOk())
+        {
+            continue;
+        }
+        std::string_view satir{Metin(0, datagram.GetValue().Size)};
+        if (satir.find(Bizim) != std::string_view::npos)
+        {
+            satir.remove_suffix(1); // end of the line
+            SatirYaz(satir);
+            ++gorulen;
+        }
+    }
+}
+
+// Reads new bytes from the connection, as many as fit into the buffer.
+void TcpOku(rt::os::TcpStream&amp; baglanti)
+{
+    const rt::Result&lt;std::size_t&gt; okunan{baglanti.TryReceiveFor(rt::Span&lt;std::byte&gt;(tampon).GetSubspan(dolu), 100_ms)};
+    if (okunan.IsOk())
+    {
+        dolu += okunan.GetValue();
+    }
+}
+
+// The viewer that connects to the server adapter: a text stream. The first line is the adapter's greeting.
+void IzleyiciOku(rt::os::TcpStream&amp; izleyici)
+{
+    std::printf("Viewer connected to the TCP server adapter (text stream):\n");
+    const rt::TimePoint sonZaman{rt::os::MonotonicClock::Now() + Sabir};
+    dolu = 0;
+    std::size_t satirBasi{0};
+    int gorulen{0};
+    while (gorulen &lt; SatirSayisi &amp;&amp; rt::os::MonotonicClock::Now() &lt; sonZaman) // ends: the lines came or patience ran out
+    {
+        TcpOku(izleyici);
+        std::size_t satirSonu{Metin(0, dolu).find('\n', satirBasi)};
+        while (satirSonu != std::string_view::npos) // ends: no complete line left in the buffer
+        {
+            const std::string_view satir{Metin(satirBasi, satirSonu - satirBasi)};
+            if (satir.starts_with("# ") || satir.find(Bizim) != std::string_view::npos)
+            {
+                SatirYaz(satir);
+                gorulen += satir.starts_with("# ") ? 0 : 1;
+            }
+            satirBasi = satirSonu + 1;
+            satirSonu = Metin(0, dolu).find('\n', satirBasi);
+        }
+    }
+}
+
+// The log server to which the client adapter connects: binary records. LogWire::Read() decodes each of them.
+void RecordOku(rt::os::TcpStream&amp; baglanti)
+{
+    std::printf("Log server to which the TCP client adapter connected (binary records):\n");
+    const rt::TimePoint sonZaman{rt::os::MonotonicClock::Now() + Sabir};
+    dolu = 0;
+    std::size_t recordBasi{0};
+    int gorulen{0};
+    while (gorulen &lt; SatirSayisi &amp;&amp;
+           rt::os::MonotonicClock::Now() &lt; sonZaman) // ends: the records came or patience ran out
+    {
+        TcpOku(baglanti);
+        rt::Result&lt;LogWireRecord&gt; okunan{
+            LogWire::Read(rt::Span&lt;const std::byte&gt;(tampon).GetSubspan(recordBasi, dolu - recordBasi))};
+        while (okunan.IsOk()) // ends: no complete record left in the buffer (EndOfFile)
+        {
+            const LogWireRecord&amp; record{okunan.GetValue()};
+            if (record.Object == rt::StringView("Pump"))
+            {
+                const rt::StringView seviye{rt::core::GetName(record.Level)};
+                std::printf("  %zu bytes: sequence %llu, %.*s, %.*s/%.*s, \"%.*s\"\n", record.Size,
+                            static_cast&lt;unsigned long long&gt;(record.Sequence), static_cast&lt;int&gt;(seviye.size()),
+                            seviye.data(), static_cast&lt;int&gt;(record.Unit.size()), record.Unit.data(),
+                            static_cast&lt;int&gt;(record.Object.size()), record.Object.data(),
+                            static_cast&lt;int&gt;(record.Text.size()), record.Text.data());
+                ++gorulen;
+            }
+            recordBasi += record.Size;
+            okunan = LogWire::Read(rt::Span&lt;const std::byte&gt;(tampon).GetSubspan(recordBasi, dolu - recordBasi));
+        }
+    }
+}
+
+// Waits until both TCP connections are made: the Logger's thread (Poll()) makes them.
+void BaglantilariBekle(const TcpServerLogAdapter&amp; server, const TcpClientLogAdapter&amp; client)
+{
+    const rt::TimePoint sonZaman{rt::os::MonotonicClock::Now() + Sabir};
+    while ((server.GetCounters().ClientCount == 0 || !client.GetCounters().IsConnected) &amp;&amp;
+           rt::os::MonotonicClock::Now() &lt; sonZaman) // ends: they connected or patience ran out
+    {
+        rt::os::ThisThread::SleepFor(1_ms);
+    }
+}
+
+void SayaclariYaz(const UdpLogAdapter&amp; udp, const TcpServerLogAdapter&amp; server, const TcpClientLogAdapter&amp; client)
+{
+    std::printf("Counters:\n");
+    std::printf("  UDP: lines dropped %llu\n", static_cast&lt;unsigned long long&gt;(udp.GetCounters().DroppedLineCount));
+    std::printf("  TCP server: clients %zu, refused %llu, lines dropped %llu\n", server.GetCounters().ClientCount,
+                static_cast&lt;unsigned long long&gt;(server.GetCounters().RefusedConnectionCount),
+                static_cast&lt;unsigned long long&gt;(server.GetCounters().DroppedLineCount));
+    std::printf("  TCP client: connections %llu, lines dropped %llu\n",
+                static_cast&lt;unsigned long long&gt;(client.GetCounters().ConnectionCount),
+                static_cast&lt;unsigned long long&gt;(client.GetCounters().DroppedLineCount));
+}
+
+// The other sides: a UDP receiver, a viewer that connects to the server adapter, the client adapter's log server.
+struct KarsiTaraf
+{
+    rt::os::UdpSocket UdpAlici;
+    rt::os::TcpListener LogServer;
+    rt::os::TcpStream Izleyici;
+    rt::os::TcpStream Gelen; // the connection that the log server gets from the client adapter
+};
+
+rt::Status Calis(KarsiTaraf&amp; karsi)
+{
+    // Port 0: the system chooses a free port.
+    RT_TRY(karsi.UdpAlici.StartUp({.LocalEndpoint = Ipv4Endpoint{Ipv4Address::Loopback(), 0}}));
+    RT_TRY(karsi.LogServer.StartUp({.LocalEndpoint = Ipv4Endpoint{Ipv4Address::Loopback(), 0}}));
+
+    // 1) The adapters: StartUp() allocates the memory; the UDP and server adapters open their socket too. None of them
+    //    waits. The client adapter connects when the Logger runs, and starts even if its server is not up.
+    UdpLogAdapter udp;
+    RT_TRY(udp.StartUp({.Target = karsi.UdpAlici.GetLocalEndpoint()}));
+    TcpServerLogAdapter server;
+    RT_TRY(server.StartUp({.ListenEndpoint = Ipv4Endpoint{Ipv4Address::Loopback(), 0}}));
+    TcpClientLogAdapter client;
+    RT_TRY(client.StartUp({.RemoteEndpoint = karsi.LogServer.GetLocalEndpoint(), .Format = LogWireFormat::Binary}));
+
+    // 2) They are added to the Logger; from now on every line goes to all three.
+    rt::core::Logger logger;
+    RT_TRY(logger.StartUp({.DrainPeriod = 1_ms}));
+    RT_TRY(logger.AddAdapter(udp));
+    RT_TRY(logger.AddAdapter(server));
+    RT_TRY(logger.AddAdapter(client));
+    RT_TRY(logger.Start());
+
+    // 3) A viewer connects to the server adapter; the log server gets the client adapter's connection.
+    //    The adapters make and accept the connections in the Logger's thread (Poll()).
+    RT_TRY(karsi.Izleyici.StartUp({.RemoteEndpoint = server.GetLocalEndpoint()}));
+    RT_TRY(karsi.LogServer.TryAcceptFor(karsi.Gelen, Sabir));
+    BaglantilariBekle(server, client);
+
+    // 4) The program writes a log: the call does no network work, it leaves the line in the Logger's queue.
+    RT_LOG_INFO("pump switched on, target ", 4, " bar");
+    RT_LOG_WARNING("pressure high: ", 6, " bar");
+    RT_LOG_INFO("pump switched off");
+
+    // 5) What the other sides saw.
+    UdpOku(karsi.UdpAlici);
+    IzleyiciOku(karsi.Izleyici);
+    RecordOku(karsi.Gelen);
+
+    logger.RequestStop();
+    logger.Join();
+    SayaclariYaz(udp, server, client);
+    return rt::Ok();
+}
+
+} // namespace
+
+int main()
+{
+    static KarsiTaraf karsi; // so that it takes no stack
+    const rt::Status durum{Calis(karsi)};
+    if (!durum.IsOk())
+    {
+        std::printf("error\n");
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>UDP receiver (every datagram is one line):
+  #3 INFO    Example/Pump: pump switched on, target 4 bar
+  #4 WARNING Example/Pump: pressure high: 6 bar
+  #5 INFO    Example/Pump: pump switched off
+Viewer connected to the TCP server adapter (text stream):
+  # rt-log 1
+  INFO    Example/Pump: pump switched on, target 4 bar
+  WARNING Example/Pump: pressure high: 6 bar
+  INFO    Example/Pump: pump switched off
+Log server to which the TCP client adapter connected (binary records):
+  73 bytes: sequence 3, INFO, Example/Pump, "pump switched on, target 4 bar"
+  63 bytes: sequence 4, WARNING, Example/Pump, "pressure high: 6 bar"
+  60 bytes: sequence 5, INFO, Example/Pump, "pump switched off"
+Counters:
+  UDP: lines dropped 0
+  TCP server: clients 1, refused 0, lines dropped 0
+  TCP client: connections 1, lines dropped 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The code that logs is just three <code>RT_LOG_*</code> calls: it does not know which adapters are attached. The sequence numbers start at 3, because the adapters themselves wrote the first two lines (a viewer connected, the log server was reached); those lines went to the three places too, the example just does not print them. The same line appears with its number over UDP, after the greeting in the TCP text stream, and split into its fields in binary.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · NetworkLogAdapters · code: <code>Src/<wbr>RtExt/<wbr>LogAdapters/<wbr>include/<wbr>rt/<wbr>ext/<wbr>logadapters/<wbr>LogWire.h</code> · <a href="index.html">All components</a></footer>
+</body>
+</html>

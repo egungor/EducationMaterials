@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Parse</title>
+<link rel="alternate" hreflang="tr" href="../Parse.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.textin { flex: 1 1 180px; min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.pick { border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 13.5px var(--mono); padding: 8px 10px }
+.tries { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>Parse<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · PARSE</div>
+  <h1>From text to value,<br><span class="grad">never half read</span></h1>
+  <p class="lead"><code>rt::ParseInteger</code>, <code>ParseBool</code>, <code>ParseDuration</code>, <code>ParseDouble</code> and <code>ParseChoice</code> turn an <code>rt::StringView</code> into a value: a value from a settings file, a command line argument, a line from the console. The whole text must be the value, and the value must fit the type; otherwise the caller sees an error. No heap and no locale are used.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>heap allocations</span></div>
+    <div class="stat"><b data-count="5">0</b><span>kinds of value: integer, bool, duration, decimal, word</span></div>
+    <div class="stat"><b data-count="2">0</b><span>errors: not a value · does not fit the type</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/text/Parse.h&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/text/Parse.h</code> (header only), tests: <code>Src/RtBase/tests/text/ParseTest.cpp</code>. The opposite direction, from value to text: <a href="TextBuilder.html"><code>rt::TextBuilder</code></a>. A whole settings text with sections and keys: <a href="IniReader.html"><code>rt::IniReader</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Text written by people can be wrong: <code>5OO</code>, <code>70000</code>, <code>100</code> (100 of what?). The conversion functions of C easily miss these errors; <code>std::stoi</code> throws an exception and cannot be used here.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ atoi / strtol</span><span>the error passes silently</span></div>
+<pre class="hl">int port = std::atoi(text);
+// "5OO"   -&gt; 5    (letter O: the rest was dropped)
+// "abc"   -&gt; 0    (an error or a zero?)
+// "70000" -&gt; 70000, 4464 when assigned to a uint16_t
+
+char* end{nullptr};
+long value = std::strtol(text, &amp;end, 10);
+// end, errno and range: all three have to be
+// checked by hand; one is always forgotten</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::ParseInteger</span><span>a value or an error</span></div>
+<pre class="hl">RT_TRY_ASSIGN(const std::uint16_t port,
+              rt::ParseInteger&lt;std::uint16_t&gt;(text));
+
+// "5OO"   -&gt; ErrKind::InvalidArgument
+// "abc"   -&gt; ErrKind::InvalidArgument
+// "70000" -&gt; ErrKind::OutOfRange
+// "47110" -&gt; 47110
+
+// the text need not end with '\0'</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Integer</button><button>Yes / no</button><button>Duration</button><button>Decimal number</button><button>List of words</button><button>One name: Parse&lt;T&gt;</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/text/Parse.h&gt;
+
+rt::ParseInteger&lt;int&gt;("42");                 // 42
+rt::ParseInteger&lt;int&gt;("-7");                 // -7
+rt::ParseInteger&lt;int&gt;("+7");                 // 7
+rt::ParseInteger&lt;int&gt;("007");                // 7: no octal
+rt::ParseInteger&lt;std::uint32_t&gt;("0x1F");     // 31: hexadecimal, with 0x
+rt::ParseInteger&lt;int&gt;("  42\t");             // 42: blanks at the start and end do not count
+
+rt::ParseInteger&lt;std::uint8_t&gt;("256");       // ErrKind::OutOfRange
+rt::ParseInteger&lt;std::uint32_t&gt;("-1");       // ErrKind::OutOfRange
+rt::ParseInteger&lt;int&gt;("12a");                // ErrKind::InvalidArgument
+rt::ParseInteger&lt;int&gt;("1.5");                // ErrKind::InvalidArgument
+rt::ParseInteger&lt;int&gt;("");                   // ErrKind::InvalidArgument</pre>
+<div class="tip"><b>✓</b><span>The type states the range as well: for a port number that asks for a <code>std::uint16_t</code> there is no separate "is it greater than 65535" check to write.</span></div></div>
+    <div class="tab">
+<pre class="hl">rt::ParseBool("yes");     // true
+rt::ParseBool("on");      // true
+rt::ParseBool("True");    // true: upper or lower case does not matter
+rt::ParseBool("1");       // true
+
+rt::ParseBool("no");      // false
+rt::ParseBool("OFF");     // false
+rt::ParseBool("false");   // false
+rt::ParseBool("0");       // false
+
+rt::ParseBool("y");       // ErrKind::InvalidArgument: not in the list
+rt::ParseBool("2");       // ErrKind::InvalidArgument</pre></div>
+    <div class="tab">
+<pre class="hl">rt::ParseDuration("100ms");    // 100 milliseconds
+rt::ParseDuration("5s");       // 5 seconds
+rt::ParseDuration("250us");    // units: ns, us, ms, s, min, h
+rt::ParseDuration("1.5ms");    // 1500 microseconds: a fraction must come to whole nanoseconds
+rt::ParseDuration("100 ms");   // there may be a blank between the number and the unit
+rt::ParseDuration("-3ms");     // a negative duration
+rt::ParseDuration("inf");      // rt::Duration::Infinite()
+
+rt::ParseDuration("100");      // ErrKind::InvalidArgument: no unit
+rt::ParseDuration("5 sec");    // ErrKind::InvalidArgument: there is no such unit
+rt::ParseDuration("0.5ns");    // ErrKind::InvalidArgument: finer than a nanosecond
+rt::ParseDuration("9999999999999h");   // ErrKind::OutOfRange</pre>
+<div class="tip"><b>✓</b><span>Every text that <a href="TextBuilder.html"><code>rt::TextBuilder</code></a> writes for an <a href="Duration.html"><code>rt::Duration</code></a> (<code>1.5ms</code>, <code>-3ms</code>, <code>inf</code>) is read back to the same value.</span></div></div>
+    <div class="tab">
+<pre class="hl">rt::ParseDouble("3.25");      // 3.25
+rt::ParseDouble("-0.5");      // -0.5
+rt::ParseDouble("1e-3");      // 0.001
+rt::ParseDouble("42");        // 42.0
+
+rt::ParseDouble("1,5");       // ErrKind::InvalidArgument: the decimal mark is a point on every machine
+rt::ParseDouble("nan");       // ErrKind::InvalidArgument: inf and nan are not numbers
+rt::ParseDouble("1e999");     // ErrKind::OutOfRange</pre>
+<div class="warn"><b>!</b><span><code>ParseDouble</code> gives the nearest <code>double</code>: <code>0.1</code> cannot be held exactly. For a duration use <code>ParseDuration</code>, for a counter <code>ParseInteger</code>; both are exact.</span></div></div>
+    <div class="tab">
+<pre class="hl">enum class Restart : std::uint8_t { Never, OnFailure, Always };
+
+static constexpr std::array Restarts{
+    rt::Choice&lt;Restart&gt;{"Never", Restart::Never},
+    rt::Choice&lt;Restart&gt;{"OnFailure", Restart::OnFailure},
+    rt::Choice&lt;Restart&gt;{"Always", Restart::Always},
+};
+
+rt::ParseChoice("OnFailure", Restarts);   // Restart::OnFailure
+rt::ParseChoice("always", Restarts);      // Restart::Always: upper or lower case does not matter
+rt::ParseChoice("Sometimes", Restarts);   // ErrKind::InvalidArgument</pre>
+<div class="tip"><b>✓</b><span>For an <code>enum class</code> setting: the words and their values are in one table. The table can be a <code>std::array</code> or an <code>rt::Span</code>.</span></div></div>
+    <div class="tab">
+<pre class="hl">// For code that is a template itself: whatever the type is, its function is called.
+template &lt;typename T&gt;
+rt::Result&lt;T&gt; ReadArgument(rt::StringView text)
+{
+    return rt::Parse&lt;T&gt;(text);
+}
+
+rt::Parse&lt;std::uint16_t&gt;("47110");   // ParseInteger&lt;std::uint16_t&gt;
+rt::Parse&lt;bool&gt;("yes");              // ParseBool
+rt::Parse&lt;rt::Duration&gt;("5s");       // ParseDuration
+rt::Parse&lt;double&gt;("0.5");            // ParseDouble
+rt::Parse&lt;rt::StringView&gt;(" a b ");  // the text itself, with its blanks; gives no error
+
+rt::Parse&lt;float&gt;("0.5");             // DOES NOT COMPILE: there is no function for this type
+
+rt::TrimBlanks("  a b\t");           // "a b": trimming only</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">Every function follows the same three steps: trim the blanks, read the whole text, compare the value with the limits of the type. Write a text below and choose the type; the result is the same as that of the C++ code (<code>ParseDouble</code> is not here).</p>
+  <div class="card">
+    <div class="controls"><input class="textin" id="pText" value="0x1F" aria-label="The text to read"><select class="pick" id="pType" aria-label="Type">
+      <option value="i8">std::int8_t</option><option value="u8">std::uint8_t</option><option value="i16">std::int16_t</option><option value="u16" selected>std::uint16_t</option><option value="i32">std::int32_t</option><option value="u32">std::uint32_t</option><option value="i64">std::int64_t</option><option value="u64">std::uint64_t</option><option value="bool">bool</option><option value="dur">rt::Duration</option></select></div>
+    <div class="out" id="pOut"></div>
+    <div class="tries" id="pTries"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>How is an overflow caught?</h3>
+      <p class="sub" style="margin:0">The digits are collected in a 64-bit unsigned number. Before every digit it asks "would adding this digit pass the limit"; the question is written with a division that does not overflow. The limit is the largest value of the requested type (for a negative number, the magnitude of the smallest one).</p></div>
+    <div class="card"><h3>Why is a duration exact?</h3>
+      <p class="sub" style="margin:0"><code>1.5ms</code> is never turned into floating point: the whole part and the fraction are converted to nanoseconds separately and added. Each digit of the fraction is worth a tenth, a hundredth… of the unit; a digit below one nanosecond is an error unless it is zero.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>The <code>Result</code> that comes back is checked</h3><p class="sub" style="margin:0">Pass it up with <code>RT_TRY_ASSIGN</code> or handle it yourself with <code>HasFailed()</code>. Errors are normal in text written by people: tell the user which value is wrong.</p></div></div>
+    <div class="step"><div><h3>Choose the type by the range of the value</h3><p class="sub" style="margin:0"><code>std::uint16_t</code> for a port, an unsigned type for a counter. The function checks the range of the type; a narrower range (such as 1 to 32) is the caller's job.</p></div></div>
+    <div class="step"><div><h3>A duration is written with its unit</h3><p class="sub" style="margin:0"><code>Timeout = 5</code> cannot be written in a settings file; write <code>5s</code> or <code>5ms</code>. Units are lower case: <code>ms</code>, not <code>MS</code>.</p></div></div>
+    <div class="step"><div><h3>A blank is only a space or a tab</h3><p class="sub" style="margin:0">Line ends (<code>\n</code>, <code>\r</code>) are not trimmed and count as an error: splitting the text into lines is the job of the code that supplies it.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>ParseInteger</code>, <code>ParseBool</code>, <code>ParseDuration</code>, <code>TrimBlanks</code></td><td class="yes">✓</td><td>As many steps as the text is long; no heap, lock or system call. Works at compile time too.</td></tr>
+      <tr><td><code>ParseChoice</code></td><td class="yes">✓</td><td>As many comparisons as there are words in the table.</td></tr>
+      <tr><td><code>ParseDouble</code></td><td class="yes">✓</td><td>The standard library's <code>std::from_chars</code>: uses no heap and no locale. Its time depends on the length of the text; it does not work at compile time.</td></tr>
+      <tr><td>Reading the same text from several threads</td><td class="yes">✓</td><td>The functions only read and keep no shared state.</td></tr>
+    </tbody></table></div>
+  <div class="note" style="margin-top:14px"><b>ℹ</b><span>A settings text is mostly read in the start-up phase. The functions are safe for text read in the run phase too (such as a command line); limiting the length of the text is the caller's job.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why two separate errors?</h3><div class="why"><p><code>InvalidArgument</code> means "this is not a number", <code>OutOfRange</code> "it is a number but does not fit". The message for the user differs: one is a typing mistake, the other a wrong value.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is nothing cut or rounded?</h3><div class="why"><p>Silently pulling <code>70000</code> down to <code>65535</code> or turning <code>0.5ns</code> into zero makes a wrong setting work as if it were right. The trouble shows up in the field, somewhere else. An error must be seen where it was written.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a duration without a unit an error?</h3><div class="why"><p><code>Timeout = 5</code>: seconds or milliseconds? If the reader and the writer think differently, the system runs with a duration that is wrong by a factor of a thousand. With the unit in the text no question is left. Even <code>0</code> cannot be written without a unit: so that there is one rule without exceptions.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why no octal?</h3><div class="why"><p>Whoever writes <code>007</code> means seven; <code>010</code> turning out to be eight is a trap. Leading zeros do not count, the number is read as decimal.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is no locale used?</h3><div class="why"><p>A conversion that looks at the locale can read <code>1.5</code> as <code>1</code> on a machine set to Turkish. The same settings file must give the same value on every machine: the decimal mark is always a point.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why several words for <code>bool</code>?</h3><div class="why"><p>In hand-written files <code>yes</code>, <code>true</code>, <code>on</code> and <code>1</code> are all seen. Four pairs are accepted, the rest is an error: abbreviations that need guessing, such as <code>y</code> or <code>enable</code>, are not accepted.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why no <code>float</code>?</h3><div class="why"><p>For a setting <code>double</code> is enough; converting it to <code>float</code> is one line for the caller. Fewer types mean fewer rules.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why free functions?</h3><div class="why"><p>There is no state to read: text goes in, a value comes out. They have the same form as their counterparts on the writing side, <code>rt::Dec()</code> and <code>rt::Hex()</code>.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">The four settings of a connection arrive as text: port, period, whether it is on, what to do on exit. All four are converted to their types; if one is wrong, the whole setting is rejected.</p>
+  <div class="codehead"><span>ParseExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Turn hand-written settings into values; mistyped text must not pass silently, it must be an error.
+#include &lt;rt/text/Parse.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+namespace
+{
+
+enum class Restart : std::uint8_t
+{
+    Never,
+    OnFailure,
+    Always,
+};
+
+// The words an enum setting can be written with.
+constexpr std::array Restarts{
+    rt::Choice&lt;Restart&gt;{"Never", Restart::Never},
+    rt::Choice&lt;Restart&gt;{"OnFailure", Restart::OnFailure},
+    rt::Choice&lt;Restart&gt;{"Always", Restart::Always},
+};
+
+struct LinkSettings
+{
+    std::uint16_t Port{0};
+    rt::Duration Period;
+    bool IsEnabled{false};
+    Restart OnExit{Restart::Never};
+};
+
+// Four texts, four types. The first error goes up; a half-filled setting is never used.
+rt::Result&lt;LinkSettings&gt; ReadSettings(rt::StringView port,
+                                      rt::StringView period,
+                                      rt::StringView enabled,
+                                      rt::StringView restart)
+{
+    LinkSettings settings;
+    RT_TRY_ASSIGN(settings.Port, rt::ParseInteger&lt;std::uint16_t&gt;(port));
+    RT_TRY_ASSIGN(settings.Period, rt::ParseDuration(period));
+    RT_TRY_ASSIGN(settings.IsEnabled, rt::ParseBool(enabled));
+    RT_TRY_ASSIGN(settings.OnExit, rt::ParseChoice(restart, Restarts));
+    return settings;
+}
+
+void Show(const char* label, const rt::Result&lt;LinkSettings&gt;&amp; result)
+{
+    if (result.HasFailed())
+    {
+        const rt::StringView kind{rt::GetKindName(result.GetError().GetKind())};
+        std::printf("%s: error, %.*s\n", label, static_cast&lt;int&gt;(kind.size()), kind.data());
+        return;
+    }
+    std::printf("%s: port %u, period %lld us, on: %s, restart: %d\n", label,
+                static_cast&lt;unsigned&gt;(result-&gt;Port), static_cast&lt;long long&gt;(result-&gt;Period.GetMicroseconds()),
+                result-&gt;IsEnabled ? "yes" : "no", static_cast&lt;int&gt;(result-&gt;OnExit));
+}
+
+} // namespace
+
+int main()
+{
+    Show("well written", ReadSettings("47110", "100ms", "yes", "OnFailure"));
+    Show("with blanks, upper case", ReadSettings(" 0xB806 ", "1.5 ms", "ON", "always"));
+    Show("port does not fit the type", ReadSettings("70000", "100ms", "yes", "OnFailure"));
+    Show("duration without a unit", ReadSettings("47110", "100", "yes", "OnFailure"));
+    Show("letters after the number", ReadSettings("47110x", "100ms", "yes", "OnFailure"));
+    Show("word not in the list", ReadSettings("47110", "100ms", "yes", "Sometimes"));
+
+    // One name for template code: whatever the type is, its function is called.
+    const rt::Result&lt;std::int32_t&gt; offset{rt::Parse&lt;std::int32_t&gt;("-250")};
+    const rt::Result&lt;double&gt; gain{rt::Parse&lt;double&gt;("0.75")};
+    if (offset.IsOk() &amp;&amp; gain.IsOk())
+    {
+        std::printf("offset %d, gain %.2f\n", *offset, *gain);
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>well written: port 47110, period 100000 us, on: yes, restart: 1
+with blanks, upper case: port 47110, period 1500 us, on: yes, restart: 2
+port does not fit the type: error, OutOfRange
+duration without a unit: error, InvalidArgument
+letters after the number: error, InvalidArgument
+word not in the list: error, InvalidArgument
+offset -250, gain 0.75</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> <code>0xB806</code> and <code>47110</code> are the same port; <code>ON</code> and <code>always</code> are read whatever their case. <code>70000</code> is a number but does not fit a <code>std::uint16_t</code>: <code>OutOfRange</code>. <code>100</code> without a unit, <code>47110x</code> and a word that is not in the list are typing mistakes: <code>InvalidArgument</code>. None of them returns a half-filled setting.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Parse · code: <code>Src/RtBase/include/rt/text/Parse.h</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: rt::ParseInteger, rt::ParseBool, rt::ParseDuration. The same results as Parse.h and detail/ParseOps.h.
+(function () {
+  const INVALID = "ErrKind::InvalidArgument", RANGE = "ErrKind::OutOfRange";
+  const UNITS = { ns: 1n, us: 1000n, ms: 1000000n, s: 1000000000n, min: 60000000000n, h: 3600000000000n };
+  const LARGEST = (1n << 63n) - 2n;      // Duration::Max() means "infinite"; the largest finite duration is one less
+
+  function isBlank(c) { return c === " " || c === "\t"; }
+  function trim(text) {                  // ParseOps::Trim
+    let first = 0, last = text.length;
+    while (first < last && isBlank(text[first])) { ++first; }
+    while (last > first && isBlank(text[last - 1])) { --last; }
+    return text.slice(first, last);
+  }
+  function digitValue(c, base) {         // ParseOps::GetDigitValue
+    if (c >= "0" && c <= "9") { return c.charCodeAt(0) - 48; }
+    if (base === 16 && c >= "a" && c <= "f") { return c.charCodeAt(0) - 87; }
+    if (base === 16 && c >= "A" && c <= "F") { return c.charCodeAt(0) - 55; }
+    return base;
+  }
+  function readMagnitude(digits, base, limit) {   // ParseOps::ReadMagnitude
+    if (digits.length === 0) { return INVALID; }
+    let value = 0n, tooLarge = false;
+    for (const c of digits) {
+      const digit = digitValue(c, base);
+      if (digit >= base) { return INVALID; }
+      const d = BigInt(digit), b = BigInt(base);
+      if (tooLarge || d > limit || value > (limit - d) / b) { tooLarge = true; }
+      else { value = value * b + d; }
+    }
+    return tooLarge ? RANGE : value;
+  }
+  function parseInteger(text, bits, isSigned) {   // rt::ParseInteger
+    let rest = trim(text), negative = false, base = 10;
+    if (rest.length > 0 && (rest[0] === "-" || rest[0] === "+")) { negative = rest[0] === "-"; rest = rest.slice(1); }
+    if (rest.length > 1 && rest[0] === "0" && (rest[1] === "x" || rest[1] === "X")) { base = 16; rest = rest.slice(2); }
+    const positiveLimit = isSigned ? (1n << BigInt(bits - 1)) - 1n : (1n << BigInt(bits)) - 1n;
+    const limit = negative ? (isSigned ? positiveLimit + 1n : 0n) : positiveLimit;
+    const magnitude = readMagnitude(rest, base, limit);
+    if (typeof magnitude === "string") { return magnitude; }
+    return (negative ? -magnitude : magnitude).toString();
+  }
+  function parseBool(text) {             // rt::ParseBool
+    const word = trim(text).replace(/[A-Z]/g, function (c) { return c.toLowerCase(); });
+    if (["true", "yes", "on", "1"].includes(word)) { return "true"; }
+    if (["false", "no", "off", "0"].includes(word)) { return "false"; }
+    return INVALID;
+  }
+  function countDigits(text) { let n = 0; while (n < text.length && text[n] >= "0" && text[n] <= "9") { ++n; } return n; }
+  function parseDuration(text) {         // rt::ParseDuration
+    let rest = trim(text), negative = false;
+    if (rest.length > 0 && (rest[0] === "-" || rest[0] === "+")) { negative = rest[0] === "-"; rest = rest.slice(1); }
+    if (rest === "inf") { return negative ? "Duration::Min()" : "Duration::Max(): infinite"; }
+    const wholeLength = countDigits(rest);
+    const whole = rest.slice(0, wholeLength);
+    rest = rest.slice(wholeLength);
+    let fraction = "";
+    if (rest.length > 0 && rest[0] === ".") {
+      rest = rest.slice(1);
+      const fractionLength = countDigits(rest);
+      if (fractionLength === 0) { return INVALID; }
+      fraction = rest.slice(0, fractionLength);
+      rest = rest.slice(fractionLength);
+    }
+    if (wholeLength === 0) { return INVALID; }
+    const suffix = trim(rest);
+    if (!Object.prototype.hasOwnProperty.call(UNITS, suffix)) { return INVALID; }
+    const unit = UNITS[suffix];
+    const count = readMagnitude(whole, 10, LARGEST / unit);
+    if (typeof count === "string") { return count; }
+    let part = 0n, place = unit, below = false;
+    for (const c of fraction) {
+      const digit = BigInt(c.charCodeAt(0) - 48);
+      if (!below && place % 10n !== 0n) { below = true; }
+      if (below) { if (digit !== 0n) { return INVALID; } }
+      else { place /= 10n; part += digit * place; }
+    }
+    const total = count * unit + part;
+    if (total > LARGEST) { return RANGE; }
+    return (negative ? -total : total).toString() + " ns";
+  }
+
+  const TYPES = { i8: [8, true], u8: [8, false], i16: [16, true], u16: [16, false], i32: [32, true], u32: [32, false], i64: [64, true], u64: [64, false] };
+  const TRIES = [["0x1F", "u16"], ["70000", "u16"], ["-128", "i8"], ["12a", "i32"], ["-1", "u32"], ["Yes", "bool"], ["1.5ms", "dur"], ["100", "dur"], ["0.5ns", "dur"], [" 2 h ", "dur"]];
+  const input = document.getElementById("pText"), pick = document.getElementById("pType");
+
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function escape(text) { const span = document.createElement("span"); span.textContent = text; return span.innerHTML; }
+  function render() {
+    const text = input.value, type = pick.value;
+    let call = "", result = "";
+    if (type === "bool") { call = "rt::ParseBool"; result = parseBool(text); }
+    else if (type === "dur") { call = "rt::ParseDuration"; result = parseDuration(text); }
+    else { call = "rt::ParseInteger&lt;" + pick.options[pick.selectedIndex].text + "&gt;"; result = parseInteger(text, TYPES[type][0], TYPES[type][1]); }
+    const failed = result.startsWith("ErrKind");
+    document.getElementById("pOut").innerHTML =
+      row("call", call + '("' + escape(text) + '")') +
+      row("trimmed text", '"' + escape(trim(text)) + '"') +
+      row(failed ? "error" : "value", result);
+  }
+  let html = "";
+  TRIES.forEach(function (entry, index) { html += '<button class="btn sm" data-try="' + index + '">' + escape(entry[0]) + "</button>"; });
+  document.getElementById("pTries").innerHTML = html;
+  document.getElementById("pTries").onclick = function (event) {
+    const index = event.target.getAttribute("data-try");
+    if (index === null) { return; }
+    input.value = TRIES[index][0]; pick.value = TRIES[index][1]; render();
+  };
+  input.oninput = render; pick.onchange = render;
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Logger</title>
+<link rel="alternate" hreflang="tr" href="../Logger.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: normal }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>core<span>::</span>Logger<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTCORE · LOGGER</div>
+  <h1>Write a log,<br><span class="grad">do not keep your thread waiting</span></h1>
+  <p class="lead"><code>rt::core::Logger</code> takes log calls from any thread without making them wait and writes the lines to the adapters (console, <a href="FileLogAdapter.html">file</a>, <a href="NetworkLogAdapters.html">network</a>) in its own thread. The code only includes <code>&lt;rt/core/Log.h&gt;</code> and uses macros such as <code>RT_LOG_INFO(...)</code>; in the calling thread there is no lock, no heap and no building of text.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="256">0</b><span>bytes: a record</span></div><div class="stat"><b data-count="5">0</b><span>level: Trace … Error</span></div><div class="stat"><b data-count="8">0</b><span>adapters (at most)</span></div><div class="stat"><b data-count="0">0</b><span>locks and heap (in the call)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtCore/include/rt/core/Log.h</code> (the macros), <code>Logger.hpp</code>, <code>LogAdapter.h</code>, <code>ConsoleLogAdapter.h</code>, <code>LogLevel.h</code>, <code>LogOnce.h</code>; tests: <code>Src/RtCore/tests/LoggerTest.cpp</code>; measuring program: <code>Src/RtCore/benchmarks/LoggerBenchmark.cpp</code>. Queue: <a href="MpscQueue.html">MpscQueue</a>, time: <a href="WallTime.html">WallTime</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Writing a log must not slow down the thread that logs. In the old design the text was built in the calling thread and every line woke the Logger's thread: about 8 µs per call when measured. Besides, every class carried its unit and object ID by hand. In the new design the calling thread only copies the raw bytes of the arguments into a lock-free queue (about 0.1 µs); the Logger's own thread builds the text. The names come from the build and from the file name.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ The old design</span><span>about 8 µs per call</span></div>
+<pre class="hl">// Every class carries its IDs; it is easy to write a wrong one.
+LOG_INFO(UNIT_COMM_MANAGER, OBJ_TCP_SERVER,
+         "client connected: %s port %d",
+         address, port);
+// 1) the text is built in the calling thread (snprintf)
+// 2) the message goes into a queue with a mutex
+// 3) the Logger's thread is woken for every line</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::core::Logger</span><span>about 0.1 µs per call</span></div>
+<pre class="hl">#include &lt;rt/core/Log.h&gt;
+
+RT_LOG_INFO("client connected: ", address,
+            " port ", port);
+// 1) is the level on: a single atomic read
+// 2) the raw bytes are copied into the lock-free queue
+// 3) the Logger's thread builds the text; no lock, no heap,
+//    no system call. No name is written: it comes from the build.</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Set-up</button><button>A log call</button><button>Unit and object name</button><button>Changing the level</button><button>Limiting the rate</button><button>An adapter of your own</button><button>Before the Logger</button><button>Fault handler</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/core/ConsoleLogAdapter.h&gt;
+#include &lt;rt/core/Log.h&gt;
+
+using namespace rt::literals;
+
+int main()
+{
+    // Lines written while the configuration is read go to the console (tab "Before the Logger").
+    rt::core::ConsoleLogAdapter console;
+    rt::core::Logger logger;   // one per process; the adapter must outlive it
+
+    rt::core::LoggerSettings settings;
+    settings.Level = rt::core::LogLevel::Info;   // the threshold for everybody
+    settings.UtcOffset = 3_h;                    // the time in the lines: UTC+3
+    RT_ASSERT(logger.StartUp(settings).IsOk());  // the memory is allocated here
+    RT_ASSERT(logger.AddAdapter(console).IsOk());
+    RT_ASSERT(logger.Start().IsOk());            // the Logger's thread starts
+
+    // ... the application runs ...
+
+    logger.RequestStop();
+    logger.Join();   // every waiting line is written, the adapters are flushed
+    return 0;
+}</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/core/Log.h&gt;
+
+RT_LOG_TRACE("step ", step);
+RT_LOG_DEBUG("buffer ", rt::Hex(address), " size ", size);
+RT_LOG_INFO("client connected: ", address, " port ", port);
+RT_LOG_WARNING("temperature high: ", rt::Fixed(celsius, 1), " C");
+RT_LOG_ERROR("send failed: ", status.GetError());
+
+RT_LOG(level, "state ", state);   // if the level is known at run time (rt::core::LogLevel)
+
+// The arguments are written in order (the rules of rt::TextBuilder); there is no format string.
+// - a "literal": its address is carried, it is not copied.
+// - const char*, rt::StringView, rt::FixedString: the characters are copied at the moment of the call.
+// - an array of char counts as a literal: give a local buffer as rt::StringView(buffer.data()).
+// - numbers, bool, char, rt::Duration, rt::Dec / rt::Hex / rt::Fixed / rt::Ptr.
+// - a type of your own: it must be trivially copyable and have a function Put(rt::TextBuilder&amp;, const T&amp;).
+// If the level is off, the arguments are not evaluated: they must have no side effects.</pre></div>
+    <div class="tab">
+<pre class="hl"># CMake: the unit name is given once per target; it is not written in the code.
+add_library(CommManager STATIC TcpServer.cpp MessageReceiver.cpp)
+rt_log_unit(CommManager "CommManager")
+
+// TcpServer.cpp: the object name is the file name (without directory and extension).
+RT_LOG_INFO("listening");            // ... INFO    CommManager/TcpServer: listening
+
+// A file that wants another name, once, after the includes:
+RT_LOG_OBJECT("Receiver")
+RT_LOG_INFO("started");              // ... INFO    CommManager/Receiver: started
+
+// A target for which rt_log_unit was not called has an empty unit name:
+//                                      ... INFO    TcpServer: listening</pre></div>
+    <div class="tab">
+<pre class="hl">// Four scopes; the most specific one wins. Can be called from any thread, at any time.
+logger.SetLevel(rt::core::LogLevel::Warning);                         // everybody
+RT_TRY(logger.SetLevel("CommManager", rt::core::LogLevel::Info));     // a unit
+RT_TRY(logger.SetLevel("CommManager", "TcpServer",
+                       rt::core::LogLevel::Trace));                   // an object of a unit
+RT_TRY(logger.SetAdapterLevel(console, rt::core::LogLevel::Error));   // an adapter
+
+// Before Start() (from the configuration): the setting is kept even if the name has not logged yet.
+// After Start() (from a network command): a name that has not logged returns ErrKind::NotFound;
+// a misspelt name is not accepted silently.
+
+// The names that log and their thresholds:
+std::array&lt;rt::core::LogSourceInfo, 64&gt; sources;
+const std::size_t count{logger.GetSources(rt::Span&lt;rt::core::LogSourceInfo&gt;(sources))};</pre></div>
+    <div class="tab">
+<pre class="hl">// Lines that would repeat very often. Here the level is written as its bare name: Trace, Debug, Info, Warning, Error.
+RT_LOG_ONCE(Warning, "calibration missing");              // only the first time
+RT_LOG_EVERY_N(100, Debug, "frame ", number);           // calls 1, 101, 201 ...
+RT_LOG_EVERY(1_s, Warning, "the queue is nearly full: ", n);  // at most one line per second
+
+// RT_LOG_EVERY_N and RT_LOG_EVERY add the number of calls held back to the end of the line:
+//   ... WARNING CommManager/TcpServer: the queue is nearly full: 57 [+412 suppressed]
+
+// A "once" that can be armed again, for a state that comes and goes: rt::core::LogOnce.
+rt::core::LogOnce lostOnce;   // mostly a member of the class
+
+if (!sensor.IsAlive())
+{
+    RT_LOG_ONCE_WITH(lostOnce, Warning, "sensor lost");   // one line per loss
+}
+else
+{
+    lostOnce.Reset();   // it came back: the next loss is written again
+}
+// The level is looked at first: a call whose level is off does not use up the "once".
+// The arguments of a call held back are not evaluated. The counter belongs to the place of the call and is shared by all threads.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/core/LogAdapter.h&gt;
+
+class UartLogAdapter final : public rt::core::LogAdapter
+{
+public:
+    // Called in the Logger's thread. Must not block for long: meanwhile the other adapters wait.
+    void Write(const rt::core::LogLine&amp; line) override
+    {
+        std::array&lt;char, 700&gt; buffer;
+        rt::TextBuilder text{buffer};
+        rt::core::FormatLogLine(text, line);   // the usual layout; or arrange the fields yourself
+        uart.Send(text.GetView());
+    }
+
+    // Called when the queue is empty, after an Error and at shutdown.
+    void Flush() override { uart.Drain(); }
+
+    // Optional: the Logger's thread calls it in every round (every DrainPeriod at the latest), even if no line
+    // is written. For work such as reconnecting, which cannot wait for the next line.
+    void Poll() override { uart.Reconnect(); }
+};
+// line.Text and the names are valid only during Write(): copy them if you want to keep them.
+// The fields of LogLine: Time, MonotonicTime, UtcOffset, Level, Unit, Object, Thread, Sequence,
+//                   Text, IsTruncated, WasOnConsole</pre></div>
+    <div class="tab">
+<pre class="hl">int main()
+{
+    RT_LOG_INFO("reading the configuration: ", path);   // there is no Logger: the line is written to the console at once
+    const Config config{ReadConfig(path)};
+
+    rt::core::Logger logger;
+    // StartUp, AddAdapter, Start ...
+}
+// While there is no Logger (and after Join()) the same macros write directly to the console:
+// - the threshold is fixed: Info; the time is shown in UTC (there are no settings yet)
+// - the first 32 lines are kept, and Start() gives them to the adapters before anything else
+//   (LogLine::WasOnConsole = true; ConsoleLogAdapter does not write them a second time)
+// - this path uses a short spin lock: it is for start-up and shutdown, not for an RT thread</pre></div>
+    <div class="tab">
+<pre class="hl">// When the program is about to stop, it cannot wait for the Logger's thread.
+void OnFault(const rt::FaultInfo&amp; fault)
+{
+    rt::core::Logger::WriteNow("fault: stopping the program");
+}
+// WriteNow writes an Error line to the adapters in the calling thread, past the queue, and flushes
+// (to the console if there is no Logger). It takes no lock; it can get mixed with a line being written at that moment.
+// Use it only when the program is about to end.</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · HOW IT WORKS</div>
+  <h2>The way of a line</h2>
+  <p class="sub">A log call is split between two threads: the cheap part in the calling thread, the expensive part in the Logger's thread.</p>
+  <div class="steps">
+    <div class="step"><div><h3>1 · Is the level on? (calling thread)</h3><p class="sub" style="margin:0">Every place of a call (a "site") has a static object of its own with an atomic threshold in it. The macro does a single atomic read; if the level is off, it leaves without evaluating the arguments.</p></div></div>
+    <div class="step"><div><h3>2 · Fill in the record (calling thread)</h3><p class="sub" style="margin:0">The monotonic clock is read, the thread id is taken and the raw bytes of the arguments are copied into the record of 256 bytes. The record is built directly inside the queue (<code>rt::DynamicMpscQueue</code>): no lock, no heap, no system call. No text is built.</p></div></div>
+    <div class="step"><div><h3>3 · Waking (only Error)</h3><p class="sub" style="margin:0">Warning and below do not wake the Logger's thread: that thread wakes by itself every <code>DrainPeriod</code> (default 10 ms), and a line is late by at most that much. An Error wakes it at once; this is a system call.</p></div></div>
+    <div class="step"><div><h3>4 · Build the text (the Logger's thread)</h3><p class="sub" style="margin:0">The record is taken from the queue; the arguments are turned into text with <code>rt::TextBuilder</code> (at most 512 characters). The monotonic time is converted to calendar time: the difference between the two clocks is sampled once a second.</p></div></div>
+    <div class="step"><div><h3>5 · Give it to the adapters</h3><p class="sub" style="margin:0">Every adapter has its own threshold. The adapters are flushed when the queue is empty and after every Error.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">The usual layout of a line (<code>FormatLogLine</code>)</h3>
+<pre>2026-12-24 15:04:31.250123+03:00 INFO    CommManager/TcpServer: client connected: 10.0.0.7 port 8080
+2026-12-24 15:04:31.250201+03:00 WARNING CommManager/TcpServer: send queue 90% full
+2026-12-24 15:04:31.251377+03:00 WARNING rt/Logger: 12 log calls dropped: the queue was full</pre>
+  <p class="sub">The time is the moment of the call, not the moment the line was written. The Logger writes the last line itself: the number of calls dropped because the queue was full.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>Limits and behaviour</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>State</th><th>What happens?</th></tr></thead>
+    <tbody>
+      <tr><td>The queue is full</td><td>The new call is dropped and counted; the Logger writes with a Warning line of its own how many calls were dropped. The calling thread never waits.</td></tr>
+      <tr><td>Info and below, the last part of the queue</td><td>As many places as <code>ReservedForWarnings</code> are only for Warning and Error (default: one eighth of the queue; 0: nothing reserved).</td></tr>
+      <tr><td>The arguments do not fit into the record</td><td>A record has 216 bytes for arguments. A text that does not fit is cut, an argument that does not fit and those after it are dropped; the line is marked with <code>IsTruncated</code> (<code> [cut]</code> at the end in the usual layout).</td></tr>
+      <tr><td>The text exceeds 512 characters</td><td>It is cut and marked in the same way.</td></tr>
+      <tr><td>Number of level settings</td><td>At most 32 settings for units and objects together; a name has at most 47 characters. More than that is <code>ErrKind::NoResources</code> / <code>InvalidArgument</code>.</td></tr>
+      <tr><td>Number of adapters</td><td>At most 8; they are added after <code>StartUp()</code> and before <code>Start()</code>.</td></tr>
+      <tr><td>A second Logger in the process</td><td><code>StartUp()</code> returns <code>ErrKind::Busy</code>. A new one can be started after the <code>Join()</code> of the first.</td></tr>
+      <tr><td>A line waiting in the queue while the level changes</td><td>Is written by the level at the moment of the call; a later change does not delete it.</td></tr>
+      <tr><td>When the Logger is destroyed</td><td>The <code>Join()</code> of its thread must have been done (<code>RT_ASSERT</code>). The threads that log must have stopped logging before the Logger is destroyed.</td></tr>
+      <tr><td>A call whose rate is limited</td><td>The level is looked at first, then the rate. Calls held back are counted and added to the end of the next line as <code> [+N suppressed]</code>.</td></tr>
+      <tr><td>Logging from an interrupt</td><td>Not supported.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>Counters.</b> <code>logger.GetCounters()</code>: <code>WrittenCount</code>, <code>DroppedCount</code>, <code>TruncatedCount</code>, <code>QueuePeak</code>. If <code>QueuePeak</code> comes close to the capacity of the queue, make <code>QueueCapacity</code> larger or <code>DrainPeriod</code> shorter.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>A log call whose level is off</td><td class="yes">✓</td><td>A single atomic read; about 1 ns when measured.</td></tr>
+      <tr><td><code>RT_LOG_TRACE</code> / <code>DEBUG</code> / <code>INFO</code> / <code>WARNING</code></td><td class="yes">✓</td><td>No lock, no heap, no system call; a median of 0.1 – 0.15 µs when measured. The first call from a place adds that place to a list (lock-free, once).</td></tr>
+      <tr><td><code>RT_LOG_ERROR</code></td><td class="yes">✓ *</td><td>No lock and no heap, but waking the sleeping Logger thread is a system call: about 8 µs when measured. Error lines in a row pay this once.</td></tr>
+      <tr><td>A log call while there is no Logger</td><td class="no">✗</td><td>Writes to the console and takes a spin lock: it is for start-up and shutdown.</td></tr>
+      <tr><td><code>SetLevel</code>, <code>SetAdapterLevel</code>, <code>GetSources</code></td><td class="no">✗</td><td>Takes a mutex and goes through all places that have logged: call it from the configuration or command thread.</td></tr>
+      <tr><td><code>GetCounters</code></td><td class="yes">✓</td><td>Atomic reads.</td></tr>
+      <tr><td><code>StartUp</code>, <code>AddAdapter</code>, <code>Start</code>, <code>Join</code></td><td class="no">✗</td><td>Allocates memory, creates a thread or waits: start-up and shutdown phase.</td></tr>
+      <tr><td><code>Logger::WriteNow</code></td><td class="no">✗</td><td>Runs the adapters in the calling thread: only in a fault handler.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>The numbers were measured on a shared cloud machine (4 virtual cores, Linux, GCC) with a Release build and are noisy: look at the ratios, not at the absolute values; on the target hardware they should be measured again with <code>RtCoreLoggerBenchmark</code>. By default the Logger's thread runs with <code>ThreadPriority::Background()</code>; because the adapters run in that thread, a slow disk does not affect the threads that log, the queue only fills up and lines are dropped.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why a macro?</h3><div class="why"><p>For two reasons: when the level is off, the arguments must not be evaluated, and every place of a call needs a static object of its own (place and threshold). A function can do neither. It is a named exception to the rule "no macros for logic" in the coding guide.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the Logger not passed to every class?</h3><div class="why"><p>There are many small classes, and not all of them have a <code>StartUp()</code>. The Logger is set up explicitly in main and registers itself as the Logger of the process; the code only includes <code>&lt;rt/core/Log.h&gt;</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are the names not written in the code?</h3><div class="why"><p>A unit name written by hand can be written in two different ways (DataReceiver / DateReceiver). The unit name is given once per target in CMake; the object name comes from the file name.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the text built in the Logger's thread?</h3><div class="why"><p>Building the text is one of the two most expensive parts of a call (the other is waking a thread). The calling thread only copies bytes; that is why the arguments must be trivially copyable.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does only an Error wake the thread?</h3><div class="why"><p>Waking a thread costs the calling thread about 8 µs (measured); an Info costs 0.1 µs. A Warning can come up in normal operation too, so it waits for the period. An Error is rare and must be written and flushed at once.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are calls dropped when the queue is full?</h3><div class="why"><p>Making an RT thread wait because of a log is worse than losing a line. The loss is not hidden: it is counted, and the Logger reports it with a line of its own. There is room reserved for Warning and Error.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a single Logger thread?</h3><div class="why"><p>A thread per adapter would complicate the order of the lines between the adapters and the memory. With a single thread every adapter sees the same lines in the same order; the price is that a slow adapter keeps the others waiting.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the time read as monotonic in the calling thread?</h3><div class="why"><p>Reading the monotonic clock is cheap, and it does not go back. The conversion to calendar time (and the UTC offset) is done in the Logger's thread; the lines are written in the order of the calls and with the time of the call.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are there no Test and Fatal levels?</h3><div class="why"><p>What the Test level was for in the old design is not known. A program that has to stop does so through <code>RT_ASSERT</code> and the fault handler; from there <code>Logger::WriteNow</code> is called.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> reading the configuration and decoding a network command (they stay in the application). Not measured yet on the POSIX-based custom OS and on Windows.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">Pump code writes a log. The lines go to a small adapter that shows no time, so the output is the same in every run. The unit name ("Example") comes from CMake, the object name ("Pump") from <code>RT_LOG_OBJECT</code>.</p>
+  <div class="codehead"><span>LoggerExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Logger: takes log lines without making the calling thread wait and writes them to adapters in its own thread.
+// This program gives the lines to a small adapter of its own; because that shows no time, the output is always the same.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/core/Log.h&gt;
+#include &lt;rt/core/LogAdapter.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+// The log lines of this file carry this object name instead of "LoggerExample". The unit name ("Example")
+// comes from CMake: rt_log_unit(RtCoreExampleLogger "Example").
+RT_LOG_OBJECT("Pump")
+
+namespace
+{
+
+using namespace rt::literals;
+using rt::core::LogLevel;
+
+// A destination: the Logger's thread calls Write() for every line. A real adapter writes the line
+// together with its time, with FormatLogLine(); this example leaves the time out.
+class OrnekAdapter final : public rt::core::LogAdapter
+{
+public:
+    void Write(const rt::core::LogLine&amp; line) override
+    {
+        std::printf("%2llu %-7.*s %.*s/%.*s: %.*s\n", static_cast&lt;unsigned long long&gt;(line.Sequence),
+                    static_cast&lt;int&gt;(GetName(line.Level).size()), GetName(line.Level).data(),
+                    static_cast&lt;int&gt;(line.Unit.size()), line.Unit.data(), static_cast&lt;int&gt;(line.Object.size()),
+                    line.Object.data(), static_cast&lt;int&gt;(line.Text.size()), line.Text.data());
+    }
+
+    void Flush() override { static_cast&lt;void&gt;(std::fflush(stdout)); }
+};
+
+// The project's own type: trivially copyable and with a Put() function, so it can be logged.
+struct Basinc
+{
+    int Bar{0};
+    int Milibar{0};
+};
+
+void Put(rt::TextBuilder&amp; text, const Basinc&amp; basinc)
+{
+    text &lt;&lt; basinc.Bar &lt;&lt; '.' &lt;&lt; rt::Dec(basinc.Milibar, 3, '0') &lt;&lt; " bar";
+}
+
+// The code that logs: does not know the Logger, only uses the macros of &lt;rt/core/Log.h&gt;.
+int PompayiCalistir()
+{
+    // 2) A log call: the arguments are written in order, there is no format string. The calling thread only copies
+    //    the raw bytes; the Logger's thread builds the text.
+    const int devir{1450};
+    RT_LOG_INFO("pump started, speed ", devir, " rpm, pressure ", Basinc{.Bar = 4, .Milibar = 75});
+
+    // 3) A level that is off: the arguments are not even evaluated.
+    int hesapSayisi{0};
+    RT_LOG_DEBUG("detail ", ++hesapSayisi);
+
+    // 4) A local buffer is given as an rt::StringView: its characters are copied at the moment of the call.
+    std::array&lt;char, 8&gt; seriNo{'P', '-', '1', '0', '7', '\0', '\0', '\0'};
+    RT_LOG_INFO("serial number ", rt::StringView(seriNo.data()));
+    seriNo.fill('?'); // the line may not have been written yet; it will be written from its own copy
+    return hesapSayisi;
+}
+
+void ArizaVer()
+{
+    // 6) An Error wakes the Logger's thread at once, and the adapters are flushed after it; a Warning does not wait.
+    RT_LOG_WARNING("pressure low: ", Basinc{.Bar = 1, .Milibar = 900});
+    RT_LOG_ERROR("pump stopped, code ", rt::Hex(0x2AU));
+
+    // 8) Lines that would repeat very often: the first call and then every third one is written.
+    for (int tur = 1; tur &lt;= 7; ++tur)
+    {
+        RT_LOG_EVERY_N(3, Warning, "vibration, round ", tur);
+        RT_LOG_ONCE(Info, "first vibration in round ", tur);
+    }
+
+    // 7) If the level is known at run time.
+    const LogLevel level{LogLevel::Info};
+    RT_LOG(level, "restart ", true);
+}
+
+} // namespace
+
+int main()
+{
+    // 1) Setup: at the start of main, once. Threshold Info, time zone UTC+3.
+    OrnekAdapter adapter;
+    rt::core::Logger logger;
+    RT_ASSERT(logger.StartUp(rt::core::LoggerSettings{.Level = LogLevel::Info, .UtcOffset = 3_h}).IsOk());
+    RT_ASSERT(logger.AddAdapter(adapter).IsOk());
+    RT_ASSERT(logger.Start().IsOk());
+
+    int hesapSayisi{PompayiCalistir()};
+
+    // 5) Changing the level while running: Debug only for this object.
+    RT_ASSERT(logger.SetLevel("Example", "Pump", LogLevel::Debug).IsOk());
+    RT_LOG_DEBUG("detail ", ++hesapSayisi);
+    // A misspelt name is not accepted silently.
+    const bool yanlisAdReddedildi{
+        logger.SetLevel("Example", "Bump", LogLevel::Debug).HasFailedWith(rt::ErrKind::NotFound)};
+
+    ArizaVer();
+
+    // The names that log and their thresholds at the moment.
+    std::array&lt;rt::core::LogSourceInfo, 2&gt; kaynaklar;
+    const std::size_t kaynakSayisi{logger.GetSources(rt::Span&lt;rt::core::LogSourceInfo&gt;(kaynaklar))};
+
+    // 9) Shutdown: every waiting line is written, the adapters are flushed.
+    logger.RequestStop();
+    logger.Join();
+
+    const rt::core::LoggerCounters sayaclar{logger.GetCounters()};
+    std::printf("written %llu, dropped %llu, truncated %llu\n", static_cast&lt;unsigned long long&gt;(sayaclar.WrittenCount),
+                static_cast&lt;unsigned long long&gt;(sayaclar.DroppedCount),
+                static_cast&lt;unsigned long long&gt;(sayaclar.TruncatedCount));
+    std::printf("the Debug argument was evaluated %d times\n", hesapSayisi);
+    std::printf("wrong name rejected: %s\n", yanlisAdReddedildi ? "yes" : "no");
+    for (std::size_t i = 0; i &lt; kaynakSayisi &amp;&amp; i &lt; kaynaklar.size(); ++i)
+    {
+        const rt::core::LogSourceInfo&amp; kaynak{kaynaklar.at(i)};
+        std::printf("source %.*s/%.*s: %.*s\n", static_cast&lt;int&gt;(kaynak.Unit.size()), kaynak.Unit.data(),
+                    static_cast&lt;int&gt;(kaynak.Object.size()), kaynak.Object.data(),
+                    static_cast&lt;int&gt;(GetName(kaynak.Threshold).size()), GetName(kaynak.Threshold).data());
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre> 1 INFO    Example/Pump: pump started, speed 1450 rpm, pressure 4.075 bar
+ 2 INFO    Example/Pump: serial number P-107
+ 3 DEBUG   Example/Pump: detail 1
+ 4 WARNING Example/Pump: pressure low: 1.900 bar
+ 5 ERROR   Example/Pump: pump stopped, code 0x2a
+ 6 WARNING Example/Pump: vibration, round 1
+ 7 INFO    Example/Pump: first vibration in round 1
+ 8 WARNING Example/Pump: vibration, round 4 [+2 suppressed]
+ 9 WARNING Example/Pump: vibration, round 7 [+2 suppressed]
+10 INFO    Example/Pump: restart true
+written 10, dropped 0, truncated 0
+the Debug argument was evaluated 1 times
+wrong name rejected: yes
+source Example/Pump: DEBUG</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The first Debug line is missing: the level was off and its argument was never evaluated (the counter stayed at 1, not 2). The serial number was written correctly although the buffer changed later: the characters were copied at the moment of the call. The line numbers are the order of the calls. Three of the seven vibration rounds were written; the number of those in between is at the end of the line. <code>RT_LOG_ONCE</code> wrote only in the first round. The name "Bump" was rejected, because no place has logged with that name.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Logger · code: <code>Src/RtCore/include/rt/core/Logger.hpp</code> · <a href="index.html">All components</a></footer>
+</body>
+</html>

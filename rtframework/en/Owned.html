@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Owned</title>
+<link rel="alternate" hreflang="tr" href="../Owned.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>Owned<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · OWNED</div>
+  <h1>The sole owner<br><span class="grad">of an object from a pool</span></h1>
+  <p class="lead"><code>rt::Owned&lt;T&gt;</code> is the owner of one object taken from a pool. It is used like a pointer; when it goes out of scope, it gives the object back to its pool by itself. Forgetting to give it back is no longer possible. It is not copied, only moved: there is one owner at a time.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="16">0</b><span>bytes (on a 64-bit target): two pointers</span></div>
+    <div class="stat"><b data-count="1">0</b><span>owner at a time</span></div>
+    <div class="stat"><b data-count="0">0</b><span>calls to give it back by hand</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/memory/Owned.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/memory/Owned.hpp</code> (header only), tests: <code>Src/RtBase/tests/memory/ResourcePoolTest.cpp</code> and <code>ObjectPoolTest.cpp</code>. The pools that give it: <a href="ResourcePool.html"><code>rt::ResourcePool</code></a> and <a href="ObjectPool.html"><code>rt::ObjectPool</code></a>. The untyped form, which carries owners of different types through one queue: <a href="MessagePool.html#block"><code>rt::OwnedBlock</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Every object taken from a pool has to be given back. Done by hand, every early <code>return</code> and every error branch is a candidate for a leak; giving back twice breaks the pool.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ giving back by hand</span><span>must be remembered on every way out</span></div>
+<pre class="hl">Frame* frame = pool.Take();
+if (!Parse(*frame))
+{
+    return Err::BadFrame;      // a leak: Give() was forgotten
+}
+Use(*frame);
+pool.Give(frame);
+pool.Give(frame);              // twice: the pool breaks</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::Owned</span><span>goes back when the scope ends</span></div>
+<pre class="hl">RT_TRY_ASSIGN(rt::Owned&lt;Frame&gt; frame, frames.Acquire());
+if (!Parse(*frame))
+{
+    return Err::BadFrame;      // the Frame goes back to the pool
+}
+Use(*frame);
+return rt::Ok();               // here too</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Take and use</button><button>Hand over</button><button>Give back early</button><button>Keep</button><button>On error</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/memory/Owned.hpp&gt;
+#include &lt;rt/memory/ResourcePool.hpp&gt;
+
+rt::ResourcePool&lt;Frame, MaxFrames&gt; frames;
+
+// The short way: on an error it returns up.
+RT_TRY_ASSIGN(rt::Owned&lt;Frame&gt; frame, frames.Acquire());
+frame-&gt;Id = 7;             // the object is reached with -&gt; and *
+Process(*frame);
+
+// The long way: check the result yourself.
+auto acquired = frames.Acquire();                  // rt::Result&lt;rt::Owned&lt;Frame&gt;&gt;
+if (!acquired) { return acquired.GetError(); }
+rt::Owned&lt;Frame&gt; other = std::move(acquired).GetValue();</pre></div>
+    <div class="tab">
+<pre class="hl">// Passing by value to a function hands over the ownership.
+void Enqueue(rt::Owned&lt;Frame&gt; frame);
+
+rt::Owned&lt;Frame&gt; frame = /* ... */;
+Enqueue(std::move(frame));     // it is Enqueue's now; giving it back is Enqueue's job
+// frame is empty here: frame.IsEmpty() == true
+
+// A function that only looks does not take ownership: it takes a reference.
+void Inspect(const Frame&amp; frame);
+Inspect(*other);</pre>
+<div class="tip"><b>✓</b><span>The signature states the intent: a function that takes <code>Owned&lt;T&gt;</code> takes the object over, one that takes <code>T&amp;</code> only uses it.</span></div></div>
+    <div class="tab">
+<pre class="hl">rt::Owned&lt;Frame&gt; frame = /* ... */;
+Write(*frame);
+
+frame.Reset();                 // give it back now, do not wait for the end of the scope
+LongOperation();               // meanwhile the Frame can be given to someone else
+
+frame.Reset();                 // calling it again when empty does no harm</pre></div>
+    <div class="tab">
+<pre class="hl">// As a member: the object is held as long as its owner lives.
+class Session
+{
+    rt::ResourcePool&lt;Frame, MaxFrames&gt; frames;   // first the pool
+    rt::Owned&lt;Frame&gt; current;                    // then those that take from it (destroyed in reverse order)
+};
+
+// In a container: it is moved in; an element that is removed goes back to the pool.
+rt::StaticVector&lt;rt::Owned&lt;Frame&gt;, MaxPending&gt; pending;
+RT_TRY(pending.PushBack(std::move(frame)));
+pending.RemoveAt(0);           // that Frame went back to the pool</pre></div>
+    <div class="tab">
+<pre class="hl">rt::Owned&lt;Frame&gt; nothing;      // empty
+nothing.IsEmpty();             // true
+nothing.Get();                 // nullptr (NOT an error)
+
+nothing-&gt;Id = 1;               // RT_ASSERT: object != nullptr  -&gt; fault handler, abort
+Process(*nothing);             // RT_ASSERT
+
+rt::Owned&lt;Frame&gt; copy = frame; // DOES NOT COMPILE: it cannot be copied, std::move is needed</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">Inside there are two pointers: the address of the object and the address of the pool it came from. Its destructor (and <code>Reset()</code>) calls the pool's "take back" function if there is an object. The kind of pool is not part of the type of <code>Owned&lt;T&gt;</code>; the call is indirect, through a small interface.</p>
+  <div class="grid g2">
+    <div class="card"><h3>Moving</h3>
+      <p class="sub" style="margin:0">The move constructor takes the two pointers and empties the source. Move assignment first gives back what the target holds, then takes the source's. The source is empty in every case.</p></div>
+    <div class="card"><h3>One type, every pool</h3>
+      <p class="sub" style="margin:0"><code>ResourcePool&lt;Frame, 8&gt;</code> and <code>DynamicResourcePool&lt;Frame&gt;</code> give the same <code>Owned&lt;Frame&gt;</code>. A function that takes it or a container that keeps it does not know the kind of pool.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>The pool lives longer</h3><p class="sub" style="margin:0">An <code>Owned&lt;T&gt;</code> cannot be destroyed after its pool; the pool catches this with <code>RT_ASSERT</code> when it is destroyed.</p></div></div>
+    <div class="step"><div><h3>Do not use it after moving</h3><p class="sub" style="margin:0">An <code>Owned&lt;T&gt;</code> that was moved from is empty; <code>-&gt;</code> and <code>*</code> end in <code>RT_ASSERT</code>. It can be assigned again.</p></div></div>
+    <div class="step"><div><h3>Do not keep the raw pointer</h3><p class="sub" style="margin:0">The address from <code>Get()</code> is valid as long as the owner holds the object. Once it is given back, that object belongs to someone else.</p></div></div>
+    <div class="step"><div><h3>The pool decides where it may be destroyed</h3><p class="sub" style="margin:0">The object is given back in the thread that destroys the <code>Owned&lt;T&gt;</code>. <code>rt::ObjectPool</code> and <code>rt::ResourcePool</code> are for a single thread: it must be the pool's thread. If the object came from <a href="SharedPool.html"><code>rt::SharedPool</code></a>, it can be destroyed in any thread.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>-&gt;</code>, <code>*</code>, <code>Get()</code>, <code>IsEmpty()</code></td><td class="yes">✓</td><td>One pointer read (and one <code>RT_ASSERT</code> comparison).</td></tr>
+      <tr><td>Moving</td><td class="yes">✓</td><td>A copy of two pointers; no heap.</td></tr>
+      <tr><td>Destruction, <code>Reset()</code></td><td class="yes">✓</td><td>One indirect call and the pool's O(1) take-back.</td></tr>
+      <tr><td>Destruction in another thread</td><td class="mid">~</td><td>Only if the object came from <a href="SharedPool.html"><code>rt::SharedPool</code></a>; not for <code>ObjectPool</code> and <code>ResourcePool</code>.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why not <code>std::unique_ptr</code>?</h3><div class="why"><p><code>std::unique_ptr</code> with a custom deleter can do the same job, but the type of the deleter becomes part of the pointer's type: every kind of pool gives another type. <code>Owned&lt;T&gt;</code> is a single type, and its name says that it has nothing to do with <code>delete</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why 16 bytes and not an 8-byte handle?</h3><div class="why"><p>A handle needs a look into a process-wide table of pools at every access. Two pointers make the access direct and the type independent of the pool. A handle can be added later, when transport through queues and between processes is designed.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why can it not be copied?</h3><div class="why"><p>A single owner answers the question "who will give this object back" at every moment. Several owners (reference counting) is a type of its own: <a href="Shared.html"><code>rt::Shared</code></a>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no <code>operator bool</code>?</h3><div class="why"><p><code>IsEmpty()</code> says clearly what is being asked; the coding guide also wants an <code>Is…</code> name for queries that return a bool. It also avoids the confusion "is it an error, is it empty" when used beside <code>Result&lt;Owned&lt;T&gt;&gt;</code>.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A report is taken from the pool, one function fills it, another takes it over and sends it. At every step the program writes who has the report and how many objects are outside the pool.</p>
+  <div class="codehead"><span>OwnedExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Ownership is visible in the signature: a function that takes Owned&lt;T&gt; takes the object over, one that takes T&amp; only uses it.
+#include &lt;rt/memory/ObjectPool.hpp&gt;
+#include &lt;rt/memory/Owned.hpp&gt;
+
+#include &lt;cstdio&gt;
+#include &lt;utility&gt;
+
+struct Report
+{
+    int Id{0};
+    int Value{0};
+};
+
+rt::ObjectPool&lt;Report, 2&gt; reports;
+
+void Fill(Report&amp; report, int value) // only uses it: the ownership stays with the caller
+{
+    report.Value = value;
+}
+
+void Send(rt::Owned&lt;Report&gt; report) // takes it over: when the function ends, the report goes back to the pool
+{
+    std::printf("  sent: report %d = %d\n", report-&gt;Id, report-&gt;Value);
+}
+
+int main()
+{
+    auto acquired = reports.Acquire(Report{1, 0});
+    if (!acquired.IsOk())
+    {
+        return 1;
+    }
+    rt::Owned&lt;Report&gt; report{std::move(acquired).GetValue()};
+    std::printf("taken, outside: %zu\n", reports.GetUsedCount());
+
+    Fill(*report, 99);
+    std::printf("filled, still mine: %s\n", report.IsEmpty() ? "no" : "yes");
+
+    Send(std::move(report)); // the ownership was handed over; copying does not compile, and it is not used after handing over
+    std::printf("handed over, outside: %zu\n", reports.GetUsedCount());
+
+    {
+        auto second = reports.Acquire(Report{2, 5});
+        std::printf("inside the scope, outside the pool: %zu\n", reports.GetUsedCount());
+    } // the scope has ended: no delete, no forgetting
+    std::printf("scope ended, outside: %zu\n", reports.GetUsedCount());
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>taken, outside: 1
+filled, still mine: yes
+  sent: report 1 = 99
+handed over, outside: 0
+inside the scope, outside the pool: 1
+scope ended, outside: 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> After the call <code>Fill(Report&amp;)</code> the report is still with the caller; after <code>Send(rt::Owned&lt;Report&gt;)</code> it is not. There is no "give back" call anywhere: when the owner is gone, the object goes back to its pool, whichever way out was taken.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Owned · code: <code>Src/RtBase/include/rt/memory/Owned.hpp</code> · <a href="index.html">All components</a></footer>
+</body>
+</html>

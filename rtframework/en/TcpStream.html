@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · TcpStream</title>
+<link rel="alternate" hreflang="tr" href="../TcpStream.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.pipe { display: grid; gap: 12px }
+.pipe .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.pipe .bytes { display: flex; flex-wrap: wrap; gap: 4px; min-height: 38px; padding: 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset) }
+.pipe .bytes span { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; border: 1px solid var(--ok-line); background: var(--ok-bg); color: var(--ok-ink); font-family: var(--mono); font-size: 13px }
+.pipe .bytes em { color: var(--muted); font-style: normal; align-self: center; padding: 0 6px }
+.pipe .bytes b { align-self: center; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--err-line); background: var(--err-bg); color: var(--err-ink); font-family: var(--mono); font-size: 12px }
+.pipe .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 108px; overflow-wrap: anywhere; white-space: pre-wrap }
+.pipe .state { font-family: var(--mono); font-size: 13px; color: var(--muted) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>TcpStream<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · TCPSTREAM · TCPLISTENER</div>
+  <h1>One connection, bytes in both directions.<br><span class="grad">TCP with a known timeout and a known end</span></h1>
+  <p class="lead"><code>rt::os::TcpStream</code> is a TCP connection: the client side connects with <code>StartUp()</code>, the server side gets its streams from <code>rt::os::TcpListener::Accept()</code>. <code>Send()</code> either sends everything or returns an error; the other side closing has an <code>ErrKind</code> of its own.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="2">0</b><span>types: stream and listener</span></div>
+    <div class="stat"><b data-count="4">0</b><span>forms of waiting</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations</span></div>
+    <div class="stat"><b data-count="0">0</b><span>SIGPIPE</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/TcpStream.h</code> and <code>TcpListener.h</code>, sources: <code>Src/RtOs/src/common/TcpStream.cpp</code>, <code>TcpListener.cpp</code>, <code>StreamSupport.cpp</code>, platform back end: <code>Src/RtOs/src/posix/SocketNative.cpp</code> and <code>Src/RtOs/src/windows/SocketNative.cpp</code> (Winsock), tests: <code>Src/RtOs/tests/TcpStreamTest.cpp</code> (POSIX) and <code>SocketLoopbackTest.cpp</code> (every platform). Address types: <a href="Ipv4Address.html">the Ipv4Address page</a>; for datagrams: <a href="UdpSocket.html">the UdpSocket page</a>. It behaves the same on Linux and on Windows (Winsock); the only difference: on Windows the setting <code>IsAddressReused</code> has no effect (there a listener can already take a port whose old connections are being closed). Message framing and reconnecting are the job of RtCore and have not been written yet.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">On a raw BSD socket TCP has four traps: <code>send</code> can send less than was asked for and return; <code>recv</code> returning 0 means "the other side closed" and is easily forgotten; writing to a closed connection kills the program with <code>SIGPIPE</code>; <code>connect</code> can wait for minutes.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ A raw BSD socket</span><span>four traps</span></div>
+<pre class="hl">connect(fd, ...);            // can wait for minutes
+
+send(fd, message, size, 0);  // perhaps only half of it went;
+                             // if the other side has closed,
+                             // SIGPIPE: the program dies
+
+ssize_t n = recv(fd, buffer, size, 0);
+Process(buffer, n);          // n == 0: closed!
+                             // n &lt; size: half of the message</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::TcpStream</span><span>all of it or an error</span></div>
+<pre class="hl">RT_TRY(link.StartUp({.RemoteEndpoint = server,
+                     .ConnectTimeout = 2_s}));
+
+RT_TRY(link.Send(message));          // all of it or an error
+
+RT_TRY(link.ReceiveExactly(header)); // exactly header.size()
+// If the other side has closed:
+//   ErrKind::ConnectionClosed
+// No signal.</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Client</button><button>Server</button><button>Send / receive</button><button>Closing</button><button>Options</button><button>Without any waiting</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/TcpStream.h&gt;
+
+rt::os::TcpStream link;   // the constructor does nothing
+
+rt::os::TcpStreamSettings settings;
+settings.RemoteEndpoint = rt::os::Ipv4Endpoint{rt::os::Ipv4Address{192, 168, 1, 10}, 5000};
+settings.ConnectTimeout = 2_s;        // default 5 s
+
+// Connects and waits at most ConnectTimeout: called in an I/O thread.
+const rt::Status connected{link.StartUp(settings)};
+if (connected.HasFailedWith(rt::ErrKind::Timeout))  { /* no answer */ }
+if (connected.HasFailedWith(rt::ErrKind::IoError))  { /* refused or not reachable */ }</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/TcpListener.h&gt;
+
+rt::os::TcpListener listener;
+RT_TRY(listener.StartUp({.LocalEndpoint{rt::os::Ipv4Address::Any(), 5000}}));   // startup phase
+
+// For N clients there are N streams from the start: no object is created in the run phase.
+std::array&lt;rt::os::TcpStream, 4&gt; clients;
+
+// Accept() fills a stream that was not started. It has four forms.
+const rt::Status accepted{listener.TryAcceptFor(clients[0], 1_s)};
+if (accepted.IsOk())
+{
+    const rt::os::Ipv4Endpoint who{clients[0].GetRemoteEndpoint()};   // who connected
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Send: sends everything or returns an error.
+RT_TRY(link.Send(bytes));                          // waits without limit (I/O thread)
+RT_TRY(link.TrySendUntil(bytes, cycleEnd));        // until the deadline
+RT_TRY(link.TrySend(bytes));                       // never waits: WouldBlock
+
+// Receive: gives what has arrived (at least 1 byte, mostly less than the buffer).
+const rt::Result&lt;std::size_t&gt; count{link.TryReceiveFor(buffer, 5_ms)};
+
+// ReceiveExactly: fills the whole buffer. For a header and body of fixed size.
+std::array&lt;std::byte, 4&gt; header{};
+RT_TRY(link.ReceiveExactly(header));
+RT_TRY(link.TryReceiveExactlyFor(body, 100_ms));</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Result&lt;std::size_t&gt; received{link.TryReceive(buffer)};
+if (received.HasFailedWith(rt::ErrKind::ConnectionClosed))
+{
+    // The other side closed (after everything it sent has been read) or the connection broke.
+    link.Close();                        // the object goes back to the not started state
+    RT_TRY(link.StartUp(settings));      // the same object connects again
+}
+
+// After a Send or ReceiveExactly that was cut short the stream is not intact:
+if (!link.IsIntact())
+{
+    link.Close();   // the only way: close and connect again
+}</pre></div>
+    <div class="tab">
+<pre class="hl">rt::os::TcpOptions options;
+options.IsNoDelay = true;               // default: every Send() leaves at once
+options.IsKeepAliveEnabled = true;      // off by default
+options.KeepAliveIdle = 10_s;           // the first probe after silence
+options.KeepAliveInterval = 2_s;        // between probes
+options.KeepAliveProbeCount = 3;        // how many unanswered probes end the connection
+
+settings.Options = options;                  // for a stream that connects
+listenerSettings.StreamOptions = options;    // for every stream that is accepted</pre></div>
+    <div class="tab">
+<pre class="hl">// For a thread that can never wait (for example a log adapter): connecting in two steps,
+// sending from its own buffer.
+rt::os::TcpStream link;
+RT_TRY(link.StartConnecting({.RemoteEndpoint = server}));   // starts it and returns at once
+
+// later, in every round:
+const rt::Result&lt;bool&gt; connected{link.TryFinishConnecting()};
+if (!connected.IsOk())
+{
+    // could not connect (IoError: refused ...): the stream is closed, tried again later
+}
+else if (connected.GetValue())
+{
+    // connected. TrySendSome(): hands over what the system takes right now and says how many bytes went.
+    const rt::Result&lt;std::size_t&gt; sent{link.TrySendSome(pending)};
+    if (sent.IsOk())
+    {
+        // the first sent.GetValue() bytes of pending went (may be 0); the rest in the next round
+    }
+}
+// false: the connection is still being set up; the caller decides how long to wait (Close() gives up)</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">TCP carries bytes, not messages: the bytes of one <code>Send()</code> can arrive in pieces or stuck to the next one. The model below shows one direction. In the model <code>Receive()</code> gives as many of the bytes waiting at that moment as fit into the buffer; in reality it can also give fewer.</p>
+  <div class="card pipe">
+    <div class="row">
+      <button class="btn" data-a="s5">Send("HELLO")</button>
+      <button class="btn" data-a="s2">Send("OK")</button>
+      <button class="btn" data-a="close">other side: Close()</button>
+      <button class="btn" data-a="reset">Reset</button>
+    </div>
+    <div class="bytes" id="pb" aria-label="Bytes in transit"></div>
+    <div class="row">
+      <button class="btn pri" data-a="r4">TryReceive(4 byte)</button>
+      <button class="btn pri" data-a="x6">TryReceiveExactlyFor(6 byte)</button>
+    </div>
+    <div class="state" id="ps"></div>
+    <div class="log" id="pl"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>State</th><th>What happens?</th></tr></thead>
+    <tbody>
+      <tr><td>Connecting</td><td>The socket is non-blocking: <code>connect</code> is started, <code>poll</code> waits up to <code>ConnectTimeout</code>, and the result is asked from the socket. If no answer comes: <code>Timeout</code>.</td></tr>
+      <tr><td>The kernel's send buffer is full</td><td>If the other side does not read, the bytes pile up. <code>Send()</code> waits for room; the <code>Try…</code> forms give up at the end of the time.</td></tr>
+      <tr><td>A send was cut short</td><td>Part of it went, the rest did not: the other side sees half a message. The stream is no longer intact; every later call returns <code>InvalidState</code>.</td></tr>
+      <tr><td>The other side closed</td><td>After everything it sent has been read, a receive returns <code>ConnectionClosed</code> (an orderly close). A reset is the same kind; the OS code (<code>ECONNRESET</code>) tells the difference.</td></tr>
+      <tr><td>Writing to a closed connection</td><td>Returns <code>ConnectionClosed</code> (<code>EPIPE</code>). No signal is raised.</td></tr>
+      <tr><td>The cable was pulled, the other machine was switched off</td><td>TCP does not notice this by itself. Either the protocol sends a heartbeat or keep-alive is switched on.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>The protocol sets the message boundary</h3><p class="sub" style="margin:0">A <code>Receive()</code> does not correspond to a <code>Send()</code>. Use a fixed size or a length written at the front, and read with <code>ReceiveExactly()</code>. General framing will be in RtCore.</p></div></div>
+    <div class="step"><div><h3>Close a stream that is not intact</h3><p class="sub" style="margin:0">After a send or a <code>ReceiveExactly()</code> that was cut short, it is not known where in the stream you are. <code>IsIntact()</code> becomes false; the only way to go on is <code>Close()</code> and a new connection.</p></div></div>
+    <div class="step"><div><h3>Connecting and waiting without limit belong in an I/O thread</h3><p class="sub" style="margin:0"><code>StartUp()</code>, <code>Accept()</code>, <code>Send()</code>, <code>Receive()</code> and <code>ReceiveExactly()</code> can wait without limit or for a long time. A real-time loop uses only the <code>Try…</code> and <code>Try…Until(cycleEnd)</code> forms.</p></div></div>
+    <div class="step"><div><h3>One stream is used by one thread</h3><p class="sub" style="margin:0">The only exception: while one thread sends, another can receive. Calling <code>Close()</code> while another thread is inside a call is a programming error, and the code cannot catch it.</p></div></div>
+    <div class="step"><div><h3>Ok does not mean "delivered"</h3><p class="sub" style="margin:0"><code>Send()</code> returning Ok says that the OS has taken the bytes. Only an answer from the other application says that it received them.</p></div></div>
+  </div>
+  <div class="warn"><b>!</b><span><b>Programming errors (<code>RT_ASSERT</code>):</b> <code>StartUp()</code> on a started stream; a send or receive on a stream that was not started; a receive into an empty buffer; <code>Accept()</code> into a started stream; a second <code>StartUp()</code> on a listener.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>TrySend()</code>, <code>TryReceive()</code></td><td class="mid">◐</td><td>Does not wait, uses no heap. It is a system call that goes through the network stack: its time is bounded but not fixed; it should be measured on the target.</td></tr>
+      <tr><td><code>TrySendSome()</code>, <code>StartConnecting()</code>, <code>TryFinishConnecting()</code></td><td class="mid">◐</td><td>Does not wait, uses no heap. Even if <code>TrySendSome()</code> sends only a part, the stream stays intact: the caller knows the place. <code>StartConnecting()</code> opens a socket in the kernel.</td></tr>
+      <tr><td><code>TrySendUntil()</code>, <code>TryReceiveUntil()</code>, <code>TryReceiveExactlyUntil()</code></td><td class="mid">◐</td><td>Waits at most until the deadline. Used with the deadline of the cycle.</td></tr>
+      <tr><td><code>Send()</code>, <code>Receive()</code>, <code>ReceiveExactly()</code></td><td class="no">✗</td><td>Waits without limit.</td></tr>
+      <tr><td><code>StartUp()</code>, the <code>Accept()</code> forms</td><td class="no">✗</td><td>Connecting and accepting depend on the network and the other side; they allocate resources in the kernel.</td></tr>
+      <tr><td><code>Close()</code></td><td class="no">✗</td><td>Frees resources in the kernel; called in an I/O thread.</td></tr>
+      <tr><td><code>IsStarted()</code>, <code>IsIntact()</code>, <code>GetRemoteEndpoint()</code></td><td class="yes">✓</td><td>Reads a field in the object.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>TCP sends a lost packet again: a single loss can delay the bytes after it by tens of milliseconds. For periodic data whose delay must be bounded, UDP fits better.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why are stream and listener separate types?</h3><div class="why"><p>You cannot write to a listening socket, and you cannot <code>accept</code> on a connected one. In a single type these are run-time errors; in two types they do not compile.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>Accept()</code> fill a stream?</h3><div class="why"><p>Returning a new object means creating an object in the run phase, and the type would have to be movable. The streams are there from the start; how many clients are served is known at start-up.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the stream have a <code>Close()</code>?</h3><div class="why"><p>A mutex or a thread is set up once and lives as long as the program. A connection ends in the run phase and starts again: it must be possible to close the same object and connect it again.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is "closed" an <code>ErrKind</code> of its own?</h3><div class="why"><p>The BSD rule "0 bytes = closed" is easily forgotten and then silently does the wrong thing. <code>ConnectionClosed</code> is branched on like any error and is the same whatever the platform says.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does a send that was cut short lock the stream?</h3><div class="why"><p>Every byte sent after half a message lands in the wrong place on the other side. Because the later calls return <code>InvalidState</code>, nobody silently writes to a broken stream.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is no-delay on by default?</h3><div class="why"><p>The Nagle algorithm collects small messages and can add a delay of tens of milliseconds. Command and state messages are small and must go at once.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> half-close, TLS, scatter/gather, waking from another thread, waiting on several sockets, settings for the buffer sizes. In RtCore: framing, reconnecting, connection management.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A server thread accepts a connection and answers commands of 4 bytes; the client sends three commands, then says "stop" and sees that the server closed. Both are in the same program, over loopback.</p>
+  <div class="codehead"><span>TcpStreamExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A server thread accepts the incoming connection and answers commands; the client sends a command and reads the answer.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Ipv4Endpoint.h&gt;
+#include &lt;rt/os/TcpListener.h&gt;
+#include &lt;rt/os/TcpStream.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;functional&gt;
+#include &lt;thread&gt;
+
+using namespace rt::literals;
+
+// Protocol: every message is a fixed 4 bytes (command, argument, two spare bytes). TCP carries no message boundary;
+// this fixed size gives the boundary, and both sides read exactly 4 bytes with ReceiveExactly.
+constexpr std::size_t MessageSize = 4;
+using Message = std::array&lt;std::byte, MessageSize&gt;;
+
+constexpr std::byte CommandDouble{1}; // answer: twice the argument
+constexpr std::byte CommandStop{2};   // the server closes the connection
+
+// Server: accepts a connection and answers until the "stop" command or until the connection is closed.
+void RunServer(rt::os::TcpListener&amp; listener)
+{
+    rt::os::TcpStream client; // a stream that was not started: Accept() fills it
+    if (!listener.TryAcceptFor(client, 5_s).IsOk())
+    {
+        return;
+    }
+    Message message{};
+    while (client.TryReceiveExactlyFor(message, 5_s).IsOk()) // ends: the "stop" command, an error or a timeout
+    {
+        if (message[0] == CommandStop)
+        {
+            break;
+        }
+        message[1] = static_cast&lt;std::byte&gt;(std::to_integer&lt;std::uint8_t&gt;(message[1]) * 2U);
+        if (!client.Send(message).IsOk())
+        {
+            return;
+        }
+    }
+    client.Close(); // the other side sees the end of the stream
+}
+
+int main()
+{
+    // Start-up: the listener is on loopback, the OS chooses the port (in a real system the port comes from the configuration).
+    rt::os::TcpListener listener;
+    if (!listener.StartUp({.LocalEndpoint{rt::os::Ipv4Address::Loopback(), 0}}).IsOk())
+    {
+        return 1;
+    }
+    std::thread server{&amp;RunServer, std::ref(listener)};
+
+    // Client: connects. Connecting can wait; its place is an I/O thread, not a real-time loop.
+    rt::os::TcpStream link;
+    const rt::Status connected = link.StartUp({.RemoteEndpoint = listener.GetLocalEndpoint(), .ConnectTimeout = 2_s});
+    std::printf("connected: %s\n", connected.IsOk() ? "yes" : "no");
+    if (!connected.IsOk())
+    {
+        server.join();
+        return 2;
+    }
+
+    // Three commands: each is sent and its answer is read as exactly 4 bytes.
+    for (std::uint8_t value = 5; value &lt;= 7; ++value)
+    {
+        const Message request{CommandDouble, std::byte{value}, std::byte{0}, std::byte{0}};
+        Message answer{};
+        if (!link.Send(request).IsOk() || !link.TryReceiveExactlyFor(answer, 2_s).IsOk())
+        {
+            server.join();
+            return 3;
+        }
+        std::printf("%u -&gt; %u\n", static_cast&lt;unsigned&gt;(value), std::to_integer&lt;unsigned&gt;(answer[1]));
+    }
+
+    // The form that never waits when nothing has arrived.
+    Message buffer{};
+    std::printf("TryReceive: %s\n",
+                link.TryReceive(buffer).HasFailedWith(rt::ErrKind::WouldBlock) ? "WouldBlock" : "data");
+
+    // The "stop" command: the server closes; the client sees this as ConnectionClosed.
+    const Message stop{CommandStop, std::byte{0}, std::byte{0}, std::byte{0}};
+    if (!link.Send(stop).IsOk())
+    {
+        server.join();
+        return 4;
+    }
+    const rt::Result&lt;std::size_t&gt; end = link.TryReceiveFor(buffer, 2_s);
+    std::printf("server closed: %s\n",
+                end.HasFailedWith(rt::ErrKind::ConnectionClosed) ? "ConnectionClosed" : "no");
+    server.join();
+
+    // The same object is closed and can be used again.
+    link.Close();
+    std::printf("started after Close(): %s\n", link.IsStarted() ? "yes" : "no");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>connected: yes
+5 -&gt; 10
+6 -&gt; 12
+7 -&gt; 14
+TryReceive: WouldBlock
+server closed: ConnectionClosed
+started after Close(): no</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The protocol gave the message boundary: both sides read exactly 4 bytes with <code>ReceiveExactly</code>. The server's stream existed before <code>Accept()</code>; accepting filled it. No wait is without limit: every call in the server has a timeout, so the thread ends even if the client never connects. The server closing appeared in the client as an ordinary result, and with <code>Close()</code> the same object was ready for use again.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · TcpStream · code: <code>Src/RtOs/include/rt/os/TcpStream.h</code> · <a href="index.html">All components</a></footer>
+<script>
+// The page's own model of one direction of a TcpStream: a queue of bytes without message borders.
+// It follows the rules of StreamSupport.cpp, with one simplification stated on the page: a receive
+// gives all the waiting bytes that fit.
+(function () {
+  let bytes = [], closed = false, intact = true, lines = [];
+  const pb = document.getElementById("pb"), pl = document.getElementById("pl"), ps = document.getElementById("ps");
+  function log(text) { lines.push(text); if (lines.length > 5) lines.shift(); }
+  function draw() {
+    pb.textContent = "";
+    if (bytes.length === 0 && !closed) { const e = document.createElement("em"); e.textContent = "no bytes in transit"; pb.appendChild(e); }
+    bytes.forEach(function (c) { const s = document.createElement("span"); s.textContent = c; pb.appendChild(s); });
+    if (closed) { const b = document.createElement("b"); b.textContent = "end of stream"; pb.appendChild(b); }
+    ps.textContent = "IsIntact(): " + (intact ? "true" : "false") + "   ·   waiting:" + bytes.length + " bytes";
+    pl.textContent = lines.join("\n");
+  }
+  function act(a) {
+    if (a === "reset") { bytes = []; closed = false; intact = true; lines = []; }
+    else if (a === "s5" || a === "s2") {
+      const text = a === "s5" ? "HELLO" : "OK";
+      if (closed) log('Send("' + text + '") → the other side has already closed');
+      else { bytes = bytes.concat(text.split("")); log('Send("' + text + '") → Ok'); }
+    }
+    else if (a === "close") { closed = true; log("the other side called Close()"); }
+    else if (!intact) log("→ ErrKind::InvalidState (the stream is not intact: Close() is needed)");
+    else if (a === "r4") {
+      if (bytes.length > 0) { const got = bytes.splice(0, 4); log('TryReceive(4) → ' + got.length + ' byte: "' + got.join("") + '"'); }
+      else log("TryReceive(4) → " + (closed ? "ErrKind::ConnectionClosed" : "ErrKind::WouldBlock"));
+    }
+    else if (a === "x6") {
+      if (bytes.length >= 6) { const got = bytes.splice(0, 6); log('TryReceiveExactlyFor(6) → Ok: "' + got.join("") + '"'); }
+      else {
+        const taken = bytes.length; bytes = [];
+        if (taken > 0) intact = false;
+        log("TryReceiveExactlyFor(6) → " + (closed ? "ErrKind::ConnectionClosed" : "ErrKind::Timeout") +
+            (taken > 0 ? " (" + taken + " bytes were received and lost)" : ""));
+      }
+    }
+    draw();
+  }
+  document.querySelectorAll(".pipe button").forEach(function (b) { b.addEventListener("click", function () { act(b.dataset.a); }); });
+  draw();
+})();
+</script>
+</body>
+</html>

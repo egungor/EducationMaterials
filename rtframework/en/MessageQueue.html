@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · MessageQueue</title>
+<link rel="alternate" hreflang="tr" href="../MessageQueue.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.tokens { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; min-height: 40px; align-items: center }
+.token { min-width: 34px; height: 34px; padding: 0 8px; display: flex; align-items: center; justify-content: center; font: 500 12px var(--mono); color: var(--ink); border-radius: 9px; border: 1px dashed var(--line); background: var(--bg2) }
+.token.on { border: 1px solid var(--ok-line); background: var(--ok-bg) }
+.waiters { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 12px; min-height: 34px; align-items: center }
+.waiter { border: 1px solid var(--busy-line); border-radius: 9px; padding: 5px 10px; font: 500 12px var(--mono); color: var(--dim); background: var(--bg2) }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+.none { font: 500 13px var(--mono); color: var(--dim) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>MessageQueue<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · MESSAGEQUEUE</div>
+  <h1>Threads do not share data,<br><span class="grad">they send messages</span></h1>
+  <p class="lead"><code>rt::os::MessageQueue&lt;T, N&gt;</code> is a message queue of fixed capacity between threads: every thread can send, and the receiving thread sleeps until a message arrives. First in, first out. A full queue refuses the new message and says so; no message that waits is ever lost. The form whose capacity is given at the start is <code>rt::os::DynamicMessageQueue&lt;T&gt;</code>.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="4">0</b><span>ways to send and receive: without limit, without waiting, with a timeout, until a point in time</span></div>
+    <div class="stat"><b data-count="2">0</b><span>forms of capacity: compile time and start-up</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations in the run phase</span></div>
+    <div class="stat"><b data-count="0">0</b><span>lines of platform-specific code</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/MessageQueue.hpp</code> (header only), tests: <code>Src/RtOs/tests/MessageQueueTest.cpp</code> (with real threads). Building blocks: <a href="StaticQueue.html"><code>rt::StaticQueue</code></a>, <a href="Mutex.html"><code>rt::os::Mutex</code></a>, <a href="Semaphore.html"><code>rt::os::Semaphore</code></a>. Communication between processes is not the job of this type; it will be treated as a design of its own.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Several threads have to pass work or data to another one. This can be done by hand with a shared queue, a lock and a semaphore; but every time the same three parts are put together again and the same mistakes are made again: forgetting the lock, giving the semaphore a limit different from the queue's capacity, silently losing the message when the queue is full.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Put together by hand</span><span>three parts, again in every place</span></div>
+<pre class="hl">rt::StaticQueue&lt;Command, 32&gt; commands;
+rt::os::Mutex commandLock;
+rt::os::Semaphore commandReady;   // is its limit 32?
+
+// sender
+{
+    const rt::os::MutexLock guard{commandLock};
+    static_cast&lt;void&gt;(commands.PushBack(command));
+}                                  // if it was full, the message is lost
+commandReady.Give();
+
+// receiver
+commandReady.Take();
+{
+    const rt::os::MutexLock guard{commandLock};
+    static_cast&lt;void&gt;(commands.TryPopFront(command));
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::MessageQueue</span><span>one object, one rule</span></div>
+<pre class="hl">rt::os::MessageQueue&lt;Command, 32&gt; commands;
+
+// sender (any thread)
+if (!commands.TrySend(command))
+{
+    ++droppedCommandCount;   // full: the decision is mine
+}
+
+// receiver
+Command command;
+commands.Receive(command);   // sleeps until a message arrives
+Handle(command);</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Build</button><button>Send</button><button>Receive</button><button>Periodic work</button><button>Send ownership</button><button>Stop</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/MessageQueue.hpp&gt;
+
+rt::os::MessageQueue&lt;Command, 32&gt; commands;        // capacity at compile time, the memory is inside the object
+rt::os::DynamicMessageQueue&lt;Sample&gt; samples;       // capacity at start-up
+
+rt::Status Controller::StartUp(const Config&amp; config)
+{
+    RT_TRY(commands.StartUp());                    // builds the lock and the semaphores
+    RT_TRY(samples.StartUp(config.SampleCount));   // allocates the memory as well, once
+    return rt::Ok();
+}
+// If the capacity is 0 or above MaxCapacity: ErrKind::InvalidArgument. If there is no memory: ErrKind::NoResources.
+// If the operating system refuses the lock or a semaphore, its error code is returned; the queue stays "not started".</pre></div>
+    <div class="tab">
+<pre class="hl">using namespace rt::literals;
+
+if (!commands.TrySend(command)) { ... }             // never waits; false: the queue is full
+commands.Send(command);                             // waits without limit until there is room
+if (!commands.TrySendFor(command, 5_ms)) { ... }    // waits at most 5 ms
+if (!commands.TrySendUntil(command, next)) { ... }  // waits until that moment
+
+// every send that returns false is counted:
+const std::size_t lostCount = commands.GetRejectedCount();
+// Where a loss is accepted (log, statistics) the result is ignored on purpose:
+static_cast&lt;void&gt;(statistics.TrySend(sample));</pre></div>
+    <div class="tab">
+<pre class="hl">Command command;                                     // the received message is moved here
+
+commands.Receive(command);                           // waits without limit until a message arrives
+if (commands.TryReceive(command)) { ... }            // never waits; false: the queue is empty
+if (commands.TryReceiveFor(command, 10_ms)) { ... }  // waits at most 10 ms
+if (commands.TryReceiveUntil(command, next)) { ... } // waits until that moment
+
+// When it returns false, command is not touched.
+// A zero or negative duration and a point in the past: tries once.
+// rt::Duration::Infinite() and rt::TimePoint::Max(): waits without limit. A wait never ends early.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/MonotonicClock.h&gt;
+
+// Runs every 10 ms; handles the commands that arrive in between at once.
+rt::TimePoint next{rt::os::MonotonicClock::Now()};
+while (isRunning)                                    // ends: the "stop" command sets isRunning to false
+{
+    next += 10_ms;                                   // "the previous point + the period": no drift builds up
+    Command command;
+    while (commands.TryReceiveUntil(command, next))  // ends: when the deadline comes
+    {
+        Handle(command);
+    }
+    DoCycle();
+}</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/memory/SharedPool.hpp&gt;
+
+rt::SharedPool&lt;Frame, 8&gt; frames;                     // a pool used by several threads
+rt::os::MessageQueue&lt;rt::Owned&lt;Frame&gt;, 8&gt; readyFrames;
+
+// Producer: takes the frame from the pool, fills it, sends its ownership. The frame is not copied.
+RT_TRY_ASSIGN(rt::Owned&lt;Frame&gt; frame, frames.Acquire());
+Fill(*frame);
+if (!readyFrames.TrySend(std::move(frame)))
+{
+    // Full: the frame is still here, it was not emptied. It can be tried again or let go (it goes back to the pool).
+}
+
+// Handler: takes the ownership; when its work is done, the frame goes back to the pool.
+rt::Owned&lt;Frame&gt; received;
+readyFrames.Receive(received);
+Process(*received);</pre></div>
+    <div class="tab">
+<pre class="hl">// There is no Close(): a waiting receiver is stopped with a message that says "stop".
+struct Command
+{
+    CommandKind Kind{CommandKind::None};
+    int Argument{0};
+};
+
+void Controller::Run()
+{
+    Command command;
+    // Ends: when the Stop message arrives; everything sent before it has been handled by then.
+    for (commands.Receive(command); command.Kind != CommandKind::Stop; commands.Receive(command))
+    {
+        Handle(command);
+    }
+}
+
+void Controller::ShutDown()
+{
+    commands.Send(Command{.Kind = CommandKind::Stop});
+    thread.Join();
+}</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>The inner lock is held while a message is moved into and out of the queue. Send small values directly; take large data from a pool and send its ownership (<a href="Owned.html"><code>rt::Owned&lt;T&gt;</code></a>).</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">There are four parts inside: a queue that holds the messages, a lock that protects it and two semaphores. One counts the waiting messages (the receiver sleeps on it), the other counts the free places (a waiting sender sleeps on it). Try it below: fill the queue, empty it, make both sides wait. This model shows the rules; when there are several waiters, which one wakes up first is decided by the operating system.</p>
+  <div class="card">
+    <div class="fields">
+      <label>capacity<input id="qCap" type="number" min="1" max="6" value="3"></label>
+    </div>
+    <div class="controls"><button class="btn pri" id="qTrySend">TrySend()</button><button class="btn" id="qSend">A thread that calls Send()</button><button class="btn pri" id="qTryRecv">TryReceive()</button><button class="btn" id="qRecv">A thread that calls Receive()</button><button class="btn" id="qReset">Reset</button></div>
+    <div class="cap">Queue (the leftmost goes out first)</div>
+    <div class="tokens" id="qSlots"></div>
+    <div class="cap">Waiting for room in Send()</div>
+    <div class="waiters" id="qSenders"></div>
+    <div class="cap">Waiting for a message in Receive()</div>
+    <div class="waiters" id="qReceivers"></div>
+    <div class="out" id="qInfo"></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th>Call</th><th>Steps</th></tr></thead>
+    <tbody>
+      <tr><td>Sending</td><td>Take a place from the free-place semaphore (the wait is here) → lock → move the message into the queue → release the lock → give the message semaphore</td></tr>
+      <tr><td>Receiving</td><td>Take a message from the message semaphore (the wait is here) → lock → move the oldest message out → release the lock → give the free-place semaphore</td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:14px">The wait is always outside the lock: the lock is held only while one message is moved. There is no platform-specific code; the queue is built entirely on <code>Mutex</code>, <code>Semaphore</code> and <code>StaticQueue</code>, and behaves the same on Linux, the custom OS and Windows.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Look at the result of a send</h3><p class="sub" style="margin:0">A full queue does not take the message and returns <code>false</code>. If the message may be lost, ignore the result on purpose (<code>static_cast&lt;void&gt;</code>); if not, try again, use the waiting form or report the error upwards. <code>GetRejectedCount()</code> tells how many sends did not get in.</p></div></div>
+    <div class="step"><div><h3>A high-priority thread does not wait without limit</h3><p class="sub" style="margin:0"><code>Send()</code> waits for as long as the consumer is behind; if the consumer hangs, so does the sender. A high-priority thread uses <code>TrySend()</code> or the form with a timeout. An unlimited <code>Receive()</code> is only for a thread whose job is "to run when a message arrives".</p></div></div>
+    <div class="step"><div><h3>Do not send large data by value</h3><p class="sub" style="margin:0">A message is moved under the lock. Sending a structure of several hundred bytes by value holds the lock for that long. Take the data from a pool and send it as an <code>rt::Owned&lt;T&gt;</code>: only two pointers are moved.</p></div></div>
+    <div class="step"><div><h3>The consumer stops last</h3><p class="sub" style="margin:0">There is no <code>Close()</code>. After the consumer has left, a thread that calls <code>Send()</code> on a full queue waits forever. On shutdown stop the senders first, then send the consumer the "stop" message; or let the senders use the form with a timeout.</p></div></div>
+    <div class="step"><div><h3>Do not call it from an interrupt or signal handler</h3><p class="sub" style="margin:0">The queue takes a lock. Data goes from an interrupt to a thread through an <a href="SpscQueue.html"><code>rt::SpscQueue</code></a>, and the thread is woken with <code>Semaphore::GiveFromInterrupt()</code>.</p></div></div>
+    <div class="step"><div><h3>Build it at the start, do not destroy it while someone waits</h3><p class="sub" style="margin:0">Using it before <code>StartUp()</code>, calling <code>StartUp()</code> again on a started queue and destroying the queue while a thread waits on it are programming errors (<code>RT_ASSERT</code>). Destroying it with messages inside is allowed: the messages are destroyed. The queue is neither copied nor moved.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>There is no <code>IsEmpty()</code> or <code>IsFull()</code>, on purpose: the result is out of date the moment it is used. <code>GetSize()</code> is for monitoring only; decide by the result of <code>TrySend()</code> and <code>TryReceive()</code>.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp</code></td><td class="no">✗</td><td>Builds the lock and the semaphores; <code>DynamicMessageQueue</code> allocates the memory as well. Only in the start-up phase.</td></tr>
+      <tr><td><code>TrySend</code>, <code>TryReceive</code></td><td class="yes">✓</td><td>Does not wait. The lock is held for as long as one message is moved and has priority inheritance (on Windows there is no inheritance).</td></tr>
+      <tr><td><code>TrySendFor</code>, <code>TrySendUntil</code>, <code>TryReceiveFor</code>, <code>TryReceiveUntil</code></td><td class="mid">~</td><td>Waits at most for the given duration or until the given point; never shorter. Fits as the waiting point of a cycle.</td></tr>
+      <tr><td><code>Send</code>, <code>Receive</code></td><td class="mid">~</td><td>Waits without limit: only in a thread for which waiting is no problem.</td></tr>
+      <tr><td><code>GetSize</code>, <code>GetHighWaterMark</code>, <code>GetRejectedCount</code>, <code>GetCapacity</code></td><td class="yes">✓</td><td>Only reads a number; takes no lock.</td></tr>
+      <tr><td>Any call from an interrupt or signal handler</td><td class="no">✗</td><td>It takes a lock.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>The calls of the run phase do not return an <code>rt::Status</code>: the normal results are a <code>bool</code> (got in / did not, received / not received). A full or empty queue is not an error.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why not the POSIX message queue?</h3><div class="why"><p>The operating system's queue only copies bytes: it cannot carry ownership (<code>rt::Owned&lt;T&gt;</code>). It needs a name and system limits, its timed wait follows the wall clock, and Windows does not have it. Inside a process a typed queue is simpler and the same on every platform. Communication between processes will be designed as a separate type.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does a full queue refuse?</h3><div class="why"><p>Overwriting the oldest can silently delete a "stop" command. A refused message stays with the sender, and the decision is visible in its code. The old "drop when full" queue is not a separate type: the caller ignores the <code>false</code> result, and the counter tells the loss.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why with a lock and not lock-free?</h3><div class="why"><p>The lock is held only while one message is moved and has priority inheritance: the waiting time is bounded. A lock-free queue with several producers is faster, but racing producers force each other to try again, its correctness is harder to test, and it still needs a semaphore to wake the waiter. If measurements call for it, the inside changes and the interface stays.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the message received into an output parameter?</h3><div class="why"><p>An empty queue is not an error, and a timeout can be normal in every cycle; building and opening a result object each time is unnecessary. The form is the same as <code>SpscQueue::TryPop(out)</code>. The price: the receiving side builds the object for the message in advance.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no construction in place (<code>TryEmplace</code>)?</h3><div class="why"><p>The constructor of the message would run under the lock, and the queue cannot know how long it takes. The caller constructs the object itself, then moves it.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are there no message priorities?</h3><div class="why"><p>Handling by priority is done with several queues: the mailbox of the Active Object keeps command, data and event lanes apart and empties the command lane first. Mixing priorities into a single queue makes the order and the timing unpredictable.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> <code>Close()</code>, sending from an interrupt, adding at the front, looking without taking, waiting on several queues at once (the mailbox's job). Carrying data between processes is the job of other types: <a href="IpcQueue.html">IpcQueue</a>.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">Two sensor threads send 500 readings each into a queue of 8 messages; the recorder thread receives them, waiting, and adds them up per sensor. Then the behaviour of a full and an empty queue is tried without the recorder.</p>
+  <div class="codehead"><span>MessageQueueExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Two sensor threads send their readings to a single queue; the recorder sleeps until a message arrives.
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/MessageQueue.hpp&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+
+using namespace rt::literals;
+
+constexpr int SensorCount = 2;
+constexpr int ReadingCountPerSensor = 500;
+
+struct Reading
+{
+    int Sensor{0}; // 1 and 2: a reading; 0: the "stop" message
+    int Value{0};
+};
+
+rt::os::MessageQueue&lt;Reading, 8&gt; readings; // at most 8 readings wait
+
+void RunSensor(int sensor)
+{
+    for (int value = 1; value &lt;= ReadingCountPerSensor; ++value)
+    {
+        readings.Send(Reading{.Sensor = sensor, .Value = value}); // if the queue is full, waits for the recorder
+    }
+}
+
+void RunRecorder()
+{
+    std::array&lt;int, SensorCount + 1&gt; counts{};
+    std::array&lt;long long, SensorCount + 1&gt; sums{};
+    Reading reading;
+    // Ends: when the "stop" message arrives. Without a message the thread sleeps, it does not poll.
+    for (readings.Receive(reading); reading.Sensor != 0; readings.Receive(reading))
+    {
+        const auto sensor = static_cast&lt;std::size_t&gt;(reading.Sensor);
+        ++counts.at(sensor);
+        sums.at(sensor) += reading.Value;
+    }
+    for (std::size_t sensor = 1; sensor &lt;= SensorCount; ++sensor)
+    {
+        std::printf("sensor %zu: %d readings, sum %lld\n", sensor, counts.at(sensor), sums.at(sensor));
+    }
+}
+
+int main()
+{
+    if (!readings.StartUp().IsOk())
+    {
+        std::printf("the queue could not be started\n");
+        return 1;
+    }
+
+    std::thread recorder{&amp;RunRecorder};
+    std::thread firstSensor{&amp;RunSensor, 1};
+    std::thread secondSensor{&amp;RunSensor, 2};
+    firstSensor.join();
+    secondSensor.join();
+    readings.Send(Reading{}); // "stop": the recorder first handles the readings that wait in the queue
+    recorder.join();
+    std::printf("did the highest fill exceed the capacity: %s\n",
+                readings.GetHighWaterMark() &gt; readings.GetCapacity() ? "yes" : "no");
+
+    // Nobody receives any more. A send without waiting is refused when the queue is full; the waiting messages are not lost.
+    int acceptedCount = 0;
+    for (int value = 1; value &lt;= 10; ++value)
+    {
+        if (readings.TrySend(Reading{.Sensor = 1, .Value = value}))
+        {
+            ++acceptedCount;
+        }
+    }
+    std::printf("of 10 sends, accepted: %d, refused: %zu\n", acceptedCount, readings.GetRejectedCount());
+    std::printf("send to the full queue with 20 ms: %s\n",
+                readings.TrySendFor(Reading{.Sensor = 1, .Value = 11}, 20_ms) ? "got in" : "timeout");
+
+    // First in, first out.
+    Reading reading;
+    int receivedCount = 0;
+    int firstValue = 0;
+    while (readings.TryReceive(reading)) // ends: the queue gets empty
+    {
+        if (receivedCount == 0)
+        {
+            firstValue = reading.Value;
+        }
+        ++receivedCount;
+    }
+    std::printf("received: %d, first: %d, last: %d\n", receivedCount, firstValue, reading.Value);
+    std::printf("receive from the empty queue with 20 ms: %s\n",
+                readings.TryReceiveFor(reading, 20_ms) ? "taken" : "timeout");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>sensor 1: 500 readings, sum 125250
+sensor 2: 500 readings, sum 125250
+did the highest fill exceed the capacity: no
+of 10 sends, accepted: 8, refused: 2
+send to the full queue with 20 ms: timeout
+received: 8, first: 1, last: 8
+receive from the empty queue with 20 ms: timeout</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The queue holds only 8 messages, but none of the 1000 readings is lost: the sensors send with <code>Send()</code>, so they wait for the recorder when the queue is full. The recorder never polls, and because the "stop" message takes its place in the line, it handles all readings before it. When nobody receives, <code>TrySend()</code> refuses after the eighth message; the waiting messages stay in place and come out in the order in which they were sent.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · MessageQueue · code: <code>Src/RtOs/include/rt/os/MessageQueue.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+// The rules of the queue: the same as in the C++ code (a full queue refuses TrySend, Send waits; on an empty queue
+// TryReceive returns false, Receive waits). The order in which waiters wake up is "first come" here;
+// in reality the operating system decides.
+(function () {
+  let queue = [], senders = [], receivers = 0, next = 1, rejected = 0, high = 0, note = "Empty queue.";
+  function cap() {
+    const value = parseInt(document.getElementById("qCap").value, 10);
+    return Math.min(6, Math.max(1, isNaN(value) ? 1 : value));
+  }
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  function put(message) { queue.push(message); high = Math.max(high, queue.length); }
+  // If a receiver waits for the message that got in, it takes it; the place it leaves goes to the waiting sender.
+  function settle() {
+    let text = "";
+    while (receivers > 0 && queue.length > 0) { receivers -= 1; text += " A waiting receiver woke up and took message m" + queue.shift() + "."; }
+    while (senders.length > 0 && queue.length < cap()) { const message = senders.shift(); put(message); text += " Message m" + message + " of the waiting sender got into the queue."; }
+    while (receivers > 0 && queue.length > 0) { receivers -= 1; text += " A waiting receiver woke up and took message m" + queue.shift() + "."; }
+    return text;
+  }
+  function render() {
+    const slots = document.getElementById("qSlots"); slots.innerHTML = "";
+    for (let slot = 0; slot < cap(); slot += 1) {
+      const box = document.createElement("div"); box.className = "token" + (slot < queue.length ? " on" : "");
+      box.textContent = slot < queue.length ? "m" + queue[slot] : ""; slots.appendChild(box);
+    }
+    const sendList = document.getElementById("qSenders"); sendList.innerHTML = "";
+    if (senders.length === 0) { sendList.innerHTML = '<span class="none">nobody waiting</span>'; }
+    senders.forEach(function (message) {
+      const chip = document.createElement("span"); chip.className = "waiter"; chip.textContent = "waiting with m" + message; sendList.appendChild(chip);
+    });
+    const recvList = document.getElementById("qReceivers"); recvList.innerHTML = "";
+    if (receivers === 0) { recvList.innerHTML = '<span class="none">nobody waiting</span>'; }
+    for (let index = 0; index < receivers; index += 1) {
+      const chip = document.createElement("span"); chip.className = "waiter"; chip.textContent = "receiver " + (index + 1); recvList.appendChild(chip);
+    }
+    document.getElementById("qInfo").innerHTML =
+      row("last operation", note) + row("GetSize() / GetCapacity()", queue.length + " / " + cap()) +
+      row("GetHighWaterMark()", high) + row("GetRejectedCount()", rejected);
+  }
+  document.getElementById("qTrySend").onclick = function () {
+    if (queue.length >= cap()) { rejected += 1; note = "TrySend(): false. The queue is full; the message stayed with the sender, the waiting messages are in place."; }
+    else { const message = next; next += 1; put(message); note = "TrySend(): true, m" + message + " got into the queue." + settle(); }
+    render();
+  };
+  document.getElementById("qSend").onclick = function () {
+    const message = next; next += 1;
+    if (queue.length >= cap()) { senders.push(message); note = "Send(): the queue is full, the thread waits for room with m" + message + "."; }
+    else { put(message); note = "Send(): m" + message + " got into the queue." + settle(); }
+    render();
+  };
+  document.getElementById("qTryRecv").onclick = function () {
+    if (queue.length === 0) { note = "TryReceive(): false. The queue is empty; returned without waiting."; }
+    else { note = "TryReceive(): true, m" + queue.shift() + " received (the oldest)." + settle(); }
+    render();
+  };
+  document.getElementById("qRecv").onclick = function () {
+    if (queue.length === 0) { receivers += 1; note = "Receive(): the queue is empty, the thread waits for a message."; }
+    else { note = "Receive(): m" + queue.shift() + " received (the oldest)." + settle(); }
+    render();
+  };
+  document.getElementById("qReset").onclick = function () { queue = []; senders = []; receivers = 0; next = 1; rejected = 0; high = 0; note = "Empty queue."; render(); };
+  document.getElementById("qCap").oninput = function () {
+    queue = queue.slice(0, cap()); const text = settle(); note = "The capacity changed." + text; render();
+  };
+  render();
+})();
+</script>
+</body>
+</html>

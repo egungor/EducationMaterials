@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · SpscQueue</title>
+<link rel="alternate" hreflang="tr" href="../SpscQueue.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0; min-height: 46px }
+.node { border: 1px solid var(--ok-line); background: var(--ok-bg); border-radius: 10px; padding: 7px 10px; font: 500 12px var(--mono); color: var(--dim) }
+.node b { display: block; font: 600 15px var(--mono); color: var(--strong) }
+.arrow { font: 500 14px var(--mono); color: var(--dim) }
+.emptylist { font: 500 13px var(--mono); color: var(--dim) }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; background: var(--bg2); font: 500 11.5px var(--mono); color: var(--dim); min-width: 0 }
+.slot.used { border-color: var(--ok-line) }
+.slot.front { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 4px }
+.side { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0 }
+.side h4 { margin: 0 0 8px; font: 600 13px var(--mono); color: var(--strong) }
+.slot.tail { outline: 2px dashed var(--ok-line); outline-offset: 1px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>SpscQueue<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · SPSCQUEUE</div>
+  <h1>One producer, one consumer,<br><span class="grad">a lock-free queue</span></h1>
+  <p class="lead"><code>rt::SpscQueue&lt;T, N&gt;</code> is a queue of fixed capacity between exactly one producer and one consumer (SPSC: single producer, single consumer). No lock, no wait, no heap; every call is a fixed number of steps. It is the way to pass data from an interrupt to a task, or from one thread to another.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>locks: the two sides never make each other wait</span></div>
+    <div class="stat"><b data-count="1">0</b><span>producer and 1 consumer, no more</span></div>
+    <div class="stat"><b data-count="64">0</b><span>bytes: the separation between the data of the two sides</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations (in the run phase)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/container/SpscQueue.hpp</code> (header only), tests: <code>Src/RtBase/tests/container/SpscQueueTest.cpp</code> (including a load test with two real threads). For a single thread <a href="StaticQueue.html"><code>rt::StaticQueue</code></a>, to keep a history <a href="RingBuffer.html"><code>rt::RingBuffer</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">An interrupt handler cannot take a lock: the task that holds the lock cannot run, so the handler waits forever. Nor do we want a high-priority thread to wait for a low-priority one. What is needed is a structure that passes data between the two sides without a lock.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ a queue with a lock, from an interrupt</span><span>deadlock</span></div>
+<pre class="hl">void OnAdcInterrupt()
+{
+    // take the lock: if the task holds it at that moment
+    // the interrupt waits forever
+    queue.PushBack(ReadAdc());
+}
+
+// A StaticQueue without a lock or protection: both sides
+// change the same counter, and the queue breaks.</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::SpscQueue</span><span>lock-free, a fixed number of steps</span></div>
+<pre class="hl">#include &lt;rt/container/SpscQueue.hpp&gt;
+
+rt::SpscQueue&lt;Sample, 64&gt; samples;
+
+void OnAdcInterrupt()                     // the single producer
+{
+    static_cast&lt;void&gt;(samples.TryPush(ReadAdc()));
+}                                         // full: it is counted</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Producer</button><button>Consumer</button><button>Monitoring</button><button>Moving ownership</button><button>Capacity at start-up</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/SpscQueue.hpp&gt;
+
+rt::SpscQueue&lt;Sample, 64&gt; samples;
+
+// Only the producer side calls it.
+if (!samples.TryPush(sample))            // copies or moves
+{
+    // Full: the element did not get in, GetRejectedCount() went up by one. Not an error; what to do is up to you.
+}
+
+const bool added{samples.TryEmplace(timestamp, value)};   // constructs in place
+
+// The result is [[nodiscard]]. If you drop it on purpose, write so explicitly:
+static_cast&lt;void&gt;(samples.TryPush(sample));</pre></div>
+    <div class="tab">
+<pre class="hl">// Only the consumer side calls it.
+Sample sample;
+while (samples.TryPop(sample))           // empty: false, sample is not touched
+{
+    Process(sample);
+}
+
+// A consumer that wants to wait uses its own wake-up (an RtOs semaphore, a periodic step):
+// this type never waits.</pre></div>
+    <div class="tab">
+<pre class="hl">// These three can be read from any thread.
+const std::size_t rejected{samples.GetRejectedCount()};   // those that could not get in because it was full
+const std::size_t waiting{samples.GetApproximateSize()};  // approximate: it may have changed while you were reading
+const std::size_t capacity{samples.GetCapacity()};
+
+// There is no size(), empty(), iteration, operator[] or Clear(): the other side may be changing the queue
+// at that moment. Is it empty? TryPop tells you. Is it full? TryPush tells you.</pre></div>
+    <div class="tab">
+<pre class="hl">// Pass large data without copying it: the object stays in the pool, the queue carries the ownership.
+#include &lt;rt/memory/SharedPool.hpp&gt;
+
+rt::SharedPool&lt;Frame, 8&gt; pool;
+rt::SpscQueue&lt;rt::Owned&lt;Frame&gt;, 8&gt; frames;
+
+// Producer
+RT_TRY_ASSIGN(rt::Owned&lt;Frame&gt; frame, pool.Acquire());
+Fill(*frame);
+if (!frames.TryPush(std::move(frame)))
+{
+    // Full: we still have the frame, it was not moved.
+}
+
+// Consumer
+rt::Owned&lt;Frame&gt; received;
+if (frames.TryPop(received))
+{
+    Process(*received);
+}   // here received gives the object back to the pool</pre>
+<div class="tip"><b>✓</b><span>If the two sides are different threads, the pool must be an <a href="SharedPool.html"><code>rt::SharedPool</code></a>: the object can be given back from any thread. <code>rt::ObjectPool</code> is for a single thread.</span></div></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicSpscQueue&lt;Sample&gt; samples;
+
+rt::Status Filter::StartUp(const Config&amp; config)
+{
+    RT_TRY(samples.StartUp(config.SampleQueueLength));   // the only allocation is here
+    EnableAdcInterrupt();                                // only now does the producer start
+    return rt::Ok();
+}
+// StartUp() is not protected against the other side: first StartUp(), then the producer and the consumer.
+// TryPush before StartUp() is a programming error (RT_ASSERT).</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The queue has two position numbers. Only the producer writes <b>tail</b>: the place where the next element will be constructed. Only the consumer writes <b>head</b>: the next element to be taken. Each side writes its own number and only reads the other's; that is why no lock is needed. Below is an <code>rt::SpscQueue&lt;int, 4&gt;</code>; run the two sides separately. It behaves the same as the C++ code.</p>
+  <div class="card">
+    <div class="sides">
+      <div class="side"><h4>Producer (interrupt)</h4>
+        <div class="controls"><button class="btn pri" id="sPush">TryPush</button><button class="btn" id="sBurst">TryPush 3 times</button></div></div>
+      <div class="side"><h4>Consumer (task)</h4>
+        <div class="controls"><button class="btn pri" id="sPop">TryPop</button><button class="btn" id="sDrain">TryPop until empty</button></div></div>
+    </div>
+    <div class="cap">Places in memory: capacity 4, 5 places (solid frame: head, dashed frame: tail)</div>
+    <div class="slots" id="sSlots"></div>
+    <div class="out" id="sOut"></div>
+    <div class="controls"><button class="btn" id="sReset">Reset</button></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Why is one place always empty?</h3>
+      <p class="sub" style="margin:0"><code>head == tail</code> means "empty". If all places could be filled, a full queue would have <code>head == tail</code> too, and telling the two apart would need a counter that both sides write. Instead, the object holds <code>N + 1</code> places: you say <code>N</code>, and <code>N</code> elements fit.</p></div>
+    <div class="card"><h3>The order matters: construct first, then announce</h3>
+      <p class="sub" style="margin:0">The producer constructs the element, then advances <code>tail</code>. When the consumer sees the advanced <code>tail</code>, the element is ready. The consumer moves the element out and destroys it, then advances <code>head</code>; only after that does the producer use the place again.</p></div>
+    <div class="card"><h3>Separate cache lines</h3>
+      <p class="sub" style="margin:0">The data the producer writes and the data the consumer writes are in separate blocks aligned to 64 bytes. On the same line, every write would invalidate the other core's cache ("false sharing"). The price: about two lines of padding per object.</p></div>
+    <div class="card"><h3>Check at compile time</h3>
+      <p class="sub" style="margin:0">If <code>std::atomic&lt;std::size_t&gt;</code> is not lock-free on the target, the code does not compile (<code>static_assert</code>). The counter is written only by the producer, so it needs no read-modify-write instruction.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Exactly one producer, one consumer</h3><p class="sub" style="margin:0"><code>TryPush</code> / <code>TryEmplace</code> is always called by the same single side, <code>TryPop</code> always by the same single side. A second producer or consumer breaks the queue, and that cannot be checked: who is which side must be written down in the design.</p></div></div>
+    <div class="step"><div><h3>Full and empty are normal</h3><p class="sub" style="margin:0">Both return <code>false</code>; no call waits. The producer decides what to do when the queue is full: drop and count (the only choice in an interrupt), or try again later.</p></div></div>
+    <div class="step"><div><h3>Watch the rejected ones</h3><p class="sub" style="margin:0">If <code>GetRejectedCount()</code> goes up, the consumer cannot keep up or the capacity is too small. Add the counter to your diagnostic output.</p></div></div>
+    <div class="step"><div><h3>Do not decide by the approximate size</h3><p class="sub" style="margin:0"><code>GetApproximateSize()</code> may be out of date the moment it returns. It is for monitoring; for a decision such as "if it is empty, do this", use the result of <code>TryPop</code>.</p></div></div>
+    <div class="step"><div><h3>Building and destroying belong to one side</h3><p class="sub" style="margin:0">While <code>DynamicSpscQueue::StartUp()</code> or the destructor runs, the other side must not touch the queue: first build it, then enable the interrupt; first stop the producer, then destroy it.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>The constructor, move assignment and destructor of the element type run in the context of the calling side: if the producer is an interrupt, <code>T</code>'s constructor runs in the interrupt. Use types that are short and do not wait.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Who calls it</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>TryPush</code>, <code>TryEmplace</code></td><td class="yes">✓</td><td>producer (may be an interrupt)</td><td>A fixed number of steps: two atomic reads, one constructor, one atomic write. No lock and no loop.</td></tr>
+      <tr><td><code>TryPop</code></td><td class="yes">✓</td><td>consumer</td><td>A fixed number of steps: two atomic reads, a move assignment, a destructor, one atomic write.</td></tr>
+      <tr><td><code>GetRejectedCount</code>, <code>GetApproximateSize</code>, <code>GetCapacity</code></td><td class="yes">✓</td><td>anyone</td><td>Atomic read.</td></tr>
+      <tr><td>Destructor</td><td class="mid">~</td><td>one side</td><td>O(n): destroys the remaining elements; the other side must have stopped.</td></tr>
+      <tr><td><code>DynamicSpscQueue::StartUp</code></td><td class="no">✗</td><td>one side</td><td>Allocates memory; only in the start-up phase, before the other side starts.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why <code>bool</code> and not <code>rt::Status</code>?</h3><div class="why"><p>Full and empty are not errors but normal conditions met in every loop. Carrying an error object in an interrupt handler makes no sense either. There are two results: it got in or it did not.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are there no <code>size()</code> and <code>Clear()</code>?</h3><div class="why"><p>An exact size needs reading the numbers of both sides at the same moment; without a lock that is not possible. <code>Clear()</code> would write both numbers. A function that does not exist cannot be misused; the approximate one says so in its name.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why every movable type and not only plain data?</h3><div class="why"><p>So that elements which carry ownership, such as <code>rt::Owned&lt;T&gt;</code>, can pass through the queue. The element is constructed in place, and is moved out and destroyed when it is taken; for plain data this is nothing but a copy.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no form that overwrites?</h3><div class="why"><p>To overwrite the oldest, the producer would have to advance <code>head</code> as well; then both sides write the same number and the consumer could read half an element. A lock-free "last value" structure is a design of its own.</p></div></div>
+  </div>
+  <div class="note"><b>ℹ</b><span>A queue with several producers: <a href="MpscQueue.html"><code>rt::MpscQueue</code></a>. Taking with a wait: <a href="MessageQueue.html"><code>rt::os::MessageQueue</code></a>.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">The producer thread sends 100 000 readings, the main thread collects them. There is no lock between them; the queue has 64 elements.</p>
+  <div class="codehead"><span>SpscQueueExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A producer thread sends readings, a consumer collects them. No lock.
+#include &lt;rt/container/SpscQueue.hpp&gt;
+
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+
+constexpr int SampleCount = 100000;
+
+rt::SpscQueue&lt;int, 64&gt; samples; // only ONE producer and ONE consumer
+
+void Produce() // producer side: only TryPush
+{
+    for (int value = 1; value &lt;= SampleCount; ++value)
+    {
+        while (!samples.TryPush(value)) // full: try again until the consumer makes room
+        {
+            std::this_thread::yield();
+        }
+    }
+}
+
+int main()
+{
+    std::thread producer{&amp;Produce};
+
+    long long sum = 0;
+    int receivedCount = 0;
+    int previous = 0;
+    bool isInOrder = true;
+    while (receivedCount &lt; SampleCount) // consumer side: only TryPop
+    {
+        int value = 0;
+        if (!samples.TryPop(value)) // empty: not an error, look again later
+        {
+            std::this_thread::yield();
+            continue;
+        }
+        isInOrder = isInOrder &amp;&amp; value == previous + 1;
+        previous = value;
+        sum += value;
+        ++receivedCount;
+    }
+    producer.join();
+
+    std::printf("received: %d, in order: %s\n", receivedCount, isInOrder ? "yes" : "no");
+    std::printf("sum: %lld (expected %lld)\n", sum, static_cast&lt;long long&gt;(SampleCount) * (SampleCount + 1) / 2);
+    std::printf("left in the queue: %zu\n", samples.GetApproximateSize());
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>received: 100000, in order: yes
+sum: 5000050000 (expected 5000050000)
+left in the queue: 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> No element was lost and the order was kept. <code>TryPush</code> on a full queue and <code>TryPop</code> on an empty one return <code>false</code>; neither is an error, both are normal. A real producer (an interrupt, for example) drops the reading instead of trying again, and <code>GetRejectedCount()</code> counts it.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · SpscQueue · code: <code>Src/RtBase/include/rt/container/SpscQueue.hpp</code> · <a href="index.html">All components</a></footer>
+
+<script>
+"use strict";
+// Model: rt::SpscQueue<int, 4>. The same behaviour as SpscQueue.hpp: capacity + 1 places, head and tail.
+(function () {
+  const SLOT_COUNT = 5;
+  let cells, head, tail, rejected, nextValue, lastNote;
+  function reset() { cells = new Array(SLOT_COUNT).fill(null); head = 0; tail = 0; rejected = 0; nextValue = 1; lastNote = "ready"; }
+  function next(index) { return index + 1 === SLOT_COUNT ? 0 : index + 1; }
+  function tryPush() {
+    const value = nextValue;
+    if (next(tail) === head) { ++rejected; lastNote = "TryPush(" + value + ") → false (full), rejected " + rejected; return false; }
+    cells[tail] = value; tail = next(tail); ++nextValue;
+    lastNote = "TryPush(" + value + ") → true";
+    return true;
+  }
+  function tryPop() {
+    if (head === tail) { lastNote = "TryPop → false (empty)"; return false; }
+    lastNote = "TryPop → true, out = " + cells[head];
+    cells[head] = null; head = next(head);
+    return true;
+  }
+  function size() { return tail >= head ? tail - head : tail + SLOT_COUNT - head; }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const box = document.getElementById("sSlots");
+    box.innerHTML = "";
+    cells.forEach(function (value, index) {
+      const cell = document.createElement("div");
+      cell.className = "slot" + (value !== null ? " used" : "") + (index === head ? " front" : "") + (index === tail && index !== head ? " tail" : "");
+      cell.textContent = "place " + index + " · " + (value !== null ? value : "empty") + (index === head ? " · head" : "") + (index === tail ? " · tail" : "");
+      box.appendChild(cell);
+    });
+    document.getElementById("sOut").innerHTML =
+      row("last operation", lastNote) +
+      row("head · tail", head + " · " + tail) +
+      row("waiting · capacity", size() + " · " + (SLOT_COUNT - 1)) +
+      row("rejected", rejected);
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("sPush", tryPush);
+  on("sBurst", function () { let added = 0; for (let i = 0; i < 3; ++i) { if (tryPush()) { ++added; } } lastNote = "TryPush 3 times: " + added + " got in, " + (3 - added) + " rejected"; });
+  on("sPop", tryPop);
+  on("sDrain", function () { let taken = 0; while (tryPop()) { ++taken; } lastNote = "TryPop × " + taken + ", then false (empty)"; });
+  on("sReset", reset);
+  reset(); tryPush(); tryPush(); lastNote = "two elements added"; render();
+})();
+</script>
+</body>
+</html>

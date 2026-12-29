@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · WallClock</title>
+<link rel="alternate" hreflang="tr" href="../WallClock.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>WallClock<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · WALLCLOCK</div>
+  <h1>What day is it today?<br><span class="grad">The calendar clock, UTC</span></h1>
+  <p class="lead"><code>rt::os::WallClock::Now()</code> gives the calendar time of the moment as an <a href="WallTime.html"><code>rt::WallTime</code></a>, always in UTC. It is for timestamps that people will read and that will be compared between machines; it is not for measuring durations.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>function: Now()</span></div><div class="stat"><b data-count="0">0</b><span>objects to set up</span></div><div class="stat"><b data-count="0">0</b><span>heap allocations</span></div><div class="stat"><b data-count="2">0</b><span>back ends: POSIX and Windows</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/WallClock.h</code>, back ends: <code>Src/RtOs/src/posix/WallClock.cpp</code> and <code>src/windows/WallClock.cpp</code>, tests: <code>Src/RtOs/tests/WallClockTest.cpp</code>. The value type is in RtBase: <a href="WallTime.html">the WallTime page</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">A log line or a record must answer the question "when" with the calendar. The calendar clock of every operating system is a different API, and counts from a different year and in a different unit. Here it is one call, and its result is a typed value: <a href="WallTime.html"><code>rt::WallTime</code></a>, always in UTC.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Calls that depend on the platform</span><span>another unit in every place</span></div>
+<pre class="hl">#ifdef _WIN32
+FILETIME stamp;                    // 100 ns since 1601
+GetSystemTimeAsFileTime(&amp;stamp);
+#else
+timespec stamp;                    // s + ns since 1970
+clock_gettime(CLOCK_REALTIME, &amp;stamp);
+#endif</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::WallClock</span><span>one call, one type</span></div>
+<pre class="hl">#include &lt;rt/os/WallClock.h&gt;
+
+const rt::WallTime stamp{rt::os::WallClock::Now()};
+// time since 1970, UTC, the same on every target</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Timestamp</button><button>Write in local time</button><button>A date for a file name</button><button>Use the two clocks together</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/WallClock.h&gt;
+
+// Put the calendar time into the record.
+record.Stamp = rt::os::WallClock::Now();</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/text/TextBuilder.h&gt;
+
+using namespace rt::literals;
+
+std::array&lt;char, 64&gt; buffer{};
+rt::TextBuilder text{buffer};
+text &lt;&lt; rt::InZone(rt::os::WallClock::Now(), 3_h) &lt;&lt; " motor ready";
+// "2026-12-24 15:04:31.250123+03:00 motor ready"</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::CalendarTime today{rt::os::WallClock::Now().ToCalendar(3_h)};
+
+rt::FixedString&lt;32&gt; name;
+rt::TextBuilder text{name};
+text &lt;&lt; "record-" &lt;&lt; today.Year &lt;&lt; "-" &lt;&lt; rt::Dec(today.Month, 2, '0') &lt;&lt; "-" &lt;&lt; rt::Dec(today.Day, 2, '0') &lt;&lt; ".bin";
+// "record-2026-12-24.bin"</pre></div>
+    <div class="tab">
+<pre class="hl">// The calendar time of the event is needed, but the RT thread does not want to read a second clock:
+// take the difference of the two clocks once at the start, then read only the monotonic clock.
+const rt::Duration wallAtZero{rt::os::WallClock::Now().GetSinceEpoch() -
+                              rt::os::MonotonicClock::Now().GetSinceEpoch()};
+
+const rt::TimePoint event{rt::os::MonotonicClock::Now()};   // at the moment of the event
+// ... later, in another thread:
+const rt::WallTime eventTime{rt::WallTime::FromSinceEpoch(event.GetSinceEpoch() + wallAtZero)};</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>The method in the last tab is what the Logger does: the caller takes only the monotonic time, and the Logger thread computes the calendar time.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The clock belongs to the operating system; <code>Now()</code> reads it at every call. There is no object to set up, no start step and no stored state. <code>WallClock.h</code> includes no operating system header.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>POSIX (Linux, custom OS)</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td>Source</td><td><code>clock_gettime(CLOCK_REALTIME)</code></td><td><code>GetSystemTimePreciseAsFileTime</code></td></tr>
+      <tr><td>Count</td><td>Seconds and nanoseconds since 1970</td><td>Steps of 100 ns since 1601; converted to 1970</td></tr>
+      <tr><td>Step</td><td>Linux: nanoseconds</td><td>100 ns</td></tr>
+      <tr><td>Time zone</td><td colspan="2">Not read: the result is always UTC.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>On the custom OS this clock has not been tried yet; the source of calendar time there (ETI / NVRAM) is an open question.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Do not measure durations or compute deadlines</h3><p class="sub" style="margin:0">When somebody sets the clock or a time service synchronises it, this clock jumps forward or back. The difference of two readings in a row can be negative. For these there is <a href="MonotonicClock.html"><code>rt::os::MonotonicClock</code></a>.</p></div></div>
+    <div class="step"><div><h3>Do not trust it before it is set</h3><p class="sub" style="margin:0">A system without a real-time clock, or with a dead battery, shows an old date at boot. For the order of records rely on a sequence number or the monotonic time, not on the timestamp.</p></div></div>
+    <div class="step"><div><h3>You give the offset for local time</h3><p class="sub" style="margin:0">The time zone setting of the machine is not read. The offset comes from the configuration and is added with <code>rt::InZone()</code> or <code>ToCalendar(offset)</code>.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>WallClock::Now()</code></td><td class="yes">✓</td><td>Does not wait, takes no lock, uses no heap. Can be called from any thread.</td></tr>
+      <tr><td><code>WallTime</code> arithmetic and writing it as text</td><td class="yes">✓</td><td>Integer operations only: <a href="WallTime.html">the WallTime page</a>.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>If the operating system cannot read the clock, that is a programming error or a broken system, and it stops with <code>RT_ASSERT</code>; <code>Now()</code> returns no error.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why a separate clock?</h3><div class="why"><p>The monotonic clock does not go back but does not know the date; the calendar clock knows the date but jumps. Two separate classes and two separate value types catch the use of the wrong clock at compile time.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a static function?</h3><div class="why"><p>The same reason as for <code>MonotonicClock</code>: there is one clock and it belongs to the operating system; an object would be a parameter to be carried into every class.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the time zone of the machine not read?</h3><div class="why"><p>The time zone setting changes from target to target, may be missing on the custom OS, and reading it may need file access. The offset comes from the application's configuration; the code behaves the same on every target.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> setting the clock, the time source on the custom OS, a fake clock for tests.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A timestamp is taken and turned into text with the local offset; the duration is measured with the monotonic clock. So that the output is the same at every run, the program prints the results of comparisons, not the date.</p>
+  <div class="codehead"><span>WallClockExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Puts the calendar time into a record; measures the duration with the monotonic clock.
+#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/os/WallClock.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+#include &lt;rt/time/WallTime.h&gt;
+
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+int main()
+{
+    // Timestamp: the value that people will read and that is compared with another machine.
+    const rt::WallTime stamp{rt::os::WallClock::Now()};
+    const rt::CalendarTime calendar{stamp.ToCalendar()};
+    std::printf("year 2024 or later: %s\n", calendar.Year &gt;= 2024 ? "yes" : "no");
+
+    // Local time: the fixed offset from the configuration is added; the moment does not change.
+    const rt::Duration localOffset{3_h};
+    rt::FixedString&lt;48&gt; text;
+    rt::TextBuilder builder{text};
+    builder &lt;&lt; rt::InZone(stamp, localOffset);
+    std::printf("text length: %d characters\n",
+                static_cast&lt;int&gt;(text.GetView().size())); // 2026-12-24 15:04:31.250123+03:00
+    std::printf("local time is 3 hours ahead of UTC: %s\n",
+                stamp.ToCalendar(localOffset).Hour == (calendar.Hour + 3) % 24 ? "yes" : "no");
+
+    // Measuring a duration is the monotonic clock's job: the calendar clock jumps if it is set.
+    const rt::TimePoint start{rt::os::MonotonicClock::Now()};
+    while (rt::os::MonotonicClock::Now() - start &lt; 2_ms) // ends: the clock advances
+    {
+    }
+    const rt::Duration elapsed{rt::os::MonotonicClock::Now() - start};
+    std::printf("measured duration is at least 2 ms: %s\n", elapsed &gt;= 2_ms ? "yes" : "no");
+
+    // The calendar clock advanced in the meantime too (unless somebody set it back).
+    std::printf("calendar clock advanced: %s\n", rt::os::WallClock::Now() &gt;= stamp ? "yes" : "no");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>year 2024 or later: yes
+text length: 32 characters
+local time is 3 hours ahead of UTC: yes
+measured duration is at least 2 ms: yes
+calendar clock advanced: yes</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The timestamp comes from the <code>WallClock</code>, the duration from the <code>MonotonicClock</code>; the two are separate types and cannot be subtracted from each other. Local time is an offset added to the same moment. The last line is true "unless somebody set the clock back": that is why this clock is not trusted for durations.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · WallClock · code: <code>Src/RtOs/include/rt/os/WallClock.h</code> · <a href="index.html">All components</a></footer>
+</body>
+</html>

@@ -36,13 +36,16 @@ hariç). Güncellemek için sayfaları ve `Assets/` klasörünü yeniden kopyala
 kaynaktan ayrılır: üst çubukta Dokümantasyon sayfasına dönüş bağlantısı vardır, bağlantılar API ve
 Bileşen başlıklarına ayrılmıştır, bileşenler konularına göre gruplanmıştır ve alt bilgi farklıdır. Bu dosyanın
 üstüne kaynaktaki index.html'i kopyalama. Yeni bir bileşen sayfası gelince kartını `rtframework/index.html`
-içinde uyan gruba ekle; kökteki `index.html` artık bileşen listelemez.
+ve İngilizce eşi `rtframework/en/index.html` içinde uyan gruba ekle; kökteki `index.html` artık bileşen listelemez.
 
 `rtframework/Tasarim/` bu sitenindir, RtFramework deposundan gelmez: ana sayfanın açık / koyu düğmesinin yanındaki
 menüden seçilen tasarımları (Halkalar, Bağlantılar, Rota, Komut satırı, Periyodik tablo) çizer. Bileşenleri
 `index.html` içindeki kartlardan okur, yeni kart bütün tasarımlarda görünür. Hangi bileşenin neye dayandığı
 `Tasarim/Iliski.js` içindedir ve elle eklenir. Bu klasörde bir dosya değişince `index.html` içindeki `?v=` sayısını ve
 `Tasarim.js` içindeki `SURUM` değerini artır. Yazı tipleri SIL OFL 1.1 lisanslıdır.
+
+`rtframework/en/` aynı sayfaların İngilizcesidir (`en/index.html` da kaynaktan ayrılır). Dil düğmesi temanın yanındadır; son
+seçilen dil hatırlanır. `Tasarim/` dosyalarında görünen her metin iki dilde durur: `d("Türkçe", "English")`.
 
 ## supervisor/ klasörü
 
