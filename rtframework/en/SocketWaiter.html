@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<title>RtFramework · SocketWaiter</title>
+<link rel="alternate" hreflang="tr" href="../SocketWaiter.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>SocketWaiter<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS</div>
+  <h1>One thread,<br><span class="grad">many sockets</span></h1>
+  <p class="lead"><code>rt::os::SocketWaiter</code> lets one thread wait for many sockets at once: it wakes when data arrives on one of them, when a client connects or when another thread calls <code>Wake()</code>.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="32">0</b><span>most sockets of one wait</span></div>
+    <div class="stat"><b data-count="3">0</b><span>types: TcpStream, TcpListener, UdpSocket</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use</span></div>
+    <div class="stat"><b data-count="0">0</b><span>lost <code>Wake()</code> calls</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/</code>, tests: <code>Src/RtOs/tests/</code>, CMake: <code>Rt::Os</code>. Tested on Linux; not yet run on Windows. For messages over TCP there are ready classes: <a href="TcpClient.html">TcpClient, TcpServer</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">A thread that waits on one socket cannot look at the others. A thread for each socket costs memory, and looking at them in turn with short timeouts costs delay. And there has to be a way to tell the waiting thread to stop.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ in turn</span><span>20 ms each round</span></div>
+<pre class="hl">while (!stop)
+{
+    commands.TryReceiveFor(buffer, 10_ms);
+    measurements.TryReceiveFor(buffer, 10_ms);
+}   // late even when data is there</pre></div>
+    <div class="good"><div class="codehead"><span>✓ SocketWaiter</span><span>all at once</span></div>
+<pre class="hl">while (!stop)
+{
+    TakeAll(commands);
+    TakeAll(measurements);
+    RT_TRY(waiter.WaitUntil(rt::TimePoint::Max()));
+}</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Set up</button><button>Wait</button><button>Wake</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/SocketWaiter.h&gt;
+
+rt::os::SocketWaiter waiter;
+RT_TRY(waiter.StartUp());                     // startup phase
+
+waiter.AddSocket(commands);                   // UdpSocket: when a datagram arrives
+waiter.AddListener(listener);                 // TcpListener: when a client connects
+waiter.AddStream(link, false);                // TcpStream: when data arrives or the connection ends</pre></div>
+    <div class="tab">
+<pre class="hl">// When connections come and go, the list is made anew each time round.
+waiter.Clear();
+waiter.AddListener(listener);
+waiter.AddStream(link, hasMoreToSend);        // true: also when there is room to send
+
+const rt::Status waited{waiter.WaitUntil(nextTimer)};
+if (waited.HasFailed() &amp;&amp; !waited.HasFailedWith(rt::ErrKind::Timeout))
+{
+    return waited;                            // an error of the operating system
+}
+// Ok or Timeout: look at all of them with the forms that never wait</pre></div>
+    <div class="tab">
+<pre class="hl">// Another thread: leave the work first, then wake.
+isStopping.store(true);
+waiter.Wake();                                // does not wait, is never lost
+thread.Join();</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does one round go?</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Wait</h3><p class="sub" style="margin:0">The thread waits for all sockets with one call to the operating system. One more socket in the list belongs to the object itself.</p></div></div>
+    <div class="step"><div><h3>Wake up</h3><p class="sub" style="margin:0"><code>Wake()</code> sends one byte to that socket through loopback. While a wake-up is on its way, a second <code>Wake()</code> sends nothing: several count as one.</p></div></div>
+    <div class="step"><div><h3>Look at all</h3><p class="sub" style="margin:0"><code>Ok</code> means "worth looking"; it does not say which socket, and may come without a reason. Try each with <code>TryReceive()</code>, <code>TryAccept()</code>, <code>TrySendSome()</code>; <code>WouldBlock</code> is normal here.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">What does <code>WaitUntil()</code> return?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Result</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>Ok</code></td><td>Look at the sockets and at what other threads have left.</td></tr>
+      <tr><td><code>Timeout</code></td><td>The deadline has come. Time for what you do at certain times.</td></tr>
+      <tr><td>another error</td><td>An error of the operating system; trying again mostly changes nothing.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Use the forms that do not wait</h3><p class="sub" style="margin:0">After the wait, a call that waits, such as <code>Receive()</code>, makes the other sockets wait again.</p></div></div>
+    <div class="step"><div><h3><code>isWaitingForRoom</code> true only when needed</h3><p class="sub" style="margin:0">A stream with room ends the wait at once. With true and nothing to send, the thread turns without a pause.</p></div></div>
+    <div class="step"><div><h3>Take a closed socket off the list</h3><p class="sub" style="margin:0">The sockets that were added stay open until the wait is over. When one is closed, make the list anew with <code>Clear()</code>.</p></div></div>
+    <div class="step"><div><h3>One thread waits, everybody wakes</h3><p class="sub" style="margin:0">Adding and waiting belong to one thread; <code>Wake()</code> may be called from any.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe in an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>AddStream()</code>, <code>AddListener()</code>, <code>AddSocket()</code>, <code>Clear()</code></td><td class="yes">✓</td><td>Only change the list in the object.</td></tr>
+      <tr><td><code>Wake()</code></td><td class="mid">~</td><td>Does not wait; but mostly makes a system call.</td></tr>
+      <tr><td><code>WaitUntil()</code></td><td class="no">✗</td><td>Waits. A job for an I/O thread.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">Short reasons: why like this, and why not another way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why does it not say which socket is ready?</h3><div class="why"><p>Looking at 32 sockets at most is cheap, and one that seemed ready can still be empty. A loop that looks at all of them is right in both cases.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>What about a system that cannot wait for several sockets?</h3><div class="why"><p>The wait becomes a sleep of a millisecond that returns <code>Ok</code>. The same loop works there, a little later and with a little more processor time.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>Wake()</code> use a socket?</h3><div class="why"><p>The wait of Windows takes nothing but sockets. One way behaves the same on every platform.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are there no callbacks?</h3><div class="why"><p>The owner of the loop decides what to do; order and priority are plain to see in the code.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to end</h2>
+  <p class="sub">One thread waits for two UDP sockets; main sends to both in turn and at last wakes the thread to stop it.</p>
+  <div class="codehead"><span>SocketWaiterExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// One thread waits for two UDP sockets at once; another thread gives it something to do and wakes it.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Ipv4Endpoint.h&gt;
+#include &lt;rt/os/SocketWaiter.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/os/Thread.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/os/UdpSocket.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;array&gt;
+#include &lt;atomic&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+class Receiver
+{
+public:
+    rt::Status StartUp()
+    {
+        const rt::os::Ipv4Endpoint anyPort{rt::os::Ipv4Address::Loopback(), 0};
+        RT_TRY(commands.StartUp({.LocalEndpoint = anyPort}));
+        RT_TRY(measurements.StartUp({.LocalEndpoint = anyPort}));
+        RT_TRY(waiter.StartUp());
+        waiter.AddSocket(commands); // the list stays from one wait to the next
+        waiter.AddSocket(measurements);
+        return thread.StartUp(
+            {.Name = "receiver", .Priority = rt::os::ThreadPriority::Normal()},
+            [](void* context) { static_cast&lt;Receiver*&gt;(context)-&gt;Run(); }, this);
+    }
+
+    void Stop() // from another thread: first say what is wanted, then Wake()
+    {
+        isStopping.store(true);
+        waiter.Wake();
+        thread.Join();
+    }
+
+    rt::os::Ipv4Endpoint GetCommandEndpoint() const { return commands.GetLocalEndpoint(); }
+    rt::os::Ipv4Endpoint GetMeasurementEndpoint() const { return measurements.GetLocalEndpoint(); }
+    int GetReceivedCount() const { return receivedCount.load(); }
+
+private:
+    void Run()
+    {
+        while (!isStopping.load()) // ends when Stop() is called
+        {
+            TakeAll(commands, "command");
+            TakeAll(measurements, "measurement");
+            // It does not say which socket is ready: Ok means "look". Timeout cannot happen here.
+            if (!waiter.WaitUntil(rt::TimePoint::Max()).IsOk())
+            {
+                return;
+            }
+        }
+        std::printf("[receiver] was woken and stopped\n");
+    }
+
+    void TakeAll(rt::os::UdpSocket&amp; socket, const char* name)
+    {
+        std::array&lt;std::byte, 16&gt; buffer{};
+        while (socket.TryReceive(buffer).IsOk()) // ends when the socket is empty (WouldBlock)
+        {
+            std::printf("[receiver] %s: %d\n", name, std::to_integer&lt;int&gt;(buffer[0]));
+            receivedCount.fetch_add(1);
+        }
+    }
+
+    rt::os::UdpSocket commands;
+    rt::os::UdpSocket measurements;
+    rt::os::SocketWaiter waiter;
+    std::atomic&lt;bool&gt; isStopping{false};
+    std::atomic&lt;int&gt; receivedCount{0};
+    rt::os::Thread thread;
+};
+
+// Sends one byte and waits until it was received, so that the order of the output is certain.
+bool SendAndWait(rt::os::UdpSocket&amp; sender, const rt::os::Ipv4Endpoint&amp; target, int value, const Receiver&amp; receiver)
+{
+    const int before{receiver.GetReceivedCount()};
+    const std::array&lt;std::byte, 1&gt; data{static_cast&lt;std::byte&gt;(value)};
+    if (!sender.SendTo(data, target).IsOk())
+    {
+        return false;
+    }
+    while (receiver.GetReceivedCount() == before) // ends: no datagram is lost on loopback
+    {
+        rt::os::ThisThread::YieldNow();
+    }
+    return true;
+}
+
+int main()
+{
+    Receiver receiver;
+    rt::os::UdpSocket sender;
+    if (!sender.StartUp({}).IsOk() || !receiver.StartUp().IsOk())
+    {
+        return 1;
+    }
+    const bool isSent{SendAndWait(sender, receiver.GetMeasurementEndpoint(), 21, receiver) &amp;&amp;
+                      SendAndWait(sender, receiver.GetCommandEndpoint(), 7, receiver) &amp;&amp;
+                      SendAndWait(sender, receiver.GetMeasurementEndpoint(), 22, receiver)};
+    receiver.Stop();
+    return isSent ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>[receiver] measurement: 21
+[receiver] command: 7
+[receiver] measurement: 22
+[receiver] was woken and stopped</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> The loop looks first and then waits, so a datagram that came before the thread is seen too. <code>Stop()</code> writes the flag first and then wakes; the other way round, the thread could sleep again without seeing it.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · SocketWaiter · code: <code>Src/RtOs/include/rt/os/SocketWaiter.h</code> · <a href="index.html">All components</a></footer>
+</body>
+</html>

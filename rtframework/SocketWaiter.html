@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<title>RtFramework · SocketWaiter</title>
+<link rel="alternate" hreflang="en" href="en/SocketWaiter.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>SocketWaiter<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS</div>
+  <h1>Tek thread,<br><span class="grad">birçok socket</span></h1>
+  <p class="lead"><code>rt::os::SocketWaiter</code> bir thread'in aynı anda birçok socket'i beklemesini sağlar: birine veri gelince, bir client bağlanınca ya da başka bir thread <code>Wake()</code> deyince uyanır.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="32">0</b><span>bir beklemede en çok socket</span></div>
+    <div class="stat"><b data-count="3">0</b><span>tür: TcpStream, TcpListener, UdpSocket</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap kullanımı</span></div>
+    <div class="stat"><b data-count="0">0</b><span>kaybolan <code>Wake()</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/</code>, testler: <code>Src/RtOs/tests/</code>, CMake: <code>Rt::Os</code>. Linux'ta test edildi; Windows'ta henüz çalıştırılmadı. TCP üzerinden mesaj için hazır class'lar: <a href="TcpClient.html">TcpClient, TcpServer</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bir socket'te bekleyen thread ötekilere bakamaz. Her socket'e bir thread vermek ya da kısa timeout'larla sırayla bakmak ise ya bellek ya gecikme demektir. Üstelik beklemedeki thread'e "dur" demenin de bir yolu gerekir.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ sırayla</span><span>her tur 20 ms</span></div>
+<pre class="hl">while (!stop)
+{
+    commands.TryReceiveFor(buffer, 10_ms);
+    measurements.TryReceiveFor(buffer, 10_ms);
+}   // veri beklerken bile gecikir</pre></div>
+    <div class="good"><div class="codehead"><span>✓ SocketWaiter</span><span>hepsini birden</span></div>
+<pre class="hl">while (!stop)
+{
+    TakeAll(commands);
+    TakeAll(measurements);
+    RT_TRY(waiter.WaitUntil(rt::TimePoint::Max()));
+}</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Kur</button><button>Bekle</button><button>Uyandır</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/SocketWaiter.h&gt;
+
+rt::os::SocketWaiter waiter;
+RT_TRY(waiter.StartUp());                     // startup phase
+
+waiter.AddSocket(commands);                   // UdpSocket: datagram gelince
+waiter.AddListener(listener);                 // TcpListener: client bağlanınca
+waiter.AddStream(link, false);                // TcpStream: veri gelince ya da bağlantı bitince</pre></div>
+    <div class="tab">
+<pre class="hl">// Bağlantılar değişiyorsa liste her turda yeniden kurulur.
+waiter.Clear();
+waiter.AddListener(listener);
+waiter.AddStream(link, hasMoreToSend);        // true: gönderecek yer açılınca da
+
+const rt::Status waited{waiter.WaitUntil(nextTimer)};
+if (waited.HasFailed() &amp;&amp; !waited.HasFailedWith(rt::ErrKind::Timeout))
+{
+    return waited;                            // işletim sisteminin hatası
+}
+// Ok ya da Timeout: hepsine hiç beklemeyen formlarla bak</pre></div>
+    <div class="tab">
+<pre class="hl">// Başka bir thread: önce işi bırak, sonra uyandır.
+isStopping.store(true);
+waiter.Wake();                                // beklemez, kaybolmaz
+thread.Join();</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Bir tur nasıl geçer?</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Bekle</h3><p class="sub" style="margin:0">Thread bütün socket'leri işletim sisteminden tek çağrıyla bekler. Listede bir tane de nesnenin kendi socket'i vardır.</p></div></div>
+    <div class="step"><div><h3>Uyan</h3><p class="sub" style="margin:0"><code>Wake()</code> o socket'e loopback üzerinden bir byte gönderir. Uyanma beklerken ikinci bir <code>Wake()</code> yeni byte göndermez: art arda gelenler tek uyanma sayılır.</p></div></div>
+    <div class="step"><div><h3>Hepsine bak</h3><p class="sub" style="margin:0"><code>Ok</code> "bakmaya değer" demektir; hangi socket olduğunu söylemez ve nedensiz de gelebilir. Her socket'i <code>TryReceive()</code>, <code>TryAccept()</code>, <code>TrySendSome()</code> ile dene; <code>WouldBlock</code> burada normaldir.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px"><code>WaitUntil()</code> ne döner?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Sonuç</th><th>Anlamı</th></tr></thead>
+    <tbody>
+      <tr><td><code>Ok</code></td><td>Socket'lere ve başka thread'lerin bıraktığı işe bak.</td></tr>
+      <tr><td><code>Timeout</code></td><td>Deadline geldi. Zamanlı işlerinin sırası.</td></tr>
+      <tr><td>başka hata</td><td>İşletim sisteminin hatası; tekrarlamak çoğu zaman bir şey değiştirmez.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Beklemeyen formları kullan</h3><p class="sub" style="margin:0">Uyandıktan sonra <code>Receive()</code> gibi bekleyen bir çağrı öteki socket'leri yine bekletir.</p></div></div>
+    <div class="step"><div><h3><code>isWaitingForRoom</code> yalnızca gerekince true</h3><p class="sub" style="margin:0">Yeri olan bir stream beklemeyi hemen bitirir. Gönderecek bir şey yokken true verirsen thread durmadan döner.</p></div></div>
+    <div class="step"><div><h3>Kapattığın socket'i listeden çıkar</h3><p class="sub" style="margin:0">Eklenen socket'ler bekleme bitene kadar açık kalır. Biri kapanınca <code>Clear()</code> ile listeyi yeniden kur.</p></div></div>
+    <div class="step"><div><h3>Bir thread bekler, herkes uyandırır</h3><p class="sub" style="margin:0">Ekleme ve bekleme tek thread'indir; <code>Wake()</code> her thread'den çağrılabilir.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>AddStream()</code>, <code>AddListener()</code>, <code>AddSocket()</code>, <code>Clear()</code></td><td class="yes">✓</td><td>Yalnızca nesnedeki listeyi değiştirir.</td></tr>
+      <tr><td><code>Wake()</code></td><td class="mid">~</td><td>Beklemez; ama çoğu zaman bir system call yapar.</td></tr>
+      <tr><td><code>WaitUntil()</code></td><td class="no">✗</td><td>Bekler. Bir I/O thread'inin işidir.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden hangi socket'in hazır olduğunu söylemiyor?</h3><div class="why"><p>En çok 32 socket'e bakmak ucuzdur ve hazır görünen bir socket yine de boş çıkabilir. Her turda hepsine bakan bir loop iki durumda da doğrudur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Bütün socket'leri bekleyemeyen bir sistemde ne olur?</h3><div class="why"><p>Bekleme bir milisaniyelik bir uyku olur ve <code>Ok</code> döner. Aynı loop orada da çalışır; biraz daha geç ve biraz daha çok işlemci zamanıyla.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3><code>Wake()</code> neden bir socket kullanıyor?</h3><div class="why"><p>Windows'un bu bekleme çağrısı yalnızca socket kabul eder. Tek yöntem her platformda aynı davranır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden callback yok?</h3><div class="why"><p>Ne yapılacağına loop'un sahibi karar verir; sıra ve öncelik kodda açıkça görünür.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir thread iki UDP socket'ini bekler, main sırayla ikisine gönderir ve sonunda thread'i uyandırıp durdurur.</p>
+  <div class="codehead"><span>SocketWaiterExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir thread aynı anda iki UDP socket'ini bekler; başka bir thread de ona iş verip uyandırır.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Ipv4Endpoint.h&gt;
+#include &lt;rt/os/SocketWaiter.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/os/Thread.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/os/UdpSocket.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;array&gt;
+#include &lt;atomic&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+class Receiver
+{
+public:
+    rt::Status StartUp()
+    {
+        const rt::os::Ipv4Endpoint anyPort{rt::os::Ipv4Address::Loopback(), 0};
+        RT_TRY(commands.StartUp({.LocalEndpoint = anyPort}));
+        RT_TRY(measurements.StartUp({.LocalEndpoint = anyPort}));
+        RT_TRY(waiter.StartUp());
+        waiter.AddSocket(commands); // liste bir wait çağrısından ötekine kalır
+        waiter.AddSocket(measurements);
+        return thread.StartUp(
+            {.Name = "receiver", .Priority = rt::os::ThreadPriority::Normal()},
+            [](void* context) { static_cast&lt;Receiver*&gt;(context)-&gt;Run(); }, this);
+    }
+
+    void Stop() // başka bir thread'den: önce ne istendiği yazılır, sonra Wake()
+    {
+        isStopping.store(true);
+        waiter.Wake();
+        thread.Join();
+    }
+
+    rt::os::Ipv4Endpoint GetCommandEndpoint() const { return commands.GetLocalEndpoint(); }
+    rt::os::Ipv4Endpoint GetMeasurementEndpoint() const { return measurements.GetLocalEndpoint(); }
+    int GetReceivedCount() const { return receivedCount.load(); }
+
+private:
+    void Run()
+    {
+        while (!isStopping.load()) // biter: Stop() çağrılınca
+        {
+            TakeAll(commands, "command");
+            TakeAll(measurements, "measurement");
+            // Hangi socket'in hazır olduğunu söylemez: Ok "bak" demektir. Timeout burada olamaz.
+            if (!waiter.WaitUntil(rt::TimePoint::Max()).IsOk())
+            {
+                return;
+            }
+        }
+        std::printf("[receiver] uyandırıldı ve durdu\n");
+    }
+
+    void TakeAll(rt::os::UdpSocket&amp; socket, const char* name)
+    {
+        std::array&lt;std::byte, 16&gt; buffer{};
+        while (socket.TryReceive(buffer).IsOk()) // biter: socket boşalınca (WouldBlock)
+        {
+            std::printf("[receiver] %s: %d\n", name, std::to_integer&lt;int&gt;(buffer[0]));
+            receivedCount.fetch_add(1);
+        }
+    }
+
+    rt::os::UdpSocket commands;
+    rt::os::UdpSocket measurements;
+    rt::os::SocketWaiter waiter;
+    std::atomic&lt;bool&gt; isStopping{false};
+    std::atomic&lt;int&gt; receivedCount{0};
+    rt::os::Thread thread;
+};
+
+// Bir byte gönderir ve alındığını görene kadar bekler: çıktının sırası belli olsun.
+bool SendAndWait(rt::os::UdpSocket&amp; sender, const rt::os::Ipv4Endpoint&amp; target, int value, const Receiver&amp; receiver)
+{
+    const int before{receiver.GetReceivedCount()};
+    const std::array&lt;std::byte, 1&gt; data{static_cast&lt;std::byte&gt;(value)};
+    if (!sender.SendTo(data, target).IsOk())
+    {
+        return false;
+    }
+    while (receiver.GetReceivedCount() == before) // biter: loopback'te datagram kaybolmaz
+    {
+        rt::os::ThisThread::YieldNow();
+    }
+    return true;
+}
+
+int main()
+{
+    Receiver receiver;
+    rt::os::UdpSocket sender;
+    if (!sender.StartUp({}).IsOk() || !receiver.StartUp().IsOk())
+    {
+        return 1;
+    }
+    const bool isSent{SendAndWait(sender, receiver.GetMeasurementEndpoint(), 21, receiver) &amp;&amp;
+                      SendAndWait(sender, receiver.GetCommandEndpoint(), 7, receiver) &amp;&amp;
+                      SendAndWait(sender, receiver.GetMeasurementEndpoint(), 22, receiver)};
+    receiver.Stop();
+    return isSent ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>[receiver] measurement: 21
+[receiver] command: 7
+[receiver] measurement: 22
+[receiver] uyandırıldı ve durdu</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Loop'un başında önce bakılır, sonra beklenir: thread başlamadan gelmiş bir datagram da görülür. <code>Stop()</code> önce bayrağı yazar, sonra uyandırır; ters sırada thread bayrağı görmeden yeniden uyuyabilirdi.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · SocketWaiter · kod: <code>Src/RtOs/include/rt/os/SocketWaiter.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+</body>
+</html>
