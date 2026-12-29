@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · BuiltInTest</title>
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .card + h3, main .grid + h3 { margin-top: 26px }
+.bt { display: grid; gap: 12px }
+.bt .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.bt .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px }
+.bt .box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.bt .box small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px }
+.bt .box b { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere }
+.bt .box.ok { border-color: var(--ok-line); background: var(--ok-bg) }
+.bt .box.ok b { color: var(--ok-ink) }
+.bt .box.off { border-color: var(--info-line); background: var(--info-bg) }
+.bt .box.off b { color: var(--info-ink) }
+.bt .box.mid { border-color: var(--busy-line); background: var(--busy-bg) }
+.bt .box.mid b { color: var(--busy-ink) }
+.bt .box.err { border-color: var(--err-line); background: var(--err-bg) }
+.bt .box.err b { color: var(--err-ink) }
+.bt .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 150px; overflow-wrap: anywhere; white-space: pre-wrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>ext<span>::</span>builtintest<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#report">Bildirim</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · BUILT-IN TEST</div>
+  <h1>Ne bozuldu,<br><span class="grad">artık ne yapılamıyor</span></h1>
+  <p class="lead"><code>rt::ext::builtintest::BuiltInTest</code> bir sistemin donanım ve yazılım testlerini toplar, sonuçlarını değerlendirir, hangi yeteneklerin (capability) kaybedildiğini bulur ve gerekeni başlatır. Bir Active Object'tir. Cihazlara kendisi dokunmaz: ölçümü ister, cihazın sahibi olan component ölçer ve bildirir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="5">0</b><span>değerlendirme yolu: geçti/kaldı, limit, beklenen değer, flag, proje fonksiyonu</span></div>
+    <div class="stat"><b data-count="4">0</b><span>bağımlılık türü: hepsi, herhangi biri, en az N, yardımcı</span></div>
+    <div class="stat"><b data-count="4">0</b><span>hazır tepki: fault, fonksiyon, restart, kritik bildirim</span></div>
+    <div class="stat"><b data-count="0">0</b><span>çalışırken heap kullanımı</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtExt/BuiltInTest/</code>, CMake hedefi <code>Rt::Ext::BuiltInTest</code>. Hazır bağlayıcılar (<code>SysModeFaultSink.h</code>, <code>HealthClientRestarter.h</code>, <code>RecordReporter.h</code>) yalnızca header'dır: kullanan, ilgili modülü de link eder.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bir cihaz bozulunca asıl soru şudur: sistem artık neyi yapamaz? Elle yazılan test kodunda limitler, "üst üste üç kez" sayaçları ve sonuçlar component'lere dağılır; hiç cevap vermeyen bir cihaz da çoğunlukla sağlam sanılır.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Elle</span><span>her cihazda yeniden</span></div>
+<pre class="hl">void Camera::OnMessage(const LinkState&amp; link)
+{
+    if (!link.IsUp &amp;&amp; ++failCount &gt;= 3)
+    {
+        cameraOk = false;
+        trackingOk = false;  // telsiz de bozuksa?
+        sysMode.PostEvent(CameraFailed);
+    }
+}
+// Hiç mesaj gelmezse: cameraOk sonsuza dek true.
+// Kamera düzelince fault'u kim silecek?</pre></div>
+    <div class="good"><div class="codehead"><span>✓ BuiltInTest</span><span>kurallar tabloda</span></div>
+<pre class="hl">static constexpr std::array Tests{
+    MakePassFailTest(LensLink, "LensLink",
+        {.Confirming = {.FailCount = 3, .Window = 5}})};
+
+static constexpr std::array&lt;Item, 1&gt; CameraNeeds{LensLink};
+static constexpr std::array Capabilities{
+    CapabilityRow{.Id = Camera, .Name = "Camera",
+                  .AllOf = CameraNeeds}};
+
+static constexpr std::array Reactions{
+    MakeFaultReaction(When(Camera, CapabilityLevel::Lost),
+                      Modes::CameraLost)}; // kendiliğinden silinir</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Testler</button><button>Yetenekler</button><button>Tepkiler</button><button>Kurulum</button><button>Ölç ve bildir</button><button>Sor</button><button>SysMode, restart, kayıt</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/builtintest/Rows.hpp&gt;
+using namespace rt::ext::builtintest;
+
+struct Device
+{
+    // Anahtar: satırın numarası ve ölçülen değerin tipi.
+    static constexpr TestKey&lt;bool&gt;          LensLink{0};
+    static constexpr TestKey&lt;float&gt;         CpuTemperature{1};
+    static constexpr TestKey&lt;std::uint32_t&gt; Firmware{2};
+    static constexpr TestKey&lt;double&gt;        Pressure{3};
+    static constexpr TestId                 RadioHot{4};
+    static constexpr StatusWordKey&lt;std::uint16_t&gt; RadioStatus{0};
+
+    static constexpr std::array Tests{
+        MakePassFailTest(LensLink, "LensLink", {.Confirming = {.FailCount = 3, .Window = 5, .RecoverCount = 10}}),
+        MakeLimitTest(CpuTemperature, "CpuTemperature", {.WarnAbove = 80.0F, .FailAbove = 90.0F},
+                      {.Unit = "degC", .Timing = {.Period = 1_s, .MaxAge = 5_s}}),
+        MakeExpectedTest(Firmware, "Firmware", 0x0203),
+        MakeFunctionTest&lt;&amp;JudgePressure&gt;(Pressure, "Pressure"), // Verdict JudgePressure(double)
+        MakeFlagTest(RadioHot, "RadioHot", RadioStatus, 3),     // durum kelimesinin 3. biti; 1 ise kötü
+    };
+    static constexpr std::array StatusWords{MakeStatusWord(RadioStatus, "RadioStatus", {.Period = 1_s})};
+};</pre>
+<div class="tip"><b>✓</b><span><code>Confirming</code> verilmezse ilk ölçüm yeter. Yukarıdaki satırda son beş ölçümün üçü kötüyse test kalır, üst üste on iyi ölçümle düzelir.</span></div></div>
+    <div class="tab">
+<pre class="hl">static constexpr CapabilityId Camera{0};
+static constexpr CapabilityId Radio{1};
+static constexpr CapabilityId Tracking{2};
+
+static constexpr std::array&lt;Item, 1&gt; CameraNeeds{LensLink};
+static constexpr std::array&lt;Item, 1&gt; CameraHelpers{CpuTemperature};
+static constexpr std::array&lt;Item, 2&gt; RadioNeeds{RadioA, RadioB};
+static constexpr std::array&lt;Item, 3&gt; Gps{Gps1, Gps2, Gps3};
+static constexpr std::array&lt;Item, 2&gt; TrackingNeeds{Camera, Radio};   // başka yetenekler de olur
+
+static constexpr std::array Capabilities{
+    CapabilityRow{.Id = Camera, .Name = "Camera", .AllOf = CameraNeeds, .Helpers = CameraHelpers},
+    CapabilityRow{.Id = Radio, .Name = "Radio", .AnyOf = RadioNeeds},
+    CapabilityRow{.Id = Tracking, .Name = "Tracking",
+                  .AllOf = TrackingNeeds, .AtLeast = {.Count = 2, .Of = Gps}},
+};
+static constexpr TestDefinition Definition{.Tests = Tests, .StatusWords = StatusWords,
+                                           .Capabilities = Capabilities, .Reactions = Reactions};
+static_assert(Validate(Definition).IsOk()); // birbirini isteyen iki yetenek, bilinmeyen test: derlenmez
+
+// Bir test neyi etkiler? Derlenirken de sorulabilir.
+constexpr CapabilitySet Affected{GetAffectedCapabilities(Definition, LensLink)};</pre></div>
+    <div class="tab">
+<pre class="hl">static constexpr std::array Reactions{
+    // Projeye bir fault bildirir; koşul bitince onu kendisi siler.
+    MakeFaultReaction(When(Tracking, CapabilityLevel::Lost), Modes::TrackingLost),
+
+    // Projenin fonksiyonu; yetenek 2 saniye kesintisiz Degraded kalırsa.
+    MakeCallReaction(When(Radio, CapabilityLevel::Degraded, 2_s), &amp;OnRadioReserveLost),
+
+    // Programın yeniden başlatılması. Sınırlıdır ve izin ister.
+    MakeRestartReaction(When(Camera, CapabilityLevel::Lost, 10_s)),
+
+    // Error log satırı, listener ve network'e hemen bir mesaj.
+    MakeCriticalReaction(When(CpuTemperature, TestResult::Failed)),
+};
+
+builtInTest.SetRestartAllowed(true); // izin yokken bekleyen istek, nedeni sürüyorsa şimdi gider</pre>
+<div class="note"><b>ℹ</b><span>Restart sınırına (<code>MaxRestarts</code>) gelinmişse ya da programı başlatan bir supervisor yoksa, restart isteği kritik bildirime dönüşür.</span></div></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/ext/builtintest/BuiltInTest.h&gt;
+
+static LogReporter logReporter{Device::Definition};
+static UdpReporter udpReporter;
+RT_TRY(udpReporter.StartUp(Device::Definition, {.SystemId = 1, .ProgramId = 2}));
+static const std::array&lt;IBuiltInTestListener*, 2&gt; listeners{&amp;logReporter, &amp;udpReporter};
+
+static BuiltInTest builtInTest{Device::Definition, {.Requester = &amp;devices,
+                                                    .FaultSink = &amp;faults,
+                                                    .Restarter = &amp;restarter,
+                                                    .Listeners = listeners,
+                                                    .PowerUpTimeLimit = 20_s,
+                                                    .SummaryInterval = 1_s}};
+
+RT_TRY(builtInTest.StartUp({.Thread = {.Name = "bit", .Priority = rt::os::ThreadPriority::Normal()},
+                            .MailboxCapacity = 32,
+                            .UrgentMailboxCapacity = 1,
+                            .TimerCapacity = 2,
+                            .PendingRequestCapacity = 0},
+                           pool));       // yanlış tablo ya da ayar burada da hata döner
+RT_TRY(builtInTest.Start());             // power-up testi başlar
+
+// Limitler başlangıçta değiştirilebilir, örneğin Configuration'dan okunan bir değerle:
+static const std::array overrides{MakeLimitOverride(Device::CpuTemperature, {.FailAbove = config.MaxHeat})};
+// ... .LimitOverrides = overrides</pre></div>
+    <div class="tab">
+<pre class="hl">// 1. BuiltInTest ister. Onun thread'indeyiz: isteği cihazın sahibine ilet, bekleme.
+virtual void RequestMeasurement(const MeasurementRequest&amp; request) override
+{
+    if (request.IsFor(Device::LensLink))          { static_cast&lt;void&gt;(camera.Post(CheckLink{})); }
+    if (request.IsFor(Device::CpuTemperature))    { static_cast&lt;void&gt;(monitor.Post(ReadTemperature{})); }
+}
+
+// 2. Cihazın sahibi kendi thread'inde ölçer ve ölçtüğünü bildirir. İyi mi kötü mü, ona karar vermez.
+void Camera::OnMessage(const CheckLink&amp;)
+{
+    const rt::Result&lt;bool&gt; isUp{ReadLinkRegister()};
+    const rt::Status sent{isUp.IsOk() ? builtInTest.Report(Device::LensLink, *isUp)
+                                      : builtInTest.ReportNoAnswer(Device::LensLink)};
+    // sent: mailbox doluysa ErrKind::NoResources; ölçüm kaybolmuştur
+}
+
+// İstenmeden de bildirilebilir: kendi kendine durum gönderen bir cihaz.
+builtInTest.Report(Device::RadioStatus, statusWord);
+
+builtInTest.Report(Device::CpuTemperature, 71);   // derlenmez: anahtar float, 71 ise int</pre></div>
+    <div class="tab">
+<pre class="hl">// Her thread'den, hiç beklemeden:
+if (builtInTest.IsUsable(Device::Tracking)) { /* Available ya da Degraded */ }
+const CapabilityLevel level{builtInTest.GetLevel(Device::Tracking)};
+const TestResult result{builtInTest.GetResult(Device::LensLink)};
+
+// Ayrıntı: değer, neden, kaç kez kaldı, ilk ve son kalış, son kötü değer
+const TestStatus status{builtInTest.GetTestStatus(Device::LensLink)};
+
+// Neden kayıp?
+std::array&lt;CauseStep, CapabilityChange::MaxCauseSteps&gt; causes{};
+const std::size_t count{builtInTest.GetCauses(Device::Tracking, causes)};
+
+// Şimdi test et
+RT_TRY(builtInTest.RequestTest(Device::LensLink));
+RT_TRY(builtInTest.RequestAllTests());
+
+// Operatör: kapalıdır, arızalı değil
+RT_TRY(builtInTest.SwitchOff(Device::Camera, "lens temizleniyor"));
+RT_TRY(builtInTest.SwitchOn(Device::Camera));  // yine testler ne diyorsa o</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/ext/builtintest/HealthClientRestarter.h&gt; // Rt::Ext::Supervision
+#include &lt;rt/ext/builtintest/RecordReporter.h&gt;        // Rt::Ext::RecordManager
+#include &lt;rt/ext/builtintest/SysModeFaultSink.h&gt;      // Rt::Ext::SysMode
+
+static SysModeFaultSink faults{sysMode};         // MakeFaultReaction() bir sysmode::FaultId alır
+static HealthClientRestarter restarter{health};  // restart sayısını supervisor'dan bilir
+
+RT_TRY_ASSIGN(const auto channel, recorder.AddChannel({.Prefix = "bit", .BufferSize = 16 * 1024}));
+static RecordReporter recordReporter{recorder, channel, RecordTypes::BuiltInTest, Device::Definition};</pre>
+<div class="tip"><b>✓</b><span>Hangi modda hangi yeteneğin gerekli olduğu burada yazmaz: o <a href="SysMode.html">SysMode</a>'un kurallarındadır. BuiltInTest yalnızca fault'u bildirir.</span></div></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Ölçüm → değerlendirme → doğrulama → yetenek → tepki. Aşağıdaki model aynı kuralları izler: <code>Camera</code> lense (hepsi) ve sıcaklığa (yardımcı), <code>Radio</code> iki telsizden birine, <code>Tracking</code> kamera ve telsize bağlıdır. Her düğme testi sırayla geçti, kaldı ve bilinmiyor yapar.</p>
+  <div class="card bt">
+    <div class="boxes" id="btTests"></div>
+    <div class="boxes" id="btCaps"></div>
+    <div class="row">
+      <button class="btn" data-t="0">LensLink</button>
+      <button class="btn" data-t="1">CpuTemperature</button>
+      <button class="btn" data-t="2">RadioA</button>
+      <button class="btn" data-t="3">RadioB</button>
+      <button class="btn pri" data-a="off">Kamerayı kapat / aç</button>
+      <button class="btn" data-a="reset">Sıfırla</button>
+    </div>
+    <div class="log" id="btLog"></div>
+  </div>
+  <h3>Yeteneğin düzeyi</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Düzey</th><th>Ne zaman</th></tr></thead>
+    <tbody>
+      <tr><td><code>Available</code></td><td>Gereken her şey tamam.</td></tr>
+      <tr><td><code>Degraded</code></td><td>Çalışır, ama bir yedek ya da yardımcı eksik, ya da gereken bir şey Degraded.</td></tr>
+      <tr><td><code>Lost</code></td><td>Kesin olarak çalışmaz. Kesinleştiği anda söylenir, kalan testler beklenmez.</td></tr>
+      <tr><td><code>Unknown</code></td><td>Henüz söylenemez. Hiçbir zaman çalışıyor sayılmaz.</td></tr>
+      <tr><td><code>SwitchedOff</code></td><td>Operatör kapattı. Arıza değildir; ona bağlı olanlar da böyle görünür.</td></tr>
+    </tbody></table></div>
+
+  <h3>Bir test ne zaman istenir?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Zaman</th><th>Nasıl</th></tr></thead>
+    <tbody>
+      <tr><td>Power-up</td><td><code>Start()</code> ile. Her testin sonucu kesinleşene kadar yeniden ister, sonunda bir kez <code>OnPowerUpFinished()</code>. Süre dolarsa (<code>PowerUpTimeLimit</code>) kalanlar <code>Unknown</code> kalır.</td></tr>
+      <tr><td>Periyodik</td><td>Satırdaki <code>Period</code> ile.</td></tr>
+      <tr><td>İstek üzerine</td><td><code>RequestTest()</code>, <code>RequestAllTests()</code>.</td></tr>
+      <tr><td>Hiç</td><td>Yalnızca bildirilen testler: <code>.IsPowerUp = false</code>, <code>Period</code> yok. <code>MaxAge</code> verilirse susan cihaz fark edilir.</td></tr>
+    </tbody></table></div>
+
+  <div class="note"><b>ℹ</b><span><b>Cevap yoksa.</b> <code>Timeout</code> içinde bildirilmeyen ölçüm kötü sayılır ve nedeni <code>NoAnswer</code> olur; satır isterse <code>Unknown</code>. <code>MaxAge</code>'den eski bir sonuç <code>Unknown</code> olur. <code>IsDisruptive</code> bir test (motoru oynatan, yayını kesen) yalnızca <code>SetDisruptiveTestsAllowed(true)</code> iken istenir.</span></div>
+</section>
+
+<section id="report">
+  <div class="eyebrow">04 · BİLDİRİM</div>
+  <h2>Sonuçlar dışarıya nasıl gider?</h2>
+  <p class="sub">Hepsi birer <code>IBuiltInTestListener</code>'dır; proje istediklerini listeye koyar. Kendi protokolü olan bir proje yalnızca kendi listener'ını yazar.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Hazır parça</th><th>Ne yapar</th></tr></thead>
+    <tbody>
+      <tr><td><code>LogReporter</code></td><td>Her değişiklik bir log satırı, neden zinciriyle: <code>Tracking: Available -&gt; Lost, because Camera Lost, because LensLink Failed (no answer)</code></td></tr>
+      <tr><td><code>UdpReporter</code></td><td>Değişiklikler hemen, bütün özet her <code>SummaryInterval</code>'da. Varsayılan adres <code>239.255.77.10:47120</code>. Datagram kaybolursa sonraki özet her şeyi yeniden söyler.</td></tr>
+      <tr><td><code>RecordReporter</code></td><td>Aynı mesajlar <a href="RecordManager.html">RecordManager</a>'ın bir kanalına.</td></tr>
+      <tr><td><code>WriteCatalog()</code></td><td>Adlar, birimler ve limitler bir JSON dosyasına. Mesajlarda yalnızca numaralar vardır; <code>CatalogId</code> ikisini eşler.</td></tr>
+    </tbody></table></div>
+
+  <h3>Mesaj biçimi</h3>
+  <p class="sub">Little endian, en çok 508 byte. 32 byte'lık başlık, sonra test girdileri (40 byte), sonra yetenek girdileri (8 byte). C++'ta <code>MessageReader::Open()</code> okur ve denetler.</p>
+  <div class="grid g2">
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Offset</th><th>Boy</th><th>Başlık</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td>4</td><td><code>RTBT</code></td></tr>
+      <tr><td>4</td><td>1</td><td>sürüm, 1</td></tr>
+      <tr><td>5</td><td>1</td><td>tür: 1 özet, 2 test değişti, 3 yetenek değişti, 4 power-up bitti, 5 kritik</td></tr>
+      <tr><td>6</td><td>2</td><td>mesajın boyu</td></tr>
+      <tr><td>8</td><td>4</td><td>CRC-32; hesaplanırken bu alan 0</td></tr>
+      <tr><td>12</td><td>4</td><td>catalog id</td></tr>
+      <tr><td>16</td><td>4</td><td>sıra numarası</td></tr>
+      <tr><td>20</td><td>2</td><td>system id</td></tr>
+      <tr><td>22</td><td>2</td><td>program id</td></tr>
+      <tr><td>24</td><td>1 + 1</td><td>parça numarası, parça sayısı</td></tr>
+      <tr><td>26</td><td>1</td><td>power-up: 0 başlamadı, 1 sürüyor, 2 bitti, 3 süre doldu</td></tr>
+      <tr><td>27</td><td>1</td><td>kritik nedeni: 1 tepki, 2 restart sınırı, 3 supervisor yok</td></tr>
+      <tr><td>28</td><td>2 + 2</td><td>test sayısı, yetenek sayısı</td></tr>
+    </tbody></table></div>
+
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Offset</th><th>Boy</th><th>Test girdisi</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td>2</td><td>test</td></tr>
+      <tr><td>2</td><td>1</td><td>sonuç: 0 Unknown, 1 Passed, 2 Degraded, 3 Failed</td></tr>
+      <tr><td>3</td><td>1</td><td>neden: 0 yok, 1 ölçüldü, 2 cevap yok, 3 çok eski</td></tr>
+      <tr><td>4</td><td>1 + 1</td><td>değerin ve son kötü değerin türü: 0 yok, 1 bool, 2 signed, 3 unsigned, 4 double</td></tr>
+      <tr><td>6</td><td>2</td><td>0</td></tr>
+      <tr><td>8</td><td>4</td><td>kaç kez kaldı</td></tr>
+      <tr><td>12</td><td>4</td><td>değerin yaşı, ms; <code>0xFFFFFFFF</code> yok</td></tr>
+      <tr><td>16</td><td>4 + 4</td><td>ilk ve son kalışın yaşı</td></tr>
+      <tr><td>24</td><td>8 + 8</td><td>değer, son kötü değer</td></tr>
+    </tbody></table></div>
+
+  </div>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Offset</th><th>Boy</th><th>Yetenek girdisi</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td>2</td><td>yetenek</td></tr>
+      <tr><td>2</td><td>1</td><td>düzey: 0 Unknown, 1 Available, 2 Degraded, 3 Lost, 4 SwitchedOff</td></tr>
+      <tr><td>3</td><td>1</td><td>nedenin türü: 0 test, 1 yetenek, 255 yok</td></tr>
+      <tr><td>4</td><td>2</td><td>nedenin numarası</td></tr>
+      <tr><td>6</td><td>2</td><td>0</td></tr>
+    </tbody></table></div>
+
+</section>
+
+<section id="rules">
+  <div class="eyebrow">05 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Cihaz kodu yargılamaz</h3><p class="sub" style="margin:0">Ölçtüğünü bildirir ya da <code>ReportNoAnswer()</code> der. Limit, doğrulama ve sonuç tablodadır; başka yerde ikinci bir limit olmaz.</p></div></div>
+    <div class="step"><div><h3><code>RequestMeasurement()</code> beklemez</h3><p class="sub" style="margin:0">BuiltInTest'in thread'inde çağrılır. Cihazın sahibine bir message gönderir ve döner. Bir register okumak gibi çok kısa bir ölçüm orada yapılıp bildirilebilir.</p></div></div>
+    <div class="step"><div><h3>Mailbox'a yer ver</h3><p class="sub" style="margin:0">En az <code>MaxOpenRequests</code> kadar cevap, bir de istenmeden gelenler. Yer yoksa <code>Report()</code> hata döner ve o ölçüm kaybolur.</p></div></div>
+    <div class="step"><div><h3>Listener ve proje fonksiyonları kısa sürer</h3><p class="sub" style="margin:0">Aynı thread'de çağrılırlar. Uzun iş için ilgili component'e bir message gönder.</p></div></div>
+    <div class="step"><div><h3>Tablolar <code>static constexpr</code> olur</h3><p class="sub" style="margin:0">Kopyalanmazlar: BuiltInTest'ten uzun yaşamalıdırlar. <code>static_assert(Validate(...).IsOk())</code> yanlış tabloyu derlenirken bulur.</p></div></div>
+    <div class="step"><div><h3>Nedeni ortadan kaldır, sonucu zorlama</h3><p class="sub" style="margin:0">Kayıp bir yeteneği kullanılabilir yapan bir çağrı yoktur. Yanlış kaldığını düşündüğün testin satırını düzelt, ya da yeteneği kapat.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">06 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>Report()</code>, <code>ReportNoAnswer()</code></td><td class="yes">✓</td><td>Bir message gönderir ve döner.</td></tr>
+      <tr><td><code>GetLevel()</code>, <code>IsUsable()</code>, <code>GetResult()</code>, <code>GetPowerUpPhase()</code></td><td class="yes">✓</td><td>Tek bir atomic okuma.</td></tr>
+      <tr><td><code>GetTestStatus()</code>, <code>GetCapabilityStatus()</code>, <code>GetCauses()</code></td><td class="yes">✓</td><td>Kısa süreli bir mutex (priority inheritance'lı) altında küçük bir kopya.</td></tr>
+      <tr><td><code>RequestTest()</code>, <code>SwitchOff()</code>, <code>SetRestartAllowed()</code></td><td class="yes">✓</td><td>Bir message ya da bir atomic; <code>SwitchOff()</code> aynı mutex'i alır.</td></tr>
+      <tr><td>Listener'lar, <code>RequestMeasurement()</code></td><td class="mid">~</td><td>BuiltInTest'in thread'inde çalışır; beklememelidir. <code>UdpReporter</code> bir system call yapar, beklemez.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Start()</code>, <code>WriteCatalog()</code></td><td class="no">✗</td><td>Startup phase: bellek ayırır, thread oluşturur, diske yazar.</td></tr>
+    </tbody></table></div>
+
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">07 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden SysMode'un içinde değil?</h3><div class="why"><p>Bir yeteneğin kaybı olgudur; ne anlama geldiği moda bağlıdır. İkisi ayrı durunca SysMode kullanmayan bir program da testlerini yapabilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden modül kendisi ölçmüyor?</h3><div class="why"><p>Cihazı bekleyen bir okuma, diğer bütün testleri de bekletirdi. Üstelik cihaza aynı anda iki thread dokunurdu.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden cevapsızlık "kaldı"?</h3><div class="why"><p>Susan bir cihaz en sık görülen arızadır. "Bilinmiyor" denseydi hiçbir tepki başlamazdı. İsteyen satır bunu değiştirir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden etki matrisi değil?</h3><div class="why"><p>"Şu test şu yeteneği bozar" diyen bir matris, "iki telsizden biri yeter" cümlesini söyleyemez. Yetenek neye ihtiyacı olduğunu söyler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden tepkiler testin satırında değil?</h3><div class="why"><p>Aynı kayıp bir projede fault, bir başkasında restart ister. Test tablosu cihazı, tepki tablosu projeyi anlatır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden susan cihazın arızası silinmiyor?</h3><div class="why"><p>Sonuç <code>Unknown</code> olunca cihazın düzeldiğini gösteren bir ölçüm yoktur. Bildirilen fault ve bekleyen restart, iyi bir sonuç gelene ya da operatör yeteneği kapatana kadar kalır; test de yine <code>RecoverCount</code> kadar iyi ölçüm ister.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden restart izin istiyor?</h3><div class="why"><p>Uçuşun ya da kaydın ortasında yeniden başlamak, arızanın kendisinden zararlı olabilir. İstek kaybolmaz: izin gelince, nedeni sürüyorsa gider.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden kayıp yetenek zorla açılamıyor?</h3><div class="why"><p>Ekranda "çalışıyor" yazan ama çalışmayan bir yetenek, arızadan tehlikelidir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden mesajlarda ad yok?</h3><div class="why"><p>Adlar her mesajı büyütürdü. Bir kez dosyaya yazılırlar; mesajdaki catalog id o dosyanınkiyle uyuşmazsa alıcı bunu fark eder.</p></div></div>
+  </div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">08 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Kameralı bir takip cihazı: önce bir telsizi, sonra lens bağlantısı bozuluyor, ikisi de düzeliyor, sonunda operatör kamerayı kapatıyor.</p>
+  <div class="codehead"><span>BuiltInTestExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Örnek: bir kameralı takip cihazı kendini test eder.
+//
+//   testler      lens bağlantısı, CPU sıcaklığı, iki telsiz (bir durum kelimesinin iki biti)
+//   yetenekler   Camera, Radio (telsizlerden biri yeter), Tracking (kamerayı da telsizi de ister)
+//   sonuç        takip kaybolursa projeye hata bildirilir; düzelince kendiliğinden silinir
+//
+// Cihazlar burada taklit: istenen ölçümü hemen bildirirler. Gerçek bir uygulamada istek, cihazın sahibi olan
+// Active Object'e mesaj olarak gider; ölçümü o yapar ve sonucu kendi thread'inden bildirir.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/builtintest/BuiltInTest.h&gt;
+#include &lt;rt/ext/builtintest/CauseText.h&gt;
+#include &lt;rt/ext/builtintest/Rows.hpp&gt;
+#include &lt;rt/ext/builtintest/Validate.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;atomic&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::builtintest;
+
+enum class ProjectFault : std::uint16_t
+{
+    TrackingLost = 1,
+};
+
+// Bütün kurallar tek yerde, tablo olarak. Tablodaki bir yanlış derlenmez (en alttaki static_assert).
+struct Device
+{
+    static constexpr TestKey&lt;bool&gt; LensLink{0}; // anahtar, ölçülen değerin tipini de taşır
+    static constexpr TestKey&lt;float&gt; CpuTemperature{1};
+    static constexpr TestId RadioA{2};
+    static constexpr TestId RadioB{3};
+    static constexpr StatusWordKey&lt;std::uint16_t&gt; RadioStatus{0};
+
+    static constexpr CapabilityId Camera{0};
+    static constexpr CapabilityId Radio{1};
+    static constexpr CapabilityId Tracking{2};
+
+    static constexpr std::array Tests{
+        // Son üç ölçümün ikisi kötüyse kaldı sayılır: tek bir kayıp mesaj arıza değildir.
+        MakePassFailTest(LensLink, "LensLink", {.Confirming = {.FailCount = 2, .Window = 3}}),
+        MakeLimitTest(CpuTemperature,
+                      "CpuTemperature",
+                      {.WarnAbove = 80.0F, .FailAbove = 90.0F},
+                      {.Unit = "degC", .Timing = {.Period = 1_s, .MaxAge = 5_s}}),
+        MakeFlagTest(RadioA, "RadioA", RadioStatus, 0), // bit 1 ise arızalı
+        MakeFlagTest(RadioB, "RadioB", RadioStatus, 1),
+    };
+    static constexpr std::array StatusWords{MakeStatusWord(RadioStatus, "RadioStatus")};
+
+    static constexpr std::array&lt;Item, 1&gt; CameraNeeds{LensLink};
+    static constexpr std::array&lt;Item, 1&gt; CameraHelpers{CpuTemperature}; // olmasa da çalışır, ama kısıtlı
+    static constexpr std::array&lt;Item, 2&gt; RadioNeeds{RadioA, RadioB};
+    static constexpr std::array&lt;Item, 2&gt; TrackingNeeds{Camera, Radio};
+    static constexpr std::array Capabilities{
+        CapabilityRow{.Id = Camera, .Name = "Camera", .AllOf = CameraNeeds, .Helpers = CameraHelpers},
+        CapabilityRow{.Id = Radio, .Name = "Radio", .AnyOf = RadioNeeds},
+        CapabilityRow{.Id = Tracking, .Name = "Tracking", .AllOf = TrackingNeeds},
+    };
+    static constexpr std::array Reactions{
+        MakeFaultReaction(When(Tracking, CapabilityLevel::Lost), ProjectFault::TrackingLost)};
+
+    static constexpr TestDefinition Definition{.Tests = Tests,
+                                               .StatusWords = StatusWords,
+                                               .Capabilities = Capabilities,
+                                               .Reactions = Reactions};
+};
+static_assert(Validate(Device::Definition).IsOk());
+
+struct Simulation
+{
+    static constexpr float CpuTemperature{54.5F};
+    static constexpr std::size_t MaxLineLength{255};
+    static constexpr rt::Duration LongestWait{10_s};
+};
+
+// Cihazların taklidi. Modülün thread'inde çağrılır: yalnızca bildirir, hiçbir şeyi beklemez.
+class Devices final : public IMeasurementRequester
+{
+public:
+    virtual void RequestMeasurement(const MeasurementRequest&amp; request) override
+    {
+        rt::Status status;
+        if (request.IsFor(Device::LensLink))
+        {
+            status = Test-&gt;Report(Device::LensLink, HasLens.load());
+        }
+        else if (request.IsFor(Device::CpuTemperature))
+        {
+            status = Test-&gt;Report(Device::CpuTemperature, Simulation::CpuTemperature);
+        }
+        else if (request.IsFor(Device::RadioStatus))
+        {
+            status = Test-&gt;Report(Device::RadioStatus, Radios.load());
+        }
+        else
+        {
+            // Tabloda olup burada unutulan bir test: cevapsız kalır, süresi dolunca kaldı sayılır.
+        }
+        if (status.HasFailed())
+        {
+            std::printf("bildirilemedi: %s\n", status.GetError().GetMessageText().data());
+        }
+    }
+
+    BuiltInTest* Test{nullptr};
+    std::atomic&lt;bool&gt; HasLens{true};
+    std::atomic&lt;std::uint16_t&gt; Radios{0};
+};
+
+// Her değişikliği nedeniyle birlikte yazar ve hataları alır; hepsi modülün thread'inde çağrılır. Bir adımın son
+// satırından sonra Give(): main() sıradaki adıma ancak o zaman geçer.
+//
+// Hatalar gerçekte projenin hata yönetimine gider; SysMode kullanan bir proje hazır SysModeFaultSink'i verir.
+class Display final : public IBuiltInTestListener, public IFaultSink
+{
+public:
+    [[nodiscard]] rt::Status StartUp()
+    {
+        constexpr std::uint32_t MostSteps{100};
+        return stepDone.StartUp(0, MostSteps);
+    }
+
+    virtual void OnCapabilityChanged(const CapabilityChange&amp; change) override
+    {
+        const CapabilityStatus&amp; status{change.Status};
+        rt::FixedString&lt;Simulation::MaxLineLength&gt; line;
+        rt::TextBuilder text{line};
+        text &lt;&lt; GetItemName(Device::Definition, status.Capability) &lt;&lt; ": " &lt;&lt; GetLevelName(status.Level);
+        PutCauses(text, Device::Definition, change.Causes);
+        std::printf("  %s\n", line.data());
+        if (status.Capability == Device::Tracking &amp;&amp;
+            (status.Level == CapabilityLevel::Degraded || status.Level == CapabilityLevel::SwitchedOff))
+        {
+            stepDone.Give();
+        }
+    }
+
+    virtual void OnPowerUpFinished(const PowerUpReport&amp; report) override
+    {
+        std::printf("  acilis testi bitti: %u gecti, %u kaldi\n", report.PassedCount, report.FailedCount);
+        stepDone.Give();
+    }
+
+    [[nodiscard]] virtual rt::Status ReportFault(std::uint16_t fault) override
+    {
+        std::printf("  hata %d bildirildi\n", int{fault});
+        stepDone.Give();
+        return rt::Ok();
+    }
+
+    [[nodiscard]] virtual rt::Status ReportFaultCleared(std::uint16_t fault) override
+    {
+        std::printf("  hata %d silindi\n", int{fault});
+        stepDone.Give();
+        return rt::Ok();
+    }
+
+    [[nodiscard]] rt::Status WaitForStep()
+    {
+        return stepDone.TryTakeFor(Simulation::LongestWait) ? rt::Ok() : rt::Status{rt::ErrKind::Timeout};
+    }
+
+private:
+    rt::os::Semaphore stepDone;
+};
+
+rt::Status RunSteps(BuiltInTest&amp; builtInTest, Devices&amp; devices, Display&amp; display)
+{
+    RT_TRY(display.WaitForStep()); // açılış testi
+
+    std::printf("telsizlerden biri bozuldu\n");
+    devices.Radios = 0b01;
+    RT_TRY(builtInTest.RequestAllTests());
+    RT_TRY(display.WaitForStep());
+
+    std::printf("lens baglantisi koptu\n");
+    devices.HasLens = false;
+    RT_TRY(builtInTest.RequestTest(Device::LensLink));   // ilk kötü ölçüm: henüz bir şey değişmez
+    RT_TRY(builtInTest.Report(Device::LensLink, false)); // istenmeden de bildirilebilir: ikincisi
+    RT_TRY(display.WaitForStep());
+    std::printf("  takip kullanilabilir mi: %s\n", builtInTest.IsUsable(Device::Tracking) ? "evet" : "hayir");
+
+    std::printf("ikisi de duzeldi\n");
+    devices.HasLens = true;
+    devices.Radios = 0;
+    RT_TRY(builtInTest.Report(Device::RadioStatus, std::uint16_t{0}));
+    RT_TRY(builtInTest.RequestTest(Device::LensLink));
+    RT_TRY(display.WaitForStep());
+
+    std::printf("operator kamerayi kapatti\n");
+    RT_TRY(builtInTest.SwitchOff(Device::Camera, "lens temizleniyor"));
+    return display.WaitForStep();
+}
+
+rt::Status Run()
+{
+    // Modül log'a da yazar. Bu örnekte adapter yok: satırlar hiçbir yere gitmez.
+    static rt::core::Logger logger;
+    RT_TRY(logger.StartUp(rt::core::LoggerSettings{}));
+    RT_TRY(logger.Start());
+
+    static rt::core::MessagePool pool;
+    static Devices devices;
+    static Display display;
+    static constexpr std::array&lt;IBuiltInTestListener*, 1&gt; Listeners{&amp;display}; // LogReporter, UdpReporter... da buraya
+    static BuiltInTest builtInTest{Device::Definition,
+                                   {.Requester = &amp;devices, .FaultSink = &amp;display, .Listeners = Listeners}};
+    devices.Test = &amp;builtInTest;
+
+    RT_TRY(display.StartUp());
+    RT_TRY(pool.StartUp({32, 0, 0, 0}));
+    RT_TRY(builtInTest.StartUp({.Thread = {.Name = "bit", .Priority = rt::os::ThreadPriority::Normal()},
+                                .MailboxCapacity = 16,
+                                .UrgentMailboxCapacity = 1,
+                                .TimerCapacity = 2,
+                                .PendingRequestCapacity = 0},
+                               pool));
+    std::printf("acilis\n");
+    RT_TRY(builtInTest.Start()); // açılış testi başlar
+
+    const rt::Status status{RunSteps(builtInTest, devices, display)};
+    builtInTest.RequestStop();
+    builtInTest.Join();
+    logger.RequestStop();
+    logger.Join();
+    return status;
+}
+
+int main()
+{
+    const rt::Status status{Run()};
+    if (status.HasFailed())
+    {
+        std::printf("hata: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>acilis
+  Radio: Available
+  Camera: Available
+  Tracking: Available
+  acilis testi bitti: 4 gecti, 0 kaldi
+telsizlerden biri bozuldu
+  Radio: Degraded, because RadioA Failed
+  Tracking: Degraded, because Radio Degraded, because RadioA Failed
+lens baglantisi koptu
+  Camera: Lost, because LensLink Failed
+  Tracking: Lost, because Camera Lost, because LensLink Failed
+  hata 1 bildirildi
+  takip kullanilabilir mi: hayir
+ikisi de duzeldi
+  Radio: Available
+  Camera: Available
+  Tracking: Available
+  hata 1 silindi
+operator kamerayi kapatti
+  Camera: SwitchedOff
+  Tracking: SwitchedOff, because Camera SwitchedOff</pre>
+</section>
+</main>
+
+<footer>RtFramework · BuiltInTest · kod: <code>Src/RtExt/BuiltInTest/</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// The page's own model of the capability levels: it follows JudgeCapability() (Src/RtExt/BuiltInTest/src/),
+// without the power-up run and without results that are Degraded.
+(function () {
+  const TESTS = ["LensLink", "CpuTemperature", "RadioA", "RadioB"];
+  const NEXT = { Passed: "Failed", Failed: "Unknown", Unknown: "Passed" };
+  let tests, isOff, caps, lines;
+  const testBox = document.getElementById("btTests"), capBox = document.getElementById("btCaps"), logBox = document.getElementById("btLog");
+  function t(i) { return { name: TESTS[i], level: tests[i] === "Passed" ? "Available" : tests[i] === "Failed" ? "Lost" : "Unknown", word: tests[i], why: "" }; }
+  function says(x) { return x.name + " " + x.word + x.why; }
+  function make(name, level, cause) { return { name: name, level: level, word: level, why: cause ? ", because " + says(cause) : "" }; }
+  function allOf(name, needs, helpers) {
+    for (const level of ["Lost", "SwitchedOff", "Unknown", "Degraded"]) {
+      const hit = needs.find(function (x) { return x.level === level; });
+      if (hit) return make(name, level, hit);
+    }
+    const weak = helpers.find(function (x) { return x.level !== "Available"; });
+    return weak ? make(name, "Degraded", weak) : make(name, "Available", null);
+  }
+  function anyOf(name, needs) {
+    const usable = needs.filter(function (x) { return x.level === "Available"; });
+    const bad = needs.find(function (x) { return x.level !== "Available"; });
+    if (usable.length) return bad ? make(name, "Degraded", needs.find(function (x) { return x.level === "Lost"; }) || bad) : make(name, "Available", null);
+    const open = needs.find(function (x) { return x.level === "Unknown"; });
+    return open ? make(name, "Unknown", open) : make(name, "Lost", needs[0]);
+  }
+  function judge() {
+    const camera = isOff ? make("Camera", "SwitchedOff", null) : allOf("Camera", [t(0)], [t(1)]);
+    const radio = anyOf("Radio", [t(2), t(3)]);
+    const now = [camera, radio, allOf("Tracking", [camera, radio], [])];
+    now.forEach(function (c, i) {
+      if (caps && caps[i].level !== c.level) {
+        lines.push(says(c));
+        if (i === 2 && c.level === "Lost") lines.push("  → fault bildirildi");
+        if (i === 2 && caps[i].level === "Lost") lines.push("  → fault silindi");
+      }
+    });
+    caps = now;
+    while (lines.length > 8) lines.shift();
+  }
+  const COLOR = { Passed: "ok", Available: "ok", Failed: "err", Lost: "err", Degraded: "mid", SwitchedOff: "off", Unknown: "" };
+  function box(kind, name, word) { return '<div class="box ' + COLOR[word] + '"><small>' + kind + " · " + name + "</small><b>" + word + "</b></div>"; }
+  function draw() {
+    testBox.innerHTML = TESTS.map(function (n, i) { return box("test", n, tests[i]); }).join("");
+    capBox.innerHTML = caps.map(function (c) { return box("yetenek", c.name, c.level); }).join("");
+    logBox.textContent = lines.join("\n");
+  }
+  function init() { tests = ["Passed", "Passed", "Passed", "Passed"]; isOff = false; caps = null; lines = ["bütün testler geçti"]; judge(); }
+  document.querySelectorAll(".bt button").forEach(function (b) { b.addEventListener("click", function () {
+    if (b.dataset.a === "reset") init();
+    else if (b.dataset.a === "off") { isOff = !isOff; judge(); }
+    else { const i = Number(b.dataset.t); tests[i] = NEXT[tests[i]]; lines.push(TESTS[i] + " " + tests[i]); judge(); }
+    draw();
+  }); });
+  init(); draw();
+})();
+</script>
+</body>
+</html>
