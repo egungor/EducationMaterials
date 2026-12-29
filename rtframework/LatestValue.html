@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.1" data-date="2026-12-29">
+<title>RtFramework · LatestValue</title>
+<link rel="alternate" hreflang="en" href="en/LatestValue.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: var(--bg2); font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.slot b { display: block; font: 600 15px var(--mono); color: var(--strong) }
+.slot.newest { border-color: var(--ok-line); background: var(--ok-bg) }
+.slot.writing { outline: 2px dashed var(--busy-line); outline-offset: 1px }
+.slot.reading { outline: 2px solid var(--ok-line); outline-offset: 1px }
+.slot.reading.writing { outline: 2px solid var(--busy-line) }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 4px }
+.side { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0 }
+.side h4 { margin: 0 0 8px; font: 600 13px var(--mono); color: var(--strong) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>LatestValue<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · LATESTVALUE</div>
+  <h1>Her zaman en yeni değer,<br><span class="grad">hiç beklemeden</span></h1>
+  <p class="lead"><code>rt::LatestValue&lt;T&gt;</code> sık değişen bir değerin en yenisini tutar: bir thread yazar, istenen sayıda thread okur. Bir hız göstergesi gibidir; bakınca şu anki değeri görürsün, eskileri birikmez.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>yazan thread</span></div>
+    <div class="stat"><b data-count="4">0</b><span>kopya: yazan ile okuyan çakışmaz</span></div>
+    <div class="stat"><b data-count="0">0</b><span>lock, heap ve OS çağrısı</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/container/LatestValue.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/container/LatestValue.hpp</code>, testler: <code>Src/RtBase/tests/container/LatestValueTest.cpp</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bir sensör saniyede 1000 ölçüm veriyor. Kontrol döngüsü 200 Hz, ekran 10 Hz çalışıyor ve ikisi de yalnızca en son ölçümü istiyor. Struct'ı lock'suz paylaşırsan okuyan, yarısı eski yarısı yeni bir değer görebilir (torn read). Seyrek olur, testte görünmez.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ düz struct</span><span>data race</span></div>
+<pre class="hl">Pose pose;                       // iki thread'in ortak verisi
+
+pose = Measure();                // sensör thread'i
+
+const Pose current{pose};        // X yeni, Y eski olabilir</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::LatestValue</span><span>her zaman bütün</span></div>
+<pre class="hl">rt::LatestValue&lt;Pose&gt; pose;
+
+pose.Write(Measure());           // sensör thread'i: beklemez
+
+const Pose current{pose.Read()}; // her thread: en yeni bütün değer</pre></div>
+  </div>
+  <h3 style="margin-top:22px">Hangisini kullanmalı?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İhtiyaç</th><th>Kullan</th></tr></thead>
+    <tbody>
+      <tr><td>Yalnızca en yeni değer: ölçüm, konum, durum</td><td><code>rt::LatestValue&lt;T&gt;</code></td></tr>
+      <tr><td>Tek bir sayı ya da bayrak</td><td><code>std::atomic</code></td></tr>
+      <tr><td>Her olay görülmeli: komut, arıza, mode değişimi</td><td><a href="Topic.html"><code>rt::core::Topic</code></a>, <a href="SpscQueue.html"><code>rt::SpscQueue</code></a>, <a href="MessageQueue.html"><code>rt::os::MessageQueue</code></a></td></tr>
+      <tr><td>Birden çok thread aynı veriyi okuyup değiştirir</td><td><a href="Mutex.html"><code>rt::os::Mutex</code></a></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Yaz ve oku</button><button>Yalnızca yeniyse</button><button>Henüz yazılmadıysa</button><button>Değerin yaşı</button><button>Derlenmeyenler</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/LatestValue.hpp&gt;
+
+struct Pose { double X{0.0}; double Y{0.0}; float Heading{0.0F}; };
+rt::LatestValue&lt;Pose&gt; pose;
+
+// Tek yazan
+pose.Write({.X = 1.0, .Y = 2.0, .Heading = 0.5F});
+
+// İstenen sayıda okuyan
+const Pose current{pose.Read()};</pre></div>
+    <div class="tab">
+<pre class="hl">// Okuyan, gördüğü değerin numarasını kendisi tutar.
+std::uint64_t lastSeen{0};
+Pose next{};
+
+const std::uint64_t before{lastSeen};
+if (pose.ReadIfNew(lastSeen, next))
+{
+    const std::uint64_t missedCount{lastSeen - before - 1};   // arada kaç değer kaçtı
+    Control(next);
+}</pre></div>
+    <div class="tab">
+<pre class="hl">rt::LatestValue&lt;Pose&gt; pose;                        // Pose'un varsayılan değerleri
+rt::LatestValue&lt;int&gt; level{-1};                   // verilen başlangıç değeri
+
+const int value{level.Read()};                    // -1
+if (level.GetWriteCount() == 0) { /* henüz hiç yazılmadı */ }</pre></div>
+    <div class="tab">
+<pre class="hl">// Yaşı gerekiyorsa zamanı değerin içine koy: ikisi birlikte okunur.
+struct Sample { rt::TimePoint MeasuredAt; float Speed{0.0F}; };
+rt::LatestValue&lt;Sample&gt; sample;
+
+const Sample last{sample.Read()};
+if (rt::os::MonotonicClock::Now() - last.MeasuredAt &gt; 50_ms) { /* sensör sustu */ }</pre></div>
+    <div class="tab">
+<pre class="hl">rt::LatestValue&lt;std::string&gt; name;      // DERLENMEZ: trivially copyable değil
+
+rt::LatestValue&lt;int&gt; value;
+auto copy{value};                       // DERLENMEZ: paylaşılan nesne kopyalanmaz, Read()'i kopyala</pre>
+<div class="warn"><b>!</b><span><code>rt::StringView</code> ya da pointer derlenir, ama yalnızca adres taşınır; gösterdiği veri korunmaz. Metin için <code>std::array&lt;char, N&gt;</code> gibi veriyi içinde tutan bir üye kullan.</span></div></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Dört yer vardır. Yazan her seferinde bir sonraki yeri doldurur, bitince sayacı artırır: en yeni bütün değer <code>sayaç % 4</code> numaralı yerdedir. Okuyan sayaca bakar, o yeri kopyalar, sayaca yeniden bakar. Arada üç ya da daha çok değer tamamlandıysa yazan bu yere dönmüş olabilir; kopya atılır ve en yenisi okunur.</p>
+  <div class="card try">
+    <p class="cap"><b>DENE</b><span>Yazmayı yarıda bırak ve oku; sonra okuma sürerken birkaç kez yaz.</span></p>
+    <div class="slots" id="lSlots"></div>
+    <div class="sides">
+      <div class="side"><h4>Yazan</h4><div class="controls"><button class="btn pri" id="lBegin">Yazmaya başla</button><button class="btn" id="lEnd">Yazmayı bitir</button></div></div>
+      <div class="side"><h4>Okuyan</h4><div class="controls"><button class="btn pri" id="lCopy">Kopyalamaya başla</button><button class="btn" id="lCheck">Kopyayı bitir</button></div></div>
+    </div>
+    <div id="lOut"></div>
+    <div class="controls"><button class="btn" id="lReset">Sıfırla</button></div>
+  </div>
+  <p class="sub" style="margin-top:14px">Yüksek priority'li bir okuyan yazanı yarıda kesse bile en yeni bütün değer başka bir yerde durur: okuma ilk denemede biter. İçerideki veri atomic word'lerle taşınır; yarım bir yere bakmak bu yüzden data race değildir.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Tek yazan</h3><p class="sub" style="margin:0"><code>Write()</code> yalnızca bir thread'den ya da bir interrupt'tan çağrılır. Derleyici bunu denetleyemez; iki yazan değerleri karıştırır.</p></div></div>
+    <div class="step"><div><h3>Ara değerler kaybolur</h3><p class="sub" style="margin:0">Her olayın görülmesi gereken yerde queue ya da <code>Topic</code> kullan.</p></div></div>
+    <div class="step"><div><h3>Birlikte değişen birlikte durur</h3><p class="sub" style="margin:0">Birbirine bağlı iki değeri aynı struct'a koy. İki ayrı <code>LatestValue</code> aynı ana ait olmayabilir.</p></div></div>
+    <div class="step"><div><h3>Bir kez oku, kopyayla çalış</h3><p class="sub" style="margin:0">Aynı cycle içinde iki kez okursan iki farklı değer görebilirsin.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>Write()</code></td><td class="yes">✓</td><td>Adım sayısı sabittir, okuyanlara bağlı değildir. Interrupt'tan da çağrılabilir.</td></tr>
+      <tr><td><code>Read()</code>, <code>ReadIfNew()</code></td><td class="yes">✓</td><td>Bir kopya kadar sürer. Yalnızca tek kopya sırasında üç yeni değer tamamlanırsa yeniden dener; kesin bir deneme sınırı yoktur.</td></tr>
+      <tr><td><code>GetWriteCount()</code></td><td class="yes">✓</td><td>Tek bir atomic okuma.</td></tr>
+      <tr><td>İki thread'den <code>Write()</code></td><td class="no">✗</td><td>Değerler karışır.</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span>Bellek: <code>T</code>'nin dört katı (8 byte'a yuvarlanır) ve 8 byte sayaç. 48 byte'lık bir struct 200 byte yer tutar.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden tek kopyalı SeqLock değil?</h3><div class="why"><p>Yüksek priority'li bir okuyan, aynı core'da yazanı yarıda keserse tek kopya yarım kalır. Okuyan beklerken yazan çalışamaz: ikisi de ilerlemez. Dört kopyada en yeni bütün değer hep durur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Mutex</code> değil?</h3><div class="why"><p>Yazan, bir okuyanın kopyalamasını beklerdi. Ayrıca interrupt içinde lock alınamaz.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>TryRead()</code> yok?</h3><div class="why"><p>Her okuyan, pratikte neredeyse hiç görülmeyen bir "olmadı" durumunu ele almak zorunda kalırdı. <code>Read()</code> her zaman bütün bir değer verir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden zamanı kendisi tutmuyor?</h3><div class="why"><p>Doğru zaman yazma anı değil, ölçüm anıdır; onu yalnızca yazan bilir. Gereken yerde struct'a bir <code>rt::TimePoint</code> eklenir.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir sensör thread'i 100.000 ölçümü ara vermeden yazıyor, ekran thread'i kendi hızında okuyor. Ekran her okumada üç sayının aynı ölçüme ait olduğunu denetliyor.</p>
+  <div class="codehead"><span>LatestValueExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Hızlı bir sensör, yavaş bir ekran: ekran her ölçümü değil, en yenisini ister.
+#include &lt;rt/container/LatestValue.hpp&gt;
+
+#include &lt;atomic&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+
+struct Pose
+{
+    int X{0}; // mm
+    int Y{0}; // mm; her ölçümde 2 * X
+    int Z{0}; // mm; her ölçümde 3 * X
+};
+
+int main()
+{
+    constexpr int SampleCount{100'000};
+    static rt::LatestValue&lt;Pose&gt; pose;
+    std::printf("başta: %llu yazma, x = %d\n", static_cast&lt;unsigned long long&gt;(pose.GetWriteCount()), pose.Read().X);
+
+    std::atomic&lt;bool&gt; isDone{false};
+    bool isWhole{true}; // ekranın thread'i yazar, join'den sonra okunur
+
+    std::thread screen{[&amp;isDone, &amp;isWhole] {
+        while (!isDone.load()) // ends: sensör bitince
+        {
+            const Pose shown{pose.Read()}; // en yeni bütün değer; sensörü bekletmez
+            isWhole = isWhole &amp;&amp; shown.Y == 2 * shown.X &amp;&amp; shown.Z == 3 * shown.X;
+            std::this_thread::yield();
+        }
+    }};
+    std::thread sensor{[&amp;isDone] {
+        for (int i = 1; i &lt;= SampleCount; ++i) // ends: SampleCount
+        {
+            pose.Write({.X = i, .Y = 2 * i, .Z = 3 * i}); // tek yazan; okuyan olsa da olmasa da aynı süre
+        }
+        isDone = true;
+    }};
+    sensor.join();
+    screen.join();
+    std::printf("ekran yarım değer gördü mü: %s\n", isWhole ? "hayır" : "evet");
+    std::printf("sonda: %llu yazma, x = %d, y = %d\n", static_cast&lt;unsigned long long&gt;(pose.GetWriteCount()),
+                pose.Read().X, pose.Read().Y);
+
+    // Aynı değeri iki kez işlemeyen bir okuyan: gördüğünün numarasını kendisi tutar.
+    std::uint64_t lastSeen{pose.GetWriteCount()};
+    Pose next{};
+    std::printf("yeni değer var mı: %s\n", pose.ReadIfNew(lastSeen, next) ? "evet" : "hayır");
+    pose.Write({.X = 7, .Y = 14, .Z = 21});
+    pose.Write({.X = 8, .Y = 16, .Z = 24});
+    const std::uint64_t before{lastSeen};
+    if (pose.ReadIfNew(lastSeen, next))
+    {
+        std::printf("yeni değer: x = %d, kaçırılan %llu\n", next.X,
+                    static_cast&lt;unsigned long long&gt;(lastSeen - before - 1));
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>başta: 0 yazma, x = 0
+ekran yarım değer gördü mü: hayır
+sonda: 100000 yazma, x = 100000, y = 200000
+yeni değer var mı: hayır
+yeni değer: x = 8, kaçırılan 1</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Ekranın kaç ölçüm gördüğü her çalıştırmada değişir ve önemli değildir; gördüğü her değer bütündür. İki yazmadan sonra <code>ReadIfNew()</code> yalnızca sonuncuyu verir ve bir değerin kaçtığı numaradan anlaşılır.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · LatestValue · kod: <code>Src/RtBase/include/rt/container/LatestValue.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: rt::LatestValue<int>. LatestValue.hpp ile aynı davranış: 4 yer, tamamlanan yazma sayısı.
+(function () {
+  const SLOT_COUNT = 4;
+  let slots, count, isWriting, copyOf, tries, note;
+  function reset() { slots = [0, null, null, null]; count = 0; isWriting = false; copyOf = -1; tries = 0; note = "hazır"; }
+  function begin() {
+    if (isWriting) { note = "önce süren yazmayı bitir"; return; }
+    isWriting = true;
+    note = "Write(" + (count + 1) + "): yer " + (count + 1) % SLOT_COUNT + " yarım yazıldı";
+  }
+  function end() {
+    if (!isWriting) { note = "süren yazma yok"; return; }
+    isWriting = false; ++count; slots[count % SLOT_COUNT] = count;
+    note = "Write(" + count + ") bitti: en yeni değer " + count;
+  }
+  function copy() {
+    copyOf = count; tries = 1;
+    note = "Read(): yer " + count % SLOT_COUNT + " kopyalanıyor";
+  }
+  function check() {
+    if (copyOf < 0) { note = "süren kopya yok"; return; }
+    if (count - copyOf < SLOT_COUNT - 1) {
+      note = "Read() → " + copyOf + " (bütün, " + tries + ". denemede)";
+      copyOf = -1;
+    } else {
+      note = "arada " + (count - copyOf) + " değer tamamlandı: kopya atıldı, en yenisi yeniden kopyalanıyor";
+      copyOf = count; ++tries;
+    }
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const box = document.getElementById("lSlots");
+    box.innerHTML = "";
+    slots.forEach(function (value, index) {
+      const isNewest = index === count % SLOT_COUNT, isHalf = isWriting && index === (count + 1) % SLOT_COUNT;
+      const isRead = copyOf >= 0 && index === copyOf % SLOT_COUNT;
+      const cell = document.createElement("div");
+      cell.className = "slot" + (isNewest ? " newest" : "") + (isHalf ? " writing" : "") + (isRead ? " reading" : "");
+      cell.innerHTML = "yer " + index + (isNewest ? " · en yeni" : "") + (isRead ? " · okunuyor" : "") +
+        "<b>" + (isHalf ? "yarım" : value === null ? "boş" : value) + "</b>";
+      box.appendChild(cell);
+    });
+    document.getElementById("lOut").innerHTML = row("son işlem", note) + row("GetWriteCount()", count);
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("lBegin", begin); on("lEnd", end); on("lCopy", copy); on("lCheck", check); on("lReset", reset);
+  reset(); render();
+})();
+</script>
+</body>
+</html>

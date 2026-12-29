@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.1" data-date="2026-12-29">
+<title>RtFramework · LatestValue</title>
+<link rel="alternate" hreflang="tr" href="../LatestValue.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: var(--bg2); font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.slot b { display: block; font: 600 15px var(--mono); color: var(--strong) }
+.slot.newest { border-color: var(--ok-line); background: var(--ok-bg) }
+.slot.writing { outline: 2px dashed var(--busy-line); outline-offset: 1px }
+.slot.reading { outline: 2px solid var(--ok-line); outline-offset: 1px }
+.slot.reading.writing { outline: 2px solid var(--busy-line) }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 4px }
+.side { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0 }
+.side h4 { margin: 0 0 8px; font: 600 13px var(--mono); color: var(--strong) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>LatestValue<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · LATESTVALUE</div>
+  <h1>Always the newest value,<br><span class="grad">without waiting</span></h1>
+  <p class="lead"><code>rt::LatestValue&lt;T&gt;</code> keeps the newest of a value that changes often: one thread writes it, any number of threads read it. It is like a speedometer: a look gives the value of now, the old ones do not pile up.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>writing thread</span></div>
+    <div class="stat"><b data-count="4">0</b><span>copies: writer and readers do not collide</span></div>
+    <div class="stat"><b data-count="0">0</b><span>locks, heap and OS calls</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/container/LatestValue.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/container/LatestValue.hpp</code>, tests: <code>Src/RtBase/tests/container/LatestValueTest.cpp</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">A sensor gives 1000 measurements a second. The control loop runs at 200 Hz, the screen at 10 Hz, and both want only the last measurement. If you share the struct without a lock, a reader can see a value that is half old and half new (a torn read). It is rare and does not show in a test.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ plain struct</span><span>data race</span></div>
+<pre class="hl">Pose pose;                       // shared by two threads
+
+pose = Measure();                // sensor thread
+
+const Pose current{pose};        // X may be new and Y old</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::LatestValue</span><span>always whole</span></div>
+<pre class="hl">rt::LatestValue&lt;Pose&gt; pose;
+
+pose.Write(Measure());           // sensor thread: does not wait
+
+const Pose current{pose.Read()}; // any thread: the newest whole value</pre></div>
+  </div>
+  <h3 style="margin-top:22px">Which one to use?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Need</th><th>Use</th></tr></thead>
+    <tbody>
+      <tr><td>Only the newest value: a measurement, a position, a status</td><td><code>rt::LatestValue&lt;T&gt;</code></td></tr>
+      <tr><td>A single number or flag</td><td><code>std::atomic</code></td></tr>
+      <tr><td>Every event must be seen: a command, a fault, a change of mode</td><td><a href="Topic.html"><code>rt::core::Topic</code></a>, <a href="SpscQueue.html"><code>rt::SpscQueue</code></a>, <a href="MessageQueue.html"><code>rt::os::MessageQueue</code></a></td></tr>
+      <tr><td>Several threads read and change the same data</td><td><a href="Mutex.html"><code>rt::os::Mutex</code></a></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Write and read</button><button>Only if new</button><button>Not written yet</button><button>Age of the value</button><button>What does not compile</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/LatestValue.hpp&gt;
+
+struct Pose { double X{0.0}; double Y{0.0}; float Heading{0.0F}; };
+rt::LatestValue&lt;Pose&gt; pose;
+
+// The one writer
+pose.Write({.X = 1.0, .Y = 2.0, .Heading = 0.5F});
+
+// Any number of readers
+const Pose current{pose.Read()};</pre></div>
+    <div class="tab">
+<pre class="hl">// The reader keeps the number of the value it has seen.
+std::uint64_t lastSeen{0};
+Pose next{};
+
+const std::uint64_t before{lastSeen};
+if (pose.ReadIfNew(lastSeen, next))
+{
+    const std::uint64_t missedCount{lastSeen - before - 1};   // how many values were missed
+    Control(next);
+}</pre></div>
+    <div class="tab">
+<pre class="hl">rt::LatestValue&lt;Pose&gt; pose;                        // the default values of Pose
+rt::LatestValue&lt;int&gt; level{-1};                   // the initial value given
+
+const int value{level.Read()};                    // -1
+if (level.GetWriteCount() == 0) { /* nothing was written yet */ }</pre></div>
+    <div class="tab">
+<pre class="hl">// If its age matters, put the time into the value: both are read together.
+struct Sample { rt::TimePoint MeasuredAt; float Speed{0.0F}; };
+rt::LatestValue&lt;Sample&gt; sample;
+
+const Sample last{sample.Read()};
+if (rt::os::MonotonicClock::Now() - last.MeasuredAt &gt; 50_ms) { /* the sensor went silent */ }</pre></div>
+    <div class="tab">
+<pre class="hl">rt::LatestValue&lt;std::string&gt; name;      // DOES NOT COMPILE: not trivially copyable
+
+rt::LatestValue&lt;int&gt; value;
+auto copy{value};                       // DOES NOT COMPILE: the shared object is not copied, copy Read()</pre>
+<div class="warn"><b>!</b><span>An <code>rt::StringView</code> or a pointer compiles, but only the address is carried; the data it refers to is not protected. For text use a member that holds the data itself, such as <code>std::array&lt;char, N&gt;</code>.</span></div></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">There are four slots. The writer fills the next one each time and then increases the count: the newest whole value is in slot <code>count % 4</code>. A reader looks at the count, copies that slot and looks at the count again. If three or more values were completed in between, the writer may have come back to this slot; the copy is thrown away and the newest one is read.</p>
+  <div class="card try">
+    <p class="cap"><b>TRY IT</b><span>Leave a write half done and read; then write a few times while a read is going on.</span></p>
+    <div class="slots" id="lSlots"></div>
+    <div class="sides">
+      <div class="side"><h4>Writer</h4><div class="controls"><button class="btn pri" id="lBegin">Begin a write</button><button class="btn" id="lEnd">End the write</button></div></div>
+      <div class="side"><h4>Reader</h4><div class="controls"><button class="btn pri" id="lCopy">Begin a copy</button><button class="btn" id="lCheck">End the copy</button></div></div>
+    </div>
+    <div id="lOut"></div>
+    <div class="controls"><button class="btn" id="lReset">Reset</button></div>
+  </div>
+  <p class="sub" style="margin-top:14px">Even if a reader of high priority interrupts the writer half way, the newest whole value stands in another slot: the read ends at the first try. The data inside is carried in atomic words; looking at a half-written slot is therefore no data race.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>One writer</h3><p class="sub" style="margin:0"><code>Write()</code> is called from only one thread or one interrupt. The compiler cannot check it; two writers mix up the values.</p></div></div>
+    <div class="step"><div><h3>Values in between are lost</h3><p class="sub" style="margin:0">Where every event must be seen, use a queue or a <code>Topic</code>.</p></div></div>
+    <div class="step"><div><h3>What changes together stays together</h3><p class="sub" style="margin:0">Put two values that belong together into one struct. Two separate <code>LatestValue</code>s may not be of the same moment.</p></div></div>
+    <div class="step"><div><h3>Read once, work with the copy</h3><p class="sub" style="margin:0">If you read twice in the same cycle you may see two different values.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe in an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Write()</code></td><td class="yes">✓</td><td>A fixed number of steps that does not depend on the readers. May be called from an interrupt too.</td></tr>
+      <tr><td><code>Read()</code>, <code>ReadIfNew()</code></td><td class="yes">✓</td><td>Takes as long as one copy. Tries again only if three new values were completed during one copy; there is no fixed limit on the tries.</td></tr>
+      <tr><td><code>GetWriteCount()</code></td><td class="yes">✓</td><td>One atomic read.</td></tr>
+      <tr><td><code>Write()</code> from two threads</td><td class="no">✗</td><td>The values get mixed up.</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span>Memory: four times <code>T</code> (rounded up to 8 bytes) and 8 bytes for the count. A struct of 48 bytes takes 200 bytes.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">Short reasons: why like this, and why not another way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why not a SeqLock with one copy?</h3><div class="why"><p>If a reader of high priority interrupts the writer on the same core, the one copy is left half written. While the reader waits, the writer cannot run: neither gets on. With four copies the newest whole value is always there.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why not a <code>Mutex</code>?</h3><div class="why"><p>The writer would wait for a reader to finish copying. Besides, a lock cannot be taken in an interrupt.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no <code>TryRead()</code>?</h3><div class="why"><p>Every reader would have to handle a "did not work" that is almost never seen in practice. <code>Read()</code> always gives a whole value.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does it not keep the time?</h3><div class="why"><p>The right time is not that of the write but that of the measurement, and only the writer knows it. Where it is needed, an <code>rt::TimePoint</code> goes into the struct.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to end</h2>
+  <p class="sub">A sensor thread writes 100,000 measurements without a pause, a screen thread reads at its own pace. At every read the screen checks that the three numbers belong to the same measurement.</p>
+  <div class="codehead"><span>LatestValueExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A fast sensor, a slow screen: the screen wants the newest measurement, not every one.
+#include &lt;rt/container/LatestValue.hpp&gt;
+
+#include &lt;atomic&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+
+struct Pose
+{
+    int X{0}; // mm
+    int Y{0}; // mm; in every measurement 2 * X
+    int Z{0}; // mm; in every measurement 3 * X
+};
+
+int main()
+{
+    constexpr int SampleCount{100'000};
+    static rt::LatestValue&lt;Pose&gt; pose;
+    std::printf("at the start: %llu writes, x = %d\n", static_cast&lt;unsigned long long&gt;(pose.GetWriteCount()), pose.Read().X);
+
+    std::atomic&lt;bool&gt; isDone{false};
+    bool isWhole{true}; // written by the screen's thread, read after the join
+
+    std::thread screen{[&amp;isDone, &amp;isWhole] {
+        while (!isDone.load()) // ends: when the sensor is done
+        {
+            const Pose shown{pose.Read()}; // the newest whole value; does not hold the sensor up
+            isWhole = isWhole &amp;&amp; shown.Y == 2 * shown.X &amp;&amp; shown.Z == 3 * shown.X;
+            std::this_thread::yield();
+        }
+    }};
+    std::thread sensor{[&amp;isDone] {
+        for (int i = 1; i &lt;= SampleCount; ++i) // ends: SampleCount
+        {
+            pose.Write({.X = i, .Y = 2 * i, .Z = 3 * i}); // the one writer; the same time with or without readers
+        }
+        isDone = true;
+    }};
+    sensor.join();
+    screen.join();
+    std::printf("did the screen see a mixed value: %s\n", isWhole ? "no" : "yes");
+    std::printf("at the end: %llu writes, x = %d, y = %d\n", static_cast&lt;unsigned long long&gt;(pose.GetWriteCount()),
+                pose.Read().X, pose.Read().Y);
+
+    // A reader that does not handle the same value twice: it keeps the number of what it has seen.
+    std::uint64_t lastSeen{pose.GetWriteCount()};
+    Pose next{};
+    std::printf("is there a new value: %s\n", pose.ReadIfNew(lastSeen, next) ? "yes" : "no");
+    pose.Write({.X = 7, .Y = 14, .Z = 21});
+    pose.Write({.X = 8, .Y = 16, .Z = 24});
+    const std::uint64_t before{lastSeen};
+    if (pose.ReadIfNew(lastSeen, next))
+    {
+        std::printf("new value: x = %d, missed %llu\n", next.X,
+                    static_cast&lt;unsigned long long&gt;(lastSeen - before - 1));
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>at the start: 0 writes, x = 0
+did the screen see a mixed value: no
+at the end: 100000 writes, x = 100000, y = 200000
+is there a new value: no
+new value: x = 8, missed 1</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> How many measurements the screen sees differs from run to run and does not matter; every value it sees is whole. After two writes <code>ReadIfNew()</code> gives only the last one, and the number tells that one value was missed.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · LatestValue · code: <code>Src/RtBase/include/rt/container/LatestValue.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: rt::LatestValue<int>. The same behaviour as LatestValue.hpp: 4 slots, the count of completed writes.
+(function () {
+  const SLOT_COUNT = 4;
+  let slots, count, isWriting, copyOf, tries, note;
+  function reset() { slots = [0, null, null, null]; count = 0; isWriting = false; copyOf = -1; tries = 0; note = "ready"; }
+  function begin() {
+    if (isWriting) { note = "end the write in progress first"; return; }
+    isWriting = true;
+    note = "Write(" + (count + 1) + "): slot " + (count + 1) % SLOT_COUNT + " is half written";
+  }
+  function end() {
+    if (!isWriting) { note = "no write in progress"; return; }
+    isWriting = false; ++count; slots[count % SLOT_COUNT] = count;
+    note = "Write(" + count + ") is done: the newest value is " + count;
+  }
+  function copy() {
+    copyOf = count; tries = 1;
+    note = "Read(): slot " + count % SLOT_COUNT + " is being copied";
+  }
+  function check() {
+    if (copyOf < 0) { note = "no copy in progress"; return; }
+    if (count - copyOf < SLOT_COUNT - 1) {
+      note = "Read() → " + copyOf + " (whole, try " + tries + ")";
+      copyOf = -1;
+    } else {
+      note = "in between " + (count - copyOf) + " values were completed: the copy is thrown away, the newest is being copied";
+      copyOf = count; ++tries;
+    }
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const box = document.getElementById("lSlots");
+    box.innerHTML = "";
+    slots.forEach(function (value, index) {
+      const isNewest = index === count % SLOT_COUNT, isHalf = isWriting && index === (count + 1) % SLOT_COUNT;
+      const isRead = copyOf >= 0 && index === copyOf % SLOT_COUNT;
+      const cell = document.createElement("div");
+      cell.className = "slot" + (isNewest ? " newest" : "") + (isHalf ? " writing" : "") + (isRead ? " reading" : "");
+      cell.innerHTML = "slot " + index + (isNewest ? " · newest" : "") + (isRead ? " · read" : "") +
+        "<b>" + (isHalf ? "half" : value === null ? "empty" : value) + "</b>";
+      box.appendChild(cell);
+    });
+    document.getElementById("lOut").innerHTML = row("last step", note) + row("GetWriteCount()", count);
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("lBegin", begin); on("lEnd", end); on("lCopy", copy); on("lCheck", check); on("lReset", reset);
+  reset(); render();
+})();
+</script>
+</body>
+</html>
