@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.1" data-date="2026-12-29">
+<meta name="doc-version" content="1.2" data-date="2026-12-29">
 <title>RtFramework · NetSender · NetReceiver</title>
 <link rel="alternate" hreflang="en" href="en/NetSender.html">
 <link rel="stylesheet" href="Assets/RtDoc.css">
@@ -208,7 +208,7 @@ void OnMessage(const SpeedRequest&amp; request) override
   <h2>Uyulması gerekenler</h2>
   <div class="steps">
     <div class="step"><div><h3>Struct'ta boyu belli türler kullan</h3><p class="sub" style="margin:0"><code>std::int32_t</code>, <code>float</code>, <code>bool</code>, türü yazılmış <code>enum</code>. <code>long</code>, <code>wchar_t</code>, bit field, pointer ve reference olmaz: struct ağdan bellekteki hâliyle geçer. Pointer'ı ve bu türleri compiler yakalayamaz.</p></div></div>
-    <div class="step"><div><h3>Struct değişince sürümü artır</h3><p class="sub" style="margin:0">Aynı boyda kalan bir değişikliği yalnızca <code>ProtocolVersion</code> yakalar. Sürümü catalog header'ında tut; <code>Id</code> numarası hiç yeniden kullanılmaz.</p></div></div>
+    <div class="step"><div><h3>Sürümü catalog hesaplasın</h3><p class="sub" style="margin:0"><a href="MessageCatalog.html"><code>MessageCatalog::GetProtocolVersion()</code></a> message'ların <code>Id</code> ve boylarından hesaplar. Boyu değiştirmeyen bir değişikliği göremez: o zaman verdiğin numarayı artır. <code>Id</code> numarası hiç yeniden kullanılmaz.</p></div></div>
     <div class="step"><div><h3><code>Ok</code> "yola çıktı" demektir</h3><p class="sub" style="margin:0">Uygulandığını bilmen gerekiyorsa command yerine request gönder: ya cevap gelir ya <code>ReplyTimeout</code>.</p></div></div>
     <div class="step"><div><h3>Kopukluktan sonra güncel durumu gönder</h3><p class="sub" style="margin:0">Bağlantı yokken reddedilen message sonradan gönderilmez. Durumu periyodik yayınla ya da <code>ReportConnection()</code> ile haber al ve bağlantı kurulunca gönder; <code>IsConnected()</code> o anki durumu söyler.</p></div></div>
     <div class="step"><div><h3>Büyük veriyi parçala</h3><p class="sub" style="margin:0">4096 byte'tan büyük veri parçalar hâlinde gider ya da kendi <a href="TcpClient.html">TcpClient</a> bağlantısını kullanır; aynı bağlantıdaki command'lar onu beklemez.</p></div></div>
@@ -256,6 +256,7 @@ void OnMessage(const SpeedRequest&amp; request) override
 #include &lt;rt/core/IpcMessage.hpp&gt;
 #include &lt;rt/core/LogLevel.h&gt;
 #include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessageCatalog.hpp&gt;
 #include &lt;rt/core/MessagePool.h&gt;
 #include &lt;rt/core/NetReceiver.hpp&gt;
 #include &lt;rt/core/NetSender.hpp&gt;
@@ -280,8 +281,6 @@ void OnMessage(const SpeedRequest&amp; request) override
 using namespace rt::literals;
 
 // ---- Catalog: ağdan geçen message'lar. İki program da bu tanımlarla derlenir. ----
-constexpr std::uint32_t CatalogVersion{1}; // aşağıdaki bir struct değişince artar
-
 struct SpeedCommand
 {
     static constexpr rt::core::MessageId Id{0x0101};
@@ -302,6 +301,9 @@ struct SpeedChanged
     static constexpr rt::core::MessageId Id{0x0104};
     std::int32_t Rpm{0};
 };
+
+using Catalog = rt::core::MessageCatalog&lt;SpeedCommand, SpeedRequest, SpeedReply, SpeedChanged&gt;;
+constexpr std::uint32_t CatalogVersion{Catalog::GetProtocolVersion(1)}; // boyu değiştirmeyen bir değişiklikte 1 artar
 
 rt::os::ThreadSettings MakeThread(rt::StringView name)
 {

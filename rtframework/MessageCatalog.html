@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<title>RtFramework · MessageCatalog · AreAllDifferent</title>
+<link rel="alternate" hreflang="en" href="en/MessageCatalog.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>core<span>::</span>MessageCatalog<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTCORE</div>
+  <h1>Ortak sabitler tek yerde,<br><span class="grad">hatası derlenirken görünür</span></h1>
+  <p class="lead">Bir projenin programları port'ları, queue adlarını, sınırları ve birbirlerine gönderdikleri message'ları paylaşır. Bunlar tek bir header'da durur. <code>rt::AreAllDifferent()</code> iki kez verilmiş bir numarayı ya da adı, <code>rt::core::MessageCatalog</code> message listesindeki hataları yakalar ve protokol sürümünü hesaplar.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>header, bütün programlar için</span></div>
+    <div class="stat"><b data-count="4">0</b><span>kontrol: Id tekrarı, geçersiz Id, gönderilemeyen tür, eksik reply</span></div>
+    <div class="stat"><b data-count="32">0</b><span>bit: hesaplanan protokol sürümü</span></div>
+    <div class="stat"><b data-count="0">0</b><span>byte ve komut: listenin çalışırkenki bedeli</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtCore/</code>, <code>Src/RtBase/</code>, testler: <code>MessageCatalogTest.cpp</code>, <code>AreAllDifferentTest.cpp</code>, CMake: <code>Rt::Core</code>, <code>Rt::Base</code>. GCC ve Clang ile derlendi; MSVC ile henüz derlenmedi. Message'ları taşıyanlar: <a href="NetSender.html">NetSender</a>, <a href="IpcReceiver.html">IpcReceiver</a>. Kurulumdan kuruluma değişen değerler: <a href="Configuration.html">Configuration</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Numaralar elle dağıtılır ve programlar ayrı ayrı derlenir. Aynı <code>Id</code>'yi alan iki message, değişen ama sürümü artırılmayan bir struct: ikisi de derlenir, sahada yanlış değer olarak ortaya çıkar.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ elle</span><span>derlenir</span></div>
+<pre class="hl">struct SpeedCommand { /* Id 0x0101 */ };
+struct LimitCommand { /* Id 0x0101 */ };   // kopyala yapıştır
+
+constexpr std::uint32_t ProtocolVersion{3};
+// struct değişti, 3 unutuldu</pre></div>
+    <div class="good"><div class="codehead"><span>✓ MessageCatalog</span><span>derlenmez</span></div>
+<pre class="hl">using Catalog =
+    rt::core::MessageCatalog&lt;SpeedCommand, LimitCommand&gt;;
+static_assert(Catalog::Ok);
+// error: these two messages of the catalog
+//        have the same Id
+
+Catalog::GetProtocolVersion(3);   // listeden hesaplanır</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Sabitler</button><button>Message listesi</button><button>Ağda</button><button>Process'ler arası</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/AreAllDifferent.hpp&gt;      // ProjectConstants.h: bütün programlar bununla derlenir
+
+struct Ports
+{
+    static constexpr std::uint16_t MotorCommands{5000};
+    static constexpr std::uint16_t MotorStatus{5001};
+};
+static_assert(rt::AreAllDifferent(Ports::MotorCommands, Ports::MotorStatus), "two ports are the same");
+
+struct Queues
+{
+    static constexpr rt::StringView MotorInbox{"motor-inbox"};
+    static constexpr rt::StringView PanelInbox{"panel-inbox"};
+};
+static_assert(rt::AreAllDifferent(Queues::MotorInbox, Queues::PanelInbox), "two queue names are the same");
+
+struct Limits
+{
+    static constexpr std::int32_t MaxRpm{3000};    // kullanım: Limits::MaxRpm
+};</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/core/MessageCatalog.hpp&gt;            // message struct'larının altında
+
+using Catalog = rt::core::MessageCatalog&lt;SpeedCommand, SpeedRequest, SpeedReply&gt;;
+static_assert(Catalog::Ok);                      // liste burada kontrol edilir
+
+struct Protocol
+{
+    static constexpr std::uint32_t Version{Catalog::GetProtocolVersion(1)};
+};</pre></div>
+    <div class="tab">
+<pre class="hl">RT_TRY(toMotor.StartUp(rt::core::NetSenderTcpSettings{
+    .Thread = {.Name = "to-motor", .Priority = rt::os::ThreadPriority::Normal()},
+    .RemoteEndpoint = {motorAddress, Ports::MotorCommands},
+    .ProtocolVersion = Protocol::Version}));      // NetReceiver'a da aynısı</pre></div>
+    <div class="tab">
+<pre class="hl">// gönderen process
+RT_TRY(toMotor.StartUp(Queues::MotorInbox, 8, Protocol::Version));
+
+// alan process
+RT_TRY(inbox.StartUp({.Thread = {.Name = "inbox", .Priority = rt::os::ThreadPriority::Normal()},
+                      .QueueName = Queues::MotorInbox,
+                      .QueueCapacity = 8,
+                      .RouteCapacity = 4,
+                      .ProtocolVersion = Protocol::Version}));
+
+inbox.GetVersionCount();                         // sürümü farklı gönderenlerden gelenler</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Protokol sürümü neye göre değişir?</h2>
+  <p class="sub">Sürüm, her message'ın <code>Id</code>'si ve boyundan, request'lerde bir de reply'ın <code>Id</code>'sinden hesaplanan bir hash'tir. Elle verdiğin numara da karışır.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Değişiklik</th><th>Sürüm</th><th>Ne yaparsın?</th></tr></thead>
+    <tbody>
+      <tr><td>Alan eklendi ya da silindi, boy değişti</td><td>değişir</td><td>Hiçbir şey</td></tr>
+      <tr><td>Message eklendi ya da silindi, <code>Id</code> değişti</td><td>değişir</td><td>Hiçbir şey</td></tr>
+      <tr><td><code>int32_t</code> yerine <code>float</code>; iki alanın yeri değişti</td><td>aynı kalır</td><td>Numarayı artır</td></tr>
+      <tr><td>Birim ya da anlam değişti: rpm yerine rad/s</td><td>aynı kalır</td><td>Numarayı artır</td></tr>
+      <tr><td>Listenin sırası değişti</td><td>aynı kalır</td><td>Hiçbir şey</td></tr>
+    </tbody></table></div>
+  <div class="card try" style="margin-top:22px">
+    <p class="cap"><b>DENE</b> <span>Message'lar: <code>Id:boy</code>, boşlukla ayrılmış. Reply'ı olan request'ler burada yok.</span></p>
+    <div class="fields"><label>message listesi<input id="mList" spellcheck="false"></label><label>elle verilen numara<input id="mHand" spellcheck="false" inputmode="numeric"></label></div>
+    <div class="controls" id="mCases"></div>
+    <div id="mOut"></div>
+  </div>
+  <h3 style="margin-top:22px">Sürüm farklıysa ne olur?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Yol</th><th>Alan taraf</th><th>Gönderen taraf</th></tr></thead>
+    <tbody>
+      <tr><td>TCP</td><td>Bağlantıyı kapatır, nedenini log'a yazar</td><td>Hiç message göndermez, nedenini log'a yazar; <code>RetryInterval</code> sonra yeniden dener</td></tr>
+      <tr><td>UDP</td><td>Datagram'ı atar ve sayar</td><td>Öğrenmez</td></tr>
+      <tr><td>Process'ler arası queue</td><td>Message'ı atar, <code>GetVersionCount()</code> ile sayar, en çok dakikada bir log'a yazar</td><td>Öğrenmez; bir request <code>ReplyTimeout</code> ile biter</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">Liste neyi kontrol eder?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Hata</th><th>Compiler'ın mesajı</th></tr></thead>
+    <tbody>
+      <tr><td>İki message'ın <code>Id</code>'si aynı</td><td><code>these two messages of the catalog have the same Id</code> (iki türün adıyla)</td></tr>
+      <tr><td><code>Id</code> 0</td><td><code>a message of the catalog has the Id 0, which is reserved</code></td></tr>
+      <tr><td>Request listede, reply'ı değil</td><td><code>the reply of a request is missing in the catalog</code></td></tr>
+      <tr><td>Tür gönderilemez: <code>Id</code> yok, kopyalanamaz ya da 4096 byte'tan büyük</td><td><code>NetMessage</code> koşulu sağlanmıyor</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Message değişince bütün programları birlikte güncelle</h3><p class="sub" style="margin:0">Yeni bir message eklemek bile sürümü değiştirir; eski sürümle derlenmiş bir program yenisiyle konuşmaz. Bu istenen davranıştır: yanlış okumaktansa hiç konuşmazlar.</p></div></div>
+    <div class="step"><div><h3>Boyu değiştirmeyen değişiklikte numarayı artır</h3><p class="sub" style="margin:0">Tür, sıra, birim ya da anlam değiştiyse compiler bunu göremez. <code>GetProtocolVersion(1)</code> o zaman <code>GetProtocolVersion(2)</code> olur.</p></div></div>
+    <div class="step"><div><h3>Yeni message'ı listeye de yaz</h3><p class="sub" style="margin:0">Listede olmayan bir message yine gönderilebilir, ama kontrol edilmez ve sürüme katılmaz.</p></div></div>
+    <div class="step"><div><h3>Aynı sürümü iki uca da ver</h3><p class="sub" style="margin:0">Process'ler arasında sürüm isteğe bağlıdır ve verilmezse 0'dır. Yalnızca bir tarafa verilirse message'lar teslim edilmez.</p></div></div>
+    <div class="step"><div><h3>Header'a yalnızca gerçekten ortak olanı koy</h3><p class="sub" style="margin:0">Tek programın kullandığı bir sabit o programda durur. Kurulumdan kuruluma değişen değer (adres, kalibrasyon) <a href="Configuration.html">Configuration</a> ile dosyadan okunur.</p></div></div>
+    <div class="step"><div><h3>Sabitleri struct içinde grupla</h3><p class="sub" style="margin:0"><code>Ports::MotorCommands</code> neyin port'u olduğunu söyler; namespace'te duran çıplak bir <code>PORT</code> söylemez ve başka bir adla çakışabilir.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td>Sabitler, <code>AreAllDifferent()</code>, <code>MessageCatalog</code></td><td class="yes">✓</td><td>Hepsi derlenirken hesaplanır; çalışırken yalnızca sayılar kalır.</td></tr>
+      <tr><td>Sürüm kontrolü</td><td class="yes">✓</td><td>Message başına iki sayının karşılaştırılması, alan thread'de.</td></tr>
+      <tr><td>Uyuşmazlığın log'u</td><td class="yes">✓</td><td>Yalnızca Logger'ın queue'suna yazar; process'ler arasında en çok dakikada bir.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden çalışırken adla sorulan bir constant manager değil?</h3><div class="why"><p>Yanlış yazılmış bir ad ancak çalışırken ortaya çıkar ve her okuma bir aramadır. <code>Limits::MaxRpm</code> yanlış yazılırsa derlenmez ve okunması bedavadır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden sürüm hem hesaplanıyor hem elle numara alıyor?</h3><div class="why"><p>Hesap unutulmayı önler ama her değişikliği göremez; numara yalnızca onun göremediklerini taşır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Yeni bir message neden eski programı dışarıda bırakıyor?</h3><div class="why"><p>Karşı tarafın tanımadığı bir command sessizce kaybolurdu. Programlar birlikte güncellenirse bu durum hiç oluşmaz; sürüm de birinin unutulduğunu gösterir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Listenin sırası neden önemsiz?</h3><div class="why"><p>Listeyi düzenlemek protokolü değiştirmez. Hash'ler toplandığı için sıra sonuca girmez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden liste routing yapmıyor?</h3><div class="why"><p>Bir message'ı hangi component'in alacağı programdan programa değişir; onu <code>Route&lt;T&gt;()</code> söyler. Liste yalnızca hepsinde aynı olanı taşır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Alan taraf zaten <code>Id</code>'yi kontrol etmiyor mu?</h3><div class="why"><p>Yalnızca aynı receiver iki türü de route ediyorsa ve ancak program başlarken. İki ayrı programa dağılmış aynı <code>Id</code>'yi hiçbir receiver göremez; liste görür.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Üstte bir projenin ortak header'ı; altta aynı header'ın sonraki hâlleri ve her birinin eski programla konuşup konuşmayacağı.</p>
+  <div class="codehead"><span>MessageCatalogExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir projenin ortak sabitleri: port'lar, queue adları, sınırlar ve programlar arası message'lar. Gerçek bir
+// projede "Ortak header" bölümü tek bir header dosyasıdır ve bütün programlar onunla derlenir.
+// main() protokol sürümünün hangi değişiklikte değiştiğini gösterir.
+#include &lt;rt/container/AreAllDifferent.hpp&gt;
+#include &lt;rt/core/IpcMessage.hpp&gt;
+#include &lt;rt/core/MessageCatalog.hpp&gt;
+#include &lt;rt/core/ReplyTo.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+// ---- Ortak header ----
+struct Ports
+{
+    static constexpr std::uint16_t MotorCommands{5000};
+    static constexpr std::uint16_t MotorStatus{5001};
+};
+static_assert(rt::AreAllDifferent(Ports::MotorCommands, Ports::MotorStatus), "two ports are the same");
+
+struct Queues
+{
+    static constexpr rt::StringView MotorInbox{"motor-inbox"};
+    static constexpr rt::StringView PanelInbox{"panel-inbox"};
+    static constexpr std::size_t Capacity{8};
+};
+static_assert(rt::AreAllDifferent(Queues::MotorInbox, Queues::PanelInbox), "two queue names are the same");
+
+struct Limits
+{
+    static constexpr std::int32_t MaxRpm{3000};
+};
+
+struct SpeedCommand
+{
+    static constexpr rt::core::MessageId Id{0x0101};
+    std::int32_t Rpm{0};
+};
+struct SpeedReply
+{
+    static constexpr rt::core::MessageId Id{0x0103};
+    std::int32_t Rpm{0};
+};
+struct SpeedRequest
+{
+    static constexpr rt::core::MessageId Id{0x0102};
+    rt::core::ReplyTo&lt;SpeedReply&gt; ReplyTo;
+};
+
+using Catalog = rt::core::MessageCatalog&lt;SpeedCommand, SpeedRequest, SpeedReply&gt;;
+static_assert(Catalog::Ok); // iki message'ın Id'si aynıysa burada derlenmez
+
+struct Protocol
+{
+    static constexpr std::uint32_t Version{Catalog::GetProtocolVersion(1)}; // 1: elle artan numara
+};
+
+// ---- Aynı header'ın sonraki hâlleri: yalnızca bu örnek için ----
+struct LongerSpeedCommand // SpeedCommand'a bir alan eklendi
+{
+    static constexpr rt::core::MessageId Id{0x0101};
+    std::int32_t Rpm{0};
+    std::int32_t RampMs{0};
+};
+struct FloatSpeedCommand // tür değişti, boy aynı kaldı
+{
+    static constexpr rt::core::MessageId Id{0x0101};
+    float Rpm{0.0F};
+};
+using LongerCatalog = rt::core::MessageCatalog&lt;LongerSpeedCommand, SpeedRequest, SpeedReply&gt;;
+using FloatCatalog = rt::core::MessageCatalog&lt;FloatSpeedCommand, SpeedRequest, SpeedReply&gt;;
+using ReorderedCatalog = rt::core::MessageCatalog&lt;SpeedReply, SpeedCommand, SpeedRequest&gt;;
+
+void Compare(const char* change, std::uint32_t version)
+{
+    std::printf("%s: %s\n", change, version == Protocol::Version ? "aynı sürüm" : "başka sürüm, konuşmazlar");
+}
+
+int main()
+{
+    std::printf("Catalog: %zu message, komut port'u %u, en yüksek hız %d\n", Catalog::MessageCount,
+                static_cast&lt;unsigned&gt;(Ports::MotorCommands), static_cast&lt;int&gt;(Limits::MaxRpm));
+
+    Compare("Alan eklendi", LongerCatalog::GetProtocolVersion(1));
+    Compare("Listenin sırası değişti", ReorderedCatalog::GetProtocolVersion(1));
+    Compare("int32 yerine float, numara aynı", FloatCatalog::GetProtocolVersion(1)); // compiler bunu göremez
+    Compare("int32 yerine float, numara 2", FloatCatalog::GetProtocolVersion(2));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>Catalog: 3 message, komut port'u 5000, en yüksek hız 3000
+Alan eklendi: başka sürüm, konuşmazlar
+Listenin sırası değişti: aynı sürüm
+int32 yerine float, numara aynı: aynı sürüm
+int32 yerine float, numara 2: başka sürüm, konuşmazlar</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Üçüncü satır tehlikeli olandır: <code>float</code> yazan yeni program ile <code>int32_t</code> okuyan eskisi aynı sürümü taşır. Numarayı 2 yapmak bunu düzeltir.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · MessageCatalog · AreAllDifferent · kod: <code>Src/RtCore/include/rt/core/MessageCatalog.hpp</code>, <code>rt/container/AreAllDifferent.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: MessageCatalog::GetProtocolVersion() ile aynı hesap (MessageCatalog.hpp).
+(function () {
+  const el = function (id) { return document.getElementById(id); };
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function hash(numbers) {
+    let value = 2166136261;
+    for (const number of numbers) {
+      for (let shift = 0; shift < 32; shift += 8) { value = Math.imul(value ^ ((number >>> shift) & 255), 16777619); }
+    }
+    return value >>> 0;
+  }
+  function version(list, hand) {
+    let sum = 0;
+    for (const message of list) { sum = (sum + hash([message.id, message.size])) >>> 0; }
+    return hash([hand, list.length, sum]) || 1;
+  }
+  const hex = function (number) { return "0x" + number.toString(16).toUpperCase().padStart(8, "0"); };
+  const first = version([{ id: 0x101, size: 4 }, { id: 0x103, size: 4 }], 1);
+  function render() {
+    const items = el("mList").value.trim().split(/[\s,]+/).filter(Boolean).slice(0, 16);
+    const hand = el("mHand").value.trim();
+    const list = [];
+    for (const item of items) {
+      const match = /^(0x[0-9a-f]{1,8}|\d{1,9}):(\d{1,4})$/i.exec(item);
+      if (!match || Number(match[2]) < 1 || Number(match[2]) > 4096) { el("mOut").innerHTML = row("?", "beklenen: Id:boy, boy en çok 4096"); return; }
+      const id = Number(match[1]);
+      if (id === 0) { el("mOut").innerHTML = row("✗ derlenmez", "Id 0 ayrılmıştır"); return; }
+      if (list.some(function (other) { return other.id === id; })) { el("mOut").innerHTML = row("✗ derlenmez", "iki message aynı Id: 0x" + id.toString(16)); return; }
+      list.push({ id: id, size: Number(match[2]) });
+    }
+    if (list.length === 0 || !/^\d{1,9}$/.test(hand)) { el("mOut").innerHTML = row("?", "en az bir message ve bir numara"); return; }
+    const now = version(list, Number(hand));
+    el("mOut").innerHTML = row("sürüm", hex(now)) + row("ilk listenin sürümü", hex(first))
+      + row("ilk listeyle derlenmiş program", now === first ? "✓ konuşur" : "✗ konuşmaz");
+  }
+  const cases = [["ilk liste", "0x101:4 0x103:4", "1"], ["sıra değişti", "0x103:4 0x101:4", "1"], ["alan eklendi", "0x101:8 0x103:4", "1"], ["yeni message", "0x101:4 0x103:4 0x104:4", "1"], ["numara arttı", "0x101:4 0x103:4", "2"], ["aynı Id", "0x101:4 0x101:8", "1"]];
+  for (const item of cases) {
+    const button = document.createElement("button");
+    button.type = "button"; button.className = "btn"; button.textContent = item[0];
+    button.addEventListener("click", function () { el("mList").value = item[1]; el("mHand").value = item[2]; render(); });
+    el("mCases").appendChild(button);
+  }
+  el("mList").value = cases[0][1]; el("mHand").value = cases[0][2];
+  el("mList").addEventListener("input", render); el("mHand").addEventListener("input", render);
+  render();
+})();
+</script>
+</body>
+</html>

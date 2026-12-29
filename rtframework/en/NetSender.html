@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.1" data-date="2026-12-29">
+<meta name="doc-version" content="1.2" data-date="2026-12-29">
 <title>RtFramework · NetSender · NetReceiver</title>
 <link rel="alternate" hreflang="tr" href="../NetSender.html">
 <link rel="stylesheet" href="../Assets/RtDoc.css">
@@ -208,7 +208,7 @@ void OnMessage(const SpeedRequest&amp; request) override
   <h2>What you must follow</h2>
   <div class="steps">
     <div class="step"><div><h3>Use types of a fixed size in the struct</h3><p class="sub" style="margin:0"><code>std::int32_t</code>, <code>float</code>, <code>bool</code>, an <code>enum</code> with a given type. No <code>long</code>, <code>wchar_t</code>, bit field, pointer or reference: the struct crosses the network as it lies in memory. The compiler cannot catch these.</p></div></div>
-    <div class="step"><div><h3>Raise the version when a struct changes</h3><p class="sub" style="margin:0">Only <code>ProtocolVersion</code> catches a change that keeps the size. Keep it in the catalog header; an <code>Id</code> number is never used again.</p></div></div>
+    <div class="step"><div><h3>Let the catalog compute the version</h3><p class="sub" style="margin:0"><a href="MessageCatalog.html"><code>MessageCatalog::GetProtocolVersion()</code></a> computes it from the <code>Id</code>s and sizes of the messages. It does not see a change that keeps the size: then raise the number you give it. an <code>Id</code> number is never used again.</p></div></div>
     <div class="step"><div><h3><code>Ok</code> means "on its way"</h3><p class="sub" style="margin:0">When you need to know that it was done, send a request, not a command: either the reply comes or a <code>ReplyTimeout</code>.</p></div></div>
     <div class="step"><div><h3>Send the present state after a break</h3><p class="sub" style="margin:0">A message that was refused without a connection is not sent later. Publish the state periodically, or be told by <code>ReportConnection()</code> and send it when the connection stands; <code>IsConnected()</code> tells how it is now.</p></div></div>
     <div class="step"><div><h3>Cut up large data</h3><p class="sub" style="margin:0">Data above 4096 bytes goes in pieces, or over a <a href="TcpClient.html">TcpClient</a> connection of its own, so that commands do not wait behind it.</p></div></div>
@@ -256,6 +256,7 @@ void OnMessage(const SpeedRequest&amp; request) override
 #include &lt;rt/core/IpcMessage.hpp&gt;
 #include &lt;rt/core/LogLevel.h&gt;
 #include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessageCatalog.hpp&gt;
 #include &lt;rt/core/MessagePool.h&gt;
 #include &lt;rt/core/NetReceiver.hpp&gt;
 #include &lt;rt/core/NetSender.hpp&gt;
@@ -280,8 +281,6 @@ void OnMessage(const SpeedRequest&amp; request) override
 using namespace rt::literals;
 
 // ---- The catalog: messages that cross the network. Both programs are built with these definitions. ----
-constexpr std::uint32_t CatalogVersion{1}; // goes up when a struct below changes
-
 struct SpeedCommand
 {
     static constexpr rt::core::MessageId Id{0x0101};
@@ -302,6 +301,9 @@ struct SpeedChanged
     static constexpr rt::core::MessageId Id{0x0104};
     std::int32_t Rpm{0};
 };
+
+using Catalog = rt::core::MessageCatalog&lt;SpeedCommand, SpeedRequest, SpeedReply, SpeedChanged&gt;;
+constexpr std::uint32_t CatalogVersion{Catalog::GetProtocolVersion(1)}; // the 1 goes up with a change that keeps the size
 
 rt::os::ThreadSettings MakeThread(rt::StringView name)
 {
