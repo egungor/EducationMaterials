@@ -60,6 +60,16 @@ yenilenince bu sayfaya da bakın. Ayar tabloları, örnek program ve çıktısı
 değiştirince ötekini de değiştirin. Dil düğmesi ve son seçilen dil `rtframework/Assets/RtDoc.js` içinden, `dokuman/`
 sayfasında `ortak/dil.js` içinden gelir. Sitenin diğer sayfaları Türkçedir.
 
+`supervisor/` ve `dokuman/` sayfaları eşlerini klasör adıyla yazar (`../supervisor/en/index.html`): Vercel klasörü sonunda
+`/` olmadan da açabildiği için `en/index.html` yanlış yere giderdi. Kökteki `vercel.json` de böyle bir adresi `/` ile
+biten adrese yönlendirir; GitHub Pages bunu kendisi yapar.
+
+## Doküman sürümü
+
+Her doküman sürümünü ve tarihini başlığının üstünde gösterir; ikisi iki dilde aynıdır ve sayfanın başındaki
+`<meta name="doc-version" content="1.0" data-date="2026-12-29">` satırından okunur. RtFramework sayfalarınınkini o depo verir.
+`supervisor/` ve `rtframework/index.html` değişince o satırı iki dilde de elle artırın (1.0, 1.1, ...).
+
 ## Yayın
 
 GitHub Pages, depo kökünü yayınlar: ana sayfa kökte, EW Lab `ew-lab-pwa/` altında, dokümanlar
