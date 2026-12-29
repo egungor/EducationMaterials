@@ -4,23 +4,21 @@ const Kamera = (() => {
   const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.setAttribute('muted', '');
   v.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none'; document.body.append(v); // iPhone, sayfada olmayan videonun karelerini yenilemeyebiliyor
   const kucuk = document.createElement('canvas'), kc = kucuk.getContext('2d', { willReadFrequently: true });
-  let akis = null, goz = null, acik = false, parmak = false, kilitEkran = null, kareNo = 0, son = 0, hizlar = [], basili = false, basAn = 0;
+  let akis = null, goz = null, acik = false, parmak = false, kilitEkran = null, kareNo = 0, son = 0, dn = 0, sonKare = 0, acildi = 0, bekci = 0, vfc = true, basili = false, basAn = 0;
   const bos = { evre: 'ara', x: 0, y: 0, r: 0, guven: 0, yukseklik: 0, havada: false, gorunur: false };
   const K = {
     video: v, get d() { return parmak ? parmakD() : goz ? goz.d : bos; }, get acik() { return acik; }, get parmak() { return parmak; }, get goz() { return goz; }, dinle: null,
     async ac() {
       if (acik) return; parmak = false;
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error('yok'), { name: 'KameraYok' });
-      akis = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 } } });
-      v.srcObject = akis; await v.play(); acik = true; goz = null; dongu(); K.uyanikTut();
-      akis.getVideoTracks()[0].addEventListener('ended', () => { if (acik) { K.kapat(); if (K.koptu) K.koptu(); } });
+      await baglan(); acik = true; goz = null; vfc = true; sonKare = performance.now(); dongu(); clearInterval(bekci); bekci = setInterval(bak, 500); K.uyanikTut();
     },
     parmakla() { K.kapat(); parmak = acik = true; basili = false; dongu(); K.uyanikTut(); },
-    kapat() { acik = false; if (akis) akis.getTracks().forEach(t => t.stop()); akis = null; v.srcObject = null; goz = null; if (kilitEkran) kilitEkran.release().catch(() => {}); kilitEkran = null; },
+    kapat() { acik = false; dn++; clearInterval(bekci); if (akis) akis.getTracks().forEach(t => t.stop()); akis = null; v.srcObject = null; goz = null; if (kilitEkran) kilitEkran.release().catch(() => {}); kilitEkran = null; },
     async uyanikTut() { try { if (navigator.wakeLock && !document.hidden) kilitEkran = await navigator.wakeLock.request('screen'); } catch (e) {} },
     basim(b) { if (b && !basili) basAn = performance.now(); basili = b; },
     // ekrandaki tuvalde dokunulan yer -> video karesi
-    dokun(tuval, cx, cy) { if (!goz) return false; const b = tuval.getBoundingClientRect(), k = kirp(b.width, b.height), u = 1 - (cx - b.left) / b.width, w = (cy - b.top) / b.height; return goz.dokun((k.x + u * k.w) / v.videoWidth * goz.W, (k.y + w * k.h) / v.videoHeight * goz.H); },
+    dokun(tuval, cx, cy) { if (!goz || !v.videoWidth) return false; const b = tuval.getBoundingClientRect(), k = kirp(b.width, b.height), u = 1 - (cx - b.left) / b.width, w = (cy - b.top) / b.height; return goz.dokun((k.x + u * k.w) / v.videoWidth * goz.W, (k.y + w * k.h) / v.videoHeight * goz.H); },
     // aynalı görüntü + topun yüzü. yuz: 0 yok, 1 var
     ciz(c, w, h, t, sec = {}) {
       if (parmak) { oyuncak(c, w, h, t); return; } if (!v.videoWidth) return; const k = sec.odak ? odakKirp(w, h) : kirp(w, h);
@@ -31,6 +29,20 @@ const Kamera = (() => {
       if (d.gorunur) topYuzu(c, X, Y, R, d.havada ? (d.sure > 1.6 ? 'vay' : 'mutlu') : 'acik', t);
     }
   };
+  // topun beklendiği yeri gösteren halka
+  K.halka = (c, w, h, s) => { const x = w * .5, y = h * .58, a = Math.min(w * .3, h * .24); c.save(); c.setLineDash([a * .16, a * .12]); c.lineDashOffset = -s * a * .15; c.lineCap = 'round'; for (const [z, r] of [[a * .1, '#faf7f0'], [a * .05, '#d43a33']]) { c.lineWidth = z; c.strokeStyle = r; c.beginPath(); c.ellipse(x, y, a, a * 1.05, 0, 0, 7); c.stroke(); } c.restore(); };
+  async function baglan() {
+    const a = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 } } }), iz = a.getVideoTracks()[0];
+    if (akis) akis.getTracks().forEach(t => t.stop()); akis = a; v.srcObject = a; acildi = performance.now(); await v.play();
+    iz.addEventListener('ended', () => { if (acik && akis === a) { K.kapat(); if (K.koptu) K.koptu(); } }); iz.addEventListener('unmute', () => { if (akis === a) v.play().catch(() => {}); });
+  }
+  // Bekçi: kamera görüntüsü donarsa (telefon videoyu durdurabilir) oyun "top havada" sanıp kalmasın; önce oynatmayı, olmazsa kamerayı yeniden başlatır.
+  let yeniden = false;
+  function bak() {
+    if (!acik || parmak || document.hidden) { sonKare = performance.now(); return; } const n = performance.now(), durdu = n - sonKare; if (durdu < 1200) return;
+    if (K.dinle) K.dinle({ ...bos, evre: 'kayip' }, n / 1000); v.play().catch(() => {}); vfc = false; dongu();
+    if (durdu > 4000 && n - acildi > 8000 && !yeniden) { yeniden = true; acildi = n; baglan().catch(() => {}).finally(() => { yeniden = false; if (!acik && akis) { akis.getTracks().forEach(t => t.stop()); akis = null; } }); }
+  }
   // parmakla oynarken köşede çizilmiş oyuncak durur, topu parmakla kalkar
   const cizim = {}; let kalk = 0;
   function oyuncak(c, w, h, t) {
@@ -61,16 +73,16 @@ const Kamera = (() => {
     if (!parmak) {
       const V = v.videoWidth, H = v.videoHeight; if (!V || v.readyState < 2) return;
       const kisa = 240, W = V < H ? kisa : Math.min(430, Math.round(kisa * V / H)), Y = V < H ? Math.min(430, Math.round(kisa * H / V)) : kisa;
-      if (!goz || goz.W !== W || goz.H !== Y) { goz = new Goz(W, Y); kucuk.width = W; kucuk.height = Y; od = null; }
-      const a = performance.now(); kc.drawImage(v, 0, 0, W, Y); goz.kare(kc.getImageData(0, 0, W, Y).data, t); kareNo++; K.sure = (K.sure || 5) * .95 + (performance.now() - a) * .05;
+      if (!goz || goz.W !== W || goz.H !== Y) { goz = new Goz(W, Y).tasi(goz); kucuk.width = W; kucuk.height = Y; od = null; }
+      const a = performance.now(); kc.drawImage(v, 0, 0, W, Y); try { goz.kare(kc.getImageData(0, 0, W, Y).data, t); } catch (e) { goz = new Goz(W, Y).tasi(goz); } sonKare = a; kareNo++; K.sure = (K.sure || 5) * .95 + (performance.now() - a) * .05;
       if (goz.d.havada) { if (!havaBas) havaBas = t; goz.d.sure = t - havaBas; } else { havaBas = 0; goz.d.sure = 0; }
     }
     if (K.dinle) K.dinle(K.d, t);
   }
-  function dongu() {
-    if (!acik) return;
-    if (!parmak && v.requestVideoFrameCallback) { v.requestVideoFrameCallback(() => { isle(performance.now()); dongu(); }); return; }
-    requestAnimationFrame(ms => { if (parmak || v.currentTime !== son) { son = v.currentTime; isle(ms); } dongu(); });
+  function dongu(no = ++dn) { // aynı anda tek döngü yürür: yenisi başlayınca eskisi durur
+    if (!acik || no !== dn) return;
+    if (!parmak && vfc && v.requestVideoFrameCallback) { v.requestVideoFrameCallback(() => { if (no !== dn) return; isle(performance.now()); dongu(no); }); return; }
+    requestAnimationFrame(ms => { if (no !== dn) return; if (parmak || v.currentTime !== son) { son = v.currentTime; isle(ms); } dongu(no); });
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && acik) { K.uyanikTut(); if (!parmak) v.play().catch(() => {}); } });
   return K;

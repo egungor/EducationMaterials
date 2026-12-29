@@ -20,9 +20,12 @@ const CanliTop = (() => {
     mesaj(Kamera.parmak ? 'Parmağını basılı tut!' : 'Üfle, topu havada tut!', 0); Ses.arp(3);
   }
   // ---- oyunun kuralları ----
+  // top kaybolduysa sorulacak an mı? Molada boru zaten inik, orada sorulmaz.
+  const araNe = () => S.evre === 'hazir' || S.evre === 'tur' && S.sayi < UFLEME || S.evre === 'mola' && S.hazirDe;
+  function uyar() { S.uyari = true; if (S.havada) indi(S.kayip); Oyun.arat(ayna, true); mesaj('Topu sepete koy, halkaya getir', 0); }
   function top_(d, t) {
     if (!S || !calis) return; S.d = d;
-    if (d.evre === 'kayip' || d.evre === 'ara' || d.evre === 'aday') { if (!S.kayip) S.kayip = t; } else if (S.kayip) { S.kayip = 0; if (S.uyari) { S.uyari = false; mesaj('Buldum, devam!', 1200); } }
+    if (d.evre === 'kayip' || d.evre === 'ara' || d.evre === 'aday') { if (!S.kayip) S.kayip = t; } else if (S.kayip) { S.kayip = 0; if (S.uyari) { S.uyari = false; Oyun.arat(ayna, false); if (S.evre === 'tur') mesaj('Buldum, devam!', 1200); else mesaj('Buldum, hazırsan üfle!', 0); } }
     const h = d.havada && !S.uyari; if (h && !S.havada) kalkti(t); else if (!h && S.havada) indi(t); if (S.havada) S.sure = t - S.bas;
   }
   function kalkti(t) {
@@ -66,10 +69,10 @@ const CanliTop = (() => {
 
   function ilerle(dt) {
     S.t += dt; S.an += dt; const h = S.havada && S.evre === 'tur' && S.sayi < UFLEME;
-    if (S.kayip && S.evre !== 'son' && S.evre !== 'varis' && !S.uyari && performance.now() / 1000 - S.kayip > 2.2) { S.uyari = true; if (S.havada) indi(S.kayip); mesaj('Top nerede? Sepete koyunca devam!', 0); }
+    if (S.uyari && !araNe()) { S.uyari = false; Oyun.arat(ayna, false); } if (S.kayip && !S.uyari && araNe() && performance.now() / 1000 - S.kayip > 2.2) uyar();
     if (S.evre === 'tur') { if (h && !S.oldu && S.sure > S.tamSn) tamamla(); if (S.sayi >= UFLEME && S.t - S.sonHava > 1.9) varis(); }
     else if (S.evre === 'varis') { if (S.an > 2.6) mola(); }
-    else if (S.evre === 'mola' && S.an > S.mola && !S.hazirDe) { S.hazirDe = true; panel(''); if (S.havada) kalkti(performance.now() / 1000); else mesaj(Kamera.parmak ? 'Hazırsan dokun!' : 'Hazırsan üfle!', 0); }
+    else if (S.evre === 'mola' && S.an > S.mola && !S.hazirDe) { S.hazirDe = true; panel(''); if (S.havada) kalkti(performance.now() / 1000); else mesaj(Kamera.parmak ? 'Hazırsan dokun!' : 'Hazırsan üfle!', 0); if (S.kayip) S.kayip = performance.now() / 1000 + .8; /* boruyu kaldırmasına vakit tanı */ }
     S.renk += ((S.evre === 'varis' && S.an > .6 ? S.tur + 1 : S.tur) - S.renk) * (1 - Math.exp(-dt * 2.2));
     // topun yüksekliği: gerçek top ne kadar çıktıysa
     const yuk = !S.d ? 0 : Kamera.parmak ? (S.havada ? 3.2 + Math.sin(S.t * 5) * .5 : 0) : S.havada ? (S.d.gorunur ? Math.max(.6, S.d.yukseklik) : 7) : sik(S.d.yukseklik || 0, 0, .5), alan = Math.min(R * 5, Y0 - R * 1.4 - (yatay ? H * .16 : H * .33));
@@ -142,12 +145,12 @@ const CanliTop = (() => {
   }
   function kare(ms) {
     if (!calis) return; const t = ms / 1000, dt = sik(t - once, .001, .05); once = t; ilerle(dt); if (!calis) return; ciz();
-    if (!ayna.hidden) { ac_.clearRect(0, 0, ayna.width, ayna.height); Kamera.ciz(ac_, ayna.width, ayna.height, t, { odak: true }); } requestAnimationFrame(kare);
+    if (!ayna.hidden) { Oyun.aynaCiz(ayna, ac_, t); } requestAnimationFrame(kare);
   }
   async function ac(kap) {
     el = kap; el.innerHTML = '<canvas class="sahne-t"></canvas><canvas class="ayna"></canvas><p class="mesaj" role="status"></p><div class="panel" hidden></div><button type="button" class="geri" aria-label="Ana ekrana dön"></button>';
     tuval = el.querySelector('.sahne-t'); c = tuval.getContext('2d'); ayna = el.querySelector('.ayna'); ac_ = ayna.getContext('2d'); el.querySelector('.geri').onclick = cik; if (Kamera.parmak) ayna.style.display = 'none';
-    ayna.onclick = () => { if (Kamera.goz && Kamera.d.evre !== 'izle') Kamera.goz.sifirla(); };
+    ayna.onclick = e => Oyun.aynaDokun(ayna, e, () => S && araNe() && !S.uyari && S.kayip && uyar());
     tuval.onpointerdown = e => { Ses.uyan(); if (S && S.evre === 'son') dokun(e.clientX, e.clientY); else if (Kamera.parmak) Kamera.basim(true); }; if (Kamera.parmak) for (const o of ['pointerup', 'pointercancel', 'pointerleave']) tuval.addEventListener(o, () => Kamera.basim(false));
     await yukle(); boyutla(); addEventListener('resize', boyutla); calis = true; basla(); Kamera.dinle = top_; once = performance.now() / 1000; requestAnimationFrame(kare);
   }

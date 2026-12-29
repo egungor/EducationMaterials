@@ -35,7 +35,7 @@ const Oyun = (() => {
     const kare = ms => {
       if (!calis || bu !== no) return; const s = ms / 1000; if (!bas) bas = s; const q = Math.min(2, devicePixelRatio || 1), w = Math.round(t.clientWidth * q), h = Math.round(t.clientHeight * q); if (t.width !== w || t.height !== h) { t.width = w; t.height = h; }
       const d = Kamera.d; Kamera.ciz(c, w, h, s);
-      if (d.evre === 'ara' || d.evre === 'kayip') { const x = w * .5, y = h * .58, a = Math.min(w * .3, h * .24); c.save(); c.setLineDash([a * .16, a * .12]); c.lineDashOffset = -s * a * .15; c.lineCap = 'round'; for (const [z, r] of [[a * .1, '#faf7f0'], [a * .05, '#d43a33']]) { c.lineWidth = z; c.strokeStyle = r; c.beginPath(); c.ellipse(x, y, a, a * 1.05, 0, 0, 7); c.stroke(); } c.restore(); }
+      if (d.evre === 'ara' || d.evre === 'kayip') Kamera.halka(c, w, h, s);
       if (d.evre === 'izle') { if (!buldu) { buldu = s; Ses.arp(3); } yaz('Buldum!'); ip.textContent = ''; if (s - buldu > 1.3) { calis = false; basla(); return; } }
       else { buldu = 0; if (d.evre === 'aday') yaz('Sakin dur…'); else yaz('Topu sepete koy, halkaya getir'); if (s - bas > 9) ip.textContent = 'Bulamıyorsam ekranda topun üstüne dokun.'; else ip.textContent = 'Telefonu karşına dik koy.'; }
       requestAnimationFrame(kare);
@@ -43,5 +43,9 @@ const Oyun = (() => {
   }
   async function basla(gez) { const bu = no; kap.className = 'oynaniyor'; try { await o.ac(kap, gez); } catch (e) { if (bu === no) kap.innerHTML = kagit('<h2>Oyun açılamadı</h2><p>İnternetini kontrol edip yeniden dene.</p>') + '<button type="button" class="geri"></button>', kap.querySelector('.geri').onclick = kapat; } }
   function kapat() { no++; calis = false; if (o) o.kapat(); Kamera.koptu = null; Kamera.kapat(); kap.hidden = true; kap.innerHTML = ''; Ana.don(); }
-  return { ac, kapat };
+  // Oyun sırasında top kaybolursa köşedeki küçük ayna, topu ilk bulduğumuz ekran gibi büyür: halka çıkar, topun üstüne dokunulabilir. Bulununca küçülür.
+  function arat(ayna, buyuk) { if (ayna.classList.contains('ara') === buyuk) return; ayna.classList.toggle('ara', buyuk); const q = Math.min(2, devicePixelRatio || 1); ayna.width = ayna.offsetWidth * q; ayna.height = ayna.offsetHeight * q; }
+  function aynaCiz(ayna, c, t) { const b = ayna.classList.contains('ara'), w = ayna.width, h = ayna.height, e = Kamera.d.evre; c.clearRect(0, 0, w, h); Kamera.ciz(c, w, h, t, { odak: !b }); if (b && (e === 'ara' || e === 'kayip')) Kamera.halka(c, w, h, t); }
+  function aynaDokun(ayna, e, ac) { if (Kamera.parmak || Kamera.d.evre === 'izle') return; Ses.uyan(); if (!ayna.classList.contains('ara')) ac(); else if (Kamera.dokun(ayna, e.clientX, e.clientY)) Ses.tik(); }
+  return { ac, kapat, arat, aynaCiz, aynaDokun };
 })();

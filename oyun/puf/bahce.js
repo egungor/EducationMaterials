@@ -21,9 +21,12 @@ const NefesBahce = (() => {
     mesaj(Kamera.parmak ? 'Parmağını basılı tut!' : 'Uzun uzun üfle, çiçek büyüsün!', 0); Ses.arp(3);
   }
   // ---- oyunun kuralları ----
+  // top kaybolduysa sorulacak an mı? Molada boru zaten inik, orada sorulmaz.
+  const araNe = () => S.evre === 'hazir' || S.evre === 'tur' && S.sayi < UFLEME || S.evre === 'mola' && S.hazirDe;
+  function uyar() { S.uyari = true; if (S.havada) indi(S.kayip); Oyun.arat(ayna, true); mesaj('Topu sepete koy, halkaya getir', 0); }
   function top_(d, t) {
     if (!S || !calis || S.evre === 'gez') return; S.d = d;
-    if (d.evre === 'kayip' || d.evre === 'ara' || d.evre === 'aday') { if (!S.kayip) S.kayip = t; } else if (S.kayip) { S.kayip = 0; if (S.uyari) { S.uyari = false; mesaj('Buldum, devam!', 1200); } }
+    if (d.evre === 'kayip' || d.evre === 'ara' || d.evre === 'aday') { if (!S.kayip) S.kayip = t; } else if (S.kayip) { S.kayip = 0; if (S.uyari) { S.uyari = false; Oyun.arat(ayna, false); if (S.evre === 'tur') mesaj('Buldum, devam!', 1200); else mesaj('Buldum, hazırsan üfle!', 0); } }
     const h = d.havada && !S.uyari; if (h && !S.havada) kalkti(t); else if (!h && S.havada) indi(t); if (S.havada) S.sure = t - S.bas;
   }
   const yuva = () => S.tur * UFLEME + S.sayi;
@@ -63,10 +66,10 @@ const NefesBahce = (() => {
   }
   function ilerle(dt) {
     S.t += dt; S.an += dt; const h = S.havada && S.evre === 'tur' && !!S.buyu, serbest = S.evre === 'gez' || S.evre === 'son';
-    if (S.kayip && ['hazir', 'tur', 'mola'].includes(S.evre) && !S.uyari && performance.now() / 1000 - S.kayip > 2.2) { S.uyari = true; if (S.havada) indi(S.kayip); mesaj('Top nerede? Sepete koyunca devam!', 0); }
+    if (S.uyari && !araNe()) { S.uyari = false; Oyun.arat(ayna, false); } if (S.kayip && !S.uyari && araNe() && performance.now() / 1000 - S.kayip > 2.2) uyar();
     if (S.evre === 'tur') { if (h && S.buyu) { S.buyu.h += (boyu(S.sure) - S.buyu.h) * (1 - Math.exp(-dt * 9)); if (S.sure > S.uzSn && !S.tam) { S.tam = true; Ses.arp(5); } } if (S.sayi >= UFLEME && S.t - S.sonHava > 1.7) varis(); }
     else if (S.evre === 'varis') { if (S.an > 3.8) mola(); }
-    else if (S.evre === 'mola' && S.an > S.mola && !S.hazirDe) { S.hazirDe = true; panel(''); if (S.havada) kalkti(performance.now() / 1000); else mesaj(Kamera.parmak ? 'Hazırsan dokun!' : 'Hazırsan üfle!', 0); }
+    else if (S.evre === 'mola' && S.an > S.mola && !S.hazirDe) { S.hazirDe = true; panel(''); if (S.havada) kalkti(performance.now() / 1000); else mesaj(Kamera.parmak ? 'Hazırsan dokun!' : 'Hazırsan üfle!', 0); if (S.kayip) S.kayip = performance.now() / 1000 + .8; /* boruyu kaldırmasına vakit tanı */ }
     if (S.cek) { S.cek.h -= dt * .5; if (S.cek.h < .05) S.cek = null; }
     for (let i = 0; i < UFLEME; i++) S.tohum[i] = Math.min(1, S.tohum[i] + dt * 2.2 * (S.evre === 'tur' || S.evre === 'hazir' || S.hazirDe ? 1 : 0));
     const gh = S.evre === 'gez' ? .6 : S.evre === 'son' ? 3 : S.tur + (S.evre === 'mola' ? 0 : S.sayi / UFLEME * .5); S.gun += (gh - S.gun) * (1 - Math.exp(-dt * .9)); S.esinti += ((h ? 1 : 0) - S.esinti) * (1 - Math.exp(-dt * 4)); S.yuk += ((S.evre === 'son' ? 1 : 0) - S.yuk) * (1 - Math.exp(-dt * 1.6));
@@ -132,7 +135,7 @@ const NefesBahce = (() => {
   function boyutla() { const o = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight; yatay = W > H * 1.05; kis = Math.min(W, H * .62, 620); tuval.width = W * o; tuval.height = H * o; c.setTransform(o, 0, 0, o, 0, 0); c.imageSmoothingQuality = 'high'; desen = null; guv = parseFloat(getComputedStyle(el).paddingTop) || 0; const b = ayna.getBoundingClientRect(); ayna.width = b.width * o; ayna.height = b.height * o; }
   function kare(ms) {
     if (!calis) return; const t = ms / 1000, dt = sik(t - once, .001, .05); once = t; ilerle(dt); if (!calis) return; ciz();
-    if (!ayna.hidden && !Kamera.parmak && Kamera.acik) { ac_.clearRect(0, 0, ayna.width, ayna.height); Kamera.ciz(ac_, ayna.width, ayna.height, t, { odak: true }); } requestAnimationFrame(kare);
+    if (!ayna.hidden && !Kamera.parmak && Kamera.acik) { Oyun.aynaCiz(ayna, ac_, t); } requestAnimationFrame(kare);
   }
   function dokun(x, y) { // çiçeğe ya da konuğa dokununca selam verir
     let en = null, u = kis * .17; for (let b = Math.max(0, Math.floor(S.cam - .3)); b <= Math.min(S.b, Math.ceil(S.cam + .3)); b++) { const T = kayit.tarh[b]; for (const k of T.c) { const [X, Y] = bas_(b, k), q = Math.hypot(x - X, y - Y); if (q < u) { u = q; en = [b, k]; } } if (T.z !== undefined) { const [X, Y, w] = konukYer(b, T), q = Math.hypot(x - X, y - (Y - (KONUK[T.z][2] ? 0 : w * .35))); if (q < u * .8) { S.konukZ = 1; Ses.arp(3); return; } } }
@@ -140,7 +143,7 @@ const NefesBahce = (() => {
   }
   async function ac(kap, gez) {
     el = kap; el.innerHTML = '<canvas class="sahne-t"></canvas><canvas class="ayna sagust"></canvas><p class="mesaj" role="status"></p><div class="panel" hidden></div><button type="button" class="geri" aria-label="Ana ekrana dön"></button>';
-    tuval = el.querySelector('.sahne-t'); c = tuval.getContext('2d'); ayna = el.querySelector('.ayna'); ac_ = ayna.getContext('2d'); el.querySelector('.geri').onclick = cik; ayna.onclick = () => { if (Kamera.goz && Kamera.d.evre !== 'izle') Kamera.goz.sifirla(); };
+    tuval = el.querySelector('.sahne-t'); c = tuval.getContext('2d'); ayna = el.querySelector('.ayna'); ac_ = ayna.getContext('2d'); el.querySelector('.geri').onclick = cik; ayna.onclick = e => Oyun.aynaDokun(ayna, e, () => S && araNe() && !S.uyari && S.kayip && uyar());
     const serbest = () => S && (S.evre === 'gez' || S.evre === 'son');
     tuval.onpointerdown = e => { Ses.uyan(); if (serbest()) { S.tut = { x: e.clientX, y: e.clientY, x0: e.clientX, c: S.cam, t: performance.now() }; S.camH = 0; try { tuval.setPointerCapture(e.pointerId); } catch (h) {} } else if (Kamera.parmak) Kamera.basim(true); };
     tuval.onpointermove = e => { if (!S || !S.tut) return; const dx = (e.clientX - S.tut.x) / W, n = performance.now(); S.gezi = null; S.cam = sik(S.cam - dx, -.12, S.b + .12); S.camH = kar(S.camH, -dx / Math.max(.008, (n - S.tut.t) / 1000), .4); S.tut.x = e.clientX; S.tut.t = n; };
