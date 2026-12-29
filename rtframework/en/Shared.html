@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Shared</title>
+<link rel="alternate" hreflang="tr" href="../Shared.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.sh { display: grid; gap: 12px }
+.sh .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.sh .own { display: flex; flex-wrap: wrap; gap: 8px; min-height: 40px }
+.sh .o { font-family: var(--mono); font-size: 13px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--ok-line); background: var(--ok-bg); color: var(--ok-ink) }
+.sh .blk { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); overflow-wrap: anywhere }
+.sh .blk.free { color: var(--muted); border-style: dashed }
+.sh .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 44px; overflow-wrap: anywhere }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>Shared<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · SHARED</div>
+  <h1>One object, several owners:<br><span class="grad">no copy, no heap, no lock</span></h1>
+  <p class="lead"><code>rt::Shared&lt;T&gt;</code> is one of the counted owners of an object taken from a pool. Copying it does not copy the object, it adds one to the number of owners; when the last owner releases it, the object goes back to its pool. All owners see the object as <code>const</code>.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="16">0</b><span>bytes: two pointers</span></div><div class="stat"><b data-count="1">0</b><span>atomic operation: a copy or a release</span></div><div class="stat"><b data-count="0">0</b><span>heap</span></div><div class="stat"><b data-count="0">0</b><span>bytes: added to the object</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/memory/Shared.hpp</code>; the counter: <code>Src/RtBase/include/rt/memory/detail/BlockPool.h</code>; tests: <code>Src/RtBase/tests/memory/SharedTest.cpp</code>. The form with a single owner: <a href="Owned.html">Owned</a>; the pools: <a href="SharedPool.html">SharedPool</a>, <a href="MessagePool.html">MessagePool</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">If the same data goes to several threads, there are three ways: a copy for each receiver, a single object that everyone looks at and whose lifetime is managed by hand, or counted ownership.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>A copy for each receiver</th><th><code>rt::Owned&lt;T&gt;</code></th><th><code>rt::Shared&lt;T&gt;</code></th></tr></thead>
+    <tbody>
+      <tr><td>Number of owners</td><td>One owner per copy</td><td>Exactly one</td><td>Several</td></tr>
+      <tr><td>Large data</td><td>As many copies and blocks as receivers</td><td>One block, but a single receiver</td><td>One block, many receivers</td></tr>
+      <tr><td>Writing</td><td>Everyone to their own copy</td><td>The owner writes</td><td>Nobody can write: <code>const T&amp;</code></td></tr>
+      <tr><td>When it goes back to the pool</td><td>Each copy on its own</td><td>When the owner releases it</td><td>When the last owner releases it</td></tr>
+      <tr><td>Cost</td><td>The copy itself</td><td>None</td><td>One atomic operation per copy and per release</td></tr>
+      </tbody></table></div>
+  <div class="tip"><b>✓</b><span><b>Its main user.</b> <code>rt::core::Topic</code> writes a published message into one block and puts one owner of the same block into every subscriber's mailbox. If there is a single receiver, <a href="Owned.html"><code>rt::Owned&lt;T&gt;</code></a> is enough and cheaper.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Share</button><button>Read</button><button>Release</button><button>Which pool</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/memory/Shared.hpp&gt;
+#include &lt;rt/memory/SharedPool.hpp&gt;
+
+rt::SharedPool&lt;Frame, 8&gt; frames;
+
+RT_TRY_ASSIGN(rt::Owned&lt;Frame&gt; frame, frames.Acquire());
+Capture(*frame);                               // a single owner: may write
+
+rt::Shared&lt;Frame&gt; shared{std::move(frame)};    // from here on nobody can write
+static_cast&lt;void&gt;(toDisplay.TryPush(shared));              // copy: one more owner
+static_cast&lt;void&gt;(toRecorder.TryPush(std::move(shared)));  // move: the counter does not change</pre></div>
+    <div class="tab">
+<pre class="hl">rt::Shared&lt;Frame&gt; frame;
+if (queue.TryPop(frame))
+{
+    Show(frame-&gt;Pixels);          // const access
+    const Frame&amp; same{*frame};
+    // frame-&gt;Number = 0;         // does not compile: a shared object cannot be changed
+}                                 // this owner ends; if it is the last, the Frame goes back to the pool</pre></div>
+    <div class="tab">
+<pre class="hl">shared.Reset();                   // release now; then IsEmpty() is true
+rt::Shared&lt;Frame&gt; other;          // empty
+other = shared;                   // releases the old one, becomes an owner of the new one
+if (!other.IsEmpty()) { Use(*other); }</pre></div>
+    <div class="tab">
+<pre class="hl">rt::SharedPool&lt;Frame, 8&gt;                 // works
+rt::MessagePool&lt;rt::BlockClass&lt;64, 8&gt;&gt;   // works
+rt::ObjectPool&lt;Frame, 8&gt;                 // RT_ASSERT: a single thread's pool does not count owners
+rt::ResourcePool&lt;Frame, 8&gt;               // RT_ASSERT: the same reason</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The counter is not in the object but in the record the pool keeps for every block (<a href="SharedPool.html">SharedPool</a>, "Side record"). So nothing is added to <code>T</code>, the whole block is left for the object, and an <code>rt::Shared&lt;T&gt;</code> is two pointers: the object and the pool.</p>
+  <div class="card sh">
+    <div class="blk" id="shBlk"></div>
+    <div class="own" id="shOwn"></div>
+    <div class="row"><button class="btn pri" data-a="acquire">Acquire() + Shared</button><button class="btn" data-a="copy">Copy</button><button class="btn" data-a="release">Release one owner</button><button class="btn" data-a="reset">Reset</button></div>
+    <div class="log" id="shLog"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Operation</th><th>Counter</th><th>What happens</th></tr></thead>
+    <tbody>
+      <tr><td><code>Shared{std::move(owned)}</code></td><td>stays 1</td><td>The ownership is taken over; whether the pool counts owners is checked once</td></tr>
+      <tr><td>Copy</td><td>+1</td><td>One <code>fetch_add</code></td></tr>
+      <tr><td>Moving</td><td>does not change</td><td>Two pointers change hands</td></tr>
+      <tr><td>Destructor, <code>Reset()</code></td><td>−1</td><td>One <code>fetch_sub</code>; if it goes down to 0, the object's destructor runs and the block goes back to the free list</td></tr>
+      </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Fill first, then share</h3><p class="sub" style="margin:0">The object is written while it is an <code>rt::Owned&lt;T&gt;</code>. Once it has become a <code>Shared</code>, there is no way back: everyone sees it as <code>const</code>.</p></div></div>
+    <div class="step"><div><h3>Every thread uses its own copy</h3><p class="sub" style="margin:0">What is protected is the counter, not the <code>Shared</code> object itself. Do not touch the same <code>Shared</code> variable from two threads; give each of them a copy.</p></div></div>
+    <div class="step"><div><h3><code>const</code> is not enough: the inside of the object must not change either</h3><p class="sub" style="margin:0">Writing through a <code>mutable</code> field or a pointer inside the object is a data race with the other threads that read.</p></div></div>
+    <div class="step"><div><h3>The destructor runs in the last owner's thread</h3><p class="sub" style="margin:0">Which one will be the last is not known. If a type with a heavy destructor is shared, that work can fall to any receiver.</p></div></div>
+    <div class="step"><div><h3>The pool is destroyed last</h3><p class="sub" style="margin:0">Destroying the pool before all owners have ended is a programming error (<code>RT_ASSERT</code>).</p></div></div>
+  </div>
+  <div class="warn"><b>!</b><span><b>Programming errors (<code>RT_ASSERT</code>):</b> sharing an object of a pool that does not count owners; using <code>*</code> or <code>-&gt;</code> on an empty <code>Shared</code>.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Copy, move</td><td class="yes">✓</td><td>One atomic operation or none; no lock, no heap.</td></tr>
+      <tr><td><code>Reset()</code>, destructor</td><td class="yes">✓</td><td>One atomic operation. For the last owner also <code>T</code>'s destructor and the pool's lock-free loop that takes the block back.</td></tr>
+      <tr><td><code>Get()</code>, <code>*</code>, <code>-&gt;</code>, <code>IsEmpty()</code></td><td class="yes">✓</td><td>Reads the fields of the object.</td></tr>
+      <tr><td>Use from an interrupt</td><td class="yes">✓</td><td>Like the pool itself: it does not wait.</td></tr>
+      </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why is the counter in the pool?</h3><div class="why"><p>If the counter were in front of the object, it would take space from every block, and <code>Owned&lt;T&gt;</code> and <code>Shared&lt;T&gt;</code> would want different block layouts. The pool keeps a record per block anyway; the counter is in that record.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why only <code>const</code>?</h3><div class="why"><p>Several threads will read at the same time. If writing were allowed, every user would have to bring a lock; the purpose of the ownership model is to make that unnecessary.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is it built from an <code>Owned</code>?</h3><div class="why"><p>That way filling and sharing are separated in the type: first the form with a single owner, which can be written, then the form with several owners, which can be read. The pools did not need a second kind of <code>Acquire</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no weak owner?</h3><div class="why"><p>No use for one came up. For a reference that can become invalid the framework has <a href="SlotMap.html"><code>rt::Handle&lt;T&gt;</code></a>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are the pools of a single thread left out?</h3><div class="why"><p><code>rt::ObjectPool</code> does no atomic operations; its object cannot go to another thread. Whoever wants to share uses <code>rt::SharedPool</code>; the wrong pool is caught by <code>RT_ASSERT</code> at its first use.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why not <code>std::shared_ptr</code>?</h3><div class="why"><p>It takes its control block from the heap, and carries where the object goes back to in a deleter. Here both the block and the counter are in pool memory that was allocated at the start.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> going back from <code>Shared</code> to a single owner (when the counter is 1), a form of <code>Topic</code> that gives the handler an <code>rt::Shared&lt;T&gt;</code>, a function that reads the number of owners.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A camera thread produces 1000 frames; every frame goes to two consumers. There are only four frames in the pool.</p>
+  <div class="codehead"><span>SharedExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// One frame goes to two threads: display and recording. It is filled once and never copied;
+// when the last owner releases it, it goes back to the pool.
+#include &lt;rt/container/SpscQueue.hpp&gt;
+#include &lt;rt/memory/Shared.hpp&gt;
+#include &lt;rt/memory/SharedPool.hpp&gt;
+
+#include &lt;array&gt;
+#include &lt;atomic&gt;
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+#include &lt;utility&gt;
+
+struct Frame
+{
+    int Number{0};
+    std::array&lt;int, 256&gt; Pixels{}; // too large to want to copy
+};
+
+constexpr int FrameCount = 1000;
+
+rt::SharedPool&lt;Frame, 4&gt; frames;
+rt::SpscQueue&lt;rt::Shared&lt;Frame&gt;, 4&gt; toDisplay; // only the ownership is in the queue (16 bytes)
+rt::SpscQueue&lt;rt::Shared&lt;Frame&gt;, 4&gt; toRecorder;
+std::atomic&lt;long long&gt; displaySum{0};
+std::atomic&lt;long long&gt; recorderSum{0};
+
+void Consume(rt::SpscQueue&lt;rt::Shared&lt;Frame&gt;, 4&gt;&amp; queue, std::atomic&lt;long long&gt;&amp; sum)
+{
+    int receivedCount = 0;
+    while (receivedCount &lt; FrameCount) // ends: the camera sends every frame
+    {
+        rt::Shared&lt;Frame&gt; frame;
+        if (!queue.TryPop(frame))
+        {
+            std::this_thread::yield();
+            continue;
+        }
+        ++receivedCount;
+        sum += frame-&gt;Pixels[255]; // only reads: frame-&gt;Number = 0 does not compile
+    } // this thread's ownership ends here; if the other one has released it too, the frame goes back to the pool
+}
+
+int main()
+{
+    std::thread display{[] { Consume(toDisplay, displaySum); }};
+    std::thread recorder{[] { Consume(toRecorder, recorderSum); }};
+
+    int number = 1;
+    while (number &lt;= FrameCount) // ends: the consumers release frames and make room
+    {
+        auto acquired = frames.Acquire();
+        if (!acquired.IsOk())
+        {
+            std::this_thread::yield(); // the pool is exhausted: the consumers could not keep up
+            continue;
+        }
+        rt::Owned&lt;Frame&gt; frame{std::move(acquired).GetValue()};
+        frame-&gt;Number = number; // a single owner: may write
+        frame-&gt;Pixels[255] = number * 2;
+
+        rt::Shared&lt;Frame&gt; shared{std::move(frame)}; // from here on nobody can write
+        // 4 frames in the pool, 4 places in each queue: a frame is in a queue at most once, a push cannot be refused.
+        static_cast&lt;void&gt;(toDisplay.TryPush(rt::Shared&lt;Frame&gt;{shared})); // copy = one more owner, not one more Frame
+        static_cast&lt;void&gt;(toRecorder.TryPush(std::move(shared)));        // the last one is moved: the counter does not change
+        ++number;
+    }
+    display.join();
+    recorder.join();
+
+    std::printf("display sum: %lld, recording sum: %lld\n", displaySum.load(), recorderSum.load());
+    std::printf("still outside the pool: %zu / %zu\n", frames.GetUsedCount(), frames.GetCapacity());
+    std::printf("one rt::Shared&lt;Frame&gt;: %zu bytes, one Frame: %zu bytes\n", sizeof(rt::Shared&lt;Frame&gt;), sizeof(Frame));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>display sum: 1001000, recording sum: 1001000
+still outside the pool: 0 / 4
+one rt::Shared&lt;Frame&gt;: 16 bytes, one Frame: 1028 bytes</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> 1000 frames went to two threads, but at most four <code>Frame</code> objects ever left the pool, and none of them was copied: what travelled through the queues was 16 bytes of ownership, not a 1028-byte frame. The two sums are the same: every consumer saw every frame. At the end no frame was left outside: each frame was returned to the pool by whichever thread released it last.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Shared · code: <code>Src/RtBase/include/rt/memory/Shared.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+// The page's own model of the owner count kept by the pool (rt::detail::BlockPool: AddOwner / ReturnToPool).
+(function () {
+  let owners, next, message;
+  const own = document.getElementById("shOwn"), blk = document.getElementById("shBlk"), log = document.getElementById("shLog");
+  function init() { owners = []; next = 1; message = "there is one Frame in the pool; nobody has taken it yet"; }
+  function draw() {
+    own.innerHTML = "";
+    owners.forEach(function (name) { const e = document.createElement("span"); e.className = "o"; e.textContent = name; own.appendChild(e); });
+    if (owners.length === 0) { const e = document.createElement("span"); e.style.color = "var(--muted)"; e.textContent = "(no owner)"; own.appendChild(e); }
+    blk.className = "blk" + (owners.length === 0 ? " free" : "");
+    blk.textContent = owners.length === 0 ? "block free: in the pool" : "Frame outside · OwnerCount = " + owners.length;
+    log.textContent = message;
+  }
+  function act(a) {
+    if (a === "reset") { init(); }
+    else if (a === "acquire") {
+      if (owners.length > 0) { message = "this model has a single block and it is outside: Acquire() → NoResources"; }
+      else { owners.push("Shared #" + next); next += 1; message = "Acquire() + Shared{std::move(owned)}: counter 1"; }
+    }
+    else if (a === "copy") {
+      if (owners.length === 0) { message = "no owner to copy"; }
+      else { owners.push("Shared #" + next); next += 1; message = "copy: the counter atomically became " + owners.length + "; the Frame was not copied"; }
+    }
+    else if (a === "release") {
+      if (owners.length === 0) { message = "no owner to release"; }
+      else { const name = owners.shift(); message = owners.length === 0 ? name + " was the last owner: the Frame's destructor ran, the block went back to the pool" : name + " released it: counter " + owners.length + "; the Frame is still there"; }
+    }
+    draw();
+  }
+  document.querySelectorAll(".sh button").forEach(function (b) { b.addEventListener("click", function () { act(b.dataset.a); }); });
+  init(); draw();
+})();
+</script>
+</body>
+</html>

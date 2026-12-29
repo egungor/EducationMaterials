@@ -1,0 +1,1936 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · SysMode</title>
+<link rel="alternate" hreflang="tr" href="../SysMode.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: normal }
+.modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 4px 0 14px }
+.mode { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0; background: var(--bg2) }
+.mode.here { border-color: var(--ok-line); outline: 2px solid var(--ok-line); outline-offset: 1px }
+.mode h4 { margin: 0 0 8px; font: 600 13.5px var(--mono); color: var(--ink) }
+.mode .st { display: flex; flex-wrap: wrap; gap: 6px }
+.st span { border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; font: 500 12px var(--mono); color: var(--dim) }
+.st span.on { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ok-ink) }
+.st span.on.Degraded { border-color: var(--busy-line); background: var(--busy-bg); color: var(--busy-ink) }
+.st span.on.Failed { border-color: var(--err-line); background: var(--err-bg); color: var(--err-ink) }
+.facts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px }
+#simLog { max-height: 260px; overflow: auto }
+#simLog .orow { font: 500 12.5px var(--mono); flex: none; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px }
+#simLog .orow span { width: auto; min-width: 0; flex: 0 1 auto }
+.grp { font: 600 12px var(--mono); color: var(--dim); min-width: 74px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ext<span>::</span>sysmode<span>::</span>SysMode<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#table">Table</a><a href="#ready">Ready-made parts</a><a href="#how">How it works</a><a href="#health">Health</a><a href="#restart">Restart</a><a href="#engine">Engine</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · SYSMODE</div>
+  <h1>Which mode the system is in,<br><span class="grad">where it can go: in one table</span></h1>
+  <p class="lead"><code>rt::ext::sysmode::SysMode</code> is an Active Object that manages the modes (Standby, Running, Service) and states (Healthy, Degraded, Failed) of a system. The project writes the transition rules into a constant table; for every event SysMode finds the right rule, runs the actions in order, enters the safe state if an action returns an error, and publishes every step.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>thread; every event in turn, to its end</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations (in the run phase)</span></div>
+    <div class="stat"><b data-count="8">0</b><span>bytes: the status, read lock-free</span></div>
+    <div class="stat"><b data-count="32">0</b><span>modes and 32 states (at most)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/<wbr>RtExt/<wbr>SysMode/<wbr>include/<wbr>rt/<wbr>ext/<wbr>sysmode/</code> (<code>SysMode.h</code>, the table: <code>Definition.h</code>, the check: <code>Validate.h</code>, restart: <code>StateKeeper.h</code>); tests: <code>Src/<wbr>RtExt/<wbr>SysMode/<wbr>tests/</code>; CMake target: <code>Rt::Ext::SysMode</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">The question "which mode are we in now?" starts small: an <code>enum</code> and a few <code>if</code>s. Then come faults, timeouts, a maintenance mode and rules like "you cannot leave in this state"; the rules spread over all components, and nobody can see them all at once.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ scattered rules</span><span>nobody knows which transition is missing</span></div>
+<pre class="hl">// operator screen
+if (mode == Mode::Standby &amp;&amp; !hasFault) { mode = Mode::Running; motor.On(); }
+
+// fault monitoring, another thread
+hasFault = true;
+if (mode == Mode::Running) { mode = Mode::Standby; }   // motor.Off() was forgotten
+// - what should happen while in Service?
+// - if motor.On() returns an error, which mode are we in?
+// - what if two threads write at the same time?</pre></div>
+    <div class="good"><div class="codehead"><span>✓ SysMode</span><span>all rules in one place, checked at compile time</span></div>
+<pre class="hl">TransitionRule{.FromMode = Standby, .Event = Start, .Guard = &amp;IsUsable, .ToMode = Running, .Policy = FromHealth},
+TransitionRule{.FromMode = Running, .Event = HealthBad, .ToMode = Standby, .ToState = Failed},
+// The OnEntry / OnExit actions of Running switch the motor on and off:
+// however Running is left, the motor is switched off.
+
+static_assert(Validate(Pump::Definition).IsOk());   // a faulty table does not compile
+
+(void)sysMode.PostEvent(Pump::Start);               // from any thread; returns at once
+(void)sysMode.ReportFault(Pump::MotorTooHot);</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Set-up</button><button>Send an event</button><button>Get the result</button><button>Listen to changes</button><button>Report a fault</button><button>Actions and timers</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/sysmode/SysMode.h&gt;
+
+using namespace rt::ext::sysmode;
+
+static SysMode sysMode{Pump::Definition, {.User = &amp;hardware}};   // User: the object on which the actions work
+sysMode.Transitions.Subscribe(display);                          // before Start()
+
+RT_TRY(sysMode.StartUp({.Thread = {.Name = "sysmode", .Priority = rt::os::ThreadPriority::Normal()},
+                        .MailboxCapacity = 32,
+                        .UrgentMailboxCapacity = 8,
+                        .TimerCapacity = SysMode::GetTimerCapacity(Pump::Definition),   // calculated from the table
+                        .PendingRequestCapacity = 0},
+                       pool));                                   // checks the table once more
+RT_TRY(sysMode.Start());                                         // enters InitialMode
+
+// Shutdown, as for every Active Object:
+sysMode.RequestStop();
+sysMode.Join();
+// CMake: target_link_libraries(&lt;target&gt; PRIVATE Rt::Ext::SysMode)</pre></div>
+    <div class="tab">
+<pre class="hl">// From any thread. Only puts it into the mailbox; Ok means "queued", not "the transition was made".
+const rt::Status posted{sysMode.PostEvent(Pump::Start)};
+// Err::UnknownEvent     : there is no such event in the table
+// ErrKind::Busy         : the mailbox is full
+// ErrKind::NoResources  : no block in the message pool
+// ErrKind::InvalidState : StartUp() was not called, or SysMode is stopping
+
+// An optional number, passed to the guard and the actions as Event::Argument.
+(void)sysMode.PostEvent(Pump::SelectLine, 3);
+
+// Urgent or normal? The sender does not choose: the event's row in the table says it.
+EventDescriptor{.Id = Stop, .Name = "Stop", .Level = EventLevel::Urgent},   // does not wait for the normal queue</pre></div>
+    <div class="tab">
+<pre class="hl">// If an Active Object asks: the answer comes to its own thread as a message.
+RT_TRY(sysMode.Request(Pump::Start, MakeReplyTo&lt;RequestResult&gt;(2_s)));
+
+virtual void OnMessage(const RequestResult&amp; result) override
+{
+    if (result.Outcome != TransitionOutcome::Applied)
+    {
+        ShowRefusal(result.Reason.GetError());      // Err::GuardRejected, Err::NoRule, the action's error ...
+    }
+}
+virtual void OnMessage(const rt::core::ReplyTimeout&lt;RequestResult&gt;&amp;) override { ShowNoAnswer(); }
+
+// A thread that is not an Active Object (main, a test) can wait:
+rt::core::ReplyWaiter&lt;RequestResult&gt; waiter;
+RT_TRY(waiter.StartUp());
+RT_TRY(sysMode.Request(Pump::Start, waiter.MakeReplyTo()));
+const rt::Result&lt;RequestResult&gt; result{waiter.WaitFor(2_s)};</pre></div>
+    <div class="tab">
+<pre class="hl">// The current status: from any thread, lock-free. Mode, state and health belong together.
+const SystemStatus status{sysMode.GetStatus()};
+if (status.Mode == Pump::Running &amp;&amp; status.Health == HealthLevel::Healthy) { /* ... */ }
+
+// Every step: comes to a subscriber's own thread as a message. At most 8 subscribers.
+class Display final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;TransitionRecord&gt;&gt;
+{
+    virtual void OnMessage(const TransitionRecord&amp; record) override
+    {
+        // record.From, record.To : the status before and after
+        // record.Outcome         : Applied, Rejected, NoRule, FailsafeEntered, HealthChanged ...
+        // record.Reason          : Ok or the reason
+        // record.To.Sequence     : goes up by one with every change; a gap means that a record was missed
+    }
+};</pre></div>
+    <div class="tab">
+<pre class="hl">// The component that finds the fault only reports it; the table decides what follows.
+(void)sysMode.ReportFault(Pump::FilterDirty);          // reporting it again does no harm
+(void)sysMode.ReportFaultCleared(Pump::FilterDirty);   // counts for ClearDelay longer
+
+// A latched fault counts even after it has gone; it ends when the operator acknowledges it.
+(void)sysMode.ResetFault(Pump::MotorTooHot);           // has no effect if the fault is still there
+(void)sysMode.ResetAllFaults();</pre></div>
+    <div class="tab">
+<pre class="hl">// An action runs in SysMode's thread: it is short and does not wait.
+static rt::Status BeginSelfTest(Context&amp; context, const Event&amp; event)
+{
+    context.GetUserAs&lt;Hardware&gt;().StartSelfTest();                       // the project's object
+    return context.StartTimer(SelfTestTimer, 2_s, SelfTestTimedOut);     // if the time is over, this event comes
+}
+static rt::Status EndSelfTest(Context&amp; context, const Event&amp; event)
+{
+    context.CancelTimer(SelfTestTimer);                                  // does not come any more
+    return rt::Ok();
+}
+// context.PostEvent(...)          : a new event; handled after this transition has ended
+// context.StartPeriodicTimer(...) : an event in every period
+
+// A guard only looks: it takes a const Context and cannot send an event (does not compile).
+static bool IsUsable(const Context&amp; context, const Event&amp; event)
+{
+    return context.GetStatus().State != Failed;
+}</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span><b>Long work is not done in an action.</b> The action starts the work in another component; when that component is done, it says so with <code>PostEvent()</code>.</span></div>
+</section>
+
+<section id="table">
+  <div class="eyebrow">03 · TABLE</div>
+  <h2>The definition of the system: <code>SystemDefinition</code></h2>
+  <p class="sub">The definition consists of <code>static constexpr</code> arrays that the project writes. SysMode does not know what these tables contain; the ids, names and rules belong to the project.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Table</th><th>What is in a row?</th></tr></thead>
+    <tbody>
+      <tr><td><code>Modes</code></td><td>The allowed states, the first state (<code>Initial</code>), the safe state (<code>Failsafe</code>), the entry and exit actions, and if wanted <code>ExitStates</code>: the mode can only be left in these states.</td></tr>
+      <tr><td><code>States</code></td><td>Name, entry and exit actions. A state means the same in every mode.</td></tr>
+      <tr><td><code>Events</code></td><td>Name and <code>Level</code>: <code>Normal</code> or <code>Urgent</code>.</td></tr>
+      <tr><td><code>Rules</code></td><td>From where (<code>FromMode</code>, <code>FromState</code>; "all" if not written), on which event, with which guard, to where (<code>ToMode</code>; the same mode if not written), with which action.</td></tr>
+      <tr><td><code>Faults</code></td><td><code>Severity</code>, <code>Recovery</code>, <code>ClearDelay</code>. See <a href="#health">Health</a>.</td></tr>
+      <tr><td><code>HealthStates</code>, <code>HealthEvents</code></td><td>The states that go with the three health levels, and the events that SysMode itself produces when the level changes.</td></tr>
+      <tr><td><code>StorageEvents</code>, <code>ModeOnUnreadableRecord</code></td><td>To go on after a restart. See <a href="#restart">Restart</a><a href="#engine">Engine</a>.</td></tr>
+      <tr><td><code>InitialMode</code>, <code>TimerCount</code></td><td>The mode at the start; the number of timers that the actions use (at most 16).</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">How is the target state chosen?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th><code>Policy</code></th><th>State</th><th>When</th></tr></thead>
+    <tbody>
+      <tr><td><code>Explicit</code> (default)</td><td>the <code>ToState</code> of the rule</td><td>The target is known.</td></tr>
+      <tr><td><code>FromHealth</code></td><td>the state of the health at that moment</td><td>So that a mode change does not hide a fault.</td></tr>
+      <tr><td><code>CarryOver</code></td><td>the current state; if the target mode does not allow it, that mode's <code>Initial</code></td><td>The state does not depend on the mode.</td></tr>
+      <tr><td><code>Initial</code></td><td>the <code>Initial</code> of the target mode</td><td>So that the mode starts from the beginning.</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">A mistake in the table does not compile</h3>
+  <p class="sub"><code>Validate()</code> runs inside a <code>static_assert</code>: an id that does not exist or is written twice, a state that the mode does not allow, rules that contradict each other or can never run, a mode that cannot be reached, a rule that gets around <code>ExitStates</code>. Which row is wrong is told by a test or by the log line of <code>StartUp()</code>: <code>Validate(...).Reason</code> and <code>.Index</code>.</p>
+</section>
+
+<section id="ready">
+  <div class="eyebrow">04 · READY-MADE PARTS</div>
+  <h2>The rows that are the same in every project</h2>
+  <p class="sub">Modes such as Startup, Standby and Maintenance, and the rules "when the health changes, the state changes too", are the same in most systems. SysMode gives them ready-made; the project joins them with its own rows at compile time with <code>JoinRows()</code>. The table still belongs to the project: <code>Validate()</code> checks the joined table, and none of the parts has to be used.</p>
+<pre class="hl">struct Device
+{
+    static constexpr ModeId Calibrate{CommonMode::FirstProjectMode};           // the project's modes start at 8
+    static constexpr StateId Measuring{CommonHealth::FirstProjectState};       // its states at 3
+    static constexpr EventId StartCommand{0};                                  // its events at 0
+
+    static constexpr std::array Modes{
+        ModeDescriptor{.Id = CommonMode::Standby,
+                       .Name = GetCommonModeName(CommonMode::Standby),
+                       .AllowedStates = CommonHealth::AllStates,
+                       .Initial = CommonHealth::Healthy,
+                       .Failsafe = CommonHealth::Failed},
+        // ...
+    };
+    static constexpr std::array States{JoinRows(CommonHealth::States, OwnStates)};
+    static constexpr std::array Events{JoinRows(CommonHealth::Events, OwnEvents)};
+    static constexpr std::array Rules{JoinRows(CommonHealth::Rules, OwnRules)};   // six health rules + those of the project
+
+    static constexpr SystemDefinition Definition{.Modes = Modes, .States = States, .Events = Events, .Rules = Rules,
+                                                 .InitialMode = CommonMode::Standby,
+                                                 .HealthStates = CommonHealth::StateMap,
+                                                 .HealthEvents = CommonHealth::EventMap};
+};
+static_assert(Validate(Device::Definition).IsOk());   // an id that is used twice does not compile</pre>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl" style="min-width:600px">
+    <thead><tr><th>Piece</th><th>What is in it?</th><th>Numbers left for the project</th></tr></thead>
+    <tbody>
+      <tr><td><code>CommonMode</code></td><td>Startup 1, Standby 2, Operational 3, Maintenance 4, Test 5, Sanitize 6, Shutdown 7 and their names (<code>GetCommonModeName()</code>).</td><td>8 … 252</td></tr>
+      <tr><td><code>CommonHealth::<wbr>States</code></td><td>Healthy 0, Degraded 1, Failed 2.</td><td>3 … 31</td></tr>
+      <tr><td><code>CommonHealth::<wbr>Events</code></td><td>HealthRecovered, HealthDegraded, HealthFailed: SysMode itself produces them when the level changes.</td><td>0 … 0xFEFF</td></tr>
+      <tr><td><code>CommonHealth::<wbr>Rules</code></td><td>Six rules, from the state of each level to the others; the mode does not change.</td><td>—</td></tr>
+    </tbody></table></div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>A ready-made rule can be overridden</h3><p>The ready-made rules name no mode. A project rule that names the mode ("in this mode Degraded is not accepted either") is more specific than they are and comes first.</p></div>
+    <div class="card"><h3>The three health states together</h3><p>A mode allows <code>CommonHealth::AllStates</code> or none of them. <code>Validate()</code> refuses a mode that allows only some of them: the rule would take it to a state that is not allowed.</p></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>There are no ready-made transitions.</b> Which mode can be reached from which, and on what condition, is the part that differs from system to system, and it stays in the project's table. The complete program that uses all seven common modes is <a href="#example-common">at the end of the page</a>.</span></div>
+  <h3 style="margin-top:22px">Being told when the mode changes: <code>Listener</code></h3>
+  <p class="sub">To pass the mode and the health on to somewhere else, no separate component is needed. The object given to <code>SysModeSettings::Listener</code> is called in SysMode's own thread for the mode at the start and then whenever the mode, the health level or the latch changes. Because there is no mailbox in between, no change is missed; in return the listener does not wait and is short.</p>
+<pre class="hl">class Panel final : public ISysModeListener
+{
+    virtual void OnStatusChanged(const SystemStatus&amp; status, rt::StringView modeName) override
+    {
+        shownMode.store(status.Mode, std::memory_order_relaxed);   // short work: does not wait
+    }
+    // ...
+};
+
+static SysMode sysMode{Device::Definition, {.User = &amp;device, .Listener = &amp;panel}};</pre>
+  <p class="sub" style="margin-top:12px">If the program reports its status to a Supervisor, the listener is ready-made too: <a href="HealthClient.html"><code>rt::ext::supervision::SysModeReporter</code></a> writes the mode and the health to <code>HealthClient</code>. A component that also cares about changes of the state alone or about rejected events subscribes to <code>Transitions</code>.</p>
+</section>
+
+<section id="how">
+  <div class="eyebrow">05 · HOW IT WORKS</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The pump below is the table of the example at the end of the page; the model here runs the same rules. While in Service, press <b>Start</b>: the request waits for the self test in Standby, and when <b>SelfTestPassed</b> comes it goes on to Running by itself. There are two simplifications: you end the self test, and a minor fault that has gone stops counting at once (without <code>ClearDelay</code>).</p>
+  <div class="card">
+    <div class="controls"><span class="grp">event</span><button class="btn pri" data-ev="Start">Start</button><button class="btn" data-ev="Stop">Stop</button><button class="btn" data-ev="EnterService">EnterService</button><button class="btn" data-ev="SelfTestPassed">SelfTestPassed</button></div>
+    <div class="controls"><span class="grp">fault</span><button class="btn" id="dirty">FilterDirty (Minor)</button><button class="btn" id="hot">MotorTooHot (Critical)</button><button class="btn" id="resetFaults">ResetAllFaults</button><button class="btn sm" id="simReset">Start over</button></div>
+    <div class="modes" id="simModes"></div>
+    <div class="facts" id="simFacts"></div>
+    <div class="out" id="simLog"></div>
+  </div>
+  <h3 style="margin-top:22px">The way of an event</h3>
+  <div class="steps">
+    <div class="step"><div><h3>The rule is looked for: the most specific one wins</h3><p class="sub" style="margin:0">First the rules that name the mode and the state, then those that name only the mode, then only the state, and last those that name neither. Between equals the order in the table counts; the first rule whose guard says "yes" runs.</p></div></div>
+    <div class="step"><div><h3>The actions run in a fixed order</h3><p class="sub" style="margin:0">state exit → mode exit → the rule's action → mode entry → state entry. If the mode does not change, the mode actions do not run; if nothing changes, only the rule's action runs.</p></div></div>
+    <div class="step"><div><h3>On an error: the safe state</h3><p class="sub" style="margin:0">There is no rollback. The remaining actions still run, and instead of the target state the <code>Failsafe</code> state of the target mode is entered (<code>FailsafeEntered</code>). If that returns an error too, <code>SysModeSettings::OnFailsafeFailed</code> is called: the project's last defence. If the action of a rule that stays in place returns an error, the exit action of the state still runs and then the failsafe state is entered; if the system is already in the failsafe state, it stays there, and the entry action does not run a second time.</p></div></div>
+    <div class="step"><div><h3>The result is published</h3><p class="sub" style="margin:0">First the status that <code>GetStatus()</code> sees, then the <code>Transitions</code> topic, then the answer to whoever made the request. Whoever has got the answer cannot see the old status in <code>GetStatus()</code>.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">A request that passes through another mode: <code>Via</code></h3>
+  <div class="grid g2">
+    <div class="card"><pre class="hl">// Service -&gt; Running, but with a new self test in Standby:
+TransitionRule{.FromMode = Service, .Event = Start,
+               .ToMode = Running,
+               .ToState = SelfTest,      // the state in Standby
+               .Via = Standby},
+// The rest is an ordinary rule:
+TransitionRule{.FromMode = Standby, .Event = Start,
+               .Guard = &amp;IsUsable, .ToMode = Running,
+               .Policy = StatePolicy::FromHealth},</pre></div>
+    <div class="card"><p>The system first goes to the mode in between (<code>InProgress</code>), then the same event is tried again from there. As long as it stays in the state it entered, a rejection only means "not yet"; it is tried again at every transition within the mode in between.</p><p>The request ends like this: <code>Applied</code> when the target mode is reached, whether its own rule or another rule of the mode in between leads there; <code>Aborted</code> when it is rejected in another state, or when another event takes the system out of the mode in between to a mode that is not the target; <code>Superseded</code> when a new request takes its place. At most one request waits at a time.</p></div>
+  </div>
+</section>
+
+<section id="health">
+  <div class="eyebrow">06 · HEALTH</div>
+  <h2>One health out of all faults</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th><code>Severity</code></th><th>Health while it counts</th><th>When it stops counting (<code>Recovery::FromSeverity</code>)</th></tr></thead>
+    <tbody>
+      <tr><td><code>Minor</code></td><td><code>Degraded</code></td><td><code>ClearDelay</code> after it has gone</td></tr>
+      <tr><td><code>Major</code></td><td><code>Failed</code></td><td><code>ClearDelay</code> after it has gone</td></tr>
+      <tr><td><code>Critical</code></td><td><code>Failed</code>, <code>IsLatched</code></td><td>After it has gone and <code>ResetFault()</code> has been called</td></tr>
+    </tbody></table></div>
+  <p>The worst fault decides. <code>ClearDelay</code> keeps a fault that comes and goes from making the system flicker: a fault that comes back before the time is over counts as never gone. The <code>Recovery</code> field can be changed row by row (<code>Automatic</code>, <code>Latched</code>).</p>
+  <p>When the level changes, first a <code>HealthChanged</code> record is published, then the event in <code>HealthEvents</code> goes through the table. Health and state are separate things: the health is always up to date; the rules decide whether the state follows it. For example a fault that comes during the self test does not change the state, but when the test ends <code>FromHealth</code> shows it.</p>
+</section>
+
+<section id="restart">
+  <div class="eyebrow">07 · RESTART</div>
+  <h2>Going on from a mode that was cut short</h2>
+  <p class="sub">Work such as erasing data must not be forgotten because the power was cut. The modes marked with <code>ResumeAfterRestart</code> and the latched faults are kept in a record; when the system starts, it goes on from the <code>Initial</code> state of that mode. Modes without the mark, states, timers and the project's own data are not kept.</p>
+<pre class="hl">// The table: the erasure does not start on entering the mode but when the record is on the disk (Stored).
+ModeDescriptor{.Id = Sanitize, .Name = "Sanitize", /* ... */ .Initial = Preparing, .ResumeAfterRestart = true},
+ModeDescriptor{.Id = Locked,   .Name = "Locked",   /* ... */ .Initial = Ready,     .ResumeAfterRestart = true},
+
+TransitionRule{.FromMode = Sanitize, .FromState = Preparing, .Event = RecordStored, .ToState = Erasing},
+TransitionRule{.FromMode = Sanitize, .FromState = Preparing, .Event = RecordFailed, .ToState = Unsafe},
+TransitionRule{.FromMode = Locked, .Event = Unlock, .ToMode = Idle, .Policy = StatePolicy::Initial},   // operator
+
+static constexpr SystemDefinition Definition{
+    /* ... */
+    .StorageEvents = {.Stored = RecordStored, .StoreFailed = RecordFailed},
+    .ModeOnUnreadableRecord = Locked,        // mandatory if there is a marked mode: without it it does not compile
+};
+
+// The program: a separate Active Object writes the record, so SysMode's thread does not wait for the disk.
+static FileStateStore store{"/data/sysmode.bin", "/data/.mounted"};   // the file and the marker: see below
+static StateKeeper keeper{store};
+static const SysModeSettings settings{.User = &amp;device, .Keeper = &amp;keeper};
+static SysMode sysMode{Device::Definition, settings};
+
+system.Add(keeper, keeperSettings);          // before SysMode: it is ready before it and stops after it
+system.Add(sysMode, sysModeSettings);
+// sysModeSettings: .TimerCapacity = SysMode::GetTimerCapacity(Device::Definition, settings),
+//                  .PendingRequestCapacity = 1</pre>
+  <p class="sub" style="margin-top:12px"><b>A separate, locked mode for a record that cannot be read.</b> If the record cannot be read, nobody knows what was cut short. Writing the erasing mode itself as <code>ModeOnUnreadableRecord</code> would start the erasure again at every unreadable record, as soon as <code>RecordStored</code> comes: a damaged file would erase data. The <code>Locked</code> above does nothing, it only waits for the operator's <code>Unlock</code>; it is marked itself, so switching off and on does not get around it.</p>
+  <h3 style="margin-top:22px">What was found at the start?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl" style="min-width:600px">
+    <thead><tr><th><code>GetRestartOutcome()</code></th><th>What it means</th><th>The mode entered</th></tr></thead>
+    <tbody>
+      <tr><td><code>FirstStart</code></td><td>There is no record. A file that was deleted cannot be told from this.</td><td><code>InitialMode</code></td></tr>
+      <tr><td><code>Normal</code></td><td>No mode was cut short; latched faults are latched again.</td><td><code>InitialMode</code></td></tr>
+      <tr><td><code>Resumed</code></td><td>A marked mode was cut short; latched faults are latched again.</td><td>that mode, its <code>Initial</code> state</td></tr>
+      <tr><td><code>Unreadable</code></td><td>The record is damaged, or the store did not answer: no folder or no marker, a read error. It is not known which faults were latched.</td><td><code>ModeOnUnreadableRecord</code></td></tr>
+      <tr><td><code>NotKept</code></td><td>No <code>Keeper</code> was given: nothing is kept.</td><td><code>InitialMode</code></td></tr>
+    </tbody></table></div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card"><p><b><code>Stored</code></b> comes once at every entry into a marked mode: from now on the mode is not forgotten even if the power is cut. In a mode that is resumed from the record it comes at once, because the record is already on the disk.</p></div>
+    <div class="card"><p><b><code>StoreFailed</code></b> comes at most once per entry if the write fails or does not end within <code>StoreTimeout</code>. SysMode goes on trying every <code>StoreRetryInterval</code>; when it succeeds, <code>Stored</code> still comes.</p></div>
+  </div>
+  <div class="warn"><b>⚠</b><span><b>The record is not written at once.</b> If the power is cut right after a fault was latched, the latch can be lost; if the fault is still there, the component reports it again at the start. If the resumed mode itself crashes the program, the system goes back there at every start; the number of attempts is not kept.</span></div>
+  <h3 style="margin-top:22px">If the disk is not there</h3>
+  <div class="grid g2">
+    <div class="card"><p><b>"No record" and "no disk" must not be mixed up.</b> If no record is found, the system starts as if for the first time. <code>FileStateStore</code> with a single argument only looks whether the folder of the file exists. This catches a folder that comes with the disk; it does not catch a mount point, because the folder <code>/data</code> is there on the system disk even when the disk is not mounted, and the record is looked for there and then written there.</p><p>One of two solutions is chosen: the record is kept in a subfolder that exists only on the data disk (<code>/data/sysmode/state.bin</code>), or a marker is given as the second argument: a file or folder that the project puts on the data disk once. While there is no marker, both <code>Load()</code> and <code>Store()</code> return <code>Err::RecordFolderMissing</code> and touch nothing.</p></div>
+    <div class="card"><p><b>A record that cannot be read is not overwritten.</b> If the store did not answer at the start (not a damaged record and not "no record", but another error), the record may be intact. The system starts in <code>ModeOnUnreadableRecord</code>, but the keeper reads the record again before every write and does not write as long as it cannot read it: in a marked mode this means <code>StoreFailed</code>, and it goes on trying every <code>StoreRetryInterval</code>.</p><p>When the store answers, the latched faults in that record are latched again in the running system (<code>HealthChanged</code>) and written to the new record too. The mode does not change: the system stays in the mode it chose, and the mode that was cut short according to the record is only written to the log. <code>GetRestartOutcome()</code> stays <code>Unreadable</code>.</p></div>
+  </div>
+  <p class="sub" style="margin-top:12px">A project that uses NVRAM instead of a file writes the two functions of <code>IStateStore</code>: <code>Load()</code> and <code>Store()</code>. The format and the CRC are in <code>StateKeeper</code>.</p>
+  <p class="sub" style="margin-top:12px">A power cut and the restart, from beginning to end in a program that runs: <a href="#example2">the second example at the end of the page</a>.</p>
+</section>
+
+<section id="engine">
+  <div class="eyebrow">08 · ENGINE</div>
+  <h2>Many state machines in a single thread: <code>StateEngine</code></h2>
+  <p class="sub"><code>SysMode</code> is an Active Object: a thread, a mailbox, timers. If every watched program, every channel or every device needs a state machine of its own with the same table, giving each of them a <code>SysMode</code> means giving each of them a thread. <code>StateEngine</code> is the engine inside <code>SysMode</code> itself: it has no thread, no queue and no clock, allocates no memory, and takes about a hundred bytes. Any number of engines share the same table, and the single thread of their owner drives all of them.</p>
+<pre class="hl">static_assert(rt::ext::sysmode::Validate(Pump::Definition).IsOk());
+
+PumpHost host;                                             // implements IEngineHost: timers, posting, records
+rt::ext::sysmode::StateEngine engine{Pump::Definition, &amp;hardware, host};
+
+engine.Start(now);                                         // enters InitialMode
+engine.Dispatch({.Id = Pump::Start}, now);                 // host.OnRecord() gets the result
+const rt::ext::sysmode::SystemStatus&amp; status = engine.GetStatus();</pre>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><p><b>The table is the same.</b> The modes, states, rules, guards and actions, the failsafe state, <code>Via</code> and the check with <code>Validate()</code> are exactly those of <code>SysMode</code>; the actions still start timers and post events through <code>Context</code>. <code>SysMode</code> is used for the mode of the system as a whole, the engine for many small state machines from the same table.</p></div>
+    <div class="card"><p><b>What the engine does not do is up to its owner.</b> Keeping the timers, storing a posted event and giving it back later, deciding what "now" is, and logging or publishing what happened is the host's work. The engine does not calculate the health either: its owner gives it with <code>SetHealth()</code>. Faults, their latches and the restart record exist only in <code>SysMode</code>.</p></div>
+  </div>
+  <h3 style="margin-top:22px">What does the host do?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl" style="min-width:600px">
+    <thead><tr><th><code>IEngineHost</code></th><th>When it is called</th><th>What it has to do</th></tr></thead>
+    <tbody>
+      <tr><td><code>QueueEvent()</code></td><td>An action called <code>PostEvent()</code>.</td><td>Stores the event; after the call has returned, gives it to <code>Dispatch()</code>, oldest first. If there is no room, it returns an error, and the action sees that error.</td></tr>
+      <tr><td><code>ArmTimer()</code></td><td>An action called <code>StartTimer()</code> or <code>StartPeriodicTimer()</code>.</td><td>Remembers when the event is to come; it replaces a running timer with the same id. When its time is over, it gives the event to <code>Dispatch()</code>.</td></tr>
+      <tr><td><code>DisarmTimer()</code></td><td>An action called <code>CancelTimer()</code>.</td><td>Forgets that timer. A timer that is not running is not an error.</td></tr>
+      <tr><td><code>OnRecord()</code></td><td>Whenever an event has been handled, even if it was rejected.</td><td>Logs, publishes, answers a request. They come in the order in which things happened.</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">Rules of use</h3>
+  <div class="steps">
+    <div class="step"><div><h3>Single thread</h3><p class="sub" style="margin:0">All calls to an engine come from the same thread, or one at a time under the owner's lock. The engine has no lock of its own.</p></div></div>
+    <div class="step"><div><h3>The host does not call the engine</h3><p class="sub" style="margin:0"><code>OnRecord()</code>, <code>QueueEvent()</code> and the timer functions run inside a <code>Dispatch()</code>. From there <code>Dispatch()</code>, <code>SetHealth()</code> and <code>Abort()</code> are not called: store what you get and pass it on when the call has returned.</p></div></div>
+    <div class="step"><div><h3>Time is an argument</h3><p class="sub" style="margin:0"><code>now</code> only becomes the <code>Time</code> field of the record. So every scenario can be tested by moving the clock by hand, without waiting for real time.</p></div></div>
+    <div class="step"><div><h3>Every engine has its own host and its own object</h3><p class="sub" style="margin:0">The host is not told which engine calls it; if the actions use timers or posting, the host is not shared. The <code>user</code> pointer, too, points to a separate object for every engine.</p></div></div>
+  </div>
+  <p class="sub" style="margin-top:12px">The program that runs three pumps with a single table and in a single thread is <a href="#example3">the third example at the end of the page</a>.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">09 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>An action does not wait</h3><p class="sub" style="margin:0">While an action runs, no event is handled, not even an emergency stop. If waiting is needed: start the work, start a timer, get the result as an event.</p></div></div>
+    <div class="step"><div><h3>The exit action is the reverse of the entry</h3><p class="sub" style="margin:0">A motor switched on or a timer started at entry is switched off at exit. So it is left in the right condition whichever rule leads out.</p></div></div>
+    <div class="step"><div><h3>Keep the entry action of the failsafe state simple</h3><p class="sub" style="margin:0">It is the one that runs when everything goes wrong: an action that, if possible, cannot fail and only puts the outputs into a safe position.</p></div></div>
+    <div class="step"><div><h3>Only SysMode touches the User object</h3><p class="sub" style="margin:0">The guards and actions use it without a lock. What another thread needs to know must be an event or a record.</p></div></div>
+    <div class="step"><div><h3>Urgent is rare</h3><p class="sub" style="margin:0">Only commands that must not wait. Fault reports are always at the normal level: a flood of faults cannot take the place of an urgent command.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span><b><code>Ok</code> does not mean "the transition was made".</b> <code>PostEvent()</code> only queues the event; there may be no rule, the guard may reject it. If the result matters, use <code>Request()</code> or listen to <code>Transitions</code>.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">10 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>PostEvent()</code>, <code>Request()</code></td><td class="yes">✓</td><td>No heap, does not wait; scans the event table once to find the row of the event.</td></tr>
+      <tr><td><code>ReportFault()</code>, <code>ReportFaultCleared()</code>, <code>ResetFault()</code>, <code>ResetAllFaults()</code></td><td class="yes">✓</td><td>The same. Report when it changes; reporting in every loop fills the mailbox.</td></tr>
+      <tr><td><code>GetStatus()</code></td><td class="yes">✓</td><td>A single atomic read.</td></tr>
+      <tr><td>Handling one event (SysMode's thread)</td><td class="mid">~</td><td>SysMode's share is bounded: a fixed number of scans over the rule table, no heap. The actions decide the total time.</td></tr>
+      <tr><td><code>GetRestartOutcome()</code></td><td class="yes">✓</td><td>Reads a value that is written once in <code>StartUp()</code>.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Start()</code>, <code>Join()</code></td><td class="no">✗</td><td>Allocates memory, creates a thread, waits.</td></tr>
+      <tr><td>Any of them from an interrupt</td><td class="no">✗</td><td>The mailbox wakes a thread; a message cannot be sent from an interrupt.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">11 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why a table, why not a class hierarchy?</h3><div class="why"><p>A table can be read at a glance, is checked at compile time, and a test can go through every (state, event) pair. A class per state spreads the rules over files; a missing transition is only seen at run time.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why two levels: mode and state?</h3><div class="why"><p>"What is it doing" and "what condition is it in" are separate questions. With one level, Running/Healthy, Running/Degraded, Standby/Healthy ... would each be a separate state, and every health rule would be repeated once per mode.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no rollback?</h3><div class="why"><p>Rolling back a transition that was cut short means sending commands again to hardware that has just returned an error, and that can fail too. A single, known safe state for every mode is more predictable.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the level in the row of the event?</h3><div class="why"><p>If the same event were sent as urgent at one time and as normal at another, the order could not be predicted. Written in the table, the list of urgent events can also be seen in one place.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a rejected event published?</h3><div class="why"><p>"Why did it not change?" is the most frequent question. The rejection is in the record together with its reason. A subscriber that does not care looks at <code>Outcome</code> and moves on.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is GetStatus() a single word?</h3><div class="why"><p>Mode, state, health and sequence number fit into 64 bits: the reading thread sees values that belong together without taking a lock. Read one by one, the mode could be new and the state old.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> a tool that generates the table from a model, and a visual editor; publishing the status to another process.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">12 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A water pump: self test, running, a dirty filter, a motor that overheats, maintenance. All lines are printed by <code>Display</code>, a subscriber that the system does not know.</p>
+  <div class="codehead"><span>SysModeExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Example: the operating modes of a water pump.
+//
+//   Standby   the pump is stopped; after power-up a self test comes first
+//   Running   the pump runs
+//   Service   maintenance; from here Running is reached only through Standby, that is, through a new self test
+//
+// Which mode can be reached from which is not in the code but in the table Pump::Rules. Only the actions
+// switch the motor on and off: however Running is left, the motor stops.
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/ReplyWaiter.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/sysmode/SysMode.h&gt;
+#include &lt;rt/ext/sysmode/Validate.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::sysmode;
+
+// ---- The definition of the system: all of it constant tables ----
+struct Pump
+{
+    struct Hardware // the object on which the actions work; only SysMode's thread touches it
+    {
+        bool IsMotorOn{false};
+    };
+
+    static constexpr ModeId Standby{0};
+    static constexpr ModeId Running{1};
+    static constexpr ModeId Service{2};
+
+    static constexpr StateId SelfTest{0};
+    static constexpr StateId Healthy{1};
+    static constexpr StateId Degraded{2};
+    static constexpr StateId Failed{3};
+
+    static constexpr EventId Start{0};
+    static constexpr EventId Stop{1};
+    static constexpr EventId EnterService{2};
+    static constexpr EventId SelfTestPassed{3};
+    static constexpr EventId HealthGood{4};
+    static constexpr EventId HealthPoor{5};
+    static constexpr EventId HealthBad{6};
+
+    static constexpr FaultId FilterDirty{0};
+    static constexpr FaultId MotorTooHot{1};
+
+    static constexpr TimerId SelfTestTimer{0};
+    static constexpr rt::Duration SelfTestTime{100_ms}; // here the test is simulated with a timer
+
+    // Guard: only looks. The pump cannot be started during the self test or while there is a fault.
+    static bool IsUsable(const Context&amp; context, const Event&amp; /*event*/)
+    {
+        const StateId state{context.GetStatus().State};
+        return state == Healthy || state == Degraded;
+    }
+
+    // Actions: short, do not wait. If they return an error, the Failsafe state of the target mode is entered.
+    static rt::Status SwitchMotorOn(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.GetUserAs&lt;Hardware&gt;().IsMotorOn = true;
+        return rt::Ok();
+    }
+    static rt::Status SwitchMotorOff(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.GetUserAs&lt;Hardware&gt;().IsMotorOn = false;
+        return rt::Ok();
+    }
+    static rt::Status BeginSelfTest(Context&amp; context, const Event&amp; /*event*/)
+    {
+        return context.StartTimer(SelfTestTimer, SelfTestTime, SelfTestPassed);
+    }
+    static rt::Status EndSelfTest(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.CancelTimer(SelfTestTimer);
+        return rt::Ok();
+    }
+
+    static constexpr StateSet HealthStates{StateSet::Of(Healthy, Degraded, Failed)};
+
+    static constexpr std::array Modes{
+        ModeDescriptor{.Id = Standby,
+                       .Name = "Standby",
+                       .AllowedStates = HealthStates.With(SelfTest),
+                       .Initial = SelfTest,
+                       .Failsafe = Failed},
+        ModeDescriptor{.Id = Running,
+                       .Name = "Running",
+                       .AllowedStates = HealthStates,
+                       .Initial = Healthy,
+                       .Failsafe = Failed,
+                       .OnEntry = &amp;SwitchMotorOn,
+                       .OnExit = &amp;SwitchMotorOff},
+        ModeDescriptor{.Id = Service,
+                       .Name = "Service",
+                       .AllowedStates = HealthStates,
+                       .Initial = Healthy,
+                       .Failsafe = Failed},
+    };
+    static constexpr std::array States{
+        StateDescriptor{.Id = SelfTest, .Name = "SelfTest", .OnEntry = &amp;BeginSelfTest, .OnExit = &amp;EndSelfTest},
+        StateDescriptor{.Id = Healthy, .Name = "Healthy"},
+        StateDescriptor{.Id = Degraded, .Name = "Degraded"},
+        StateDescriptor{.Id = Failed, .Name = "Failed"},
+    };
+    static constexpr std::array Events{
+        EventDescriptor{.Id = Start, .Name = "Start"},
+        EventDescriptor{.Id = Stop, .Name = "Stop", .Level = EventLevel::Urgent},
+        EventDescriptor{.Id = EnterService, .Name = "EnterService"},
+        EventDescriptor{.Id = SelfTestPassed, .Name = "SelfTestPassed"},
+        EventDescriptor{.Id = HealthGood, .Name = "HealthGood"},
+        EventDescriptor{.Id = HealthPoor, .Name = "HealthPoor"},
+        EventDescriptor{.Id = HealthBad, .Name = "HealthBad"},
+    };
+    static constexpr std::array Faults{
+        FaultDescriptor{.Id = FilterDirty,
+                        .Name = "FilterDirty",
+                        .Severity = FaultSeverity::Minor,
+                        .ClearDelay = 50_ms},
+        FaultDescriptor{.Id = MotorTooHot, .Name = "MotorTooHot", .Severity = FaultSeverity::Critical},
+    };
+
+    // clang-format off
+    static constexpr std::array Rules{
+        // When the self test ends, the state is chosen by the health at that moment: a fault reported meanwhile is not hidden.
+        TransitionRule{.FromMode = Standby, .FromState = SelfTest, .Event = SelfTestPassed, .Policy = StatePolicy::FromHealth},
+        // The operator's requests
+        TransitionRule{.FromMode = Standby, .Event = Start, .Guard = &amp;IsUsable, .ToMode = Running, .Policy = StatePolicy::FromHealth},
+        TransitionRule{.FromMode = Standby, .Event = EnterService, .ToMode = Service, .Policy = StatePolicy::FromHealth},
+        TransitionRule{.FromMode = Service, .Event = Start, .ToMode = Running, .ToState = SelfTest, .Via = Standby},
+        TransitionRule{.FromMode = Service, .Event = Stop, .ToMode = Standby, .ToState = SelfTest},
+        TransitionRule{.FromMode = Running, .Event = Stop, .ToMode = Standby, .Policy = StatePolicy::FromHealth},
+        // Health: in Running a major fault stops the pump; this row is more specific than the general rows below it.
+        TransitionRule{.FromMode = Running, .Event = HealthBad, .ToMode = Standby, .ToState = Failed},
+        TransitionRule{.FromState = Healthy,  .Event = HealthPoor, .ToState = Degraded},
+        TransitionRule{.FromState = Healthy,  .Event = HealthBad,  .ToState = Failed},
+        TransitionRule{.FromState = Degraded, .Event = HealthBad,  .ToState = Failed},
+        TransitionRule{.FromState = Degraded, .Event = HealthGood, .ToState = Healthy},
+        TransitionRule{.FromState = Failed,   .Event = HealthPoor, .ToState = Degraded},
+        TransitionRule{.FromState = Failed,   .Event = HealthGood, .ToState = Healthy},
+    };
+    // clang-format on
+
+    static constexpr SystemDefinition Definition{
+        .Modes = Modes,
+        .States = States,
+        .Events = Events,
+        .Rules = Rules,
+        .Faults = Faults,
+        .InitialMode = Standby,
+        .HealthStates = {.Healthy = Healthy, .Degraded = Degraded, .Failed = Failed},
+        .HealthEvents = {.Healthy = HealthGood, .Degraded = HealthPoor, .Failed = HealthBad},
+        .TimerCount = 1,
+    };
+};
+
+static_assert(Validate(Pump::Definition).IsOk()); // a mistake in the table does not compile here
+
+// If something expected does not happen within this time, the example gives up.
+struct Limits
+{
+    static constexpr rt::Duration LongestWait{5_s};
+};
+
+// ---- Display: a component that listens to every step. SysMode does not know it. ----
+class Display final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;TransitionRecord&gt;&gt;
+{
+public:
+    // For main(): waits until the system has come to this state.
+    void WaitUntil(StateId state)
+    {
+        while (reached.TryTakeFor(Limits::LongestWait)) // ends: with the state, or when nothing happens for so long
+        {
+            if (seen[nextSeen++ % seen.size()] == state)
+            {
+                return;
+            }
+        }
+    }
+
+private:
+    [[nodiscard]] virtual rt::Status OnInit() override { return reached.StartUp(0, SeenCount); }
+
+    virtual void OnMessage(const TransitionRecord&amp; record) override
+    {
+        const EventDescriptor* const event = FindEvent(Pump::Definition, record.Event);
+        const rt::StringView outcome{GetOutcomeName(record.Outcome)};
+        const rt::StringView mode{FindMode(Pump::Definition, record.To.Mode)-&gt;Name};
+        const rt::StringView state{FindState(Pump::Definition, record.To.State)-&gt;Name};
+        std::printf("%-15s %-14s -&gt; %s/%s\n", event != nullptr ? event-&gt;Name.data() : "-", outcome.data(), mode.data(),
+                    state.data());
+        seen[written++ % seen.size()] = record.To.State;
+        reached.Give();
+    }
+
+    static constexpr std::uint32_t SeenCount{64};
+
+    rt::os::Semaphore reached;
+    std::array&lt;StateId, SeenCount&gt; seen{}; // handed over with the semaphore
+    std::size_t written{0};
+    std::size_t nextSeen{0};
+};
+
+// ---- The scenario: what the operator and the other components do ----
+rt::Status PlayScenario(SysMode&amp; sysMode, Display&amp; display, const Pump::Hardware&amp; hardware)
+{
+    // main() is not an Active Object: it waits for the answer with a ReplyWaiter.
+    rt::core::ReplyWaiter&lt;RequestResult&gt; waiter;
+    RT_TRY(waiter.StartUp());
+    const auto ask = [&amp;](EventId event) -&gt; rt::Result&lt;RequestResult&gt; {
+        RT_TRY(sysMode.Request(event, waiter.MakeReplyTo()));
+        return waiter.WaitFor(Limits::LongestWait);
+    };
+
+    RT_TRY_ASSIGN(const RequestResult tooEarly, ask(Pump::Start)); // the self test is running: rejected
+    display.WaitUntil(Pump::Healthy);
+    RT_TRY(ask(Pump::Start));
+
+    RT_TRY(sysMode.ReportFault(Pump::FilterDirty)); // a minor fault: the pump goes on running
+    display.WaitUntil(Pump::Degraded);
+    RT_TRY(sysMode.ReportFaultCleared(Pump::FilterDirty)); // counts for 50 ms more, then Healthy
+    display.WaitUntil(Pump::Healthy);
+
+    RT_TRY(sysMode.ReportFault(Pump::MotorTooHot)); // a critical fault: the pump stops and the fault is latched
+    RT_TRY(sysMode.ReportFaultCleared(Pump::MotorTooHot));
+    RT_TRY_ASSIGN(const RequestResult latched, ask(Pump::Start)); // gone but not reset: rejected
+    const bool isMotorOff{!hardware.IsMotorOn};                   // the answer has come and SysMode is idle: it can be read
+    RT_TRY(sysMode.ResetFault(Pump::MotorTooHot));                // the operator acknowledged it
+
+    RT_TRY(ask(Pump::EnterService));
+    RT_TRY_ASSIGN(const RequestResult restarted, ask(Pump::Start)); // the answer comes after the self test
+
+    display.RequestStop(); // prints the lines in the queue, then ends
+    display.Join();
+    std::printf("\nStart during the self test:     %s\n", GetOutcomeName(tooEarly.Outcome).data());
+    std::printf("Start with a latched fault:     %s, motor %s\n", GetOutcomeName(latched.Outcome).data(),
+                isMotorOff ? "off" : "ON");
+    std::printf("Start from maintenance:         %s, motor %s\n", GetOutcomeName(restarted.Outcome).data(),
+                hardware.IsMotorOn ? "on" : "OFF");
+    return rt::Ok();
+}
+
+template &lt;typename TComponent&gt;
+void Stop(TComponent&amp; component)
+{
+    component.RequestStop();
+    if (component.IsRunning())
+    {
+        component.Join();
+    }
+}
+
+rt::Status RunPump()
+{
+    // SysMode writes the mode changes to the log too. There is no adapter in this example: the lines go nowhere.
+    static rt::core::Logger logger;
+    RT_TRY(logger.StartUp(rt::core::LoggerSettings{}));
+    RT_TRY(logger.Start());
+
+    // static: components are large objects, they do not go on the stack.
+    static rt::core::MessagePool pool;
+    RT_TRY(pool.StartUp({128, 0, 0, 0}));
+
+    static Display display;
+    RT_TRY(display.StartUp({.Thread = {.Name = "display", .Priority = rt::os::ThreadPriority::Normal()},
+                            .MailboxCapacity = 64,
+                            .UrgentMailboxCapacity = 1,
+                            .TimerCapacity = 0,
+                            .PendingRequestCapacity = 0},
+                           pool));
+
+    static Pump::Hardware hardware;
+    static SysMode sysMode{Pump::Definition, {.User = &amp;hardware}};
+    sysMode.Transitions.Subscribe(display); // before Start()
+    RT_TRY(sysMode.StartUp({.Thread = {.Name = "sysmode", .Priority = rt::os::ThreadPriority::Normal()},
+                            .MailboxCapacity = 32,
+                            .UrgentMailboxCapacity = 8,
+                            .TimerCapacity = SysMode::GetTimerCapacity(Pump::Definition),
+                            .PendingRequestCapacity = 0},
+                           pool));
+
+    rt::Status status{display.Start()};
+    if (status.IsOk())
+    {
+        status = sysMode.Start(); // enters Standby/SelfTest
+    }
+    if (status.IsOk())
+    {
+        status = PlayScenario(sysMode, display, hardware);
+    }
+    Stop(sysMode); // even after an error: a component that is running cannot be destroyed
+    Stop(display);
+    logger.RequestStop();
+    logger.Join();
+    return status;
+}
+
+int main()
+{
+    const rt::Status status{RunPump()};
+    if (status.HasFailed())
+    {
+        std::printf("error: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>-               Applied        -&gt; Standby/SelfTest
+Start           Rejected       -&gt; Standby/SelfTest
+SelfTestPassed  Applied        -&gt; Standby/Healthy
+Start           Applied        -&gt; Running/Healthy
+-               HealthChanged  -&gt; Running/Healthy
+HealthPoor      Applied        -&gt; Running/Degraded
+-               HealthChanged  -&gt; Running/Degraded
+HealthGood      Applied        -&gt; Running/Healthy
+-               HealthChanged  -&gt; Running/Healthy
+HealthBad       Applied        -&gt; Standby/Failed
+Start           Rejected       -&gt; Standby/Failed
+-               HealthChanged  -&gt; Standby/Failed
+HealthGood      Applied        -&gt; Standby/Healthy
+EnterService    Applied        -&gt; Service/Healthy
+Start           InProgress     -&gt; Standby/SelfTest
+SelfTestPassed  Applied        -&gt; Standby/Healthy
+Start           Applied        -&gt; Running/Healthy
+
+Start during the self test:     Rejected
+Start with a latched fault:     Rejected, motor off
+Start from maintenance:         Applied, motor on</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> No line of the scenario switches the motor off: <code>MotorTooHot</code> takes the system out of Running, and the <code>OnExit</code> of Running switches the motor off. <code>Start</code> is rejected although the fault has gone, because it is latched. A <code>Start</code> given in maintenance is <code>InProgress</code> at first and completes by itself when the self test ends; whoever asked for the answer gets a single answer.</span></div>
+  <h3 id="example2" style="margin-top:26px">Second example: the power goes, the program starts again</h3>
+  <p class="sub">The program runs twice with the same file. In the first run a fault is latched and the erasure begins; in the second the system goes on from <code>Sanitize</code>, and the fault is still latched.</p>
+  <div class="codehead"><span>SysModeRestartExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Example: erasing data that was cut short by a power cut, and a latched fault.
+//
+//   Idle      the device waits
+//   Sanitize  data is erased; if it is cut short, the next start goes on from here (ResumeAfterRestart)
+//   Locked    the record of the previous run could not be read: what was cut short is not known, the operator decides
+//
+// The program "runs" twice: in the first run the erasure begins and the power goes, the second goes on from the same file.
+// The erasure does not start on entering Sanitize but when the record is on the disk (RecordStored).
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/sysmode/FileStateStore.h&gt;
+#include &lt;rt/ext/sysmode/StateKeeper.h&gt;
+#include &lt;rt/ext/sysmode/SysMode.h&gt;
+#include &lt;rt/ext/sysmode/Validate.h&gt;
+#include &lt;rt/os/FileSystem.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::sysmode;
+
+// ---- The definition of the system ----
+struct Device
+{
+    static constexpr ModeId Idle{0};
+    static constexpr ModeId Sanitize{1};
+    static constexpr ModeId Locked{2};
+
+    static constexpr StateId Ready{0};
+    static constexpr StateId Preparing{1}; // until the record is on the disk: nothing has been erased yet
+    static constexpr StateId Erasing{2};
+    static constexpr StateId Unsafe{3}; // the record could not be written: the erasure does not start
+
+    static constexpr EventId EraseCommand{1};
+    static constexpr EventId EraseDone{2};
+    static constexpr EventId Unlock{3};
+    static constexpr EventId RecordStored{4};
+    static constexpr EventId RecordFailed{5};
+
+    static constexpr FaultId SealBroken{1};
+
+    static constexpr std::array Modes{
+        ModeDescriptor{.Id = Idle,
+                       .Name = "Idle",
+                       .AllowedStates = StateSet::Of(Ready),
+                       .Initial = Ready,
+                       .Failsafe = Ready},
+        ModeDescriptor{.Id = Sanitize,
+                       .Name = "Sanitize",
+                       .AllowedStates = StateSet::Of(Preparing, Erasing, Unsafe),
+                       .Initial = Preparing,
+                       .Failsafe = Unsafe,
+                       .ResumeAfterRestart = true},
+        // It is marked itself: switching off and on does not remove the lock.
+        ModeDescriptor{.Id = Locked,
+                       .Name = "Locked",
+                       .AllowedStates = StateSet::Of(Ready),
+                       .Initial = Ready,
+                       .Failsafe = Ready,
+                       .ResumeAfterRestart = true},
+    };
+    static constexpr std::array States{
+        StateDescriptor{.Id = Ready, .Name = "Ready"},
+        StateDescriptor{.Id = Preparing, .Name = "Preparing"},
+        StateDescriptor{.Id = Erasing, .Name = "Erasing"},
+        StateDescriptor{.Id = Unsafe, .Name = "Unsafe"},
+    };
+    static constexpr std::array Events{
+        EventDescriptor{.Id = EraseCommand, .Name = "EraseCommand"},
+        EventDescriptor{.Id = EraseDone, .Name = "EraseDone"},
+        EventDescriptor{.Id = Unlock, .Name = "Unlock"},
+        EventDescriptor{.Id = RecordStored, .Name = "RecordStored"},
+        EventDescriptor{.Id = RecordFailed, .Name = "RecordFailed"},
+    };
+    static constexpr std::array Rules{
+        TransitionRule{.FromMode = Idle, .Event = EraseCommand, .ToMode = Sanitize, .Policy = StatePolicy::Initial},
+        TransitionRule{.FromMode = Sanitize, .FromState = Preparing, .Event = RecordStored, .ToState = Erasing},
+        TransitionRule{.FromMode = Sanitize, .FromState = Preparing, .Event = RecordFailed, .ToState = Unsafe},
+        TransitionRule{.FromMode = Sanitize, .FromState = Unsafe, .Event = RecordStored, .ToState = Erasing},
+        TransitionRule{.FromMode = Sanitize,
+                       .FromState = Erasing,
+                       .Event = EraseDone,
+                       .ToMode = Idle,
+                       .Policy = StatePolicy::Initial},
+        TransitionRule{.FromMode = Locked, .Event = Unlock, .ToMode = Idle, .Policy = StatePolicy::Initial},
+    };
+    static constexpr std::array Faults{
+        FaultDescriptor{.Id = SealBroken, .Name = "SealBroken", .Recovery = FaultRecovery::Latched},
+    };
+    static constexpr SystemDefinition Definition{
+        .Modes = Modes,
+        .States = States,
+        .Events = Events,
+        .Rules = Rules,
+        .Faults = Faults,
+        .InitialMode = Idle,
+        .StorageEvents = {.Stored = RecordStored, .StoreFailed = RecordFailed},
+        // An unreadable record does not start the erasure again: a separate, locked mode waits for the operator.
+        .ModeOnUnreadableRecord = Locked,
+    };
+};
+
+static_assert(Validate(Device::Definition).IsOk());
+
+// On a real device: a subfolder that exists only on the data disk, or a marker given to FileStateStore.
+constexpr rt::StringView Folder{"SysModeRestartExample.tmp"};
+constexpr rt::StringView RecordFile{"SysModeRestartExample.tmp/sysmode.bin"};
+
+struct Limits
+{
+    static constexpr rt::Duration LongestWait{5_s};
+};
+
+rt::core::ActiveObjectSettings MakeSettings(const char* name, std::size_t timerCapacity, std::size_t requestCapacity)
+{
+    return {.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+            .MailboxCapacity = 16,
+            .UrgentMailboxCapacity = 1,
+            .TimerCapacity = timerCapacity,
+            .PendingRequestCapacity = requestCapacity};
+}
+
+// ---- Display: prints every step and lets main() wait for a status ----
+class Display final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;TransitionRecord&gt;&gt;
+{
+public:
+    void WaitUntil(StateId state, bool isLatched)
+    {
+        while (reached.TryTakeFor(Limits::LongestWait)) // ends: with the status, or when nothing happens for so long
+        {
+            const SystemStatus&amp; status{seen[nextSeen++ % seen.size()]};
+            if (status.State == state &amp;&amp; status.IsLatched == isLatched)
+            {
+                return;
+            }
+        }
+    }
+
+private:
+    static constexpr std::uint32_t SeenCount{32};
+
+    [[nodiscard]] virtual rt::Status OnInit() override { return reached.StartUp(0, SeenCount); }
+
+    virtual void OnMessage(const TransitionRecord&amp; record) override
+    {
+        const EventDescriptor* const event = FindEvent(Device::Definition, record.Event);
+        std::printf("  %-13s %-13s -&gt; %s/%s, %s%s\n", event != nullptr ? event-&gt;Name.data() : "-",
+                    GetOutcomeName(record.Outcome).data(), FindMode(Device::Definition, record.To.Mode)-&gt;Name.data(),
+                    FindState(Device::Definition, record.To.State)-&gt;Name.data(),
+                    GetHealthLevelName(record.To.Health).data(), record.To.IsLatched ? " (latched)" : "");
+        seen[written++ % seen.size()] = record.To;
+        reached.Give();
+    }
+
+    rt::os::Semaphore reached;
+    std::array&lt;SystemStatus, SeenCount&gt; seen{}; // handed over with the semaphore
+    std::size_t written{0};
+    std::size_t nextSeen{0};
+};
+
+// ---- One run of the program: from the start to the shutdown ----
+class Run final
+{
+public:
+    explicit Run(IStateStore&amp; store) :
+        keeper(store)
+    { }
+
+    [[nodiscard]] rt::Status Start()
+    {
+        RT_TRY(pool.StartUp({64, 8, 0, 0}));
+        RT_TRY(display.StartUp(MakeSettings("display", 0, 0), pool));
+        RT_TRY(keeper.StartUp(MakeSettings("keeper", 0, 0), pool)); // before SysMode
+        sysMode.Transitions.Subscribe(display);
+        RT_TRY(
+            sysMode.StartUp(MakeSettings("sysmode", SysMode::GetTimerCapacity(Device::Definition, settings), 1), pool));
+        std::printf("found at the start: %s\n", GetName(sysMode.GetRestartOutcome()));
+        RT_TRY(display.Start());
+        RT_TRY(keeper.Start());
+        return sysMode.Start();
+    }
+
+    // SysMode stops first and leaves its last status to the keeper; the keeper writes it and stops.
+    void Stop()
+    {
+        StopOne(sysMode);
+        StopOne(keeper);
+        StopOne(display);
+    }
+
+    SysMode&amp; GetSysMode() { return sysMode; }
+    Display&amp; GetDisplay() { return display; }
+
+private:
+    static const char* GetName(RestartOutcome outcome)
+    {
+        switch (outcome)
+        {
+        case RestartOutcome::FirstStart:
+            return "FirstStart";
+        case RestartOutcome::Normal:
+            return "Normal";
+        case RestartOutcome::Resumed:
+            return "Resumed";
+        case RestartOutcome::Unreadable:
+            return "Unreadable";
+        case RestartOutcome::NotKept:
+            break;
+        }
+        return "NotKept";
+    }
+
+    template &lt;typename TComponent&gt;
+    static void StopOne(TComponent&amp; component)
+    {
+        component.RequestStop();
+        if (component.IsRunning())
+        {
+            component.Join();
+        }
+    }
+
+    rt::core::MessagePool pool;
+    Display display;
+    StateKeeper keeper;
+    SysModeSettings settings{.Keeper = &amp;keeper};
+    SysMode sysMode{Device::Definition, settings};
+};
+
+// First run: the seal fault is latched, the erasure begins, the power goes.
+rt::Status RunUntilThePowerFails(Run&amp; run)
+{
+    std::printf("--- run 1 ---\n");
+    rt::Status status{run.Start()};
+    if (status.IsOk())
+    {
+        status = run.GetSysMode().ReportFault(Device::SealBroken);
+    }
+    if (status.IsOk())
+    {
+        status = run.GetSysMode().PostEvent(Device::EraseCommand);
+    }
+    if (status.IsOk())
+    {
+        run.GetDisplay().WaitUntil(Device::Erasing, true); // the record is on the disk: now the power can go
+    }
+    run.Stop(); // even after an error: a component that is running cannot be destroyed
+    return status;
+}
+
+// Second run: the same file. The erasure starts from the beginning, the fault is still latched.
+rt::Status RunAfterThePowerIsBack(Run&amp; run)
+{
+    std::printf("--- run 2 ---\n");
+    rt::Status status{run.Start()};
+    if (status.IsOk())
+    {
+        run.GetDisplay().WaitUntil(Device::Erasing, true);
+        status = run.GetSysMode().PostEvent(Device::EraseDone);
+    }
+    if (status.IsOk())
+    {
+        status = run.GetSysMode().ResetFault(Device::SealBroken); // the operator acknowledged it
+    }
+    if (status.IsOk())
+    {
+        run.GetDisplay().WaitUntil(Device::Ready, false);
+    }
+    run.Stop();
+    return status;
+}
+
+void RemoveFiles()
+{
+    static_cast&lt;void&gt;(rt::os::FileSystem::Remove(RecordFile));
+    static_cast&lt;void&gt;(rt::os::FileSystem::Remove("SysModeRestartExample.tmp/sysmode.bin.tmp"));
+    static_cast&lt;void&gt;(rt::os::FileSystem::RemoveEmptyDirectory(Folder));
+}
+
+rt::Status RunDevice()
+{
+    // SysMode and the keeper write to the log too. There is no adapter in this example: the lines go nowhere.
+    static rt::core::Logger logger;
+    RT_TRY(logger.StartUp(rt::core::LoggerSettings{}));
+    RT_TRY(logger.Start());
+
+    RemoveFiles(); // it may be left over from an attempt that was cut short
+    rt::Status status{rt::os::FileSystem::MakeDirectory(Folder)};
+
+    // static: components are large objects, they do not go on the stack. The file is all that the two runs share.
+    static FileStateStore store{RecordFile};
+    static Run first{store};
+    static Run second{store};
+    if (status.IsOk())
+    {
+        status = RunUntilThePowerFails(first);
+    }
+    if (status.IsOk())
+    {
+        status = RunAfterThePowerIsBack(second);
+    }
+    RemoveFiles();
+    logger.RequestStop();
+    logger.Join();
+    return status;
+}
+
+int main()
+{
+    const rt::Status status{RunDevice()};
+    if (status.HasFailed())
+    {
+        std::printf("error: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>--- run 1 ---
+found at the start: FirstStart
+  -             Applied       -&gt; Idle/Ready, Healthy
+  -             HealthChanged -&gt; Idle/Ready, Degraded (latched)
+  EraseCommand  Applied       -&gt; Sanitize/Preparing, Degraded (latched)
+  RecordStored  Applied       -&gt; Sanitize/Erasing, Degraded (latched)
+--- run 2 ---
+found at the start: Resumed
+  -             Applied       -&gt; Sanitize/Preparing, Healthy
+  -             HealthChanged -&gt; Sanitize/Preparing, Degraded (latched)
+  RecordStored  Applied       -&gt; Sanitize/Erasing, Degraded (latched)
+  EraseDone     Applied       -&gt; Idle/Ready, Degraded (latched)
+  -             HealthChanged -&gt; Idle/Ready, Healthy</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> In the second run nobody gave a command for <code>Sanitize</code>: the record led there, from its <code>Initial</code> state. This time <code>RecordStored</code> came at once, because the record is already on the disk. The fault cannot be seen yet in the first line: first the mode is entered, then the latch in the record is applied to the health. <code>ModeOnUnreadableRecord</code> is not the erasing mode but <code>Locked</code>: a record that cannot be read erases nothing.</span></div>
+  <h3 id="example3" style="margin-top:26px">Third example: three pumps, one table, one thread</h3>
+  <p class="sub">Every pump has its own <code>StateEngine</code> and its own host; there is no thread. The clock is moved by hand: the start-up time of Pump2 is over without waiting for five seconds.</p>
+  <div class="codehead"><span>SysModeEngineExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Example: three pumps, one table, one thread. Every pump has its own StateEngine; it has no thread.
+//
+//   Off/Idle  --Start--&gt;  On/Starting  --Started--&gt;  On/Running  --Stop--&gt;  Off/Idle
+//                         On/Starting  --StartTimedOut (StartLimit)--&gt;  Off/Faulted
+//
+// An engine has no clock and no queue: its owner (here PumpHost) keeps the timer and the posted events
+// and gives the time too. So the example runs without waiting for real time, by moving the clock by hand.
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/sysmode/Context.h&gt;
+#include &lt;rt/ext/sysmode/Definition.h&gt;
+#include &lt;rt/ext/sysmode/StateEngine.h&gt;
+#include &lt;rt/ext/sysmode/Types.h&gt;
+#include &lt;rt/ext/sysmode/Validate.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::sysmode;
+
+// ---- The definition of a pump: all pumps use this one table ----
+struct Pump
+{
+    // The object on which the actions work: every pump has its own.
+    struct Hardware
+    {
+        const char* Name{""};
+        bool IsMotorOn{false};
+    };
+
+    static constexpr ModeId Off{0};
+    static constexpr ModeId On{1};
+
+    static constexpr StateId Idle{0};
+    static constexpr StateId Starting{1};
+    static constexpr StateId Running{2};
+    static constexpr StateId Faulted{3};
+
+    static constexpr EventId Start{1};
+    static constexpr EventId Started{2};
+    static constexpr EventId StartTimedOut{3};
+    static constexpr EventId Stop{4};
+
+    static constexpr TimerId StartTimer{0};
+    static constexpr rt::Duration StartLimit{rt::Duration::FromSeconds(5)}; // a pump that is not ready within this time is faulty
+
+    static rt::Status MotorOn(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.GetUserAs&lt;Hardware&gt;().IsMotorOn = true;
+        return rt::Ok();
+    }
+
+    static rt::Status MotorOff(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.GetUserAs&lt;Hardware&gt;().IsMotorOn = false;
+        return rt::Ok();
+    }
+
+    // The entry starts the timer, the exit cancels it: however Starting is left, no timer stays behind.
+    static rt::Status EnterStarting(Context&amp; context, const Event&amp; /*event*/)
+    {
+        return context.StartTimer(StartTimer, StartLimit, StartTimedOut);
+    }
+
+    static rt::Status LeaveStarting(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.CancelTimer(StartTimer);
+        return rt::Ok();
+    }
+
+    static constexpr std::array Modes{
+        ModeDescriptor{.Id = Off,
+                       .Name = "Off",
+                       .AllowedStates = StateSet::Of(Idle, Faulted),
+                       .Initial = Idle,
+                       .Failsafe = Faulted},
+        ModeDescriptor{.Id = On,
+                       .Name = "On",
+                       .AllowedStates = StateSet::Of(Starting, Running, Faulted),
+                       .Initial = Starting,
+                       .Failsafe = Faulted,
+                       .OnEntry = &amp;MotorOn,
+                       .OnExit = &amp;MotorOff},
+    };
+    static constexpr std::array States{
+        StateDescriptor{.Id = Idle, .Name = "Idle"},
+        StateDescriptor{.Id = Starting, .Name = "Starting", .OnEntry = &amp;EnterStarting, .OnExit = &amp;LeaveStarting},
+        StateDescriptor{.Id = Running, .Name = "Running"},
+        StateDescriptor{.Id = Faulted, .Name = "Faulted"},
+    };
+    static constexpr std::array Events{
+        EventDescriptor{.Id = Start, .Name = "Start"},
+        EventDescriptor{.Id = Started, .Name = "Started"},
+        EventDescriptor{.Id = StartTimedOut, .Name = "StartTimedOut"},
+        EventDescriptor{.Id = Stop, .Name = "Stop"},
+    };
+    static constexpr std::array Rules{
+        TransitionRule{.FromMode = Off,
+                       .FromState = Idle,
+                       .Event = Start,
+                       .ToMode = On,
+                       .Policy = StatePolicy::Initial},
+        TransitionRule{.FromMode = On, .FromState = Starting, .Event = Started, .ToState = Running},
+        TransitionRule{.FromMode = On,
+                       .FromState = Starting,
+                       .Event = StartTimedOut,
+                       .ToMode = Off,
+                       .ToState = Faulted},
+        TransitionRule{.FromMode = On, .Event = Stop, .ToMode = Off, .Policy = StatePolicy::Initial},
+    };
+    static constexpr SystemDefinition Definition{.Modes = Modes,
+                                                 .States = States,
+                                                 .Events = Events,
+                                                 .Rules = Rules,
+                                                 .InitialMode = Off,
+                                                 .TimerCount = 1};
+};
+
+// A mistake in the table is a compile error: the same as for SysMode.
+static_assert(Validate(Pump::Definition).IsOk());
+
+// ---- The owner of the engine: the services the actions ask for, and the side that hears what happened ----
+// This table posts no events and uses a single timer; the host is just as small.
+class PumpHost final : public IEngineHost
+{
+public:
+    explicit PumpHost(const char* name) :
+        name(name)
+    { }
+
+    // The actions of this table post no events: there is no need to reserve room.
+    [[nodiscard]] virtual rt::Status QueueEvent(EventId /*event*/, std::uint64_t /*argument*/) override
+    {
+        return rt::ErrKind::NotSupported;
+    }
+
+    [[nodiscard]] virtual rt::Status ArmTimer(TimerId /*timer*/,
+                                              rt::Duration interval,
+                                              bool /*isPeriodic*/,
+                                              EventId event,
+                                              std::uint64_t /*argument*/) override
+    {
+        isTimerRunning = true;
+        timerDue = Now + interval;
+        timerEvent = event;
+        return rt::Ok();
+    }
+
+    virtual void DisarmTimer(TimerId /*timer*/) override { isTimerRunning = false; }
+
+    // One record comes for every event, rejected ones included. The engine is not called from here.
+    virtual void OnRecord(const TransitionRecord&amp; record) override
+    {
+        const EventDescriptor* const event{FindEvent(Pump::Definition, record.Event)};
+        std::printf("%-6s %-14s %-9s -&gt; %s/%s\n", name, event != nullptr ? event-&gt;Name.data() : "-",
+                    GetOutcomeName(record.Outcome).data(), FindMode(Pump::Definition, record.To.Mode)-&gt;Name.data(),
+                    FindState(Pump::Definition, record.To.State)-&gt;Name.data());
+    }
+
+    // The owner's loop calls this in every round: gives the engine the event of a timer whose time is over.
+    void Poll(StateEngine&amp; engine, rt::TimePoint now)
+    {
+        Now = now;
+        if (isTimerRunning &amp;&amp; timerDue &lt;= now)
+        {
+            isTimerRunning = false;
+            engine.Dispatch(Event{.Id = timerEvent}, now);
+        }
+    }
+
+    rt::TimePoint Now; // this is "now" when an action starts a timer
+
+private:
+    const char* name;
+    bool isTimerRunning{false};
+    rt::TimePoint timerDue;
+    EventId timerEvent{EventId::None};
+};
+
+// One pump: its hardware, its host and its engine. The table is the same for all.
+struct Station
+{
+    explicit Station(const char* name) :
+        Hardware{.Name = name},
+        Host{name}
+    { }
+
+    void Send(EventId event, rt::TimePoint now)
+    {
+        Host.Now = now;
+        Engine.Dispatch(Event{.Id = event}, now);
+    }
+
+    Pump::Hardware Hardware;
+    PumpHost Host;
+    StateEngine Engine{Pump::Definition, &amp;Hardware, Host};
+};
+
+int main()
+{
+    std::array stations{Station{"Pump1"}, Station{"Pump2"}, Station{"Pump3"}};
+    rt::TimePoint now; // the clock of the example: starts at zero, is moved by hand
+
+    for (Station&amp; station : stations) // ends: three pumps
+    {
+        station.Host.Now = now;
+        station.Engine.Start(now);
+    }
+
+    std::printf("\n-- Pump1 and Pump2 are started, Pump1 gets ready --\n");
+    stations[0].Send(Pump::Start, now);
+    stations[1].Send(Pump::Start, now);
+    now += 1_s;
+    stations[0].Send(Pump::Started, now);
+
+    std::printf("\n-- 5 seconds pass: Pump2 is still not ready --\n");
+    now += 4_s;
+    for (Station&amp; station : stations) // ends: three pumps
+    {
+        station.Host.Poll(station.Engine, now);
+    }
+
+    std::printf("\n-- Stop while Pump3 is not running: no rule --\n");
+    stations[2].Send(Pump::Stop, now);
+
+    std::printf("\n");
+    for (const Station&amp; station : stations) // ends: three pumps
+    {
+        const SystemStatus&amp; status{station.Engine.GetStatus()};
+        std::printf(
+            "%s: %s/%s, motor %s\n", station.Hardware.Name, FindMode(Pump::Definition, status.Mode)-&gt;Name.data(),
+            FindState(Pump::Definition, status.State)-&gt;Name.data(), station.Hardware.IsMotorOn ? "on" : "off");
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>Pump1  -              Applied   -&gt; Off/Idle
+Pump2  -              Applied   -&gt; Off/Idle
+Pump3  -              Applied   -&gt; Off/Idle
+
+-- Pump1 and Pump2 are started, Pump1 gets ready --
+Pump1  Start          Applied   -&gt; On/Starting
+Pump2  Start          Applied   -&gt; On/Starting
+Pump1  Started        Applied   -&gt; On/Running
+
+-- 5 seconds pass: Pump2 is still not ready --
+Pump2  StartTimedOut  Applied   -&gt; Off/Faulted
+
+-- Stop while Pump3 is not running: no rule --
+Pump3  Stop           NoRule    -&gt; Off/Idle
+
+Pump1: On/Running, motor on
+Pump2: Off/Faulted, motor off
+Pump3: Off/Idle, motor off</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> No line switches off the motor of Pump2: <code>StartTimedOut</code> takes it out of <code>On</code>, and the <code>OnExit</code> of <code>On</code> switches the motor off. The timer of Pump1 was cancelled on leaving <code>Starting</code>, so it gets no event when the five seconds are over. The event of one pump does not touch the state of the others.</span></div>
+  <h3 id="example-common" style="margin-top:26px">Fourth example: a device with seven modes from ready-made parts</h3>
+  <p class="sub">A data recorder: self test, standby, recording, test signal, maintenance, erasing and shutdown. The modes, the health states and their rules come from the ready-made parts; the transitions are the device's own. The power goes during the erasure, and the second run goes on erasing.</p>
+  <div class="codehead"><span>SysModeCommonExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Example: a data recorder built from ready-made parts. All seven common modes are used.
+//
+//   Startup      self test
+//   Standby      ready, waits
+//   Operational  records
+//   Maintenance  maintenance; also entered at the start if the record of the previous run cannot be read
+//   Test         produces a test signal
+//   Sanitize     erases the recordings; cannot be left before it is done, goes on at the next start after a power cut
+//   Shutdown     the erasure is done or it was switched off: the power can be cut
+//
+// Ready-made: the numbers and names of the modes (CommonMode), the health states, their events and their rules
+// (CommonHealth). The transitions between modes are not ready-made: this device's table writes them.
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/ReplyWaiter.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/sysmode/CommonHealth.h&gt;
+#include &lt;rt/ext/sysmode/CommonMode.h&gt;
+#include &lt;rt/ext/sysmode/IStateStore.h&gt;
+#include &lt;rt/ext/sysmode/ISysModeListener.h&gt;
+#include &lt;rt/ext/sysmode/JoinRows.hpp&gt;
+#include &lt;rt/ext/sysmode/StateKeeper.h&gt;
+#include &lt;rt/ext/sysmode/SysMode.h&gt;
+#include &lt;rt/ext/sysmode/Validate.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::sysmode;
+
+// ---- Rows that occur often in the table (in a separate struct: they must be complete when the table is compiled) ----
+struct Rows
+{
+    // A mode with the health states: allows all three of them.
+    static constexpr ModeDescriptor MakeWorkingMode(ModeId mode)
+    {
+        return {.Id = mode,
+                .Name = GetCommonModeName(mode),
+                .AllowedStates = CommonHealth::AllStates,
+                .Initial = CommonHealth::Healthy,
+                .Failsafe = CommonHealth::Failed};
+    }
+
+    // A mode with a single state.
+    static constexpr ModeDescriptor MakeSimpleMode(ModeId mode, StateId state)
+    {
+        return {.Id = mode,
+                .Name = GetCommonModeName(mode),
+                .AllowedStates = StateSet::Of(state),
+                .Initial = state,
+                .Failsafe = state};
+    }
+
+    static constexpr ModeDescriptor MakeMaintenance()
+    {
+        ModeDescriptor mode{MakeWorkingMode(CommonMode::Maintenance)};
+        mode.ResumeAfterRestart = true; // switching off and on does not end the maintenance
+        return mode;
+    }
+
+    // From one mode to another, with the state that fits the health.
+    static constexpr TransitionRule Lead(ModeId from, EventId event, ModeId to)
+    {
+        return {.FromMode = from, .Event = event, .ToMode = to, .Policy = StatePolicy::FromHealth};
+    }
+
+    // To a mode with a single state or with a beginning of its own.
+    static constexpr TransitionRule LeadToInitial(ModeId from, EventId event, ModeId to)
+    {
+        return {.FromMode = from, .Event = event, .ToMode = to, .Policy = StatePolicy::Initial};
+    }
+
+    // Within Sanitize.
+    static constexpr TransitionRule Erase(StateId from, EventId event, StateId to)
+    {
+        return {.FromMode = CommonMode::Sanitize, .FromState = from, .Event = event, .ToState = to};
+    }
+};
+
+// ---- The definition of the system ----
+struct Recorder
+{
+    // The hardware that the actions drive. Another component does the erasing; here main() stands in for it.
+    struct Hardware
+    {
+        rt::os::Semaphore EraseStarted;
+        rt::os::Semaphore MayPowerOff;
+    };
+
+    // The project's states start at 3: 0, 1 and 2 are the ready-made health states.
+    static constexpr StateId SelfTest{CommonHealth::FirstProjectState};
+    static constexpr StateId Generating{4};
+    static constexpr StateId Preparing{5}; // until the record "was erasing" is on the disk: nothing has been erased yet
+    static constexpr StateId Erasing{6};
+    static constexpr StateId Erased{7};
+    static constexpr StateId EraseBlocked{8}; // the record could not be written or the erasure could not be started
+    static constexpr StateId Closed{9};
+
+    static constexpr EventId SelfTestPassed{0};
+    static constexpr EventId StartRecording{1};
+    static constexpr EventId StopRecording{2};
+    static constexpr EventId StartTest{3};
+    static constexpr EventId TestDone{4};
+    static constexpr EventId EnterService{5};
+    static constexpr EventId LeaveService{6};
+    static constexpr EventId EraseCommand{7};
+    static constexpr EventId RecordStored{8};
+    static constexpr EventId RecordFailed{9};
+    static constexpr EventId EraseDone{10};
+    static constexpr EventId TurnOff{11};
+
+    static constexpr FaultId DiskSlow{0};
+
+    static rt::Status StartErasing(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.GetUserAs&lt;Hardware&gt;().EraseStarted.Give();
+        return rt::Ok();
+    }
+
+    // When the erasure is done, the device shuts down by itself.
+    static rt::Status EnterErased(Context&amp; context, const Event&amp; /*event*/) { return context.PostEvent(TurnOff); }
+
+    static rt::Status EnterClosed(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.GetUserAs&lt;Hardware&gt;().MayPowerOff.Give();
+        return rt::Ok();
+    }
+
+    static constexpr std::array Modes{
+        Rows::MakeSimpleMode(CommonMode::Startup, SelfTest),
+        Rows::MakeWorkingMode(CommonMode::Standby),
+        Rows::MakeWorkingMode(CommonMode::Operational),
+        Rows::MakeMaintenance(),
+        Rows::MakeSimpleMode(CommonMode::Test, Generating),
+        ModeDescriptor{.Id = CommonMode::Sanitize,
+                       .Name = GetCommonModeName(CommonMode::Sanitize),
+                       .AllowedStates = StateSet::Of(Preparing, Erasing, Erased, EraseBlocked),
+                       .Initial = Preparing,
+                       .Failsafe = EraseBlocked,
+                       .ExitStates = StateSet::Of(Erased), // a rule that leaves with the erasure half done does not compile
+                       .ResumeAfterRestart = true},
+        Rows::MakeSimpleMode(CommonMode::Shutdown, Closed),
+    };
+    static constexpr std::array OwnStates{
+        StateDescriptor{.Id = SelfTest, .Name = "SelfTest"},
+        StateDescriptor{.Id = Generating, .Name = "Generating"},
+        StateDescriptor{.Id = Preparing, .Name = "Preparing"},
+        StateDescriptor{.Id = Erasing, .Name = "Erasing", .OnEntry = &amp;StartErasing},
+        StateDescriptor{.Id = Erased, .Name = "Erased", .OnEntry = &amp;EnterErased},
+        StateDescriptor{.Id = EraseBlocked, .Name = "EraseBlocked"},
+        StateDescriptor{.Id = Closed, .Name = "Closed", .OnEntry = &amp;EnterClosed},
+    };
+    static constexpr std::array OwnEvents{
+        EventDescriptor{.Id = SelfTestPassed, .Name = "SelfTestPassed"},
+        EventDescriptor{.Id = StartRecording, .Name = "StartRecording"},
+        EventDescriptor{.Id = StopRecording, .Name = "StopRecording"},
+        EventDescriptor{.Id = StartTest, .Name = "StartTest"},
+        EventDescriptor{.Id = TestDone, .Name = "TestDone"},
+        EventDescriptor{.Id = EnterService, .Name = "EnterService"},
+        EventDescriptor{.Id = LeaveService, .Name = "LeaveService"},
+        EventDescriptor{.Id = EraseCommand, .Name = "EraseCommand"},
+        EventDescriptor{.Id = RecordStored, .Name = "RecordStored"},
+        EventDescriptor{.Id = RecordFailed, .Name = "RecordFailed"},
+        EventDescriptor{.Id = EraseDone, .Name = "EraseDone"},
+        EventDescriptor{.Id = TurnOff, .Name = "TurnOff"},
+    };
+
+    static constexpr std::array OwnRules{
+        Rows::Lead(CommonMode::Startup, SelfTestPassed, CommonMode::Standby),
+        Rows::Lead(CommonMode::Standby, StartRecording, CommonMode::Operational),
+        Rows::Lead(CommonMode::Operational, StopRecording, CommonMode::Standby),
+        Rows::LeadToInitial(CommonMode::Standby, StartTest, CommonMode::Test),
+        Rows::Lead(CommonMode::Test, TestDone, CommonMode::Standby),
+        Rows::Lead(CommonMode::Standby, EnterService, CommonMode::Maintenance),
+        Rows::Lead(CommonMode::Maintenance, LeaveService, CommonMode::Standby),
+        Rows::LeadToInitial(CommonMode::Standby, TurnOff, CommonMode::Shutdown),
+
+        // The erase command is valid only in maintenance.
+        Rows::LeadToInitial(CommonMode::Maintenance, EraseCommand, CommonMode::Sanitize),
+        Rows::Erase(Preparing, RecordStored, Erasing),
+        Rows::Erase(Preparing, RecordFailed, EraseBlocked),
+        Rows::Erase(EraseBlocked, RecordStored, Erasing),
+        Rows::Erase(Erasing, EraseDone, Erased),
+        TransitionRule{.FromMode = CommonMode::Sanitize,
+                       .FromState = Erased,
+                       .Event = TurnOff,
+                       .ToMode = CommonMode::Shutdown,
+                       .ToState = Closed},
+    };
+
+    // The ready-made rows and the project's rows are joined into one table at compile time.
+    static constexpr std::array States{JoinRows(CommonHealth::States, OwnStates)};
+    static constexpr std::array Events{JoinRows(CommonHealth::Events, OwnEvents)};
+    static constexpr std::array Rules{JoinRows(CommonHealth::Rules, OwnRules)};
+    static constexpr std::array Faults{
+        FaultDescriptor{.Id = DiskSlow, .Name = "DiskSlow", .Severity = FaultSeverity::Minor},
+    };
+    static constexpr SystemDefinition Definition{
+        .Modes = Modes,
+        .States = States,
+        .Events = Events,
+        .Rules = Rules,
+        .Faults = Faults,
+        .InitialMode = CommonMode::Startup,
+        .HealthStates = CommonHealth::StateMap,
+        .HealthEvents = CommonHealth::EventMap,
+        .StorageEvents = {.Stored = RecordStored, .StoreFailed = RecordFailed},
+        .ModeOnUnreadableRecord = CommonMode::Maintenance, // not the erasure: the operator decides
+    };
+};
+
+static_assert(Validate(Recorder::Definition).IsOk());
+
+struct Limits
+{
+    static constexpr rt::Duration LongestWait{5_s};
+};
+
+// ---- Panel: is told when the mode or the health changes, in SysMode's own thread ----
+class Panel final : public ISysModeListener
+{
+public:
+    virtual void OnStatusChanged(const SystemStatus&amp; status, rt::StringView modeName) override
+    {
+        std::printf("  [panel] mode %d %-12s %s\n", static_cast&lt;int&gt;(status.Mode), modeName.data(),
+                    GetHealthLevelName(status.Health).data());
+    }
+};
+
+// ---- Memory that survives a power cut (on a real device: NVRAM, or a file with FileStateStore) ----
+class Nvram final : public IStateStore
+{
+public:
+    [[nodiscard]] virtual rt::Result&lt;std::size_t&gt; Load(rt::Span&lt;std::byte&gt; buffer) override
+    {
+        if (size == 0)
+        {
+            return rt::ErrKind::NotFound;
+        }
+        std::copy_n(bytes.begin(), size, buffer.begin());
+        return size;
+    }
+
+    [[nodiscard]] virtual rt::Status Store(rt::Span&lt;const std::byte&gt; record) override
+    {
+        if (record.size() &gt; bytes.size())
+        {
+            return rt::ErrKind::NoResources;
+        }
+        std::copy_n(record.begin(), record.size(), bytes.begin());
+        size = record.size();
+        return rt::Ok();
+    }
+
+private:
+    std::array&lt;std::byte, 128&gt; bytes{};
+    std::size_t size{0};
+};
+
+// ---- One run of the program: from the start to the shutdown ----
+class Run final
+{
+public:
+    explicit Run(IStateStore&amp; store) :
+        keeper(store)
+    { }
+
+    [[nodiscard]] rt::Status Start()
+    {
+        RT_TRY(hardware.EraseStarted.StartUp(0, 1));
+        RT_TRY(hardware.MayPowerOff.StartUp(0, 1));
+        RT_TRY(waiter.StartUp());
+        RT_TRY(pool.StartUp({64, 8, 0, 0}));
+        RT_TRY(keeper.StartUp(MakeSettings("keeper", 0, 0), pool)); // before SysMode
+        RT_TRY(sysMode.StartUp(MakeSettings("sysmode", SysMode::GetTimerCapacity(Recorder::Definition, settings), 1),
+                               pool));
+        RT_TRY(keeper.Start());
+        return sysMode.Start();
+    }
+
+    void Stop()
+    {
+        StopOne(sysMode);
+        StopOne(keeper);
+    }
+
+    // Sends the event, waits for its result and prints it.
+    [[nodiscard]] rt::Status Ask(EventId event)
+    {
+        RT_TRY(sysMode.Request(event, waiter.MakeReplyTo()));
+        RT_TRY_ASSIGN(const RequestResult result, waiter.WaitFor(Limits::LongestWait));
+        std::printf("%-15s %s\n", FindEvent(Recorder::Definition, event)-&gt;Name.data(),
+                    GetOutcomeName(result.Outcome).data());
+        return rt::Ok();
+    }
+
+    SysMode&amp; GetSysMode() { return sysMode; }
+    Recorder::Hardware&amp; GetHardware() { return hardware; }
+
+private:
+    static rt::core::ActiveObjectSettings MakeSettings(const char* name,
+                                                       std::size_t timerCapacity,
+                                                       std::size_t requestCapacity)
+    {
+        return {.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+                .MailboxCapacity = 16,
+                .UrgentMailboxCapacity = 1,
+                .TimerCapacity = timerCapacity,
+                .PendingRequestCapacity = requestCapacity};
+    }
+
+    template &lt;typename TComponent&gt;
+    static void StopOne(TComponent&amp; component)
+    {
+        component.RequestStop();
+        if (component.IsRunning())
+        {
+            component.Join();
+        }
+    }
+
+    Recorder::Hardware hardware;
+    Panel panel;
+    rt::core::MessagePool pool;
+    rt::core::ReplyWaiter&lt;RequestResult&gt; waiter;
+    StateKeeper keeper;
+    SysModeSettings settings{.User = &amp;hardware, .Keeper = &amp;keeper, .Listener = &amp;panel};
+    SysMode sysMode{Recorder::Definition, settings};
+};
+
+rt::Status WaitFor(rt::os::Semaphore&amp; semaphore)
+{
+    return semaphore.TryTakeFor(Limits::LongestWait) ? rt::Ok() : rt::Status{rt::ErrKind::Timeout};
+}
+
+// First run: a working day, then the erase command in maintenance. The power goes before the erasure is done.
+rt::Status PlayFirstRun(Run&amp; run)
+{
+    RT_TRY(run.Start());
+    RT_TRY(run.Ask(Recorder::EraseCommand)); // has no rule in Startup
+    RT_TRY(run.Ask(Recorder::SelfTestPassed));
+    RT_TRY(run.Ask(Recorder::StartTest));
+    RT_TRY(run.Ask(Recorder::TestDone));
+    RT_TRY(run.Ask(Recorder::StartRecording));
+    RT_TRY(run.GetSysMode().ReportFault(Recorder::DiskSlow)); // the ready-made rules change the state
+    RT_TRY(run.Ask(Recorder::StopRecording));
+    RT_TRY(run.GetSysMode().ReportFaultCleared(Recorder::DiskSlow));
+    RT_TRY(run.Ask(Recorder::EnterService));
+    RT_TRY(run.Ask(Recorder::EraseCommand));
+    RT_TRY(WaitFor(run.GetHardware().EraseStarted)); // the record "was erasing" is now permanent
+    return run.Ask(Recorder::TurnOff);               // the erasure is not done: rejected
+}
+
+// Second run: starts not in Startup but in Sanitize; the erasure starts from the beginning and is done this time.
+rt::Status PlaySecondRun(Run&amp; run)
+{
+    RT_TRY(run.Start());
+    RT_TRY(WaitFor(run.GetHardware().EraseStarted));
+    RT_TRY(run.GetSysMode().PostEvent(Recorder::EraseDone));
+    return WaitFor(run.GetHardware().MayPowerOff);
+}
+
+rt::Status RunRecorder()
+{
+    // SysMode and the keeper write to the log too. There is no adapter in this example: the lines go nowhere.
+    static rt::core::Logger logger;
+    RT_TRY(logger.StartUp(rt::core::LoggerSettings{}));
+    RT_TRY(logger.Start());
+
+    // static: components are large objects, they do not go on the stack. Nvram is all that the two runs share.
+    static Nvram nvram;
+    static Run first{nvram};
+    static Run second{nvram};
+
+    std::printf("--- run 1 ---\n");
+    rt::Status status{PlayFirstRun(first)};
+    first.Stop(); // even after an error: a component that is running cannot be destroyed
+    if (status.IsOk())
+    {
+        std::printf("--- the power went and came back: run 2 ---\n");
+        status = PlaySecondRun(second);
+        second.Stop();
+    }
+    logger.RequestStop();
+    logger.Join();
+    return status;
+}
+
+int main()
+{
+    const rt::Status status{RunRecorder()};
+    if (status.HasFailed())
+    {
+        std::printf("error: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>--- run 1 ---
+  [panel] mode 1 Startup      Healthy
+EraseCommand    NoRule
+  [panel] mode 2 Standby      Healthy
+SelfTestPassed  Applied
+  [panel] mode 5 Test         Healthy
+StartTest       Applied
+  [panel] mode 2 Standby      Healthy
+TestDone        Applied
+  [panel] mode 3 Operational  Healthy
+StartRecording  Applied
+  [panel] mode 3 Operational  Degraded
+  [panel] mode 2 Standby      Degraded
+StopRecording   Applied
+  [panel] mode 2 Standby      Healthy
+  [panel] mode 4 Maintenance  Healthy
+EnterService    Applied
+  [panel] mode 6 Sanitize     Healthy
+EraseCommand    Applied
+TurnOff         NoRule
+--- the power went and came back: run 2 ---
+  [panel] mode 6 Sanitize     Healthy
+  [panel] mode 7 Shutdown     Healthy</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> A fault that comes during the recording appears on the panel as <code>Degraded</code> and is kept when the mode changes; there is not a single row for this in the device's table. <code>TurnOff</code> is rejected during the erasure: <code>Sanitize</code> is left only from the state <code>Erased</code>. The second run starts not in <code>Startup</code> but in <code>Sanitize</code>, because the mode is marked with <code>ResumeAfterRestart</code>.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · SysMode · code: <code>Src/<wbr>RtExt/<wbr>SysMode/<wbr>include/<wbr>rt/<wbr>ext/<wbr>sysmode/<wbr>SysMode.h</code> · <a href="index.html">All components</a></footer>
+
+<script>
+"use strict";
+// The pump of the example at the end of the page (Src/RtExt/SysMode/examples/SysModeExample.cpp), with the
+// same rules and the same order of steps as src/StateEngine.cpp. Two differences, both said on the page:
+// the self test ends with a button, and a cleared Minor fault stops counting at once (no clear delay).
+(function () {
+  var MODES = { Standby: ["SelfTest", "Healthy", "Degraded", "Failed"], Running: ["Healthy", "Degraded", "Failed"], Service: ["Healthy", "Degraded", "Failed"] };
+  function usable() { return s.state === "Healthy" || s.state === "Degraded"; }
+  var RULES = [
+    { m: "Standby", s: "SelfTest", e: "SelfTestPassed", health: true },
+    { m: "Standby", e: "Start", guard: usable, to: "Running", health: true },
+    { m: "Standby", e: "EnterService", to: "Service", health: true },
+    { m: "Service", e: "Start", to: "Running", st: "SelfTest", via: "Standby" },
+    { m: "Service", e: "Stop", to: "Standby", st: "SelfTest" },
+    { m: "Running", e: "Stop", to: "Standby", health: true },
+    { m: "Running", e: "HealthBad", to: "Standby", st: "Failed" },
+    { s: "Healthy", e: "HealthPoor", st: "Degraded" }, { s: "Healthy", e: "HealthBad", st: "Failed" },
+    { s: "Degraded", e: "HealthBad", st: "Failed" }, { s: "Degraded", e: "HealthGood", st: "Healthy" },
+    { s: "Failed", e: "HealthPoor", st: "Degraded" }, { s: "Failed", e: "HealthGood", st: "Healthy" }
+  ];
+  var LEVEL_EVENT = { Healthy: "HealthGood", Degraded: "HealthPoor", Failed: "HealthBad" };
+  var s, log;
+
+  function find(ev) {
+    var sources = [[s.mode, s.state], [s.mode, undefined], [undefined, s.state], [undefined, undefined]], rejected = false;
+    for (var i = 0; i < sources.length; i += 1) {
+      for (var j = 0; j < RULES.length; j += 1) {
+        var r = RULES[j];
+        if (r.e !== ev || r.m !== sources[i][0] || r.s !== sources[i][1]) { continue; }
+        if (!r.guard || r.guard()) { return { rule: r }; }
+        rejected = true;
+      }
+    }
+    return { outcome: rejected ? "Rejected" : "NoRule" };
+  }
+  function record(ev, outcome, note) { log.push({ ev: ev, outcome: outcome, at: s.mode + "/" + s.state, note: note || "" }); }
+  function apply(r) {
+    var mode = r.via || r.to || s.mode;
+    s.state = r.health ? s.health : r.st;
+    if (mode !== s.mode) {
+      if (s.mode === "Running") { s.motor = false; }
+      if (mode === "Running") { s.motor = true; }
+    }
+    s.mode = mode;
+    s.seq += 1;
+  }
+  function dispatch(ev) {
+    var f = find(ev);
+    if (!f.rule) { record(ev, f.outcome); return; }
+    var target = f.rule.via || f.rule.to || s.mode;
+    var arriving = s.pending && !f.rule.via && target === s.pending.to;
+    if (s.pending && !arriving && (f.rule.via || target !== s.mode)) {
+      record(s.pending.ev, "Superseded", "the waiting request ended");
+      s.pending = null;
+    }
+    apply(f.rule);
+    if (f.rule.via) { s.pending = { ev: ev, entered: s.state, to: f.rule.to }; }
+    record(ev, f.rule.via ? "InProgress" : "Applied");
+    if (arriving) { record(s.pending.ev, "Applied", "the waiting request reached the target too"); s.pending = null; }
+    if (s.pending) {
+      var next = find(s.pending.ev);
+      if (next.rule) { var p = s.pending; s.pending = null; apply(next.rule); record(p.ev, "Applied", "the waiting request was completed"); }
+      else if (s.state !== s.pending.entered) { record(s.pending.ev, "Aborted", "the waiting request was rejected"); s.pending = null; }
+    }
+  }
+  function updateHealth() {
+    var latched = s.hotLatched, level = s.hot || latched ? "Failed" : s.dirty ? "Degraded" : "Healthy";
+    if (level === s.health && latched === s.latched) { return; }
+    var changed = level !== s.health;
+    s.health = level; s.latched = latched; s.seq += 1;
+    record("-", "HealthChanged", level + (latched ? " (latched)" : ""));
+    if (changed) { dispatch(LEVEL_EVENT[level]); }
+  }
+  function reset() {
+    s = { mode: "Standby", state: "SelfTest", health: "Healthy", latched: false, seq: 1, motor: false, pending: null, dirty: false, hot: false, hotLatched: false };
+    log = [];
+    record("-", "Applied", "start");
+    draw();
+  }
+  function draw() {
+    document.getElementById("simModes").innerHTML = Object.keys(MODES).map(function (m) {
+      return '<div class="mode' + (m === s.mode ? " here" : "") + '"><h4>' + m + '</h4><div class="st">' + MODES[m].map(function (st) {
+        return '<span class="' + st + (m === s.mode && st === s.state ? " on" : "") + '">' + st + "</span>";
+      }).join("") + "</div></div>";
+    }).join("");
+    var tone = { Healthy: "ok", Degraded: "busy", Failed: "err" }[s.health];
+    document.getElementById("simFacts").innerHTML = '<span class="pill ' + tone + '">Health: ' + s.health + (s.latched ? " (latched)" : "") + "</span>" +
+      '<span class="pill ' + (s.motor ? "ok" : "") + '">motor ' + (s.motor ? "on" : "off") + '</span><span class="pill">Sequence ' + s.seq + "</span>" +
+      (s.pending ? '<span class="pill info">waiting request: ' + s.pending.ev + "</span>" : "");
+    document.getElementById("simLog").innerHTML = log.slice(-12).reverse().map(function (r) {
+      return '<div class="orow"><span>' + r.ev + " · " + r.outcome + (r.note ? " · " + r.note : "") + "</span><b>" + r.at + "</b></div>";
+    }).join("");
+    document.getElementById("dirty").classList.toggle("on", s.dirty);
+    document.getElementById("hot").classList.toggle("on", s.hot);
+    document.getElementById("dirty").textContent = "FilterDirty (Minor)" + (s.dirty ? ": present, clear it" : "");
+    document.getElementById("hot").textContent = "MotorTooHot (Critical)" + (s.hot ? ": present, clear it" : "");
+  }
+  document.querySelectorAll("[data-ev]").forEach(function (b) { b.onclick = function () { dispatch(b.getAttribute("data-ev")); draw(); }; });
+  document.getElementById("dirty").onclick = function () { s.dirty = !s.dirty; updateHealth(); draw(); };
+  document.getElementById("hot").onclick = function () { s.hot = !s.hot; if (s.hot) { s.hotLatched = true; } updateHealth(); draw(); };
+  document.getElementById("resetFaults").onclick = function () { if (!s.hot) { s.hotLatched = false; } updateHealth(); draw(); };
+  document.getElementById("simReset").onclick = reset;
+  reset();
+})();
+</script>
+</body>
+</html>

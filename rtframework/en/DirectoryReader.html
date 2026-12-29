@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · DirectoryReader</title>
+<link rel="alternate" hreflang="tr" href="../DirectoryReader.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.dr { display: grid; gap: 12px }
+.dr .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.dr .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px }
+.dr .box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.dr .box small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 6px }
+.dr .item { font-family: var(--mono); font-size: 13px; padding: 3px 8px; border-radius: 6px; margin: 2px 0; overflow-wrap: anywhere }
+.dr .item.cur { background: var(--ok-bg); color: var(--ok-ink); outline: 1px solid var(--ok-line) }
+.dr .item.skip { color: var(--muted); text-decoration: line-through }
+.dr .item.done { color: var(--muted) }
+.dr .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 44px; overflow-wrap: anywhere; white-space: pre-wrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>DirectoryReader<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · DIRECTORYREADER</div>
+  <h1>What is in a directory:<br><span class="grad">entry by entry, without the heap</span></h1>
+  <p class="lead"><code>rt::os::DirectoryReader</code> lists a directory: <code>StartUp()</code> opens the directory, every <code>ReadNext()</code> gives the name and kind of the next entry. The list is not collected in a container; the caller handles every entry as it comes.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="255">0</b><span>characters: the longest name</span></div>
+    <div class="stat"><b data-count="3">0</b><span>kinds: File, Directory, Other</span></div>
+    <div class="stat"><b data-count="0">0</b><span>framework heap</span></div>
+    <div class="stat"><b data-count="1">0</b><span>level: not recursive</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/DirectoryReader.h</code> and <code>Src/RtOs/src/common/DirectoryReader.cpp</code>, platform back end: <code>Src/RtOs/src/posix/DirectoryNative.cpp</code> and <code>Src/RtOs/src/windows/DirectoryNative.cpp</code>, tests: <code>Src/RtOs/tests/DirectoryReaderTest.cpp</code>. Other work on paths is the job of <a href="FileSystem.html">FileSystem</a>, the content of a file that of <a href="File.html">File</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Deleting old recordings, finding files left half done at start-up, showing the recordings in a directory: all of it starts with the question "what is in this directory?".</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th><code>std::filesystem::directory_iterator</code></th><th><code>rt::os::DirectoryReader</code></th></tr></thead>
+    <tbody>
+      <tr><td>Error</td><td>An exception (or a separate form with <code>error_code</code>)</td><td><code>rt::Result&lt;bool&gt;</code></td></tr>
+      <tr><td>Entry</td><td><code>std::filesystem::path</code>: a string on the heap</td><td><code>FixedString&lt;255&gt;</code> name + <code>FileKind</code></td></tr>
+      <tr><td>End of the directory</td><td>Comparing iterators</td><td><code>ReadNext()</code> returns false</td></tr>
+      <tr><td>Recursive form</td><td>Yes (<code>recursive_directory_iterator</code>)</td><td>No: its time and depth would be unbounded</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">List</button><button>Filter</button><button>Path of the entry</button><button>Errors</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/DirectoryReader.h&gt;
+
+rt::os::DirectoryReader reader;   // the constructor does nothing
+RT_TRY(reader.StartUp("/data/records"));
+
+rt::os::DirectoryEntry entry;
+while (true)                       // ends: at the end of the directory or at the first error
+{
+    const rt::Result&lt;bool&gt; isThere{reader.ReadNext(entry)};
+    RT_TRY(isThere);
+    if (!isThere.GetValue()) { break; }   // the directory has ended
+
+    Use(entry.Name, entry.Kind);   // "." and ".." never come
+}
+RT_TRY(reader.Close());            // StartUp() can be called again on the same object for another directory</pre></div>
+    <div class="tab">
+<pre class="hl">// The kind comes with the entry: no separate GetInfo() is needed for each one.
+if (entry.Kind == rt::os::FileKind::File &amp;&amp; entry.Name.StartsWith("run-"))
+{
+    // a record file
+}
+if (entry.Kind == rt::os::FileKind::Directory) { /* a subdirectory: it is not listed, only its name comes */ }
+
+// If the entry is a link, Kind is the kind of what it points to. Code that deletes must not go behind the link:
+if (entry.IsLink) { /* only the link itself is deleted */ }
+
+// If you need the size or the time of the last change: FileSystem::GetInfo(path).
+// If you need an order: collect the names and sort them; the order of the listing belongs to the file system.</pre></div>
+    <div class="tab">
+<pre class="hl">// entry.Name is only the name. The caller builds the path; the buffer is a member of the object, not on the stack.
+rt::FixedString&lt;rt::os::FileSystem::MaxPathLength&gt; path;   // member
+
+path.Clear();
+RT_TRY(path.Append("/data/records"));
+RT_TRY(path.Append("/"));
+RT_TRY(path.Append(entry.Name));       // an error if it does not fit: a path is never cut
+
+RT_TRY(rt::os::FileSystem::Remove(path));   // deleting the entry just read while reading is allowed</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Status status{reader.StartUp(path)};
+status.HasFailedWith(rt::ErrKind::NotFound);          // there is nothing there
+status.HasFailedWith(rt::ErrKind::InvalidArgument);   // the path is not a directory, or invalid
+status.HasFailedWith(rt::ErrKind::PermissionDenied);  // the directory cannot be read
+
+const rt::Result&lt;bool&gt; isThere{reader.ReadNext(entry)};
+if (isThere.HasFailedWith(rt::ErrKind::OutOfRange))
+{
+    // The name of this entry does not fit in 255 bytes (possible on Windows). The entry was skipped;
+    // the next ReadNext() goes on behind it.
+}</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The operating system gives the entries in an order of its own; on most file systems it is neither alphabetical nor the order of creation. The model below reads a directory step by step.</p>
+  <div class="card dr">
+    <div class="cols">
+      <div class="box"><small>the order the operating system gives</small><div id="dl"></div></div>
+      <div class="box"><small>what came from ReadNext()</small><div id="dg"></div></div>
+    </div>
+    <div class="row">
+      <button class="btn pri" data-a="next">ReadNext()</button>
+      <button class="btn" data-a="sort">Sort what came</button>
+      <button class="btn" data-a="reset">Close() + StartUp()</button>
+    </div>
+    <div class="log" id="dm"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Topic</th><th>POSIX</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp()</code></td><td><code>opendir</code></td><td>Checks that the path is a directory, then <code>FindFirstFileW</code> (path + <code>\*</code>). The first entry comes here and waits in the object until the first <code>ReadNext()</code>.</td></tr>
+      <tr><td><code>ReadNext()</code></td><td><code>readdir</code></td><td><code>FindNextFileW</code>; the name is converted from UTF-16 to UTF-8</td></tr>
+      <tr><td>Kind</td><td>From the entry itself (<code>d_type</code>); if it is a link or the system does not say, it is asked with <code>fstatat</code></td><td>From the attributes of the entry</td></tr>
+      <tr><td><code>Close()</code></td><td><code>closedir</code></td><td><code>FindClose</code></td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>If the directory changes while it is listed.</b> An entry that is created or deleted during the listing may or may not be seen; every other entry comes exactly once. Deleting the entry just read while reading is safe: clean-up code does this.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Not used in a real-time thread</h3><p class="sub" style="margin:0">Every call can wait for the disk, and <code>opendir</code> allocates memory inside the C library. Start-up phase or an I/O thread.</p></div></div>
+    <div class="step"><div><h3>Do not rely on the order</h3><p class="sub" style="margin:0">If you need an order, collect the names and sort them. Name the files so that sorting gives the right order: <code>run-0007.rec</code>, not <code>run-7.rec</code>.</p></div></div>
+    <div class="step"><div><h3>The objects are members, not locals</h3><p class="sub" style="margin:0">A reader, an entry and a path buffer together exceed the build's stack frame limit of 1024 bytes. They are members of the object that does the work; the example shows this.</p></div></div>
+    <div class="step"><div><h3>Collect with a fixed capacity in mind</h3><p class="sub" style="margin:0">It is not known in advance how many entries a directory has. Code that collects names must know what to do when its capacity is full: count the rest, handle them in the next round or return an error.</p></div></div>
+    <div class="step"><div><h3>One reader, one thread</h3><p class="sub" style="margin:0">There is no lock inside. It is neither copied nor moved.</p></div></div>
+  </div>
+  <div class="warn"><b>!</b><span><b>Programming errors (<code>RT_ASSERT</code>):</b> <code>StartUp()</code> on a started reader; <code>ReadNext()</code> on a reader that was not started.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp()</code>, <code>Close()</code></td><td class="no">✗</td><td>Opens the directory; on POSIX the C library allocates and frees memory.</td></tr>
+      <tr><td><code>ReadNext()</code></td><td class="no">✗</td><td>The next block of the directory may be read from the disk; for a link there is one more query.</td></tr>
+      <tr><td><code>IsStarted()</code></td><td class="yes">✓</td><td>Reads a field in the object.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why does it not fill a list?</h3><div class="why"><p>It is not known how many entries a directory has; every capacity would be either a waste or too small. Giving the entries one by one leaves the decision to the caller: count, filter, collect the first N.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why <code>Result&lt;bool&gt;</code>?</h3><div class="why"><p>There are three outcomes: an entry came, the directory ended, an error happened. The end of the directory is not an error (like <a href="File.html">File</a><code>::Read()</code> returning 0); the <code>bool</code> carries the first two, the <code>Result</code> the third.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the kind in the entry?</h3><div class="why"><p>Most systems keep the kind in the directory itself: no separate question is needed. The filter "only files" thus saves a system call per entry. The size and the time are not in the directory; if needed, they are asked with <code>GetInfo()</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why do <code>.</code> and <code>..</code> not come?</h3><div class="why"><p>No use wants them, and a forgotten check could point code that "deletes everything in the directory" at the directory above.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is it not recursive?</h3><div class="why"><p>The depth and size of the tree are not known; every level needs an open directory and a path buffer. Where it is needed, the caller writes a loop whose depth they limit themselves.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a long name not cut?</h3><div class="why"><p>A name that was cut can be the name of another file, and a <code>Remove()</code> with it deletes the wrong file. An entry that does not fit is reported with <code>OutOfRange</code> and skipped.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> filtering with wildcards, size and time together with the entry, watching a directory, a recursive walk. <code>opendir</code> / <code>readdir</code>, <code>d_type</code> and <code>fstatat</code> have not been verified on the custom OS yet.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A directory of recordings is cleaned up: it has four records, a notes file and a subdirectory. The names of the records are collected and sorted; the newest two stay, the others are deleted. At the end the example deletes everything it created by its name.</p>
+  <div class="codehead"><span>DirectoryReaderExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A directory of recordings is cleaned up: the directory is listed, the names of the files ending in ".rec" are collected and sorted,
+// and all but the newest two are deleted. The order of the listing belongs to the file system and means nothing;
+// if an order is needed, the names are sorted.
+// Directory calls can wait for the disk: this code runs in an I/O thread or in the start-up phase.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/DirectoryReader.h&gt;
+#include &lt;rt/os/File.h&gt;
+#include &lt;rt/os/FileSystem.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+using rt::os::FileSystem;
+
+bool EndsWith(rt::StringView text, rt::StringView suffix)
+{
+    return text.size() &gt;= suffix.size() &amp;&amp;
+           rt::StringView{text.data() + (text.size() - suffix.size()), suffix.size()} == suffix;
+}
+
+// The reader, the entry and the path are several hundred bytes: they are not on the stack but members of the object that does the work.
+class RecordCleaner
+{
+public:
+    rt::Status Prepare();          // creates the directory and the files for the example
+    rt::Status KeepNewest();       // deletes all but the newest KeptCount records
+    rt::Status RemoveEverything(); // the example leaves nothing behind
+
+private:
+    static constexpr rt::StringView Directory{"rt-example-records"};
+    static constexpr std::size_t KeptCount{2};
+
+    using RecordName = rt::FixedString&lt;31&gt;;
+
+    // Sets the member `path` to "Directory/name".
+    rt::Status SetPath(rt::StringView name);
+    rt::Status MakeEmptyFile(rt::StringView name);
+
+    rt::os::DirectoryReader reader;
+    rt::os::DirectoryEntry entry;
+    rt::FixedString&lt;FileSystem::MaxPathLength&gt; path;
+    std::array&lt;RecordName, 16&gt; records{};
+};
+
+rt::Status RecordCleaner::SetPath(rt::StringView name)
+{
+    path.Clear();
+    RT_TRY(path.Append(Directory));
+    RT_TRY(path.Append("/"));
+    return path.Append(name);
+}
+
+rt::Status RecordCleaner::MakeEmptyFile(rt::StringView name)
+{
+    RT_TRY(SetPath(name));
+    rt::os::File file;
+    RT_TRY(
+        file.StartUp({.Path = path, .Access = rt::os::FileAccess::Write, .Creation = rt::os::FileCreation::CreateNew}));
+    return file.Close();
+}
+
+rt::Status RecordCleaner::Prepare()
+{
+    RT_TRY(FileSystem::MakeDirectories(Directory));
+    // Deliberately created out of order.
+    RT_TRY(MakeEmptyFile("run-0003.rec"));
+    RT_TRY(MakeEmptyFile("run-0001.rec"));
+    RT_TRY(MakeEmptyFile("notes.txt"));
+    RT_TRY(MakeEmptyFile("run-0004.rec"));
+    RT_TRY(MakeEmptyFile("run-0002.rec"));
+    RT_TRY(SetPath("archive"));
+    return FileSystem::MakeDirectory(path);
+}
+
+rt::Status RecordCleaner::KeepNewest()
+{
+    // 1. List: collect the names of the records, count the others.
+    std::size_t recordCount{0};
+    std::size_t otherCount{0};
+    RT_TRY(reader.StartUp(Directory));
+    // Ends: at the end of the directory (ReadNext returns false) or at the first error.
+    while (true)
+    {
+        RT_TRY_ASSIGN(const bool isThere, reader.ReadNext(entry));
+        if (!isThere)
+        {
+            break;
+        }
+        const bool isRecord{entry.Kind == rt::os::FileKind::File &amp;&amp; EndsWith(entry.Name, ".rec")};
+        if (isRecord &amp;&amp; recordCount &lt; records.size())
+        {
+            RT_TRY(records[recordCount].Assign(entry.Name)); // a name longer than 31 characters: an error
+            ++recordCount;
+        }
+        else
+        {
+            ++otherCount;
+        }
+    }
+    RT_TRY(reader.Close());
+    std::printf("found: %zu records, %zu other entries\n", recordCount, otherCount);
+
+    // 2. Sort: because the names are numbered, alphabetical order is the order from old to new.
+    std::sort(records.begin(), records.begin() + static_cast&lt;std::ptrdiff_t&gt;(recordCount));
+
+    // 3. Delete all but the newest KeptCount.
+    const std::size_t removedCount{recordCount &gt; KeptCount ? recordCount - KeptCount : 0};
+    // Ends: when there are no more records to delete; the index goes up in every round.
+    for (std::size_t index{0}; index &lt; removedCount; ++index)
+    {
+        RT_TRY(SetPath(records[index]));
+        RT_TRY(FileSystem::Remove(path));
+        std::printf("deleted: %s\n", records[index].GetCString());
+    }
+    // Ends: when the records that stay have been printed; the index goes up in every round.
+    for (std::size_t index{removedCount}; index &lt; recordCount; ++index)
+    {
+        std::printf("kept: %s\n", records[index].GetCString());
+    }
+    return {};
+}
+
+rt::Status RecordCleaner::RemoveEverything()
+{
+    // There is no recursive delete: what is in the directory is deleted by its name, then the directory itself.
+    RT_TRY(reader.StartUp(Directory));
+    // Ends: at the end of the directory or at the first error.
+    while (true)
+    {
+        RT_TRY_ASSIGN(const bool isThere, reader.ReadNext(entry));
+        if (!isThere)
+        {
+            break;
+        }
+        RT_TRY(SetPath(entry.Name));
+        RT_TRY(entry.Kind == rt::os::FileKind::Directory ? FileSystem::RemoveEmptyDirectory(path)
+                                                         : FileSystem::Remove(path));
+    }
+    RT_TRY(reader.Close());
+    return FileSystem::RemoveEmptyDirectory(Directory);
+}
+
+int main()
+{
+    static RecordCleaner cleaner; // a large object: not on the stack
+    const bool isOk{cleaner.Prepare().IsOk() &amp;&amp; cleaner.KeepNewest().IsOk() &amp;&amp; cleaner.RemoveEverything().IsOk()};
+    std::printf("%s\n", isOk ? "done" : "ERROR");
+    return isOk ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>found: 4 records, 2 other entries
+deleted: run-0001.rec
+deleted: run-0002.rec
+kept: run-0003.rec
+kept: run-0004.rec
+done</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The files were created out of order and the file system gave them in whatever order it liked; the output is still the same on every machine, because the names were sorted. The "2 other entries" are <code>notes.txt</code> and the directory <code>archive</code>: the filter on kind and extension did not count them as records. The reader, the entry, the path and the array of names are members of <code>RecordCleaner</code>; <code>main()</code> keeps the object <code>static</code>, so no function's stack frame grows. The clean-up at the end uses no recursive call: it lists the directory, deletes every entry according to its kind, then deletes the empty directory.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · DirectoryReader · code: <code>Src/RtOs/include/rt/os/DirectoryReader.h</code> · <a href="index.html">All components</a></footer>
+<script>
+// The page's own model of reading a folder. It follows DirectoryReader::ReadNext() in
+// src/common/DirectoryReader.cpp: the system's order, "." and ".." left out, false at the end.
+(function () {
+  const raw = [".", "run-0003.rec", "archive", "..", "run-0001.rec", "notes.txt", "run-0002.rec"];
+  let position, got, message;
+  const dl = document.getElementById("dl"), dg = document.getElementById("dg"), dm = document.getElementById("dm");
+  function init() { position = 0; got = []; message = "StartUp() → Ok"; }
+  function draw() {
+    dl.innerHTML = "";
+    raw.forEach(function (name, index) {
+      const item = document.createElement("div");
+      const hidden = name === "." || name === "..";
+      item.className = "item" + (index < position ? (hidden ? " skip" : " done") : "") + (index === position - 1 && !hidden ? " cur" : "");
+      item.textContent = name;
+      dl.appendChild(item);
+    });
+    dg.innerHTML = "";
+    got.forEach(function (name) { const item = document.createElement("div"); item.className = "item"; item.textContent = name; dg.appendChild(item); });
+    if (got.length === 0) { const item = document.createElement("div"); item.className = "item done"; item.textContent = "(none yet)"; dg.appendChild(item); }
+    dm.textContent = message;
+  }
+  function act(a) {
+    if (a === "reset") { init(); }
+    else if (a === "next") {
+      let skipped = 0;
+      while (position < raw.length && (raw[position] === "." || raw[position] === "..")) { position += 1; skipped += 1; }
+      if (position >= raw.length) { message = "ReadNext() → false: the directory has ended"; }
+      else {
+        const name = raw[position]; position += 1; got.push(name);
+        const kind = name === "archive" ? "Directory" : "File";
+        message = "ReadNext() → true: Name = \"" + name + "\", Kind = " + kind + (skipped ? "  (" + skipped + " entries skipped: . or ..)" : "");
+      }
+    }
+    else if (a === "sort") { got.sort(); message = "the caller sorted: now the order means something"; }
+    draw();
+  }
+  document.querySelectorAll(".dr button").forEach(function (b) { b.addEventListener("click", function () { act(b.dataset.a); }); });
+  init(); draw();
+})();
+</script>
+</body>
+</html>

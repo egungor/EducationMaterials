@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Supervision protocol</title>
+<link rel="alternate" hreflang="tr" href="../SupervisionProtocol.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code, footer code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.tbl td:nth-child(1), .tbl td:nth-child(2) { text-align: right; white-space: nowrap }
+.tbl td:nth-child(3) { white-space: nowrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">Supervision<span>·</span>protocol<small>v1</small></a>
+  <a href="#rules">General rules</a><a href="#health">HealthMessage</a><a href="#stop">StopMessage</a><a href="#status">SupervisorStatus</a><a href="#env">Environment</a><a href="#minimal">The smallest program</a><a href="#samples">Sample messages</a><a href="#example">C example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · SUPERVISION · PROTOCOL</div>
+  <h1>Talking to the Supervisor<br><span class="grad">byte by byte</span></h1>
+  <p class="lead">This page is the whole protocol with which a program talks to the Supervisor: the place, size and meaning of every field, the names of the environment variables, the version rule. A program that does not use RtFramework (another language, old code, a wrapper around a ready-made executable) can be supervised by looking at this page alone. A program that uses RtFramework does none of this by hand: it uses <a href="HealthClient.html">HealthClient</a>.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="3">0</b><span>messages: Health, Stop, SupervisorStatus</span></div><div class="stat"><b data-count="12">0</b><span>bytes of common header</span></div><div class="stat"><b data-count="184">0</b><span>bytes: the largest message</span></div><div class="stat"><b data-count="1">0</b><span>protocol version</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> The numbers on this page are the code itself: <code>Wire.h</code>, <code>HealthMessage.h</code>, <code>StopMessage.h</code>, <code>SupervisorStatus.h</code> and <code>EnvironmentNames.h</code> under <code>Src/RtExt/Supervision/include/rt/ext/supervision/</code>. The sample messages and the C program below are files in the repository; the tests read the messages as golden vectors, run the C program and decode what it sends.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">01 · GENERAL RULES</div>
+  <h2>What all messages have in common</h2>
+  <div class="steps">
+    <div class="step"><div><h3>One message, one UDP datagram</h3><p class="sub" style="margin:0">UDP over IPv4. The size of every message is fixed and depends on its kind. The largest is 184 bytes: a datagram that stays below 508 bytes is not fragmented on any network.</p></div></div>
+    <div class="step"><div><h3>Little-endian</h3><p class="sub" style="margin:0">Every number of more than one byte is written with its lowest byte first: <code>u32</code> 200 → <code>c8 00 00 00</code>. There is no padding between the fields; the offsets are those in the tables below.</p></div></div>
+    <div class="step"><div><h3>Text fields</h3><p class="sub" style="margin:0">UTF-8. At least one zero byte follows the text and the rest of the field is filled with zeros: a field of 32 bytes carries at most 31 characters. A message without the terminator, or with a byte other than zero after the terminator, is invalid.</p></div></div>
+    <div class="step"><div><h3>CRC-32</h3><p class="sub" style="margin:0">The common CRC-32 (the same as in zlib, Ethernet, PNG): reflected polynomial <code>0xEDB88320</code>, start <code>0xFFFFFFFF</code>, final xor <code>0xFFFFFFFF</code>. Check value: the text <code>"123456789"</code> gives <code>0xCBF43926</code>. It is calculated over the whole message, with the 4 bytes of the CRC field taken as zero, and written little-endian at offset 8.</p></div></div>
+    <div class="step"><div><h3>The receiver checks everything</h3><p class="sub" style="margin:0">In this order: at least 12 bytes, mark, version, a known kind, the length field is the size of that kind, the number of bytes received equals length, CRC, then the ranges of the fields and the texts. A datagram that fails one of them is silently dropped; no answer is sent.</p></div></div>
+  </div>
+
+  <h3>Header</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Offset</th><th>Size</th><th>Type</th><th>Field</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td>4</td><td>char[4]</td><td><code>mark</code></td><td>Always <code>RTSV</code>: the bytes <code>52 54 53 56</code>.</td></tr>
+      <tr><td>4</td><td>1</td><td>u8</td><td><code>version</code></td><td>Format version: 1.</td></tr>
+      <tr><td>5</td><td>1</td><td>u8</td><td><code>kind</code></td><td>1 HealthMessage, 2 StopMessage, 3 SupervisorStatus.</td></tr>
+      <tr><td>6</td><td>2</td><td>u16</td><td><code>length</code></td><td>Number of bytes of the whole message, header included: 184, 24 or 92.</td></tr>
+      <tr><td>8</td><td>4</td><td>u32</td><td><code>crc</code></td><td>CRC-32 of the whole message; these 4 bytes are taken as zero while it is calculated.</td></tr>
+    </tbody></table></div>
+
+  <h3>Version rule</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th style="text-align:left">Change</th><th style="text-align:left">Version</th></tr></thead>
+    <tbody>
+      <tr><td style="text-align:left;white-space:normal">Giving a reserved bit or byte a meaning that an old receiver can ignore</td><td style="text-align:left">Stays the same</td></tr>
+      <tr><td style="text-align:left;white-space:normal">A new field, another size, changing the place or meaning of a field, a new value in an enum, a new kind that an old receiver has to understand</td><td style="text-align:left">Goes up</td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:14px">The version is one number for all kinds. A receiver accepts only the versions it knows and drops the rest. Reserved bits and bytes are sent as zero; the receiver does not look at them.</p>
+
+  <h3>Addresses and two copies</h3>
+  <p class="sub">The messages go to a multicast group (default <code>239.255.77.9:47110</code>; the Supervisor can give another one with <code>RT_SUPERVISOR_HEALTH_ADDRESS</code>). Every message is sent twice, with the same bytes:</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th style="text-align:left">Copy</th><th style="text-align:left">Socket</th><th style="text-align:left">What for</th></tr></thead>
+    <tbody>
+      <tr><td style="text-align:left">Local (inside the machine)</td><td style="text-align:left;white-space:normal">Bound to 127.0.0.1; <code>IP_MULTICAST_IF</code> = 127.0.0.1. The sender address is 127.0.0.1.</td><td style="text-align:left;white-space:normal">The Supervisor decides by this one alone. The two messages that the Supervisor sends to the program (the StopMessage and the program's own SupervisorStatus row) come to this socket.</td></tr>
+      <tr><td style="text-align:left">Network</td><td style="text-align:left;white-space:normal">Bound to the address of the network interface; <code>IP_MULTICAST_IF</code> = that address, TTL = <code>RT_SUPERVISOR_HEALTH_TTL</code> (default 1), <code>IP_MULTICAST_LOOP</code> on.</td><td style="text-align:left;white-space:normal">Watching from another machine. If there is no interface, it is not sent; that is not an error.</td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:14px">If the target is not a group but the address of a single machine, the local copy goes to the same port of <code>127.0.0.1</code>. A listener knows that a copy came from inside the machine if the sender address is in 127.0.0.0/8; it removes the duplicate by the pair (launch id, sequence).</p>
+</section>
+
+<section id="health">
+  <div class="eyebrow">02 · PROGRAM → SUPERVISOR</div>
+  <h2>HealthMessage (kind 1, 184 bytes)</h2>
+  <p class="sub">The only message that the program sends. It goes once in every beat period. There is no separate "hello" message: the first HealthMessage introduces the program.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Offset</th><th>Size</th><th>Type</th><th>Field</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td>12</td><td></td><td><code>header</code></td><td>kind 1, length 184.</td></tr>
+      <tr><td>12</td><td>4</td><td>u32</td><td><code>system id</code></td><td>The system to which the program belongs; given by the Supervisor.</td></tr>
+      <tr><td>16</td><td>8</td><td>u64</td><td><code>launch id</code></td><td>The number that the Supervisor gave to this launch; cannot be 0.</td></tr>
+      <tr><td>24</td><td>4</td><td>u32</td><td><code>process id</code></td><td>The process id given by the operating system.</td></tr>
+      <tr><td>28</td><td>4</td><td>u32</td><td><code>sequence</code></td><td>The message counter of this launch; starts at 1 and goes up by 1 with every message. The two copies carry the same number.</td></tr>
+      <tr><td>32</td><td>4</td><td>u32</td><td><code>beat period</code></td><td>The interval at which the program sends, in milliseconds.</td></tr>
+      <tr><td>36</td><td>1</td><td>u8</td><td><code>beat kind</code></td><td>1 alive (beat), 2 stalled (a checkpoint is silent). Any other value is invalid.</td></tr>
+      <tr><td>37</td><td>1</td><td>u8</td><td><code>flags</code></td><td>bit 0: ready. bit 1: restart request. bits 2–7 reserved: sent as 0, not read.</td></tr>
+      <tr><td>38</td><td>1</td><td>u8</td><td><code>health level</code></td><td>0 healthy, 1 degraded, 2 failed. Any other value is invalid.</td></tr>
+      <tr><td>39</td><td>1</td><td>u8</td><td><code>mode number</code></td><td>The mode in the common numbering (table below); 255: no mode is reported. 0 is not sent.</td></tr>
+      <tr><td>40</td><td>32</td><td>text</td><td><code>application name</code></td><td>The name of the program, at most 31 characters.</td></tr>
+      <tr><td>72</td><td>16</td><td>text</td><td><code>mode name</code></td><td>The display name of the mode, at most 15 characters; can be empty.</td></tr>
+      <tr><td>88</td><td>32</td><td>text</td><td><code>silent checkpoint</code></td><td>The name of the silent checkpoint when the beat kind is 2, at most 31 characters; empty in a beat.</td></tr>
+      <tr><td>120</td><td>64</td><td>text</td><td><code>restart reason</code></td><td>The reason for the restart request, at most 63 characters; empty when there is no request.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>Beat and stalled.</b> As long as the program does its work, it sends beat kind 1. If it sees that something inside it is stuck, it does not stop the messages: it sends beat kind 2 and writes the name of the stuck place into <code>silent checkpoint</code>. To the Supervisor "no message" means that the process is gone, "stalled" that the process is alive but does not work. Ready, health level, mode and the restart request are valid in both kinds of message.</span></div>
+  <div class="note"><b>ℹ</b><span><b>Restart request.</b> The program sets bit 1 and writes the reason; it repeats this in every message from then on. It does not end by itself: the Supervisor sends a StopMessage, the program shuts down, the Supervisor starts it again.</span></div>
+
+  <h3>Common mode numbers</h3>
+  <p class="sub">Every program manages its own mode; <code>mode number</code> is the number that means the same in all programs. The Supervisor shows and compares by this number without knowing the programs. <code>mode name</code> is for display only.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Number</th><th style="text-align:left">Name</th><th style="text-align:left">Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td style="text-align:left">—</td><td style="text-align:left;white-space:normal">Not a mode: it is not sent. A receiver that sees it treats it as "unknown".</td></tr>
+      <tr><td>1</td><td style="text-align:left"><code>Startup</code></td><td style="text-align:left;white-space:normal">Starting up: not ready to work yet.</td></tr>
+      <tr><td>2</td><td style="text-align:left"><code>Standby</code></td><td style="text-align:left;white-space:normal">Ready, waiting to be put to work.</td></tr>
+      <tr><td>3</td><td style="text-align:left"><code>Operational</code></td><td style="text-align:left;white-space:normal">Doing its work.</td></tr>
+      <tr><td>4</td><td style="text-align:left"><code>Maintenance</code></td><td style="text-align:left;white-space:normal">Taken out of service for maintenance.</td></tr>
+      <tr><td>5</td><td style="text-align:left"><code>Test</code></td><td style="text-align:left;white-space:normal">Testing itself or being tested.</td></tr>
+      <tr><td>6</td><td style="text-align:left"><code>Sanitize</code></td><td style="text-align:left;white-space:normal">Erasing data that must not be left behind.</td></tr>
+      <tr><td>7</td><td style="text-align:left"><code>Shutdown</code></td><td style="text-align:left;white-space:normal">Shutting down.</td></tr>
+      <tr><td>8 … 254</td><td style="text-align:left">project</td><td style="text-align:left;white-space:normal">The project's own modes; their meaning is written in the system design.</td></tr>
+      <tr><td>255</td><td style="text-align:left">—</td><td style="text-align:left;white-space:normal">The program reports no mode.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="stop">
+  <div class="eyebrow">03 · SUPERVISOR → PROGRAM</div>
+  <h2>StopMessage (kind 2, 24 bytes)</h2>
+  <p class="sub">The message with which the Supervisor tells a program to shut down. It is sent to the address and port from which the program's local HealthMessage came, and repeated until the process has ended.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Offset</th><th>Size</th><th>Type</th><th>Field</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td>12</td><td></td><td><code>header</code></td><td>kind 2, length 24.</td></tr>
+      <tr><td>12</td><td>4</td><td>u32</td><td><code>system id</code></td><td>The system of the Supervisor that sends it.</td></tr>
+      <tr><td>16</td><td>8</td><td>u64</td><td><code>launch id</code></td><td>The launch id of the launch that is to shut down.</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span><b>A program obeys a stop only if all three are true:</b> the message passes all checks, the sender address is in 127.0.0.0/8, and the launch id is the program's own launch id. A program that obeys shuts down in order: it sends no answer and goes on sending HealthMessages until it has shut down.</span></div>
+</section>
+
+<section id="status">
+  <div class="eyebrow">04 · SUPERVISOR → WATCHERS AND THE PROGRAM</div>
+  <h2>SupervisorStatus (kind 3, 92 bytes)</h2>
+  <p class="sub">The Supervisor publishes one message for every program it looks after; to the same group, over the same two paths. Because there is one message per program, the size does not depend on the number of programs, and a lost datagram takes away only one row of the table. Every running program is also sent its own row directly: from this the program knows that the Supervisor is alive (see below).</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Offset</th><th>Size</th><th>Type</th><th>Field</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td>12</td><td></td><td><code>header</code></td><td>kind 3, length 92.</td></tr>
+      <tr><td>12</td><td>4</td><td>u32</td><td><code>system id</code></td><td>The system of the Supervisor.</td></tr>
+      <tr><td>16</td><td>4</td><td>u32</td><td><code>sequence</code></td><td>The message counter of the Supervisor; starts at 1 and goes up by 1 with every message. The receiver does not require it to go up; a number smaller than the one before shows that the Supervisor has restarted.</td></tr>
+      <tr><td>20</td><td>2</td><td>u16</td><td><code>application index</code></td><td>The place of this program in the Supervisor's list, starting at 0.</td></tr>
+      <tr><td>22</td><td>2</td><td>u16</td><td><code>application count</code></td><td>The number of programs in the list.</td></tr>
+      <tr><td>24</td><td>8</td><td>u64</td><td><code>launch id</code></td><td>The launch id of the program's current launch; 0: not launched.</td></tr>
+      <tr><td>32</td><td>4</td><td>u32</td><td><code>process id</code></td><td>The process id of the program; 0: not launched.</td></tr>
+      <tr><td>36</td><td>4</td><td>u32</td><td><code>restart count</code></td><td>How many times the Supervisor has restarted the program.</td></tr>
+      <tr><td>40</td><td>1</td><td>u8</td><td><code>state</code></td><td>0 not started, 1 starting, 2 running, 3 stalled, 4 stopping, 5 exited, 6 failed. Any other value is invalid.</td></tr>
+      <tr><td>41</td><td>1</td><td>u8</td><td><code>flags</code></td><td>bit 0: ready. bits 1–7 reserved.</td></tr>
+      <tr><td>42</td><td>1</td><td>u8</td><td><code>health level</code></td><td>The level that the program reported last: 0, 1 or 2.</td></tr>
+      <tr><td>43</td><td>1</td><td>u8</td><td><code>mode number</code></td><td>The mode that the program reported last (common numbering); 255: none.</td></tr>
+      <tr><td>44</td><td>32</td><td>text</td><td><code>application name</code></td><td>The name of the program, at most 31 characters.</td></tr>
+      <tr><td>76</td><td>16</td><td>text</td><td><code>mode name</code></td><td>The mode name that the program reported last, at most 15 characters.</td></tr>
+    </tbody></table></div>
+
+  <h3>The row that goes to the program: the Supervisor's sign of life</h3>
+  <p class="sub">The Supervisor sends every program it runs that program's own row about once a second, like the StopMessage to the address and port (127.0.0.1) from which the program's local HealthMessage came. The message is the same; the program does not have to join the group. By listening to this row the program notices the loss of the Supervisor; when the Supervisor is lost it does <b>not shut down</b>, it goes on working and sending HealthMessages, and a Supervisor that has been started again takes it over.</p>
+  <div class="steps">
+    <div class="step"><div><h3>Which message counts?</h3><p class="sub" style="margin:0">A SupervisorStatus that passes all checks, whose sender address is in 127.0.0.0/8 and whose <code>launch id</code> is the program's own launch id. There is no need to look at the other fields.</p></div></div>
+    <div class="step"><div><h3>Loss</h3><p class="sub" style="margin:0">If no message comes for <code>RT_SUPERVISOR_TIMEOUT_MS</code> (default 5000) after the first message has come, the Supervisor counts as lost; the program logs this once as an error. Before the first message no loss is looked for. Checking for silence once per beat is enough.</p></div></div>
+    <div class="step"><div><h3>Return</h3><p class="sub" style="margin:0">The first message after a loss means "the Supervisor is back"; it is logged once as information.</p></div></div>
+    <div class="step"><div><h3>If the sequence gets smaller</h3><p class="sub" style="margin:0">The message is not refused: a Supervisor that has restarted counts from 1 again. If, without a loss, the sequence is smaller than the one before, the Supervisor has restarted before the timeout was over; the program logs this once as an error. If a loss has already been logged for the same interruption, no second error is written, only the information about the return. The sequence is not expected to go up by 1: the Supervisor counts all its messages, so a program sees the numbers with gaps. The limit: if a Supervisor crashes a few seconds after it started and comes back at once, its new sequence may not be smaller than the old one; the program does not notice that restart.</p></div></div>
+  </div>
+  <div class="note"><b>ℹ</b><span>A program that does not send its local copy has no socket that listens either: it gets neither the StopMessage nor its own row, and cannot notice the loss of the Supervisor. The Supervisor does not switch this copy off for any program.</span></div>
+</section>
+
+<section id="env">
+  <div class="eyebrow">05 · ENVIRONMENT</div>
+  <h2>What does the Supervisor give the program?</h2>
+  <p class="sub">When the Supervisor launches a program, it sets the environment variables below. The values are plain text; the numbers are decimal. Only the first one is mandatory.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th style="text-align:left">Name</th><th style="text-align:left">Value</th><th style="text-align:left">If it is missing</th></tr></thead>
+    <tbody>
+      <tr><td style="text-align:left"><code>RT_SUPERVISOR_LAUNCH_ID</code></td><td style="text-align:left;white-space:normal">The number of this launch: 1 … 2<sup>64</sup>−1.</td><td style="text-align:left;white-space:normal">The program is not supervised: it sends nothing and does not look at the other variables.</td></tr>
+      <tr><td style="text-align:left"><code>RT_SUPERVISOR_RESTART_COUNT</code></td><td style="text-align:left;white-space:normal">How many times the program was restarted before this launch; 0 at the first launch.</td><td style="text-align:left">0</td></tr>
+      <tr><td style="text-align:left"><code>RT_SUPERVISOR_LAST_EXIT</code></td><td style="text-align:left;white-space:normal">Why the previous launch ended, in the Supervisor's words; at most 63 characters.</td><td style="text-align:left">empty</td></tr>
+      <tr><td style="text-align:left"><code>RT_SUPERVISOR_SYSTEM_ID</code></td><td style="text-align:left;white-space:normal">System id: 0 … 2<sup>32</sup>−1.</td><td style="text-align:left">the program's own value (0)</td></tr>
+      <tr><td style="text-align:left"><code>RT_SUPERVISOR_APPLICATION</code></td><td style="text-align:left;white-space:normal">The name that the program uses in its messages: 1 … 31 characters.</td><td style="text-align:left">the program's own name</td></tr>
+      <tr><td style="text-align:left"><code>RT_SUPERVISOR_HEALTH_ADDRESS</code></td><td style="text-align:left;white-space:normal">The target, in the form <code>a.b.c.d:port</code>: <code>239.255.77.9:47110</code>.</td><td style="text-align:left"><code>239.255.77.9:47110</code></td></tr>
+      <tr><td style="text-align:left"><code>RT_SUPERVISOR_HEALTH_INTERFACE</code></td><td style="text-align:left;white-space:normal">The address of the interface on which the network copy goes out: <code>192.168.1.10</code>.</td><td style="text-align:left">the operating system chooses</td></tr>
+      <tr><td style="text-align:left"><code>RT_SUPERVISOR_HEALTH_TTL</code></td><td style="text-align:left;white-space:normal">The number of routers that the network copy can pass: 1 … 255.</td><td style="text-align:left">1</td></tr>
+      <tr><td style="text-align:left"><code>RT_SUPERVISOR_HEALTH_LOCAL</code></td><td style="text-align:left;white-space:normal"><code>1</code>: the local copy is sent; <code>0</code>: it is not sent. The Supervisor does not give <code>0</code>: it decides by this copy and reaches the program this way.</td><td style="text-align:left">1</td></tr>
+      <tr><td style="text-align:left"><code>RT_SUPERVISOR_BEAT_PERIOD_MS</code></td><td style="text-align:left;white-space:normal">Beat period, milliseconds: 10 … 60000.</td><td style="text-align:left">200</td></tr>
+      <tr><td style="text-align:left"><code>RT_SUPERVISOR_TIMEOUT_MS</code></td><td style="text-align:left;white-space:normal">How long the program waits for its own SupervisorStatus row before the Supervisor counts as lost, milliseconds: 1 … 2<sup>32</sup>−1.</td><td style="text-align:left">5000</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>If the Supervisor gives a value, it takes the place of the program's own value. A value that cannot be read (text instead of a number, out of range) is a configuration error: the program does not ignore it but fails at the start.</span></div>
+</section>
+
+<section id="minimal">
+  <div class="eyebrow">06 · THE SMALLEST PROGRAM</div>
+  <h2>What has to be done to be supervised?</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Read the launch id</h3><p class="sub" style="margin:0">If there is no <code>RT_SUPERVISOR_LAUNCH_ID</code>, do nothing: the program was started by hand and works as always.</p></div></div>
+    <div class="step"><div><h3>Open a UDP socket and bind it to 127.0.0.1</h3><p class="sub" style="margin:0">Let the operating system choose the port. Set <code>IP_MULTICAST_IF</code> to 127.0.0.1. This socket both sends and receives the messages that the Supervisor sends to the program.</p></div></div>
+    <div class="step"><div><h3>Send a HealthMessage in every beat period</h3><p class="sub" style="margin:0">The sequence starts at 1 and goes up with every message. When you are ready, set the ready bit. It is best not to send the message from the loop that does the work but from a separate thread or timer, and to change to beat kind 2 when the loop is stuck.</p></div></div>
+    <div class="step"><div><h3>Listen for the StopMessage on the same socket</h3><p class="sub" style="margin:0">When a message comes that passes the checks, comes from 127.0.0.0/8 and carries your own launch id, shut down in order.</p></div></div>
+    <div class="step"><div><h3>If you like: watch for the loss of the Supervisor</h3><p class="sub" style="margin:0">Keep the time and the sequence of the SupervisorStatus that comes to the same socket and carries your own launch id. If none comes during the timeout, log it and go on working; do not shut down.</p></div></div>
+    <div class="step"><div><h3>If you like: the network copy</h3><p class="sub" style="margin:0">Bind a second socket to the address <code>RT_SUPERVISOR_HEALTH_INTERFACE</code> and send the same bytes from there too. It is not needed for the Supervisor's decision; it is for watchers on another machine.</p></div></div>
+  </div>
+</section>
+
+<section id="samples">
+  <div class="eyebrow">07 · SAMPLE MESSAGES</div>
+  <h2>Bytes ready for a test</h2>
+  <p class="sub">If you write your own encoder and decoder, try them with the messages below: decoding the bytes must give the values in the description, and encoding those values must give the same bytes. The 4 bytes at offset 8 of each message are its CRC. The last message is the row that the Supervisor also sends as a sign of life to the program whose launch id is 81985529216486895.</p>
+  <div class="codehead"><span>SampleMessages.txt</span><span>Src/RtExt/Supervision/examples/</span></div>
+<pre class="hl"># Supervision protocol, version 1: sample messages. The bytes are in hex, in the order in which they are sent.
+# A line that starts with "#" is a description; an empty line ends the message.
+
+# HealthMessage, 184 bytes: a beat. system id 7, launch id 81985529216486895, process id 4321,
+# sequence 42, beat period 200 ms, alive, ready, healthy, mode 3 "Operational", application "Tracker"
+52 54 53 56 01 01 b8 00 a2 20 7d c1 07 00 00 00
+ef cd ab 89 67 45 23 01 e1 10 00 00 2a 00 00 00
+c8 00 00 00 01 01 00 03 54 72 61 63 6b 65 72 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 4f 70 65 72 61 74 69 6f
+6e 61 6c 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00
+
+# HealthMessage, 184 bytes: stalled and a restart request. The same as above; the differences: sequence 43,
+# degraded, silent checkpoint "Cycle", restart reason "configuration changed"
+52 54 53 56 01 01 b8 00 13 57 44 3b 07 00 00 00
+ef cd ab 89 67 45 23 01 e1 10 00 00 2b 00 00 00
+c8 00 00 00 02 03 01 03 54 72 61 63 6b 65 72 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 4f 70 65 72 61 74 69 6f
+6e 61 6c 00 00 00 00 00 43 79 63 6c 65 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 63 6f 6e 66 69 67 75 72
+61 74 69 6f 6e 20 63 68 61 6e 67 65 64 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00
+
+# StopMessage, 24 bytes: system id 7, launch id 81985529216486895
+52 54 53 56 01 02 18 00 57 38 f0 49 07 00 00 00
+ef cd ab 89 67 45 23 01
+
+# SupervisorStatus, 92 bytes: system id 7, sequence 9, index 1 of 4 programs, launch id 81985529216486895,
+# process id 4321, restart count 2, running, ready, healthy, mode 3 "Operational", application "Tracker"
+52 54 53 56 01 03 5c 00 4f bd 28 72 07 00 00 00
+09 00 00 00 01 00 04 00 ef cd ab 89 67 45 23 01
+e1 10 00 00 02 00 00 00 02 01 00 03 54 72 61 63
+6b 65 72 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 4f 70 65 72
+61 74 69 6f 6e 61 6c 00 00 00 00 00</pre>
+</section>
+
+<section id="example">
+  <div class="eyebrow">08 · C EXAMPLE</div>
+  <h2>A client without the framework, in a single file</h2>
+  <p class="sub">Plain C99 and POSIX sockets; it uses nothing from RtFramework. It reads the environment variables, sends the local copy and exits when the stop comes; if its own SupervisorStatus row stops coming, it prints the loss of the Supervisor, and its return when the row comes again, and goes on working. It is a starting point: because it sends the beat from the main thread, it cannot report that it is stuck, and it does not send the network copy.</p>
+  <div class="codehead"><span>SupervisionClient.c</span><span>Src/RtExt/Supervision/examples/c/</span></div>
+<pre class="hl">/*
+ * Supervision protocol, version 1: the smallest client for a program that does not use RtFramework.
+ * Plain C99 and POSIX sockets; depends on nothing else.
+ *
+ * Reads the environment variables that the Supervisor gives, sends a HealthMessage inside the machine
+ * (127.0.0.1) in every beat period and exits when a StopMessage with its own launch id comes.
+ * If there is no Supervisor (no launch id was given), it sends nothing.
+ *
+ * It also listens to the SupervisorStatus that the Supervisor sends to this program: once it has heard one,
+ * it prints "lost" if none comes during the timeout and "is back" when one comes again; the program goes on
+ * working and sending beats.
+ *
+ * This example sends only the local copy; the Supervisor decides by that copy. For the network copy
+ * a second socket is opened, and the same bytes are sent from the network interface to the same address.
+ */
+#define _POSIX_C_SOURCE 200112L
+
+#include &lt;arpa/inet.h&gt;
+#include &lt;netinet/in.h&gt;
+#include &lt;sys/select.h&gt;
+#include &lt;sys/socket.h&gt;
+#include &lt;unistd.h&gt;
+
+#include &lt;stdint.h&gt;
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+#include &lt;string.h&gt;
+#include &lt;time.h&gt;
+
+enum
+{
+    HEALTH_MESSAGE_SIZE = 184,
+    STOP_MESSAGE_SIZE = 24,
+    SUPERVISOR_STATUS_SIZE = 92
+};
+
+/* CRC-32: polynomial 0xEDB88320 (reflected), start 0xFFFFFFFF, final xor 0xFFFFFFFF. */
+static uint32_t Crc32(const unsigned char* data, size_t size)
+{
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i &lt; size; ++i)
+    {
+        crc ^= data[i];
+        for (int bit = 0; bit &lt; 8; ++bit)
+        {
+            crc = (crc &gt;&gt; 1) ^ (0xEDB88320u &amp; (0u - (crc &amp; 1u)));
+        }
+    }
+    return crc ^ 0xFFFFFFFFu;
+}
+
+/* Little-endian: the lowest byte first. */
+static void PutLe(unsigned char* out, uint64_t value, int byteCount)
+{
+    for (int i = 0; i &lt; byteCount; ++i)
+    {
+        out[i] = (unsigned char)(value &gt;&gt; (8 * i));
+    }
+}
+
+static uint64_t GetLe(const unsigned char* in, int byteCount)
+{
+    uint64_t value = 0;
+    for (int i = 0; i &lt; byteCount; ++i)
+    {
+        value |= (uint64_t)in[i] &lt;&lt; (8 * i);
+    }
+    return value;
+}
+
+/* Writes the header; the CRC is calculated over the whole message while its field is zero, and put in place last. */
+static void Seal(unsigned char* message, unsigned char kind, size_t size)
+{
+    memcpy(message, "RTSV", 4);
+    message[4] = 1; /* version */
+    message[5] = kind;
+    PutLe(message + 6, size, 2);
+    PutLe(message + 8, 0, 4);
+    PutLe(message + 8, Crc32(message, size), 4);
+}
+
+static void BuildHealthMessage(unsigned char* message,
+                               uint32_t systemId,
+                               uint64_t launchId,
+                               uint32_t sequence,
+                               uint32_t periodMsec,
+                               const char* application)
+{
+    memset(message, 0, HEALTH_MESSAGE_SIZE);
+    PutLe(message + 12, systemId, 4);
+    PutLe(message + 16, launchId, 8);
+    PutLe(message + 24, (uint32_t)getpid(), 4);
+    PutLe(message + 28, sequence, 4);
+    PutLe(message + 32, periodMsec, 4);
+    message[36] = 1;                               /* beat kind: alive */
+    message[37] = 1;                               /* flags: ready */
+    message[38] = 0;                               /* health level: healthy */
+    message[39] = 255;                             /* mode: not reported */
+    strncpy((char*)message + 40, application, 31); /* application name: at most 31 characters */
+    Seal(message, 1, HEALTH_MESSAGE_SIZE);
+}
+
+/*
+ * The two messages from the Supervisor (StopMessage: kind 2, launch id at offset 16; SupervisorStatus: kind 3,
+ * launch id at offset 24) are valid only if they come from this machine (127.0.0.0/8) and with our own launch id.
+ */
+static int IsForMe(const unsigned char* message,
+                   long size,
+                   const struct sockaddr_in* sender,
+                   unsigned char kind,
+                   long kindSize,
+                   int launchIdOffset,
+                   uint64_t launchId)
+{
+    unsigned char copy[SUPERVISOR_STATUS_SIZE];
+    if (size != kindSize || (ntohl(sender-&gt;sin_addr.s_addr) &gt;&gt; 24) != 127)
+    {
+        return 0;
+    }
+    memcpy(copy, message, (size_t)size);
+    PutLe(copy + 8, 0, 4);
+    return memcmp(message, "RTSV", 4) == 0 &amp;&amp; message[4] == 1 &amp;&amp; message[5] == kind &amp;&amp;
+           GetLe(message + 6, 2) == (uint64_t)size &amp;&amp; GetLe(message + 8, 4) == Crc32(copy, (size_t)size) &amp;&amp;
+           GetLe(message + launchIdOffset, 8) == launchId;
+}
+
+static const char* GetOr(const char* name, const char* fallback)
+{
+    const char* value = getenv(name);
+    return value != NULL ? value : fallback;
+}
+
+static double NowSeconds(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &amp;now);
+    return (double)now.tv_sec + (double)now.tv_nsec / 1e9;
+}
+
+int main(void)
+{
+    const char* launchText = getenv("RT_SUPERVISOR_LAUNCH_ID");
+    if (launchText == NULL)
+    {
+        printf("no supervisor: no health messages are sent\n");
+        return 0;
+    }
+    const uint64_t launchId = strtoull(launchText, NULL, 10);
+    const uint32_t systemId = (uint32_t)strtoul(GetOr("RT_SUPERVISOR_SYSTEM_ID", "0"), NULL, 10);
+    const uint32_t periodMsec = (uint32_t)strtoul(GetOr("RT_SUPERVISOR_BEAT_PERIOD_MS", "200"), NULL, 10);
+    const char* application = GetOr("RT_SUPERVISOR_APPLICATION", "CClient");
+    const double supervisorTimeout = strtod(GetOr("RT_SUPERVISOR_TIMEOUT_MS", "5000"), NULL) / 1000.0;
+
+    /* The target "a.b.c.d:port". If it is not a multicast group, the local copy goes to the same port of 127.0.0.1. */
+    char address[64];
+    strncpy(address, GetOr("RT_SUPERVISOR_HEALTH_ADDRESS", "239.255.77.9:47110"), sizeof(address) - 1);
+    address[sizeof(address) - 1] = '\0';
+    char* colon = strchr(address, ':');
+    struct sockaddr_in destination;
+    memset(&amp;destination, 0, sizeof(destination));
+    destination.sin_family = AF_INET;
+    if (colon == NULL)
+    {
+        fprintf(stderr, "cannot read RT_SUPERVISOR_HEALTH_ADDRESS\n");
+        return 2;
+    }
+    *colon = '\0';
+    destination.sin_port = htons((uint16_t)atoi(colon + 1));
+    if (inet_pton(AF_INET, address, &amp;destination.sin_addr) != 1)
+    {
+        fprintf(stderr, "cannot read RT_SUPERVISOR_HEALTH_ADDRESS\n");
+        return 2;
+    }
+    if ((ntohl(destination.sin_addr.s_addr) &gt;&gt; 28) != 14)
+    {
+        destination.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    }
+
+    /* The socket is bound to 127.0.0.1: the sender address is 127.0.0.1; the Supervisor's messages come to this socket too. */
+    const int handle = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in local;
+    memset(&amp;local, 0, sizeof(local));
+    local.sin_family = AF_INET;
+    local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (handle &lt; 0 || bind(handle, (const struct sockaddr*)&amp;local, sizeof(local)) != 0 ||
+        setsockopt(handle, IPPROTO_IP, IP_MULTICAST_IF, &amp;local.sin_addr, sizeof(local.sin_addr)) != 0)
+    {
+        perror("socket");
+        return 2;
+    }
+
+    unsigned char message[HEALTH_MESSAGE_SIZE];
+    int isSupervisorHeard = 0; /* no loss is looked for until the first SupervisorStatus comes */
+    int isSupervisorLost = 0;
+    double lastStatusTime = 0.0;
+    uint32_t lastStatusSequence = 0;
+    for (uint32_t sequence = 1;; ++sequence)
+    {
+        BuildHealthMessage(message, systemId, launchId, sequence, periodMsec, application);
+        sendto(handle, message, sizeof(message), 0, (const struct sockaddr*)&amp;destination, sizeof(destination));
+
+        /* Has the Supervisor gone silent? Checked once per beat; a loss is printed once, the program goes on. */
+        if (isSupervisorHeard &amp;&amp; !isSupervisorLost &amp;&amp; NowSeconds() - lastStatusTime &gt; supervisorTimeout)
+        {
+            isSupervisorLost = 1;
+            printf("supervisor lost: the program goes on working\n");
+        }
+
+        /* Until the next beat, wait for messages from the Supervisor. */
+        const double deadline = NowSeconds() + periodMsec / 1000.0;
+        for (double left = deadline - NowSeconds(); left &gt; 0.0; left = deadline - NowSeconds())
+        {
+            fd_set readable;
+            struct timeval timeout;
+            FD_ZERO(&amp;readable);
+            FD_SET(handle, &amp;readable);
+            timeout.tv_sec = (time_t)left;
+            timeout.tv_usec = (suseconds_t)((left - (double)timeout.tv_sec) * 1e6);
+            if (select(handle + 1, &amp;readable, NULL, NULL, &amp;timeout) &gt; 0)
+            {
+                unsigned char received[256];
+                struct sockaddr_in sender;
+                socklen_t senderSize = sizeof(sender);
+                const long size =
+                    (long)recvfrom(handle, received, sizeof(received), 0, (struct sockaddr*)&amp;sender, &amp;senderSize);
+                if (IsForMe(received, size, &amp;sender, 2, STOP_MESSAGE_SIZE, 16, launchId))
+                {
+                    printf("stop request received: the program shuts down\n");
+                    close(handle);
+                    return 0;
+                }
+                if (IsForMe(received, size, &amp;sender, 3, SUPERVISOR_STATUS_SIZE, 24, launchId))
+                {
+                    /* The sequence does not have to go up; if it gets smaller, the Supervisor has restarted. */
+                    const uint32_t statusSequence = (uint32_t)GetLe(received + 16, 4);
+                    if (isSupervisorLost)
+                    {
+                        printf("supervisor is back\n");
+                    }
+                    else if (isSupervisorHeard &amp;&amp; statusSequence &lt; lastStatusSequence)
+                    {
+                        printf("supervisor has restarted\n");
+                    }
+                    isSupervisorHeard = 1;
+                    isSupervisorLost = 0;
+                    lastStatusTime = NowSeconds();
+                    lastStatusSequence = statusSequence;
+                }
+            }
+        }
+    }
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Building and trying it</span><span>Linux, POSIX</span></div>
+<pre>cc -std=c99 -Wall -Wextra -Wpedantic SupervisionClient.c -o SupervisionClient
+
+./SupervisionClient
+no supervisor: no health messages are sent
+
+RT_SUPERVISOR_LAUNCH_ID=4711 RT_SUPERVISOR_APPLICATION=Legacy ./SupervisionClient
+(sends a HealthMessage to the group 239.255.77.9:47110 every 200 ms; exits when a StopMessage comes)</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The CRC is calculated while its field is zero and written last. Because the socket is bound to 127.0.0.1, the sender address is 127.0.0.1: from this the Supervisor knows that the copy came from inside the machine, and it sends the stop to this address. The example is for POSIX; on Windows the same steps are done with Winsock. The tests in the repository start this program with the environment variables, decode the message it sends, read the lines about loss and return by sending SupervisorStatus and then stopping, and shut it down with a StopMessage.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Supervision protocol, version 1 · code: <code>Src/RtExt/Supervision/include/rt/ext/supervision/Wire.h</code> · <a href="HealthClient.html">HealthClient</a> · <a href="index.html">All components</a></footer>
+</body>
+</html>

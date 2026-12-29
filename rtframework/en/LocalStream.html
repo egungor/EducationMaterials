@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · LocalStream</title>
+<link rel="alternate" hreflang="tr" href="../LocalStream.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.life { display: grid; gap: 12px }
+.life .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.life .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px }
+.life .box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.life .box small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px }
+.life .box b { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere }
+.life .box.on { border-color: var(--ok-line); background: var(--ok-bg) }
+.life .box.on b { color: var(--ok-ink) }
+.life .box.off { border-color: var(--err-line); background: var(--err-bg) }
+.life .box.off b { color: var(--err-ink) }
+.life .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 108px; overflow-wrap: anywhere; white-space: pre-wrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>LocalStream<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · LOCALSTREAM · LOCALLISTENER</div>
+  <h1>A connection between two processes<br><span class="grad">on the same machine</span></h1>
+  <p class="lead"><code>rt::os::LocalStream</code> is a Unix domain stream socket: its address is not an IP and a port but a file path. The server side listens with <code>rt::os::LocalListener</code>. The interface is the same as that of <a href="TcpStream.html">TcpStream</a>; messages can have any size, and it is noticed when the other process dies.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="107">0</b><span>characters: the longest path</span></div>
+    <div class="stat"><b data-count="4">0</b><span>forms of waiting</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations</span></div>
+    <div class="stat"><b>0600</b><span>the permission of the socket file</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/LocalStream.h</code> and <code>LocalListener.h</code>, back end: <code>Src/RtOs/src/posix/LocalStream.cpp</code> (sending and receiving in <code>Src/RtOs/src/common/StreamSupport.cpp</code>, shared with TCP), tests: <code>Src/RtOs/tests/LocalStreamTest.cpp</code>. On Windows and on a POSIX system without Unix domain sockets the types compile, but <code>IsSupported</code> is false and <code>StartUp()</code> returns <code>NotSupported</code>. Whether the custom OS has them has not been verified yet.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">There are three ways between processes, each for another job. <code>LocalStream</code> does what the other two cannot: messages whose size is not known in advance, and noticing that the other side is gone.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th><a href="IpcQueue.html">IpcQueue</a></th><th><a href="IpcPool.html">IpcPool</a></th><th>LocalStream</th></tr></thead>
+    <tbody>
+      <tr><td>What does it carry?</td><td>Small messages of a fixed size</td><td>A large block of data (with a handle)</td><td>A byte stream: messages of any size</td></tr>
+      <tr><td>The other process died</td><td>Not noticed; the messages wait in the queue</td><td>Its blocks are taken back on restart</td><td><code>ConnectionClosed</code></td></tr>
+      <tr><td>Who talks to whom?</td><td>Everyone who knows the name</td><td>Everyone who knows the name</td><td>Exactly two ends: a connection</td></tr>
+      <tr><td>Message boundary</td><td>Yes</td><td>Yes</td><td>No: the protocol sets it</td></tr>
+      <tr><td>Typical use</td><td>Real-time commands and states</td><td>Images, large measurements</td><td>Configuration, logs, queries/answers</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>Why not loopback TCP?</b> It works too; but a local socket never leaves the machine, skips the protocol work of TCP (checksum, congestion control, port table) and is protected with file permissions instead of a port number.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Server</button><button>Client</button><button>Send / receive</button><button>Closing and restart</button><button>A platform without support</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/LocalListener.h&gt;
+
+rt::os::LocalListener listener;   // the constructor does nothing
+
+// Start-up phase: creates the socket file (0600) and listens.
+// If there is a socket file left by an old server that crashed, deletes it first.
+RT_TRY(listener.StartUp({.Path = "/run/myapp/control.sock"}));
+
+rt::os::LocalStream client;                          // not started: Accept() fills it
+const rt::Status accepted{listener.TryAcceptFor(client, 1_s)};
+
+// The file is deleted when the listener is destroyed.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/LocalStream.h&gt;
+
+rt::os::LocalStream link;
+const rt::Status connected{link.StartUp({.Path = "/run/myapp/control.sock"})};
+
+if (connected.HasFailedWith(rt::ErrKind::NotFound)) { /* no file: the server never started */ }
+if (connected.HasFailedWith(rt::ErrKind::IoError))  { /* the file exists but nobody listens: the server died */ }
+if (connected.HasFailedWith(rt::ErrKind::Timeout))  { /* the listener's queue stayed full for the whole ConnectTimeout */ }</pre></div>
+    <div class="tab">
+<pre class="hl">// The interface is the same as that of TcpStream.
+RT_TRY(link.Send(bytes));                          // all of it or an error; waits without limit
+RT_TRY(link.TrySendUntil(bytes, cycleEnd));        // until the deadline
+RT_TRY(link.TrySend(bytes));                       // never waits: WouldBlock
+
+const rt::Result&lt;std::size_t&gt; count{link.TryReceiveFor(buffer, 5_ms)};   // what has arrived, at least 1 byte
+
+// A message of variable size: first the length, then that many bytes.
+std::array&lt;std::byte, 2&gt; length{};
+RT_TRY(link.ReceiveExactly(length));
+RT_TRY(link.TryReceiveExactlyFor(rt::Span&lt;std::byte&gt;{body}.GetFirst(size), 100_ms));</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Result&lt;std::size_t&gt; received{link.TryReceive(buffer)};
+if (received.HasFailedWith(rt::ErrKind::ConnectionClosed))
+{
+    // The other process closed it or died (SIGKILL included).
+    link.Close();                     // the object goes back to the not started state
+}
+
+// Server side: the same stream object accepts the restarted client again.
+RT_TRY(listener.TryAcceptFor(link, 1_s));
+
+// Client side: the restarted server listens again on the same path; the client connects again.
+RT_TRY(link.StartUp({.Path = "/run/myapp/control.sock"}));</pre></div>
+    <div class="tab">
+<pre class="hl">// Known at compile time:
+if constexpr (rt::os::LocalStream::IsSupported)
+{
+    // There are Unix domain sockets.
+}
+
+// At run time: on a platform without support StartUp() returns NotSupported.
+const rt::Status status{listener.StartUp({.Path = path})};
+if (status.HasFailedWith(rt::ErrKind::NotSupported)) { /* use another transport */ }
+
+// A build setting on POSIX: off by itself if there is no sys/un.h; to switch it off by hand
+//   cmake -DRT_OS_HAS_LOCAL_SOCKETS=OFF</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The address is a file, and the file is not deleted by itself when the process that created it dies. The model below shows the life of the socket file: start the server, crash it, try to connect with the client.</p>
+  <div class="card life">
+    <div class="boxes">
+      <div class="box" id="lf"><small>file at the path</small><b></b></div>
+      <div class="box" id="ls"><small>listening server</small><b></b></div>
+    </div>
+    <div class="row">
+      <button class="btn pri" data-a="start">Server: StartUp()</button>
+      <button class="btn" data-a="stop">The server shuts down properly</button>
+      <button class="btn" data-a="crash">Server crash (SIGKILL)</button>
+      <button class="btn pri" data-a="connect">Client: StartUp()</button>
+      <button class="btn" data-a="file">Put an ordinary file at the path</button>
+      <button class="btn" data-a="reset">Reset</button>
+    </div>
+    <div class="log" id="ll"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Step</th><th>What happens?</th></tr></thead>
+    <tbody>
+      <tr><td><code>LocalListener::StartUp()</code></td><td>If there is a socket file at the path, deletes it; if there is something that is not a socket, does not touch it and returns <code>AlreadyExists</code>. Then <code>bind</code> creates the file, its permission is set to 0600 and <code>listen</code> starts. If a step fails, the file that was created is deleted again.</td></tr>
+      <tr><td><code>LocalStream::StartUp()</code></td><td>A local connect does not wait: if there is a listener, it connects at once. If the listener's queue is full, it tries again every 1 ms until <code>ConnectTimeout</code> is up.</td></tr>
+      <tr><td>Sending and receiving</td><td>The same code as TCP (<code>StreamSupport</code>): a non-blocking socket, waiting with <code>poll</code> on the monotonic clock, sending without a signal.</td></tr>
+      <tr><td>The other process dies</td><td>The kernel closes its socket: a receive on this side returns <code>ConnectionClosed</code> after the waiting bytes have been read; a send returns the same.</td></tr>
+      <tr><td><code>~LocalListener()</code></td><td>Stops listening and deletes the file. Connections that were accepted live on.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>A path belongs to one server</h3><p class="sub" style="margin:0">A second server that starts with the same path deletes the file of the first one, which is running, and takes its place: the first keeps its old connections but cannot get new ones. The code cannot tell "crashed" from "running". Paths are handed out once in the system design, like port numbers.</p></div></div>
+    <div class="step"><div><h3>The directory of the path must already exist</h3><p class="sub" style="margin:0"><code>StartUp()</code> does not create a directory (<code>NotFound</code>). Access is set by the permissions of the directory and the file: the file is open only to the same user.</p></div></div>
+    <div class="step"><div><h3>The protocol sets the message boundary</h3><p class="sub" style="margin:0">As in TCP: a <code>Receive()</code> does not correspond to a <code>Send()</code>. Use a length prefix and <code>ReceiveExactly()</code>.</p></div></div>
+    <div class="step"><div><h3>Close a stream that is not intact</h3><p class="sub" style="margin:0">After a send or a <code>ReceiveExactly()</code> that was cut short, <code>IsIntact()</code> is false and every call returns <code>InvalidState</code>. The only way is <code>Close()</code> and a new connection.</p></div></div>
+    <div class="step"><div><h3>Not for real-time data</h3><p class="sub" style="margin:0">Commands of a fixed size with a deadline go through an <a href="IpcQueue.html">IpcQueue</a>. <code>LocalStream</code> is for traffic whose size varies and whose delay is not critical.</p></div></div>
+  </div>
+  <div class="warn"><b>!</b><span><b>Programming errors (<code>RT_ASSERT</code>):</b> <code>StartUp()</code> on a started stream; a send or receive on a stream that was not started; a receive into an empty buffer; <code>Accept()</code> into a started stream; a second <code>StartUp()</code> on a listener.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>TrySend()</code>, <code>TryReceive()</code></td><td class="mid">◐</td><td>Does not wait, uses no heap. It is a system call and copies buffers inside the kernel: its time is bounded but not fixed; it should be measured on the target.</td></tr>
+      <tr><td>The <code>Try…Until()</code> forms</td><td class="mid">◐</td><td>Waits at most until the deadline. Used with the deadline of the cycle.</td></tr>
+      <tr><td><code>Send()</code>, <code>Receive()</code>, <code>ReceiveExactly()</code></td><td class="no">✗</td><td>Waits without limit.</td></tr>
+      <tr><td><code>StartUp()</code>, the <code>Accept()</code> forms, <code>Close()</code></td><td class="no">✗</td><td>File system and kernel resources: the start-up phase or an I/O thread.</td></tr>
+      <tr><td><code>IsStarted()</code>, <code>IsIntact()</code>, <code>GetPath()</code></td><td class="yes">✓</td><td>Reads a field in the object.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why not a second address family for the TCP types?</h3><div class="why"><p>A socket whose address is a file path has no port, no no-delay and no keep-alive; it has a file, a permission and a deletion. Separate types show only the settings that make sense. The interface was kept the same: the framing of RtCore will work on both.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why "Local" and not "Unix"?</h3><div class="why"><p>The name says what it is for: the same machine. The mechanism can change with the platform; the name does not.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is an old socket file deleted?</h3><div class="why"><p>A server that crashes leaves its file behind, and <code>bind</code> fails while that file exists. If it were not deleted, the restarted server could not start and somebody would have to delete the file by hand. The price is the rule above, "a path belongs to one server".</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why only a stream?</h3><div class="why"><p>There are datagram and seqpacket forms too; but for messages of a fixed size there already is IpcQueue. They will be added if the need comes up.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why <code>IsSupported</code>?</h3><div class="why"><p>Not every POSIX system may have Unix domain sockets. The types compile everywhere; where they are missing, <code>StartUp()</code> plainly returns <code>NotSupported</code>, and the code can ask this at compile time too.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the path stored in the object?</h3><div class="why"><p>The destructor needs the path to delete the file, and the text the caller gave may not live until then. A fixed field of 107 characters: no heap.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> datagram / seqpacket forms, the Linux abstract namespace, passing descriptors, asking for the identity of the other process (peer credentials), a Windows back end. Whether the custom OS has Unix domain sockets is an open question.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">Two processes: the server listens on a socket file; the client sends three messages of different sizes, the server reads each by its length byte, answers how many messages it got, and sees that the client process has ended.</p>
+  <div class="codehead"><span>LocalStreamExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Two processes: the server listens on a socket file, the client sends messages of variable length.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/LocalListener.h&gt;
+#include &lt;rt/os/LocalStream.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;sys/wait.h&gt;
+#include &lt;unistd.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstring&gt;
+
+using namespace rt::literals;
+
+// Protocol: every message is 1 byte of length + that many bytes of text. A stream carries no message boundary;
+// the length byte gives it. (What rt::os::IpcQueue cannot do: the messages can have different sizes.)
+constexpr std::size_t MaxTextSize = 255;
+
+// The client process: connects, sends three messages, reads the server's answer.
+int RunClient(rt::StringView path)
+{
+    rt::os::LocalStream link;
+    if (!link.StartUp({.Path = path, .ConnectTimeout = 2_s}).IsOk())
+    {
+        return 1;
+    }
+    const std::array&lt;const char*, 3&gt; texts{"pump is on", "pressure 4.2 bar", "done"};
+    for (const char* text : texts)
+    {
+        const std::size_t size = std::strlen(text);
+        const std::array&lt;std::byte, 1&gt; length{static_cast&lt;std::byte&gt;(size)};
+        std::array&lt;std::byte, MaxTextSize&gt; body{};
+        std::memcpy(body.data(), text, size);
+        if (!link.Send(length).IsOk() || !link.Send(rt::Span&lt;const std::byte&gt;{body.data(), size}).IsOk())
+        {
+            return 2;
+        }
+    }
+    std::array&lt;std::byte, 1&gt; count{};
+    if (!link.TryReceiveExactlyFor(count, 2_s).IsOk())
+    {
+        return 3;
+    }
+    return std::to_integer&lt;int&gt;(count[0]) == 3 ? 0 : 4; // did the server count three messages
+} // the link closes here: the server sees the end of the stream
+
+int main()
+{
+    // The path of the socket file. In a real system it is a fixed path that comes from the configuration.
+    std::array&lt;char, 64&gt; pathText{};
+    std::snprintf(pathText.data(), pathText.size(), "/tmp/rt_local_example_%d.sock", static_cast&lt;int&gt;(getpid()));
+    const rt::StringView path{pathText.data(), std::strlen(pathText.data())};
+
+    // Start-up: the server starts to listen. The file exists from now on; the client is started after that.
+    rt::os::LocalListener listener;
+    if (!listener.StartUp({.Path = path}).IsOk())
+    {
+        return 1;
+    }
+    const pid_t clientProcess = fork();
+    if (clientProcess == 0)
+    {
+        _exit(RunClient(path));
+    }
+
+    rt::os::LocalStream client; // a stream that was not started: Accept() fills it
+    if (!listener.TryAcceptFor(client, 5_s).IsOk())
+    {
+        return 2;
+    }
+    std::printf("client connected\n");
+
+    // Reads the messages: first the length, then exactly that many bytes. The loop ends when the stream ends.
+    std::uint8_t messageCount = 0;
+    std::array&lt;std::byte, 1&gt; length{};
+    std::array&lt;std::byte, MaxTextSize&gt; body{};
+    std::array&lt;char, MaxTextSize + 1&gt; text{};
+    while (messageCount &lt; 3 &amp;&amp; client.TryReceiveExactlyFor(length, 5_s).IsOk())
+    {
+        const std::size_t size = std::to_integer&lt;std::size_t&gt;(length[0]);
+        if (size == 0 || !client.TryReceiveExactlyFor(rt::Span&lt;std::byte&gt;{body.data(), size}, 5_s).IsOk())
+        {
+            break;
+        }
+        std::memcpy(text.data(), body.data(), size);
+        text.at(size) = '\0';
+        ++messageCount;
+        std::printf("message %u (%zu bytes): %s\n", static_cast&lt;unsigned&gt;(messageCount), size, text.data());
+    }
+
+    // The answer: how many messages were received.
+    const std::array&lt;std::byte, 1&gt; answer{std::byte{messageCount}};
+    std::printf("answer sent: %s\n", client.Send(answer).IsOk() ? "yes" : "no");
+
+    // The client process ends; the server sees this as the closing of the connection.
+    const rt::Result&lt;std::size_t&gt; end = client.TryReceiveFor(length, 5_s);
+    std::printf("client gone: %s\n", end.HasFailedWith(rt::ErrKind::ConnectionClosed) ? "ConnectionClosed" : "no");
+    int state = 0;
+    waitpid(clientProcess, &amp;state, 0);
+    std::printf("exit code of the client: %d\n", WIFEXITED(state) ? WEXITSTATUS(state) : -1);
+    return 0;
+} // here the listener deletes the socket file</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>client connected
+message 1 (10 bytes): pump is on
+message 2 (16 bytes): pressure 4.2 bar
+message 3 (4 bytes): done
+answer sent: yes
+client gone: ConnectionClosed
+exit code of the client: 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The messages have different sizes (10, 16 and 4 bytes) and the server does not know the size in advance: it first reads 1 byte of length, then exactly that many bytes. The listener was already listening before the client process was started; that is why the client connected at the first try. When the client process ended, the server saw it as an ordinary result (<code>ConnectionClosed</code>). When the program ended, the listener deleted the socket file.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · LocalStream · code: <code>Src/RtOs/include/rt/os/LocalStream.h</code> · <a href="index.html">All components</a></footer>
+<script>
+// The page's own model of the life of a socket file. It follows LocalListener::StartUp() and
+// LocalStream::StartUp() in src/posix/LocalStream.cpp.
+(function () {
+  let file = "none", listening = false, lines = [];
+  const lf = document.getElementById("lf"), ls = document.getElementById("ls"), ll = document.getElementById("ll");
+  function log(text) { lines.push(text); if (lines.length > 5) lines.shift(); }
+  function draw() {
+    lf.querySelector("b").textContent = file === "none" ? "none" : file === "socket" ? "socket file" : "ordinary file";
+    lf.className = "box" + (file === "socket" ? " on" : file === "regular" ? " off" : "");
+    ls.querySelector("b").textContent = listening ? "yes" : "none";
+    ls.className = "box" + (listening ? " on" : "");
+    ll.textContent = lines.join("\n");
+  }
+  function act(a) {
+    if (a === "reset") { file = "none"; listening = false; lines = []; }
+    else if (a === "start") {
+      if (file === "regular") log("Server StartUp() → ErrKind::AlreadyExists (the file was not touched)");
+      else if (listening) log("Server StartUp() → Ok: the second server took the path over; the first cannot get new connections");
+      else if (file === "socket") { listening = true; log("Server StartUp() → Ok: the old socket file was deleted, a new one created"); }
+      else { file = "socket"; listening = true; log("Server StartUp() → Ok: the socket file was created (0600)"); }
+    }
+    else if (a === "stop") {
+      if (!listening) log("there is no running server");
+      else { listening = false; file = "none"; log("the server shut down: the destructor deleted the file"); }
+    }
+    else if (a === "crash") {
+      if (!listening) log("there is no running server");
+      else { listening = false; log("the server died: the file stayed in place"); }
+    }
+    else if (a === "file") {
+      if (file !== "none") log("the path is taken: reset first");
+      else { file = "regular"; log("an ordinary file was put at the path"); }
+    }
+    else if (a === "connect") {
+      if (file === "none") log("Client StartUp() → ErrKind::NotFound (no file)");
+      else if (file === "regular") log("Client StartUp() → ErrKind::IoError (ECONNREFUSED: not a socket)");
+      else if (!listening) log("Client StartUp() → ErrKind::IoError (ECONNREFUSED: nobody listens)");
+      else log("Client StartUp() → Ok: connected");
+    }
+    draw();
+  }
+  document.querySelectorAll(".life button").forEach(function (b) { b.addEventListener("click", function () { act(b.dataset.a); }); });
+  draw();
+})();
+</script>
+</body>
+</html>

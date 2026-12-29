@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · File</title>
+<link rel="alternate" hreflang="tr" href="../File.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+#how .tbl td:first-child code { white-space: nowrap }
+.fm { display: grid; gap: 12px }
+.fm .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.fm .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px }
+.fm .box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.fm .box small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px }
+.fm .box b { font-family: var(--mono); font-size: 14px; overflow-wrap: anywhere; white-space: pre-wrap }
+.fm .box.on { border-color: var(--ok-line); background: var(--ok-bg) }
+.fm .box.on b { color: var(--ok-ink) }
+.fm .box.off { border-color: var(--err-line); background: var(--err-bg) }
+.fm .box.off b { color: var(--err-ink) }
+.fm .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 108px; overflow-wrap: anywhere; white-space: pre-wrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>File<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · FILE</div>
+  <h1>An open file:<br><span class="grad">bytes, position, Sync()</span></h1>
+  <p class="lead"><code>rt::os::File</code> is an open file: it reads and writes bytes at a 64-bit position, puts no buffer in between and reports the result of every call with <code>rt::Status</code> or <code>rt::Result</code>. The caller decides when what was written goes to the disk: <code>Sync()</code>.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="64">0</b><span>bit position and size</span></div>
+    <div class="stat"><b data-count="255">0</b><span>characters: the longest path</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations, buffers</span></div>
+    <div class="stat"><b data-count="2">0</b><span>new ErrKinds: EndOfFile, NoSpace</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/File.h</code> and <code>Src/RtOs/src/common/File.cpp</code>, platform back end: <code>Src/RtOs/src/posix/FileNative.cpp</code> and <code>Src/RtOs/src/windows/FileNative.cpp</code>, tests: <code>Src/RtOs/tests/FileTest.cpp</code>. Work on the file system (delete, rename, directories, free space) is the job of <a href="FileSystem.html">FileSystem</a>; listing a directory is the job of <a href="DirectoryReader.html">DirectoryReader</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">A log file, binary records, the configuration: they all need files. Each of the standard tools runs into one of the rules of this project.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th><code>std::fstream</code></th><th><code>FILE*</code></th><th><code>rt::os::File</code></th></tr></thead>
+    <tbody>
+      <tr><td>Reporting an error</td><td>State bits or an exception</td><td><code>errno</code>, can be forgotten</td><td><code>rt::Status</code> / <code>rt::Result</code>: <code>[[nodiscard]]</code></td></tr>
+      <tr><td>Heap</td><td>Uses it for the buffer and the locale</td><td>Uses it for the buffer</td><td>None</td></tr>
+      <tr><td>Buffer</td><td>Yes: it is not clear when the data went to the OS</td><td>Yes</td><td>No: when <code>Write()</code> returns, the data is with the OS</td></tr>
+      <tr><td>Getting it to the disk</td><td>No (<code>flush</code> only hands it to the OS)</td><td>None</td><td><code>Sync()</code></td></tr>
+      <tr><td>Files above 4 GB</td><td>Depends on the platform</td><td><code>long</code> offset: 32 bits on Windows</td><td>64 bits everywhere</td></tr>
+      <tr><td>Disk full</td><td>A general "fail"</td><td><code>ENOSPC</code></td><td><code>ErrKind::NoSpace</code></td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>Why no buffer?</b> The size of a buffer, when it is emptied and which thread writes depend on the use: one thing for a log, another for recording at high speed. These decisions belong to the components built on top of <code>File</code> (the file adapter of the Logger, the writer of the RecordManager). <code>File</code> only makes the OS calls safe and portable.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Open</button><button>Write and Sync</button><button>Read</button><button>Position</button><button>Log (append)</button><button>Errors</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/File.h&gt;
+
+rt::os::File file;   // the constructor does nothing
+
+// Path, Access and Creation are always written: there is no default.
+RT_TRY(file.StartUp({.Path = "/data/run-0042.rec",
+                     .Access = rt::os::FileAccess::Write,
+                     .Creation = rt::os::FileCreation::CreateNew}));   // if it exists: AlreadyExists
+
+// Access:   Read · Write · ReadWrite · Append
+// Creation: OpenExisting     NotFound if it does not exist
+//           CreateNew        AlreadyExists if it exists
+//           OpenOrCreate     opens it if it exists, does not touch the content
+//           CreateOrTruncate deletes the content if it exists
+// Read is opened only with OpenExisting; the others are InvalidArgument.
+
+RT_TRY(file.Close());   // the object goes back to the not started state; StartUp() can be called again</pre></div>
+    <div class="tab">
+<pre class="hl">// Writes everything or returns an error. When it returns, the data is with the operating system.
+RT_TRY(file.Write(record));
+
+// Against a power cut: write it to the disk and look at the result.
+RT_TRY(file.Sync());
+
+// Close() does not sync; it returns the error that the OS reports at close.
+RT_TRY(file.Close());</pre></div>
+    <div class="tab">
+<pre class="hl">// Reads what there is: at most the size of the buffer. Returns 0 at the end of the file; this is not an error.
+std::array&lt;std::byte, 4096&gt; buffer{};
+while (true)
+{
+    const rt::Result&lt;std::size_t&gt; count{file.Read(buffer)};
+    RT_TRY(count);
+    if (count.GetValue() == 0) { break; }   // the file has ended
+    Use(rt::Span&lt;const std::byte&gt;{buffer}.GetFirst(count.GetValue()));
+}
+
+// Exactly this many bytes: a header, a record of fixed size.
+std::array&lt;std::byte, 16&gt; header{};
+const rt::Status status{file.ReadExactly(header)};
+if (status.HasFailedWith(rt::ErrKind::EndOfFile)) { /* half a file: there is not even a header */ }</pre></div>
+    <div class="tab">
+<pre class="hl">// The position is in the object and has 64 bits; Seek() only changes that number.
+file.Seek(0);                                   // from the start, absolute
+const std::uint64_t where{file.GetPosition()};
+const rt::Result&lt;std::uint64_t&gt; end{file.SeekToEnd()};   // goes to the end, returns the size
+const rt::Result&lt;std::uint64_t&gt; size{file.GetSize()};
+
+// With a place given: does not touch the position.
+RT_TRY(file.WriteAt(0, header));                // fill in the header later
+RT_TRY(file.ReadExactlyAt(offset, record));     // get the record found through the index
+
+// Throw away the last record, left half written by a crash.
+RT_TRY(file.Truncate(lastGoodEnd));
+
+// Reserve the disk space in advance: later writes in this space do not get a "no space left" error.
+// The file grows to chunkSize bytes (with zeros); ErrKind::NotSupported if this is not supported.
+RT_TRY(file.Preallocate(chunkSize));</pre></div>
+    <div class="tab">
+<pre class="hl">rt::os::File log;
+RT_TRY(log.StartUp({.Path = "/var/log/myapp/app.log",
+                    .Access = rt::os::FileAccess::Append,
+                    .Creation = rt::os::FileCreation::OpenOrCreate}));
+
+// Every Write() goes to the end of the file; the operating system does this in one step.
+RT_TRY(log.Write(line));
+
+// Rotation: look at the size, close, open the new file with the same object.
+const rt::Result&lt;std::uint64_t&gt; size{log.GetSize()};
+if (size.IsOk() &amp;&amp; size.GetValue() &gt; MaxLogSize)
+{
+    RT_TRY(log.Sync());
+    RT_TRY(log.Close());
+    RT_TRY(log.StartUp({.Path = nextPath, .Access = rt::os::FileAccess::Append,
+                        .Creation = rt::os::FileCreation::CreateNew}));
+}
+
+// An append file has no position: Seek(), GetPosition(), WriteAt(), Truncate() and reading are an RT_ASSERT.</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Status status{file.Write(record)};
+
+if (status.HasFailedWith(rt::ErrKind::NoSpace))
+{
+    // The disk is full. Part of it may have been written. Make room (delete old records) or stop recording;
+    // do not try again in a loop.
+}
+else if (!status.IsOk())
+{
+    // An I/O error etc. The content of the file is no longer known: close it, go on in a new file.
+    static_cast&lt;void&gt;(file.Close());
+}
+
+// StartUp() errors: NotFound · AlreadyExists · PermissionDenied · InvalidArgument (path, settings)</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">A byte that was written can be in three places: in the memory of the process, in the cache of the operating system and on the disk. <code>File</code> keeps nothing on the process side; <code>Sync()</code> forces the step from the cache to the disk. The model below shows this: write, sync, then kill the process or cut the power.</p>
+  <div class="card fm">
+    <div class="boxes">
+      <div class="box" id="fc"><small>with the operating system (cache)</small><b></b></div>
+      <div class="box" id="fd"><small>on the disk</small><b></b></div>
+      <div class="box" id="fp"><small>position</small><b></b></div>
+    </div>
+    <div class="row">
+      <button class="btn pri" data-a="write">Write("AB")</button>
+      <button class="btn" data-a="seek">Seek(0)</button>
+      <button class="btn" data-a="writeat">WriteAt(0, "hd")</button>
+      <button class="btn pri" data-a="sync">Sync()</button>
+      <button class="btn" data-a="crash">Process crash</button>
+      <button class="btn" data-a="power">Cut the power</button>
+      <button class="btn" data-a="reset">Reset</button>
+    </div>
+    <div class="log" id="fl"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Topic</th><th>What happens?</th></tr></thead>
+    <tbody>
+      <tr><td>Position</td><td>A number in the object. Every read and write tells the operating system its place explicitly (<code>pread</code> / <code>pwrite</code>; on Windows the <code>OVERLAPPED</code> offset). The OS's own file position is never used: that is why <code>Seek()</code> is not a system call and cannot return an error, and why <code>ReadAt()</code> / <code>WriteAt()</code> cannot disturb the position.</td></tr>
+      <tr><td><code>Write()</code></td><td>The operating system can take only part of the data in one call; <code>File</code> calls it again for the rest. A call cut short by a signal is repeated inside.</td></tr>
+      <tr><td><code>Append</code></td><td><code>O_APPEND</code> on POSIX, on Windows a handle that only has the right to append. The operating system sets the place: even if two processes write to the same log, neither overwrites the other.</td></tr>
+      <tr><td><code>Sync()</code></td><td><code>fsync</code> / <code>FlushFileBuffers</code>: waits until the data and the size are on the disk. The time depends on the disk.</td></tr>
+      <tr><td>Sharing</td><td>No lock is taken. Another process can read the file at the same time (to look at a log while the system runs); on Windows the file is opened shared for this.</td></tr>
+      <tr><td>Path</td><td>UTF-8 text, at most 255 characters, <code>/</code> works on every platform (Windows takes <code>\</code> too). On Windows it is converted to UTF-16 in a buffer on the stack.</td></tr>
+      <tr><td>A new file</td><td>On POSIX open only to its owner (0600); on Windows it gets the permissions of its directory. It does not pass to child processes.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>A real-time thread does not touch files</h3><p class="sub" style="margin:0">Every file call can wait for the disk, and there is no upper limit for that time. Files are used in the start-up phase or in an I/O thread; a real-time thread hands its data to the writer thread through a queue.</p></div></div>
+    <div class="step"><div><h3><code>Sync()</code> after what must not be lost</h3><p class="sub" style="margin:0">When <code>Write()</code> returns, the data survives a crash of the process; it survives a power cut only after <code>Sync()</code> has returned Ok. Before you say "saved", sync and look at the result.</p></div></div>
+    <div class="step"><div><h3>Do not trust the file after an error</h3><p class="sub" style="margin:0">After a <code>Write()</code> or <code>Sync()</code> that failed, the content of the file is not known; even if a later <code>Sync()</code> seems to succeed, data may have been lost. Close the file and go on in a new one.</p></div></div>
+    <div class="step"><div><h3>The format must withstand a write cut short</h3><p class="sub" style="margin:0">A write that is cut short can leave half a record at the end of the file. Put a length and a checksum into every record, or complete the header last; when reading, throw the half one away (<code>Truncate()</code>).</p></div></div>
+    <div class="step"><div><h3>One writer for one file</h3><p class="sub" style="margin:0"><code>File</code> takes no lock. Writing to the same file from two places by position is a mistake in the system design; only <code>Append</code> allows several writers.</p></div></div>
+    <div class="step"><div><h3>One object, one thread</h3><p class="sub" style="margin:0">There is no lock inside. This rule includes <code>ReadAt()</code> / <code>WriteAt()</code>.</p></div></div>
+  </div>
+  <div class="warn"><b>!</b><span><b>Programming errors (<code>RT_ASSERT</code>):</b> <code>StartUp()</code> on a started file; any call other than <code>Close()</code> and <code>IsStarted()</code> on a file that was not started; a call in a direction for which the file was not opened (<code>Write()</code> to a read-only file, <code>Read()</code> from a write-only file, <code>Seek()</code> on an append file, <code>Sync()</code> on a read-only file); a read into an empty buffer.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp()</code>, <code>Close()</code></td><td class="no">✗</td><td>The file system: directory lookup, metadata, disk.</td></tr>
+      <tr><td><code>Write()</code>, <code>WriteAt()</code>, <code>Truncate()</code>, <code>Preallocate()</code></td><td class="no">✗</td><td>Mostly it only copies to the cache; but if the cache is full or the file system is allocating space, it waits for the disk. No upper limit.</td></tr>
+      <tr><td><code>Read()</code>, <code>ReadExactly()</code>, <code>ReadAt()</code></td><td class="no">✗</td><td>If the data is not in the cache, it is read from the disk.</td></tr>
+      <tr><td><code>Sync()</code></td><td class="no">✗</td><td>Waits until the disk has written: milliseconds, in a bad case seconds.</td></tr>
+      <tr><td><code>GetSize()</code>, <code>SeekToEnd()</code></td><td class="no">✗</td><td>A system call; mostly fast, but there is no guarantee.</td></tr>
+      <tr><td><code>Seek()</code>, <code>GetPosition()</code>, <code>IsStarted()</code></td><td class="yes">✓</td><td>Reads or writes a field in the object. (Because the rest of the file is not used in an RT thread, this matters little in practice.)</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no <code>Flush()</code>?</h3><div class="why"><p>There is nothing to flush: <code>File</code> keeps no buffer. In the standard libraries flush means "hand the buffer to the OS" and is often taken for "write to the disk". Here there is one name with one meaning: <code>Sync()</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the position in the object?</h3><div class="why"><p>On Windows a read with a place given also moves the OS's file position; on POSIX it does not. Keeping the position in the object and giving the place in every call makes the two platforms the same and reduces <code>Seek()</code> to an assignment that cannot return an error.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>Creation</code> have no default?</h3><div class="why"><p>The wrong answer to "what if it exists?" is to overwrite a recording. All four options are legitimate; which one is meant should be visible in the code. Settings that were not filled in return <code>InvalidArgument</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why <code>ErrKind::NoSpace</code>?</h3><div class="why"><p>What to do when the disk is full is clear: delete old records or stop recording. That is a different reaction from "no memory or handles left" (<code>NoResources</code>); the caller must be able to tell them apart without looking at the platform code.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the end of the file not an error in <code>Read()</code>?</h3><div class="why"><p>It is the natural end of reading a file from start to finish: 0 bytes. Where it must be an error, use <code>ReadExactly()</code>; it reports missing data with <code>EndOfFile</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no relative seek?</h3><div class="why"><p>Instead of "16 back from here" you write <code>Seek(GetPosition() - 16)</code>: a little longer, but it is clear which place is meant. <code>ReadAt()</code> / <code>WriteAt()</code>, which work with a place, remove most needs for seeking anyway.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are reader and writer not separate types?</h3><div class="why"><p>The number of types would double, and a record file that updates its header later would want a third type. A call in the wrong direction is a programming error and is caught by <code>RT_ASSERT</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the path limit 255 everywhere?</h3><div class="why"><p>Linux allows 4095, Windows 260 by default. A single limit makes sure that a configuration that works on Linux brings no surprise on Windows, and it is enough to convert the path in a buffer on the stack, without the heap.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> file locking, <code>O_DIRECT</code> / unbuffered I/O, memory-mapped files, syncing only the data (<code>fdatasync</code>), temporary files, path helpers. <code>pread</code> / <code>pwrite</code>, <code>fsync</code> and a 64-bit <code>off_t</code> have not been verified on the custom OS yet.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A record file: first a header that holds the place is written, then five records; after the records have reached the disk, the header is filled in. The file is opened again, the header is read, the fourth record is fetched from its place without reading in order, and a sixth record, which does not exist, is asked for.</p>
+  <div class="codehead"><span>FileExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A record file is written: first a header that holds the place, then the records, and at the end the header is filled in.
+// The file is closed and opened again; the header is read and the wanted record is fetched from its place, without reading in order.
+// File calls can wait for the disk: this code runs in an I/O thread or in the start-up phase.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/File.h&gt;
+#include &lt;rt/os/FileSystem.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstring&gt;
+
+constexpr rt::StringView RecordPath{"rt-example-reading.rec"};
+
+// Written to the file as bytes: contains no pointer, its size is fixed.
+struct Header
+{
+    std::uint32_t Magic{0x52454331}; // "REC1"
+    std::uint32_t RecordCount{0};    // written when the file is complete; 0: a file left half done
+};
+
+struct Record
+{
+    std::uint32_t Number{0};
+    std::int32_t Value{0};
+};
+
+// Turns a trivially copyable object into the bytes that File takes and writes it; at the position or at the given place.
+template &lt;typename T&gt;
+rt::Status WriteObject(rt::os::File&amp; file, const T&amp; object)
+{
+    std::array&lt;std::byte, sizeof(T)&gt; bytes{};
+    std::memcpy(bytes.data(), &amp;object, sizeof(T));
+    return file.Write(bytes);
+}
+
+template &lt;typename T&gt;
+rt::Status ReadObjectAt(rt::os::File&amp; file, std::uint64_t offset, T&amp; object)
+{
+    std::array&lt;std::byte, sizeof(T)&gt; bytes{};
+    RT_TRY(file.ReadExactlyAt(offset, bytes)); // ErrKind::EndOfFile if the file is too short
+    std::memcpy(&amp;object, bytes.data(), sizeof(T));
+    return {};
+}
+
+rt::Status WriteRecords()
+{
+    rt::os::File file;
+    RT_TRY(file.StartUp(
+        {.Path = RecordPath, .Access = rt::os::FileAccess::Write, .Creation = rt::os::FileCreation::CreateOrTruncate}));
+    Header header;
+    RT_TRY(WriteObject(file, header)); // RecordCount is still 0
+    for (std::uint32_t number = 1; number &lt;= 5; ++number)
+    {
+        RT_TRY(WriteObject(file, Record{.Number = number, .Value = static_cast&lt;std::int32_t&gt;(number) * 100}));
+    }
+    std::printf("written: 5 records, position %ju\n", static_cast&lt;std::uintmax_t&gt;(file.GetPosition()));
+
+    RT_TRY(file.Sync()); // first the records must reach the disk, then the header may say "complete"
+    header.RecordCount = 5;
+    file.Seek(0);
+    RT_TRY(WriteObject(file, header));
+    RT_TRY(file.Sync());
+    return file.Close();
+}
+
+rt::Status ReadRecords()
+{
+    rt::os::File file;
+    RT_TRY(file.StartUp(
+        {.Path = RecordPath, .Access = rt::os::FileAccess::Read, .Creation = rt::os::FileCreation::OpenExisting}));
+    Header header;
+    RT_TRY(ReadObjectAt(file, 0, header));
+    RT_TRY_ASSIGN(const std::uint64_t size, file.GetSize());
+    std::printf("read: %u records, file of %ju bytes\n", header.RecordCount, static_cast&lt;std::uintmax_t&gt;(size));
+
+    // Record 4: its place is calculated, those before it are not read.
+    Record record;
+    RT_TRY(ReadObjectAt(file, sizeof(Header) + 3 * sizeof(Record), record));
+    std::printf("record %u: value %d\n", record.Number, record.Value);
+
+    // Record 6 does not exist: the file ends, the kind of error is EndOfFile.
+    const rt::Status beyond{ReadObjectAt(file, sizeof(Header) + 5 * sizeof(Record), record)};
+    std::printf("6. record: %s\n", beyond.HasFailedWith(rt::ErrKind::EndOfFile) ? "EndOfFile" : "unexpected result");
+    return file.Close();
+}
+
+int main()
+{
+    const bool isOk{WriteRecords().IsOk() &amp;&amp; ReadRecords().IsOk()};
+    static_cast&lt;void&gt;(rt::os::FileSystem::Remove(RecordPath)); // the example leaves no file behind
+    std::printf("%s\n", isOk ? "done" : "ERROR");
+    return isOk ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>written: 5 records, position 48
+read: 5 records, file of 48 bytes
+record 4: value 400
+6. record: EndOfFile
+done</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The header was written twice: first with a <code>RecordCount</code> of 0, then, after the records had been put on the disk with <code>Sync()</code>, with 5. If the power had been cut in between, the file would say "0 records" and the reader would know that the file is only half done: the format withstands a write cut short. With a header of 8 bytes and five records of 8 bytes the file has 48 bytes. The place of the fourth record was calculated (<code>8 + 3 × 8</code>) and the record fetched with <code>ReadExactlyAt()</code>. The record that does not exist was reported with <code>EndOfFile</code>: an ordinary result, not an exception. At the end the program deletes the file with <a href="FileSystem.html">FileSystem</a><code>::Remove()</code>.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · File · code: <code>Src/RtOs/include/rt/os/File.h</code> · <a href="index.html">All components</a></footer>
+<script>
+// The page's own model of where written bytes are. It follows the class text of rt/os/File.h: after
+// Write() the data is with the operating system (survives a crash of the process), after Sync() it is
+// on the disk (survives a power cut).
+(function () {
+  let cache = "", disk = "", position = 0, open = true, lines = [];
+  const fc = document.getElementById("fc"), fd = document.getElementById("fd"), fp = document.getElementById("fp"), fl = document.getElementById("fl");
+  function log(text) { lines.push(text); if (lines.length > 5) lines.shift(); }
+  function show(text) { return text === "" ? "(empty)" : text; }
+  function put(at, text) {
+    let content = cache;
+    while (content.length < at) content += "·";
+    return content.slice(0, at) + text + content.slice(at + text.length);
+  }
+  function draw() {
+    fc.querySelector("b").textContent = show(cache);
+    fd.querySelector("b").textContent = show(disk);
+    fp.querySelector("b").textContent = open ? String(position) : "file closed";
+    fc.className = "box" + (cache !== disk ? " off" : cache !== "" ? " on" : "");
+    fd.className = "box" + (disk !== "" ? " on" : "");
+    fl.textContent = lines.join("\n");
+  }
+  function needOpen() { if (!open) { open = true; position = 0; log("StartUp(OpenExisting) → Ok: opened again, position 0"); } }
+  function act(a) {
+    if (a === "reset") { cache = ""; disk = ""; position = 0; open = true; lines = []; }
+    else if (a === "write") {
+      needOpen();
+      if (cache.length >= 12 && position >= 12) log("the model stops here: reset");
+      else { cache = put(position, "AB"); position += 2; log("Write(\"AB\") → Ok: the data is with the OS, position " + position); }
+    }
+    else if (a === "seek") { needOpen(); position = 0; log("Seek(0): only the number in the object changed"); }
+    else if (a === "writeat") {
+      needOpen();
+      cache = put(0, "hd"); log("WriteAt(0, \"hd\") → Ok: position still " + position);
+    }
+    else if (a === "sync") {
+      needOpen();
+      disk = cache; log("Sync() → Ok: everything the OS had is on the disk");
+    }
+    else if (a === "crash") {
+      open = false; log("the process died: the data with the OS is still there and goes to the disk later");
+    }
+    else if (a === "power") {
+      const lost = cache !== disk;
+      cache = disk; open = false;
+      log(lost ? "power cut: the data without a Sync() was lost" : "power cut: nothing was lost");
+    }
+    draw();
+  }
+  document.querySelectorAll(".fm button").forEach(function (b) { b.addEventListener("click", function () { act(b.dataset.a); }); });
+  draw();
+})();
+</script>
+</body>
+</html>

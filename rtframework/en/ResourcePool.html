@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · ResourcePool</title>
+<link rel="alternate" hreflang="tr" href="../ResourcePool.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.slots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 14px 0 8px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 10px 8px; background: var(--bg2); font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.slot b { display: block; font: 700 13px var(--mono); color: var(--strong); margin-bottom: 4px }
+.slot.taken { border-color: var(--ok-line); background: var(--ok-bg) }
+.slot button { margin-top: 8px; width: 100% }
+@media (max-width: 640px) { .slots { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ResourcePool<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · RESOURCEPOOL</div>
+  <h1>Build once,<br><span class="grad">lend again and again</span></h1>
+  <p class="lead"><code>rt::ResourcePool&lt;T, N&gt;</code> constructs objects that are expensive to build once, at the start, and lends them in the run phase. Taking and giving back only changes hands: no constructor runs, the heap is not touched. The object is taken with <a href="Owned.html"><code>rt::Owned&lt;T&gt;</code></a> and goes back by itself when the scope ends.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>constructor calls in the run phase</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations in the run phase</span></div>
+    <div class="stat"><b data-count="2">0</b><span>forms: a fixed <code>N</code> or <code>StartUp(count)</code></span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/memory/ResourcePool.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/memory/ResourcePool.hpp</code> (header only), tests: <code>Src/RtBase/tests/memory/ResourcePoolTest.cpp</code>. The type that constructs the object again at every take: <a href="ObjectPool.html"><code>rt::ObjectPool</code></a>. The pool shared between threads: <a href="SharedPool.html"><code>rt::SharedPool</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub"><code>new</code> is forbidden in the run phase. But work needs an object for a short time: a frame buffer, a parser, a connection record. Building these every time is expensive, and keeping an "in use" flag by hand is easy to forget.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ a flag by hand</span><span>giving back is forgotten</span></div>
+<pre class="hl">struct Slot { Frame Value; bool IsUsed{false}; };
+std::array&lt;Slot, MaxFrames&gt; frames;
+
+Frame* frame = FindFree();     // may be nullptr
+frame-&gt;Fill(input);
+if (!Send(*frame)) { return; } // the flag stayed set: a leak
+Release(frame);</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::ResourcePool</span><span>goes back on every way out</span></div>
+<pre class="hl">rt::ResourcePool&lt;Frame, MaxFrames&gt; frames;
+
+RT_TRY_ASSIGN(rt::Owned&lt;Frame&gt; frame, frames.Acquire());
+frame-&gt;Fill(input);
+RT_TRY(Send(*frame));          // the Frame goes back to the pool even if an error is returned
+return rt::Ok();</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Take and use</button><button>Cleaning</button><button>Size at run time</button><button>Counters</button><button>On error</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/memory/ResourcePool.hpp&gt;
+
+class Recorder
+{
+public:
+    rt::Status Record(rt::Span&lt;const std::byte&gt; input)
+    {
+        RT_TRY_ASSIGN(rt::Owned&lt;Frame&gt; frame, frames.Acquire());   // NoResources: all of them are outside
+        frame-&gt;Fill(input);
+        RT_TRY(Write(*frame));
+        return rt::Ok();
+    }                                                              // the Frame goes back to the pool here
+
+private:
+    rt::ResourcePool&lt;Frame, MaxFrames&gt; frames;    // a member: the Frames are inside the Recorder, no heap
+};</pre>
+<div class="tip"><b>✓</b><span><code>MaxFrames</code> <code>Frame</code> objects are constructed once, with the default constructor, when the pool is built, and are destroyed with the pool.</span></div></div>
+    <div class="tab">
+<pre class="hl">// Without a cleaning function the object stays as its last user left it.
+rt::ResourcePool&lt;Frame, MaxFrames&gt; frames;
+
+// If one is given, it is called for every object that comes back.
+void ClearFrame(Frame&amp; frame) { frame.Clear(); }
+rt::ResourcePool&lt;Frame, MaxFrames&gt; cleanFrames{&amp;ClearFrame};
+
+// A lambda without captures works too.
+rt::ResourcePool&lt;Frame, MaxFrames&gt; lambdaFrames{[](Frame&amp; frame) { frame.Clear(); }};</pre>
+<div class="note"><b>ℹ</b><span>Cleaning runs on giving back, not on taking: an object waiting in the pool is clean, and the cost of <code>Acquire()</code> stays constant.</span></div></div>
+    <div class="tab">
+<pre class="hl">// If the capacity comes from the configuration: the only allocation is in StartUp(), the rest is the same.
+class Recorder
+{
+public:
+    rt::Status StartUp(const Config&amp; config)
+    {
+        RT_TRY(frames.StartUp(config.FrameCount));   // allocates and constructs the Frames, once
+        return rt::Ok();
+    }
+
+private:
+    rt::DynamicResourcePool&lt;Frame&gt; frames;
+};</pre>
+<div class="note"><b>ℹ</b><span><code>StartUp(0)</code> or a number above the limit returns <code>ErrKind::InvalidArgument</code>; if there is no memory, <code>ErrKind::NoResources</code>. The ownership you get from the two kinds of pool is the same type: <code>rt::Owned&lt;Frame&gt;</code>.</span></div></div>
+    <div class="tab">
+<pre class="hl">frames.GetCapacity();        // total number of objects
+frames.GetUsedCount();       // those outside right now
+frames.GetFreeCount();       // those that Acquire() can still give
+frames.IsExhausted();        // are all of them outside
+
+frames.GetPeakUsedCount();   // the most objects that were outside at the same time: size the pool by this
+frames.GetExhaustedCount();  // how many times Acquire() said "none": should be 0
+frames.ResetCounters();      // starts the two counters again</pre></div>
+    <div class="tab">
+<pre class="hl">rt::ResourcePool&lt;Frame, 1&gt; frames;
+
+auto first = frames.Acquire();
+auto second = frames.Acquire();       // error: ErrKind::NoResources, nothing changes
+
+rt::DynamicResourcePool&lt;Frame&gt; later;
+(void)later.Acquire();                // RT_ASSERT: StartUp() was not called
+(void)later.StartUp(4);
+(void)later.StartUp(4);               // RT_ASSERT: a second StartUp()
+
+// A pool destroyed while an object is outside: RT_ASSERT (fault handler, abort)</pre>
+<div class="note"><b>ℹ</b><span>A pool running out is a run-time condition and is returned as an error. The others are programming errors (<a href="FaultHandler.html">RT_ASSERT</a>).</span></div></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The pool keeps the objects in an array, and a "next free" number for each object; the free ones form a stack. Taking gives the top of the stack, giving back puts it on top: both are a few assignments without a loop. Below is an <code>rt::ResourcePool&lt;Frame, 4&gt;</code>: the results are the same as those of the C++ code.</p>
+  <div class="card">
+    <div class="controls"><button class="btn pri" id="pAcquire">Acquire()</button><button class="btn" id="pClean">Cleaning function: none</button><button class="btn" id="pReset">ResetCounters()</button></div>
+    <div class="slots" id="pSlots"></div>
+    <div class="out" id="pOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Order</h3>
+      <p class="sub" style="margin:0">A new pool gives the objects in the order 0, 1, 2, … After that, <b>the last one given back is given first</b>: its memory is most likely still in the cache.</p></div>
+    <div class="card"><h3>Memory</h3>
+      <p class="sub" style="margin:0">The objects themselves and a 4-byte number per object. In the fixed-size pool all of it is inside the pool object; <code>DynamicResourcePool</code> allocates both once, in <code>StartUp()</code>.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>The pool does not move</h3><p class="sub" style="margin:0">It can be neither copied nor moved, because every <code>Owned&lt;T&gt;</code> holds its address. It is a member or a static object; a large pool is not a local variable.</p></div></div>
+    <div class="step"><div><h3>The pool outlives what it gives</h3><p class="sub" style="margin:0">All objects must be back when it is destroyed. In a class, define the pool <b>before</b> the members that take from it: members are destroyed in reverse order.</p></div></div>
+    <div class="step"><div><h3>Single thread</h3><p class="sub" style="margin:0">The pool and the <code>Owned&lt;T&gt;</code> objects taken from it are used in the same thread. There is no lock; the pool shared between threads is a type of its own: <a href="SharedPool.html"><code>rt::SharedPool</code></a>.</p></div></div>
+    <div class="step"><div><h3>Old data stays</h3><p class="sub" style="margin:0">If you gave no cleaning function, the object you take carries the data of the one before. Either give a function, or fill the object yourself before you use it.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>If you need a clean, newly constructed object at every take (small plain data, a message), the right type is <a href="ObjectPool.html"><code>rt::ObjectPool</code></a>; <code>ResourcePool</code> is for permanent objects that are expensive to build.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Acquire()</code></td><td class="yes">✓</td><td>O(1), no loop, no constructor, no heap.</td></tr>
+      <tr><td>Giving back (<code>Owned&lt;T&gt;</code> goes out of scope)</td><td class="yes">✓</td><td>O(1) and one indirect call; plus the time of the cleaning function (your code).</td></tr>
+      <tr><td>Counters, <code>ResetCounters()</code></td><td class="yes">✓</td><td>A few reads and assignments.</td></tr>
+      <tr><td>Building a <code>ResourcePool&lt;T, N&gt;</code></td><td class="no">✗</td><td><code>N</code> constructors run: work for the start-up phase.</td></tr>
+      <tr><td><code>DynamicResourcePool::StartUp()</code></td><td class="no">✗</td><td>Allocates from the heap: only in the start-up phase.</td></tr>
+      <tr><td>The same pool from two threads</td><td class="no">✗</td><td>It has no lock.</td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:12px">Its tests: <code>ResourcePool.AcquireAndReleaseDoNotAllocate</code> and <code>DynamicResourcePool.AllocatesOnlyInStartUp</code> run 200 cycles under <a href="AllocGuard.html"><code>rt::AllocGuard</code></a> and expect 0 allocations.</p>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why are the objects constructed at the start?</h3><div class="why"><p>The cost of building is paid once, in the start-up phase; the run phase only changes hands. For those who want construction at every take there is a separate type: <a href="ObjectPool.html"><code>rt::ObjectPool</code></a>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why no lock?</h3><div class="why"><p>RtBase uses no operating system header, and the pool of a single thread should not pay for a lock. The pool shared between threads is a type of its own: <a href="SharedPool.html"><code>rt::SharedPool</code></a>; that one is lock-free too.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why two forms?</h3><div class="why"><p>A fixed <code>N</code> uses no heap at all and is enough in most places. For products whose capacity comes from the configuration there is <code>DynamicResourcePool</code>. Both use the same core and give the same <code>Owned&lt;T&gt;</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why an error when it is empty, and not a wait?</h3><div class="why"><p>Waiting needs a lock and a semaphore; this type has neither. An exhausted pool is a sizing mistake: <code>GetExhaustedCount()</code> should stay at zero, and <code>GetPeakUsedCount()</code> tells the right size.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is cleaning a function and not virtual?</h3><div class="why"><p>User types do not derive from the framework and do not carry framework hooks. A plain function given to the pool imposes nothing on <code>T</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are there no handles and generation counters?</h3><div class="why"><p>For the first version ownership is enough. The handle that catches stale access will be designed in one form, together with <code>rt::SlotMap</code> and <code>rt::StaticList</code>.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">Two buffers that are expensive to build are constructed once at the start. The program takes and releases a buffer three times, then holds both and asks for a third.</p>
+  <div class="codehead"><span>ResourcePoolExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Build expensive buffers once at the start, and only lend them while running.
+#include &lt;rt/memory/ResourcePool.hpp&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdio&gt;
+
+int constructedCount = 0;
+
+struct Buffer
+{
+    Buffer() { ++constructedCount; } // expensive construction: runs only at the start
+
+    std::array&lt;char, 256&gt; Data{};
+    std::size_t Length{0};
+};
+
+// Optional cleaning: called every time a buffer goes back to the pool.
+void ClearBuffer(Buffer&amp; buffer)
+{
+    buffer.Length = 0;
+}
+
+int main()
+{
+    rt::ResourcePool&lt;Buffer, 2&gt; buffers{&amp;ClearBuffer};
+    std::printf("buffers built at the start: %d\n", constructedCount);
+
+    for (int round = 1; round &lt;= 3; ++round)
+    {
+        auto acquired = buffers.Acquire(); // no constructor runs: a ready object is given
+        if (!acquired.IsOk())
+        {
+            return 1;
+        }
+        std::printf("turn %d: length left from the previous use %zu\n", round, (*acquired)-&gt;Length);
+        (*acquired)-&gt;Length = 100U * static_cast&lt;std::size_t&gt;(round);
+    } // the buffer goes back to the pool, ClearBuffer runs
+
+    auto first = buffers.Acquire();
+    auto second = buffers.Acquire();
+    const auto third = buffers.Acquire(); // both are outside
+    std::printf("third request: %s\n", third.HasFailedWith(rt::ErrKind::NoResources) ? "NoResources" : "taken");
+
+    std::printf("buffers built in total: %d, peak use: %zu, times exhausted: %u\n", constructedCount,
+                buffers.GetPeakUsedCount(), static_cast&lt;unsigned&gt;(buffers.GetExhaustedCount()));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>buffers built at the start: 2
+turn 1: length left from the previous use 0
+turn 2: length left from the previous use 0
+turn 3: length left from the previous use 0
+third request: NoResources
+buffers built in total: 2, peak use: 2, times exhausted: 1</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The constructor ran only twice; none of the later takes paid for construction. That the length is 0 in every turn is the work of <code>ClearBuffer</code>: if no cleaning function is given, the object comes as its previous user left it.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · ResourcePool · code: <code>Src/RtBase/include/rt/memory/ResourcePool.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: rt::ResourcePool<Frame, 4>. The same results as ResourcePool.hpp and detail/SlotStack.hpp.
+(function () {
+  const capacity = 4, inUse = capacity + 1;
+  const links = [1, 2, 3, 4];           // free slot: the free slot below it; 4 = end of the stack; 5 = in use
+  const ids = [0, 0, 0, 0];             // Frame::Id: the value written at every take
+  let top = 0, used = 0, peak = 0, exhausted = 0, cleanUp = false, nextId = 1, last = "";
+
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    let html = "";
+    for (let i = 0; i < capacity; ++i) {
+      const out = links[i] === inUse;
+      html += '<div class="slot' + (out ? " taken" : "") + '"><b>Frame ' + i + "</b>Id = " + ids[i] + "<br>" + (out ? "outside" : "in the pool") +
+        (out ? '<button class="btn" data-i="' + i + '">give back</button>' : "") + "</div>";
+    }
+    const box = document.getElementById("pSlots");
+    box.innerHTML = html;
+    box.querySelectorAll("button").forEach(function (button) {
+      button.onclick = function () {
+        const i = Number(button.dataset.i);
+        if (cleanUp) { ids[i] = 0; }
+        links[i] = top; top = i; --used;
+        last = "Frame " + i + " came back" + (cleanUp ? " (cleaned)" : "");
+        render();
+      };
+    });
+    document.getElementById("pClean").textContent = "Cleaning function: " + (cleanUp ? "yes" : "none");
+    document.getElementById("pOut").innerHTML =
+      row("last operation", last || "—") +
+      row("next Acquire()", top === capacity ? "ErrKind::NoResources" : "Frame " + top) +
+      row("GetUsedCount() · GetFreeCount()", used + " · " + (capacity - used)) +
+      row("GetPeakUsedCount()", peak) +
+      row("GetExhaustedCount()", exhausted);
+  }
+  document.getElementById("pAcquire").onclick = function () {
+    if (top === capacity) { ++exhausted; last = "Acquire(): ErrKind::NoResources"; render(); return; }
+    const i = top; top = links[i]; links[i] = inUse; ++used; if (used > peak) { peak = used; }
+    last = "Acquire(): Frame " + i + (ids[i] !== 0 ? " (the old Id = " + ids[i] + " is still there)" : "");
+    ids[i] = nextId++;
+    render();
+  };
+  document.getElementById("pClean").onclick = function () { cleanUp = !cleanUp; render(); };
+  document.getElementById("pReset").onclick = function () { peak = used; exhausted = 0; last = "ResetCounters()"; render(); };
+  render();
+})();
+</script>
+</body>
+</html>

@@ -4,14 +4,14 @@ RtTasarim.kaydet("komut", function (kap, veri, y) {
   // Cümlelerde Türkçe ve İngilizce terim karışık geçer; aynı işi anlatan sözcükler birbirinin yerine aranır.
   var ESLER = [["thread", "iş parçacığı", "iş parçacıkları"], ["process", "süreç"], ["queue", "kuyruk", "kuyruğu"], ["pool", "havuz"], ["lock", "kilit", "mutex"], ["file", "dosya"], ["network", "ağ", "socket", "tcp", "udp"],
     ["time", "zaman", "saat", "clock"], ["duration", "süre"], ["string", "metin", "text"], ["error", "hata"], ["owner", "sahip", "sahibi", "sahiplik"], ["message", "mesaj"], ["memory", "bellek", "heap"], ["directory", "dizin", "klasör"], ["buffer", "tampon"], ["log", "kayıt", "günlük"], ["wait", "bekle"], ["list", "liste"], ["timer", "zamanlayıcı", "periyodik"]].map(function (g) { return g.map(y.katla); });
-  var ORNEK = ["kilit", "ağ", "process'ler arası", "sahip", "saat", "lock-free", "dosya"];
+  var ORNEK = y.d(["kilit", "ağ", "process'ler arası", "sahip", "saat", "lock-free", "dosya"], ["lock", "network", "between processes", "owner", "clock", "lock-free", "file"]);
   var katman = null, secili = 0, sonuc = [];
   var dizin = veri.bilesenler.map(function (b) { return { b: b, ad: y.katla(b.kok + " " + b.ad), parca: y.katla(b.kok.replace(/([a-z0-9])([A-Z])/g, "$1 $2") + " " + b.ad).split(/[\s·]+/), tip: y.katla(b.tip), grup: y.katla(b.grup.ad), metin: y.katla(b.ozet) }; });
 
-  kap.innerHTML = '<div class="tsr-orta kmt"><h1>Ne arıyorsun?</h1><div class="kmt-kutu"><span aria-hidden="true">rt::</span><input id="kmtAra" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="bileşen, tip ya da yapmak istediğin iş" aria-label="Bileşenlerde ara" role="combobox" aria-expanded="true" aria-controls="kmtListe"><kbd>/</kbd></div>' +
-    '<div class="kmt-suz" role="group" aria-label="Katmana göre süz"><button type="button" data-kat="" aria-pressed="true">Hepsi <span>' + veri.bilesenler.length + "</span></button>" + veri.katmanlar.map(function (k) { return '<button type="button" class="k-' + k.id + '" data-kat="' + k.id + '" aria-pressed="false"><i></i>' + k.ad + " <span>" + k.bilesenler.length + "</span></button>"; }).join("") + "</div>" +
-    '<p class="kmt-ornek">Dene: ' + ORNEK.map(function (o) { return '<button type="button" data-ornek="' + y.kacir(o) + '">' + y.kacir(o) + "</button>"; }).join(" ") + "</p>" +
-    '<p class="kmt-sayi" aria-live="polite"></p><ul id="kmtListe" role="listbox" aria-label="Bileşenler"></ul><p class="kmt-api">' + y.api(veri, "İşlev ve üye aramak için API başvurusu") + "</p></div>";
+  kap.innerHTML = '<div class="tsr-orta kmt"><h1>' + y.d("Ne arıyorsun?", "What are you looking for?") + '</h1><div class="kmt-kutu"><span aria-hidden="true">rt::</span><input id="kmtAra" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="' + y.d("bileşen, tip ya da yapmak istediğin iş", "a component, a type or what you want to do") + '" aria-label="' + y.d("Bileşenlerde ara", "Search the components") + '" role="combobox" aria-expanded="true" aria-controls="kmtListe"><kbd>/</kbd></div>' +
+    '<div class="kmt-suz" role="group" aria-label="' + y.d("Katmana göre süz", "Filter by layer") + '"><button type="button" data-kat="" aria-pressed="true">' + y.d("Hepsi", "All") + ' <span>' + veri.bilesenler.length + "</span></button>" + veri.katmanlar.map(function (k) { return '<button type="button" class="k-' + k.id + '" data-kat="' + k.id + '" aria-pressed="false"><i></i>' + k.ad + " <span>" + k.bilesenler.length + "</span></button>"; }).join("") + "</div>" +
+    '<p class="kmt-ornek">' + y.d("Dene:", "Try:") + ' ' + ORNEK.map(function (o) { return '<button type="button" data-ornek="' + y.kacir(o) + '">' + y.kacir(o) + "</button>"; }).join(" ") + "</p>" +
+    '<p class="kmt-sayi" aria-live="polite"></p><ul id="kmtListe" role="listbox" aria-label="' + y.d("Bileşenler", "Components") + '"></ul><p class="kmt-api">' + y.api(veri, y.d("İşlev ve üye aramak için API başvurusu", "To search for functions and members: the API reference")) + "</p></div>";
   var kutu = kap.querySelector("#kmtAra"), ul = kap.querySelector("#kmtListe"), sayi = kap.querySelector(".kmt-sayi");
 
   // Sözcük başlangıcı aranır: "ağ" yazınca "bağlantı" gelmesin.
@@ -37,7 +37,7 @@ RtTasarim.kaydet("komut", function (kap, veri, y) {
     secili = 0; ciz();
   }
   function ciz() {
-    sayi.textContent = sonuc.length ? sonuc.length + " bileşen" : "Eşleşen bileşen yok. Daha kısa bir sözcük dene ya da API başvurusunda ara.";
+    sayi.textContent = sonuc.length ? sonuc.length + y.d(" bileşen", sonuc.length === 1 ? " component" : " components") : y.d("Eşleşen bileşen yok. Daha kısa bir sözcük dene ya da API başvurusunda ara.", "No component matches. Try a shorter word or search the API reference.");
     ul.innerHTML = sonuc.map(function (b, i) {
       return '<li id="kmt-' + i + '" role="option" class="k-' + b.katman.id + '"><a tabindex="-1" href="' + y.kacir(b.href) + '"><span class="kmt-sim">' + y.simge(b, 20) + '</span><b>' + y.kacir(b.kok) + "</b><small>" + y.kacir(b.katman.ad) + "</small><p>" + b.ozetHtml + "</p>" + (b.baslik ? "<code>#include &lt;" + y.kacir(b.baslik) + "&gt;</code>" : "") + "</a></li>";
     }).join("");

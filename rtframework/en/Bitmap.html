@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Bitmap</title>
+<link rel="alternate" hreflang="tr" href="../Bitmap.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+.bits { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 5px; margin: 14px 0 8px }
+.bit { appearance: none; border: 1px solid var(--line); border-radius: 7px; padding: 7px 0 5px; background: var(--bg2); font: 600 13px var(--mono); color: var(--dim); cursor: pointer }
+.bit small { display: block; font: 500 9.5px var(--mono); color: var(--dim); margin-top: 2px }
+.bit.on { border-color: var(--ok-line); background: var(--ok-bg); color: var(--strong) }
+.bit.edge { margin-left: 6px }
+.bit:hover { border-color: var(--btn-line-hover) }
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+@media (max-width: 640px) { .bits { grid-template-columns: repeat(8, minmax(0, 1fr)) } .bit.edge { margin-left: 0 } }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>Bitmap<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · BITMAP</div>
+  <h1>Which slot is occupied?<br><span class="grad">One bit per slot</span></h1>
+  <p class="lead"><code>rt::Bitmap&lt;BitCount&gt;</code> holds a fixed number of bits and quickly finds the first set or the first clear bit. Its job in the framework is to be an <b>occupancy map</b>: "is it in use" for every slot of a pool, a table or a list. Looking for a free slot does not touch the slots themselves and checks 32 slots per step.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>bit / slot</span></div>
+    <div class="stat"><b data-count="32">0</b><span>slots in one search step</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations; plain data</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/container/Bitmap.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/container/Bitmap.hpp</code> (header only), tests: <code>Src/RtBase/tests/container/BitmapTest.cpp</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">The cheapest way to remove an element from a fixed array of slots is to leave it in place and mark it "free": nothing moves, and the indices of the other elements do not change. Two questions remain: where is a free slot, and which ones are occupied? A <code>bool</code> in every slot gives the answer, but every search visits all the slots one by one.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ one bool per slot</span><span>the search visits the slots one by one</span></div>
+<pre class="hl">struct Slot { Channel Value; bool IsUsed{false}; };
+std::array&lt;Slot, MaxChannels&gt; slots;
+
+for (std::size_t i = 0; i &lt; MaxChannels; ++i)  // 256 steps
+{
+    if (!slots[i].IsUsed) { return i; }         // every step is another cache line
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::Bitmap</span><span>32 slots per step</span></div>
+<pre class="hl">std::array&lt;Channel, MaxChannels&gt; channels;
+rt::Bitmap&lt;MaxChannels&gt; inUse;
+
+const std::size_t slot = inUse.FindFirstClear(); // at most 8 steps
+// the occupancy of 256 slots is 32 bytes: a single cache line</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <p class="sub">"Not found" is not an error: the searches return <code>None</code> (one past the last index).</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Take / release a slot</button><button>Visit the occupied ones</button><button>A single bit</button><button>All together</button><button>On error</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/Bitmap.hpp&gt;
+
+class ChannelTable
+{
+public:
+    rt::Result&lt;std::size_t&gt; Acquire()
+    {
+        const std::size_t slot = inUse.FindFirstClear();
+        if (slot == inUse.None)
+        {
+            return rt::ErrKind::NoResources;   // full: a run-time condition, an error is returned
+        }
+        inUse.Set(slot);
+        return slot;
+    }
+
+    void Release(std::size_t slot)
+    {
+        RT_ASSERT(inUse.IsSet(slot));          // released twice: a programming error
+        inUse.Reset(slot);                     // O(1): nothing moves
+    }
+
+private:
+    std::array&lt;Channel, MaxChannels&gt; channels{};
+    rt::Bitmap&lt;MaxChannels&gt; inUse;             // is channels[i] in use
+};</pre></div>
+    <div class="tab">
+<pre class="hl">// Only the occupied slots, in increasing index order.
+for (std::size_t i = inUse.FindFirstSet(); i != inUse.None; i = inUse.FindNextSet(i + 1))
+{
+    channels[i].Poll();
+}
+
+// Releasing while you iterate is safe: Reset(i) does not affect the next search.
+for (std::size_t i = inUse.FindFirstSet(); i != inUse.None; i = inUse.FindNextSet(i + 1))
+{
+    if (channels[i].IsClosed())
+    {
+        inUse.Reset(i);
+    }
+}</pre>
+<div class="tip"><b>✓</b><span><code>FindNextSet(i + 1)</code> is valid at the last bit too: <code>from == BitCount</code> is accepted and returns <code>None</code>.</span></div></div>
+    <div class="tab">
+<pre class="hl">rt::Bitmap&lt;70&gt; bits;            // all 0
+
+bits.Set(5);                    // set to 1
+bits.Reset(5);                  // set to 0
+bits.Assign(5, isReady);        // depending on a bool
+if (bits.IsSet(5)) { ... }
+
+bits.GetBitCount();             // 70 (static constexpr)
+bits.None;                      // 70: "there is no such bit"</pre></div>
+    <div class="tab">
+<pre class="hl">bits.SetAll();                  // all 1
+bits.ResetAll();                // all 0
+
+bits.GetSetCount();             // how many bits are 1 (how many slots are occupied)
+bits.IsAnySet();                // is at least one of them 1
+bits.IsAllSet();                // are all of them 1 ("full")
+
+if (bits == otherBits) { ... }  // are the bits the same
+
+// constexpr: works at compile time too.
+static constexpr rt::Bitmap&lt;8&gt; Reserved = [] { rt::Bitmap&lt;8&gt; b; b.Set(0); b.Set(7); return b; }();</pre></div>
+    <div class="tab">
+<pre class="hl">rt::Bitmap&lt;70&gt; bits;
+
+bits.Set(70);            // RT_ASSERT: index &lt; BitCount  -&gt; fault handler, abort
+bits.IsSet(95);          // RT_ASSERT (inside the last word but outside the map)
+bits.FindNextSet(71);    // RT_ASSERT: from &lt;= BitCount
+
+bits.FindFirstSet();     // if there is no 1 at all: None (NOT an error)
+bits.FindNextSet(70);    // None (NOT an error)</pre>
+<div class="note"><b>ℹ</b><span>A wrong index is a programming error (<a href="FaultHandler.html">RT_ASSERT</a>). "No free slot" is a run-time condition: seeing <code>None</code> and turning it into an <code>rt::Status</code> error is the caller's job.</span></div></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The bits are stored in 32-bit words. A search looks at each word once; a single processor instruction finds the first bit inside the word (<code>std::countr_zero</code>). Below is an <code>rt::Bitmap&lt;40&gt;</code>: click the bits; the results are the same as those of the C++ code.</p>
+  <div class="card">
+    <div class="controls"><button class="btn" id="bAll">SetAll()</button><button class="btn" id="bNone">ResetAll()</button><button class="btn pri" id="bAcquire">Take a free slot: Set(FindFirstClear())</button></div>
+    <div class="bits" id="bits"></div>
+    <div class="out" id="bitOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Memory</h3>
+      <p class="sub" style="margin:0"><code>BitCount</code> is rounded up to 32: 1–32 bits take 4 bytes, 33–64 bits 8 bytes, 256 bits 32 bytes. The bits of the last word that do not belong to the map are <b>always kept at 0</b>; that is why counting and comparing need no special case.</p></div>
+    <div class="card"><h3>Cost of a search</h3>
+      <p class="sub" style="margin:0">At most <code>BitCount / 32</code> steps (rounded up): 8 for 256 slots, 32 for 1024 slots. The upper bound is known at compile time. Single-bit operations are O(1).</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>The map and the slots change together</h3><p class="sub" style="margin:0">The bit is only a mark; constructing and destroying what the slot holds is the owner's job. Change both in the same function, in the same order.</p></div></div>
+    <div class="step"><div><h3><code>None</code> is checked after every search</h3><p class="sub" style="margin:0">Calling <code>Set(None)</code> without a check is an index error and ends in <code>RT_ASSERT</code>.</p></div></div>
+    <div class="step"><div><h3>It is not atomic</h3><p class="sub" style="margin:0">"Find and mark" is two separate steps. If several threads use it, it is called under the owner's lock (<code>rt::os::Mutex</code>).</p></div></div>
+    <div class="step"><div><h3>The size is a named constant</h3><p class="sub" style="margin:0"><code>rt::Bitmap&lt;MaxChannels&gt;</code>; the same constant as the array of slots, not a bare number.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>It is not a general-purpose set of flags: for named flags use an <code>enum class</code> and <code>operator|</code> (coding guide, Naming). This class is for bits that are many and are accessed by index.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>IsSet</code>, <code>Set</code>, <code>Reset</code>, <code>Assign</code></td><td class="yes">✓</td><td>O(1): one mask operation in one word.</td></tr>
+      <tr><td><code>FindFirstSet</code>, <code>FindFirstClear</code>, <code>FindNextSet</code>, <code>FindNextClear</code></td><td class="yes">✓</td><td>At most <code>BitCount / 32</code> steps; the upper bound is known at compile time, no heap.</td></tr>
+      <tr><td><code>GetSetCount</code>, <code>IsAnySet</code>, <code>IsAllSet</code>, <code>SetAll</code>, <code>ResetAll</code>, <code>==</code></td><td class="yes">✓</td><td>The same upper bound: as many steps as there are words.</td></tr>
+      <tr><td>The same map from two threads</td><td class="no">✗</td><td>It has no lock and is not atomic; the owner's lock is needed.</td></tr>
+      <tr><td>From an interrupt handler</td><td class="no">✗</td><td>The same reason: the handler can come in the middle of a thread's "read-modify-write" step.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why not <code>std::bitset</code>?</h3><div class="why"><p><code>std::bitset</code> has no search for "the first 1 bit" or "the first 0 bit"; you have to call <code>test()</code> one by one, and that throws an exception when out of range. This search is the real job of an occupancy map.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a 32-bit word?</h3><div class="why"><p>Every target (32-bit microcontrollers included) handles it with a single instruction, and the memory layout is the same on every platform. A 64-bit word would gain something only on 64-bit targets, and only in large maps.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why <code>None</code> and not a <code>Result</code>?</h3><div class="why"><p>"No free slot" or "no other occupied slot" is not a fault but the ordinary end of a loop. A <code>Result</code> would carry an error object at every step. If it has to become an error (a full pool), the caller, who knows what it means, does that.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why no iterator for visiting?</h3><div class="why"><p>A <code>FindFirstSet</code> / <code>FindNextSet</code> loop is three lines and lets you change bits while you iterate. An iterator would make that case unclear. It will be added if a real need appears.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is it not atomic?</h3><div class="why"><p>RtBase uses no operating system header, and "find and mark" is not a single atomic step: a lock-free version is a design of its own (ABA, retries). For the Bitmap the owner's lock is enough; lock-free slot management is in <a href="SharedPool.html"><code>rt::SharedPool</code></a>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are the names <code>Set</code> / <code>Reset</code>?</h3><div class="why"><p>In containers <code>Clear</code> means "remove everything" (<code>StaticVector::Clear()</code>). Calling the clearing of one bit <code>Reset</code> avoids confusion; it is also the name in <code>std::bitset</code>.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">The occupied/free state of 12 communication channels is held in 12 bits. The program allocates the first free channel, releases one channel and visits the occupied ones.</p>
+  <div class="codehead"><span>BitmapExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Track which of 12 communication channels are occupied, with one bit each.
+#include &lt;rt/container/Bitmap.hpp&gt;
+
+#include &lt;cstdio&gt;
+
+using ChannelMap = rt::Bitmap&lt;12&gt;;
+
+// Allocates the first free channel; returns None if all are occupied.
+std::size_t AllocateChannel(ChannelMap&amp; busy)
+{
+    const std::size_t channel = busy.FindFirstClear();
+    if (channel != busy.None)
+    {
+        busy.Set(channel);
+    }
+    return channel;
+}
+
+void Print(const ChannelMap&amp; busy)
+{
+    std::printf("occupied channels:");
+    for (std::size_t channel = busy.FindFirstSet(); channel != busy.None; channel = busy.FindNextSet(channel + 1))
+    {
+        std::printf(" %zu", channel);
+    }
+    std::printf("  (%zu / %zu)\n", busy.GetSetCount(), busy.GetBitCount());
+}
+
+int main()
+{
+    ChannelMap busy;
+    busy.Set(0);
+    busy.Set(1);
+    busy.Set(5);
+    Print(busy);
+
+    std::printf("allocated: %zu\n", AllocateChannel(busy)); // 0 and 1 are occupied: 2
+    std::printf("allocated: %zu\n", AllocateChannel(busy)); // 3
+
+    busy.Reset(1);                                        // channel 1 released
+    std::printf("allocated: %zu\n", AllocateChannel(busy)); // the smallest free number is 1 again
+    Print(busy);
+
+    busy.SetAll();
+    std::printf("when all are occupied: %s\n", AllocateChannel(busy) == busy.None ? "no channel" : "a channel");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>occupied channels: 0 1 5  (3 / 12)
+allocated: 2
+allocated: 3
+allocated: 1
+occupied channels: 0 1 2 3 5  (5 / 12)
+when all are occupied: no channel</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> <code>FindFirstClear</code> gives the smallest free number; that is why channel 1, just released, was allocated again at once. When there is no free bit the search returns <code>None</code>: loops and checks are written with this value.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Bitmap · code: <code>Src/RtBase/include/rt/container/Bitmap.hpp</code> · <a href="index.html">All components</a></footer>
+
+<script>
+"use strict";
+// Model: rt::Bitmap<40>, two words of 32 bits; 8 bits of the last word are used. The same results as Bitmap.hpp.
+(function () {
+  const bitCount = 40, bitsPerWord = 32;
+  const bits = new Array(bitCount).fill(false);
+  [0, 1, 2, 5, 33].forEach(function (i) { bits[i] = true; });
+
+  function findNext(from, wanted) {
+    for (let i = from; i < bitCount; ++i) { if (bits[i] === wanted) { return i; } }
+    return bitCount; // None
+  }
+  function show(index) { return index === bitCount ? "None (" + bitCount + ")" : String(index); }
+  function wordHex(word) {
+    let value = 0;
+    for (let i = 0; i < bitsPerWord; ++i) {
+      const index = word * bitsPerWord + i;
+      if (index < bitCount && bits[index]) { value += Math.pow(2, i); }
+    }
+    return "0x" + value.toString(16).padStart(8, "0");
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+
+  function render() {
+    let html = "";
+    for (let i = 0; i < bitCount; ++i) {
+      html += '<button class="bit' + (bits[i] ? " on" : "") + '" data-i="' + i + '">' + (bits[i] ? 1 : 0) + "<small>" + i + "</small></button>";
+    }
+    const box = document.getElementById("bits");
+    box.innerHTML = html;
+    box.querySelectorAll(".bit").forEach(function (button) {
+      button.onclick = function () { const i = Number(button.dataset.i); bits[i] = !bits[i]; render(); };
+    });
+    const setCount = bits.filter(Boolean).length;
+    const firstSet = findNext(0, true);
+    document.getElementById("bitOut").innerHTML =
+      row("words", "words[0] = " + wordHex(0) + " · words[1] = " + wordHex(1)) +
+      row("GetSetCount()", setCount) +
+      row("FindFirstSet()", show(firstSet)) +
+      row("FindNextSet(first + 1)", firstSet === bitCount ? "—" : show(findNext(firstSet + 1, true))) +
+      row("FindFirstClear()", show(findNext(0, false))) +
+      row("IsAnySet() · IsAllSet()", (setCount > 0) + " · " + (setCount === bitCount));
+  }
+
+  document.getElementById("bAll").onclick = function () { bits.fill(true); render(); };
+  document.getElementById("bNone").onclick = function () { bits.fill(false); render(); };
+  document.getElementById("bAcquire").onclick = function () {
+    const slot = findNext(0, false);
+    if (slot !== bitCount) { bits[slot] = true; }
+    render();
+  };
+  render();
+})();
+</script>
+</body>
+</html>

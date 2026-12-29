@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · FixedString</title>
+<link rel="alternate" hreflang="tr" href="../FixedString.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.cells { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 6px; margin: 14px 0 8px }
+.cell { border: 1px solid var(--line); border-radius: 9px; padding: 8px 2px; background: var(--bg2); text-align: center; font: 500 11px var(--mono); color: var(--dim); min-width: 0 }
+.cell b { display: block; font: 700 15px var(--mono); color: var(--strong); min-height: 22px }
+.cell.used { border-color: var(--ok-line); background: var(--ok-bg) }
+.cell.end { border-color: var(--busy-line) }
+.textin { flex: 1 1 180px; min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>FixedString<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · FIXEDSTRING</div>
+  <h1>Text without the heap,<br><span class="grad">never cut silently</span></h1>
+  <p class="lead"><code>rt::FixedString&lt;N&gt;</code> is a text of at most <code>N</code> characters, held inside the object. It always ends with <code>'\0'</code>, so it goes straight to C interfaces. Text that does not fit is either an error the caller sees, or is cut on purpose by a function whose name says "truncated".</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>heap allocations</span></div>
+    <div class="stat"><b data-count="33">0</b><span>byte: <code>FixedString&lt;31&gt;</code></span></div>
+    <div class="stat"><b data-count="2">0</b><span>ways: return an error, or truncate by name</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/text/FixedString.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/text/FixedString.hpp</code> (header only), tests: <code>Src/RtBase/tests/text/FixedStringTest.cpp</code>. The type that turns numbers into text: <a href="TextBuilder.html"><code>rt::TextBuilder</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Real-time code has no <code>std::string</code>, because it uses the heap. The <code>char</code> array that remains is open to two mistakes: text that does not fit is cut unnoticed, and the terminator is forgotten.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ char array</span><span>cut, and nobody knows</span></div>
+<pre class="hl">char name[16];
+std::strncpy(name, input, sizeof(name));
+// if input has 16 characters or more:
+//  - the name is cut, no error
+//  - '\0' was not written: the reader runs past the end
+OpenDevice(name);</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::FixedString</span><span>text that does not fit is an error</span></div>
+<pre class="hl">rt::FixedString&lt;15&gt; name;
+RT_TRY(name.Assign(input));
+// if it did not fit, we do not get here:
+// the caller sees ErrKind::NoResources
+
+OpenDevice(name.GetCString());   // always ends with '\0'</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Build</button><button>Append</button><button>Truncate on purpose</button><button>Read and compare</button><button>On error</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/text/FixedString.hpp&gt;
+
+rt::FixedString&lt;31&gt; empty;                 // empty
+rt::FixedString&lt;31&gt; name{"pump-left"};     // constant text: its length is checked at compile time
+
+// Text whose length is known at run time: an error if it does not fit.
+RT_TRY_ASSIGN(const rt::FixedString&lt;31&gt; label, rt::FixedString&lt;31&gt;::From(input));
+
+// Or truncate on purpose.
+const auto shortLabel = rt::FixedString&lt;31&gt;::FromTruncated(input);
+
+// A copy from a smaller capacity to a larger one always fits, no check is needed.
+rt::FixedString&lt;63&gt; wide{name};</pre></div>
+    <div class="tab">
+<pre class="hl">rt::FixedString&lt;31&gt; path{"/dev/"};
+
+RT_TRY(path.Append("ttyS"));       // if it does not fit: NoResources, path does not change
+RT_TRY(path.PushBack('0'));        // a single character
+
+RT_TRY(path.Assign("/dev/null"));  // replace the text; if it does not fit, the old text stays
+
+path.PopBack();                    // remove the last character
+path.Shorten(4);                   // keep the first 4 characters: "/dev"
+path.Clear();                      // make it empty</pre>
+<div class="tip"><b>✓</b><span><code>Append</code> and <code>Assign</code> write either all of it or none of it: no half-written path or name can appear.</span></div></div>
+    <div class="tab">
+<pre class="hl">rt::FixedString&lt;63&gt; line{"state: "};
+
+// Writes what fits, returns the number of bytes it could not write.
+const std::size_t cutCount{line.AppendTruncated(longMessage)};
+if (cutCount &gt; 0)
+{
+    ++truncatedLineCount;          // count it if you like; the text is valid either way
+}
+
+// Truncating while replacing:
+const std::size_t lost{line.AssignTruncated(longMessage)};</pre>
+<div class="tip"><b>✓</b><span>Truncation does not split a UTF-8 character: if one byte is left for <code>é</code> (2 bytes), the whole character stays out.</span></div></div>
+    <div class="tab">
+<pre class="hl">const rt::FixedString&lt;15&gt; name{"pump"};
+
+name.size();            // 4      (constant time; no strlen)
+name.GetFreeCount();    // 11
+name.GetCString();      // "pump" + '\0': for C interfaces
+name[0];                // 'p'    (out of range: RT_ASSERT)
+name.StartsWith("pu");  // true
+
+rt::StringView view = name;        // converts to a view by itself
+for (const char character : name) { /* ... */ }
+
+name == "pump";                               // true
+name == rt::FixedString&lt;63&gt;{"pump"};          // true: a different capacity does not matter
+name &lt; rt::FixedString&lt;15&gt;{"valve"};          // true: byte order</pre></div>
+    <div class="tab">
+<pre class="hl">rt::FixedString&lt;4&gt; code{"pumps"};       // DOES NOT COMPILE: the constant text does not fit
+rt::FixedString&lt;8&gt; text{view};          // DOES NOT COMPILE: use From() or FromTruncated()
+code.Append("x");                       // DOES NOT COMPILE (warning = error): the returned Status cannot be thrown away
+
+rt::FixedString&lt;4&gt; name{"abc"};
+name.Append("de");                      // ErrKind::NoResources, name is still "abc"
+name.Append(rt::StringView("a\0b", 3)); // ErrKind::InvalidArgument: there is a '\0' inside
+
+name[3];                                // RT_ASSERT: index &lt; length
+rt::FixedString&lt;4&gt;{}.PopBack();         // RT_ASSERT: length &gt; 0</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">Inside there are an array of <code>N + 1</code> bytes and a length. After every change <code>'\0'</code> is written right after the text. Below is an <code>rt::FixedString&lt;8&gt;</code>: type a text, choose a function. The results are the same as those of the C++ code (the text is counted in UTF-8 bytes).</p>
+  <div class="card">
+    <div class="controls"><input class="textin" id="fText" value="pump" aria-label="Text to append"><button class="btn pri" id="fAppend">Append()</button><button class="btn" id="fTrunc">AppendTruncated()</button><button class="btn" id="fClear">Clear()</button></div>
+    <div class="cells" id="fCells"></div>
+    <div class="out" id="fOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Memory</h3>
+      <p class="sub" style="margin:0">The length is held in the smallest type that is enough for the capacity: 1 byte up to 255 characters. <code>FixedString&lt;31&gt;</code> is 31 + 1 + 1 = 33 bytes; if the object has to fit in 32 bytes, write <code>FixedString&lt;30&gt;</code>.</p></div>
+    <div class="card"><h3>Plain data</h3>
+      <p class="sub" style="margin:0">The object can be copied with <code>memcpy</code> and can be a field of a message. The bytes after the terminator are not cleared; use <code>==</code>, not a byte-by-byte comparison.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>The returned <code>Status</code> is checked</h3><p class="sub" style="margin:0"><code>Append</code>, <code>Assign</code>, <code>PushBack</code> and <code>From</code> can return an error: pass it up with <code>RT_TRY</code> or handle it yourself. Throwing it away is a compile error.</p></div></div>
+    <div class="step"><div><h3>Truncating is a decision</h3><p class="sub" style="margin:0">In texts such as an identifier, a path or a command, truncation causes a real error: use <code>Append</code>. Where "as much as fits is enough", as in a log line, use <code>AppendTruncated</code>.</p></div></div>
+    <div class="step"><div><h3><code>N</code> is the number of characters</h3><p class="sub" style="margin:0">Do not reserve room for the terminator: <code>FixedString&lt;15&gt;</code> takes 15 characters. Letters outside ASCII take 2 bytes or more in UTF-8; the capacity counts bytes.</p></div></div>
+    <div class="step"><div><h3>A view does not outlive the text</h3><p class="sub" style="margin:0"><code>GetCString()</code> and <code>StringView</code> look into the text; they are invalid once the text changes or is destroyed.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>size()</code>, <code>GetCString()</code>, <code>[]</code>, <code>GetView()</code></td><td class="yes">✓</td><td>Constant time; the length is stored.</td></tr>
+      <tr><td><code>Append</code>, <code>Assign</code>, <code>From</code> and their truncating forms</td><td class="yes">✓</td><td>A copy of as many bytes as the added text has; no heap. The worst-case time is bounded by the capacity.</td></tr>
+      <tr><td><code>PushBack</code>, <code>PopBack</code>, <code>Shorten</code>, <code>Clear</code></td><td class="yes">✓</td><td>A few assignments.</td></tr>
+      <tr><td><code>==</code>, <code>&lt;</code></td><td class="yes">✓</td><td>At most a comparison over the length of the shorter text.</td></tr>
+      <tr><td>Copying</td><td class="yes">✓</td><td>The whole buffer is copied: <code>N + 1</code> bytes and the length.</td></tr>
+      <tr><td>The same object from two threads</td><td class="no">✗</td><td>No lock; as with every container, a single thread or the owner's lock.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why two separate functions?</h3><div class="why"><p>If the only function "always truncated", a cut file name would be used unnoticed; if it "always failed", every log line would write its own truncation. Two names make truncation something the caller chooses knowingly.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why always <code>'\0'</code>?</h3><div class="why"><p><code>open()</code>, task names and most driver interfaces want C text. With the terminator always in place no copy is needed, and a "forgotten" terminator cannot happen. The price is one byte.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is <code>N</code> the number of characters and not of bytes?</h3><div class="why"><p>Someone who writes "a name of 15 characters" expects 15 characters. If <code>N</code> were the total number of bytes, 14 would be the limit: an invitation to an off-by-one error.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is text with a <code>'\0'</code> inside refused?</h3><div class="why"><p>Someone who reads with <code>GetCString()</code> would see only the first part of the text; the length and the content would not agree.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why <code>GetCString()</code> and not <code>c_str()</code>?</h3><div class="why"><p>The coding guide leaves only the names the standard library and the range-based loop look for (<code>size</code>, <code>data</code>, <code>begin</code>…) in lower case; every other function is PascalCase.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is UTF-8 not validated?</h3><div class="why"><p>Validation means scanning the whole text at every append. Text is carried as a sequence of bytes; only the cut is moved to a character boundary, because half a character looks broken in every reader.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A type for device names of 12 characters is defined. The name is built piece by piece; for a name that does not fit, first the way that gives an error is shown, then the way that truncates on purpose.</p>
+  <div class="codehead"><span>FixedStringExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Build a device name without the heap; you decide what happens to text that does not fit.
+#include &lt;rt/text/FixedString.hpp&gt;
+
+#include &lt;cstdio&gt;
+
+using DeviceName = rt::FixedString&lt;12&gt;; // at most 12 characters (+ terminator)
+
+rt::Result&lt;DeviceName&gt; MakeDeviceName(rt::StringView family, char unit)
+{
+    DeviceName name;
+    RT_TRY(name.Append(family)); // if it does not fit, nothing is written and the error goes up
+    RT_TRY(name.PushBack('-'));
+    RT_TRY(name.PushBack(unit));
+    return name;
+}
+
+int main()
+{
+    const auto gyro = MakeDeviceName("gyro", 'A');
+    if (gyro.IsOk())
+    {
+        std::printf("name: %s (%zu characters, %zu free)\n", gyro-&gt;GetCString(), gyro-&gt;size(), gyro-&gt;GetFreeCount());
+    }
+
+    const auto tooLong = MakeDeviceName("magnetometer", 'B');
+    std::printf("was the long name built: %s\n", tooLong.IsOk() ? "yes" : "no, it did not fit");
+
+    // A text that may be cut (a label on a screen, for example): it says how many characters were lost.
+    DeviceName label;
+    const std::size_t cutCount = label.AppendTruncated("magnetometer-B");
+    std::printf("label: %s (%zu characters cut)\n", label.GetCString(), cutCount);
+
+    // Comparison: the capacities may differ, the texts are equal if their content is the same.
+    const rt::FixedString&lt;32&gt; other{"gyro-A"};
+    std::printf("same as gyro-A: %s\n", (gyro.IsOk() &amp;&amp; *gyro == other) ? "yes" : "no");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>name: gyro-A (6 characters, 6 free)
+was the long name built: no, it did not fit
+label: magnetometer (2 characters cut)
+same as gyro-A: yes</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> <code>Append</code> writes nothing when the text does not fit, and returns the error; <code>RT_TRY</code> passes it up. For text that may be cut there is <code>AppendTruncated</code>, which says how many characters it cut. The caller decides which of the two it will be.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · FixedString · code: <code>Src/RtBase/include/rt/text/FixedString.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: rt::FixedString<8>. The same results as FixedString.hpp and detail/TextOps.h.
+(function () {
+  const capacity = 8;
+  const encoder = new TextEncoder(), decoder = new TextDecoder();
+  let bytes = [];                       // the bytes of the text (without the terminator)
+  let last = "";
+
+  function isContinuation(byte) { return (byte & 0xC0) === 0x80; }
+  function measureUntilNul(input) { const at = input.indexOf(0); return at < 0 ? input.length : at; }
+  function measureFit(input, room) {    // TextOps::MeasureFit
+    if (input.length <= room) { return input.length; }
+    let count = room, steps = 0;
+    while (count > 0 && steps < 3 && isContinuation(input[count])) { --count; ++steps; }
+    return isContinuation(input[count]) ? room : count;
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function show(byte) { return byte >= 0x20 && byte < 0x7F ? String.fromCharCode(byte) : byte.toString(16).toUpperCase().padStart(2, "0"); }
+  function render() {
+    let html = "";
+    for (let i = 0; i <= capacity; ++i) {
+      const used = i < bytes.length, end = i === bytes.length;
+      html += '<div class="cell' + (used ? " used" : "") + (end ? " end" : "") + '"><b>' + (used ? show(bytes[i]) : end ? "\\0" : "") + "</b>" + i + "</div>";
+    }
+    document.getElementById("fCells").innerHTML = html;
+    const span = document.createElement("span");
+    span.textContent = '"' + decoder.decode(new Uint8Array(bytes)) + '"';
+    document.getElementById("fOut").innerHTML =
+      row("last operation", last || "—") +
+      row("GetCString()", span.innerHTML) +
+      row("size() · GetFreeCount()", bytes.length + " · " + (capacity - bytes.length));
+  }
+  function input() { return Array.from(encoder.encode(document.getElementById("fText").value)); }
+  document.getElementById("fAppend").onclick = function () {
+    const added = input();
+    if (measureUntilNul(added) !== added.length) { last = "Append(): ErrKind::InvalidArgument, the text did not change"; }
+    else if (added.length > capacity - bytes.length) { last = "Append(): ErrKind::NoResources, the text did not change"; }
+    else { bytes = bytes.concat(added); last = "Append(): Ok, " + added.length + " bytes appended"; }
+    render();
+  };
+  document.getElementById("fTrunc").onclick = function () {
+    const added = input();
+    const usable = added.slice(0, measureUntilNul(added));
+    const kept = measureFit(usable, capacity - bytes.length);
+    bytes = bytes.concat(usable.slice(0, kept));
+    last = "AppendTruncated(): " + kept + " bytes appended, returned value " + (added.length - kept);
+    render();
+  };
+  document.getElementById("fClear").onclick = function () { bytes = []; last = "Clear()"; render(); };
+  render();
+})();
+</script>
+</body>
+</html>

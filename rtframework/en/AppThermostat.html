@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Example application · Tank heating control</title>
+<link rel="alternate" hreflang="tr" href="../AppThermostat.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.app { display: grid; gap: 12px }
+.app .svgwrap { overflow-x: auto }
+.app svg { width: 100%; min-width: 640px; height: auto; display: block }
+.app .row { display: flex; flex-wrap: wrap; gap: 8px }
+.app .say { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 44px; overflow-wrap: anywhere }
+.app text { font-family: var(--mono); font-size: 11.5px; fill: var(--ink) }
+.app .muted, .app .ax { fill: var(--muted) }
+.app .tm { fill: var(--busy) }
+.app .box { fill: var(--inset); stroke: var(--line) }
+.app .tp { fill: var(--info-bg); stroke: var(--info-line) }
+.app .path { fill: none; stroke: var(--line); stroke-width: 2 }
+.app .on.path { stroke: var(--info); stroke-width: 3 }
+.app .on.path.back { stroke: var(--ok) }
+.app .on.box { stroke: var(--info); stroke-width: 2 }
+.app .on.tp { stroke: var(--info); stroke-width: 2.5 }
+.app .grid { stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 5 }
+.app .axis { stroke: var(--muted); stroke-width: 1.5 }
+.app .heat { fill: var(--busy-bg); stroke: none }
+.app .temp { fill: none; stroke: var(--ok); stroke-width: 2.5; stroke-linejoin: round }
+.app .dot { fill: var(--ok) }
+.app .target { stroke: var(--info); stroke-width: 1.5; stroke-dasharray: 7 5 }
+.app .band { stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 3 5 }
+.app .mark { stroke: var(--dom); stroke-width: 1.5; stroke-dasharray: 4 4 }
+.app .fail { stroke: var(--err); stroke-width: 1.5; stroke-dasharray: 4 4 }
+.app .lbl { fill: var(--dom) } .app .lbl.t { fill: var(--info) } .app .lbl.b { fill: var(--muted) } .app .lbl.f { fill: var(--err) }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted) }
+.legend i { display: inline-block; width: 22px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: middle }
+.applinks { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>core<span> · </span>example 1<small>v0.1</small></a>
+  <a href="#story">Scenario</a><a href="#arch">Architecture</a><a href="#tour">Code tour</a><a href="#notes">Design notes</a><a href="#try">Try it</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTCORE · EXAMPLE APPLICATION 1</div>
+  <h1>Tank heating control:<br><span class="grad">four components, zero mutexes</span></h1>
+  <p class="lead">A small control application with one process that uses all parts of <a href="ActiveObject.html">ActiveObject</a> together: a simulated tank, a controller with hysteresis, an operator panel and a recorder. Commands, two kinds of timer, two topics, request / reply and <code>System</code> in the same program.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="4">0</b><span>component = 4 thread</span></div><div class="stat"><b data-count="2">0</b><span>topic</span></div><div class="stat"><b data-count="2">0</b><span>timer</span></div><div class="stat"><b data-count="0">0</b><span>mutexes, shared data</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtCore/examples/AppThermostatExample.cpp</code>; <code>ctest</code> runs the program every time and compares its output with this page. The other example application: <a href="AppRecorder.html">recording with two processes</a>. The pages of the parts: <a href="ActiveObject.html">ActiveObject</a>, <a href="ReplyTo.html">ReplyTo</a>, <a href="Topic.html">Topic</a>.</span></div>
+</section>
+
+<section id="story">
+  <div class="eyebrow">01 · SCENARIO</div>
+  <h2>What does the application do?</h2>
+  <p class="sub">A water tank stands at 20 °C. The operator sets the target to 40 °C. The controller switches the heater on; it switches it off when the target is reached and on again when the temperature has dropped by 3 °C. In step 40 the sensor fails: the readings stop, and the heater was left on. The controller's watchdog timer runs out 300 ms later; the controller goes into <b>Fault</b> mode and switches the heater off.</p>
+  <div class="card app">
+    <div class="svgwrap"><svg viewBox="0 0 720 300" role="img" aria-label="Temperature and heater, step by step">
+  <rect class="heat" x="52.0" y="20" width="193.0" height="230"/><rect class="heat" x="341.5" y="20" width="27.6" height="230"/><rect class="heat" x="451.8" y="20" width="27.6" height="230"/><rect class="heat" x="562.1" y="20" width="110.3" height="230"/><line class="grid" x1="52" y1="230.8" x2="700" y2="230.8"/><text class="ax" x="46" y="234.8" text-anchor="end">20 °C</text><line class="grid" x1="52" y1="182.9" x2="700" y2="182.9"/><text class="ax" x="46" y="186.9" text-anchor="end">25 °C</text><line class="grid" x1="52" y1="135.0" x2="700" y2="135.0"/><text class="ax" x="46" y="139.0" text-anchor="end">30 °C</text><line class="grid" x1="52" y1="87.1" x2="700" y2="87.1"/><text class="ax" x="46" y="91.1" text-anchor="end">35 °C</text><line class="grid" x1="52" y1="39.2" x2="700" y2="39.2"/><text class="ax" x="46" y="43.2" text-anchor="end">40 °C</text>
+  <line class="target" x1="52" y1="39.2" x2="700" y2="39.2"/><text class="lbl t" x="60" y="33.2">target 40.0 °C</text>
+  <line class="band" x1="52" y1="67.9" x2="700" y2="67.9"/><text class="lbl b" x="253" y="82.9">37.0 °C: heat again</text>
+  <polyline class="temp" points="52.0,235.6 65.8,221.2 79.6,206.9 93.4,192.5 107.1,178.1 120.9,163.8 134.7,149.4 148.5,135.0 162.3,120.6 176.1,106.2 189.9,91.9 203.7,77.5 217.4,63.1 231.2,48.8 245.0,34.4 258.8,39.2 272.6,44.0 286.4,48.8 300.2,53.5 314.0,58.3 327.7,63.1 341.5,67.9 355.3,53.5 369.1,39.2 382.9,44.0 396.7,48.8 410.5,53.5 424.3,58.3 438.0,63.1 451.8,67.9 465.6,53.5 479.4,39.2 493.2,44.0 507.0,48.8 520.8,53.5 534.6,58.3 548.3,63.1 562.1,67.9 575.9,53.5"/><circle class="dot" cx="52.0" cy="235.6" r="2.4"/><circle class="dot" cx="65.8" cy="221.2" r="2.4"/><circle class="dot" cx="79.6" cy="206.9" r="2.4"/><circle class="dot" cx="93.4" cy="192.5" r="2.4"/><circle class="dot" cx="107.1" cy="178.1" r="2.4"/><circle class="dot" cx="120.9" cy="163.8" r="2.4"/><circle class="dot" cx="134.7" cy="149.4" r="2.4"/><circle class="dot" cx="148.5" cy="135.0" r="2.4"/><circle class="dot" cx="162.3" cy="120.6" r="2.4"/><circle class="dot" cx="176.1" cy="106.2" r="2.4"/><circle class="dot" cx="189.9" cy="91.9" r="2.4"/><circle class="dot" cx="203.7" cy="77.5" r="2.4"/><circle class="dot" cx="217.4" cy="63.1" r="2.4"/><circle class="dot" cx="231.2" cy="48.8" r="2.4"/><circle class="dot" cx="245.0" cy="34.4" r="2.4"/><circle class="dot" cx="258.8" cy="39.2" r="2.4"/><circle class="dot" cx="272.6" cy="44.0" r="2.4"/><circle class="dot" cx="286.4" cy="48.8" r="2.4"/><circle class="dot" cx="300.2" cy="53.5" r="2.4"/><circle class="dot" cx="314.0" cy="58.3" r="2.4"/><circle class="dot" cx="327.7" cy="63.1" r="2.4"/><circle class="dot" cx="341.5" cy="67.9" r="2.4"/><circle class="dot" cx="355.3" cy="53.5" r="2.4"/><circle class="dot" cx="369.1" cy="39.2" r="2.4"/><circle class="dot" cx="382.9" cy="44.0" r="2.4"/><circle class="dot" cx="396.7" cy="48.8" r="2.4"/><circle class="dot" cx="410.5" cy="53.5" r="2.4"/><circle class="dot" cx="424.3" cy="58.3" r="2.4"/><circle class="dot" cx="438.0" cy="63.1" r="2.4"/><circle class="dot" cx="451.8" cy="67.9" r="2.4"/><circle class="dot" cx="465.6" cy="53.5" r="2.4"/><circle class="dot" cx="479.4" cy="39.2" r="2.4"/><circle class="dot" cx="493.2" cy="44.0" r="2.4"/><circle class="dot" cx="507.0" cy="48.8" r="2.4"/><circle class="dot" cx="520.8" cy="53.5" r="2.4"/><circle class="dot" cx="534.6" cy="58.3" r="2.4"/><circle class="dot" cx="548.3" cy="63.1" r="2.4"/><circle class="dot" cx="562.1" cy="67.9" r="2.4"/><circle class="dot" cx="575.9" cy="53.5" r="2.4"/>
+  <line class="mark" x1="245.0" y1="20" x2="245.0" y2="250"/><text class="lbl" x="250.0" y="32">Holding</text>
+  <line class="fail" x1="589.7" y1="20" x2="589.7" y2="250"/><text class="lbl f" x="584.7" y="222" text-anchor="end">sensor failure</text>
+  <line class="fail" x1="672.4" y1="20" x2="672.4" y2="250"/><text class="lbl f" x="667.4" y="242" text-anchor="end">300 ms later: watchdog, Fault</text>
+  <line class="axis" x1="52" y1="250" x2="700" y2="250"/><text class="ax" x="52.0" y="266" text-anchor="middle">1</text><text class="ax" x="107.1" y="266" text-anchor="middle">5</text><text class="ax" x="176.1" y="266" text-anchor="middle">10</text><text class="ax" x="245.0" y="266" text-anchor="middle">15</text><text class="ax" x="314.0" y="266" text-anchor="middle">20</text><text class="ax" x="382.9" y="266" text-anchor="middle">25</text><text class="ax" x="451.8" y="266" text-anchor="middle">30</text><text class="ax" x="520.8" y="266" text-anchor="middle">35</text><text class="ax" x="589.7" y="266" text-anchor="middle">40</text><text class="ax" x="700" y="284" text-anchor="end">step</text>
+</svg></div>
+    <div class="legend"><span><i style="background:var(--ok)"></i>measured temperature (the 39 readings that the recorder kept)</span><span><i style="background:var(--busy-bg);border:1px solid var(--busy-line)"></i>heater ON</span><span><i style="background:var(--info)"></i>target</span></div>
+  </div>
+  <div class="note" style="margin-top:14px"><b>ℹ</b><span>The chart was not drawn by hand: it was made from the real output of the program at the end of the page (the lines <code>[recorder] series:</code> and <code>heater ON / OFF</code>). The tank is a simulation; the numbers are the same in every run.</span></div>
+  <h3 style="margin-top:22px">What is in this application?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Piece</th><th>Where it is used</th><th>Its page</th></tr></thead>
+    <tbody>
+      <tr><td>Command</td><td><code>controller.SetTarget()</code>, <code>tank.SetHeater()</code>: the public API only does a <code>Post</code></td><td><a href="ActiveObject.html">ActiveObject</a></td></tr>
+      <tr><td>Periodic timer</td><td>The Tank's <code>StepTick</code>: 10 ms</td><td><a href="ActiveObject.html">ActiveObject</a></td></tr>
+      <tr><td>One-shot timer + <code>RestartTimer</code></td><td>The Controller's watchdog: 300 ms</td><td><a href="ActiveObject.html">ActiveObject</a></td></tr>
+      <tr><td>Publish / subscribe</td><td><code>tank.Readings</code> (2 subscriber), <code>controller.Modes</code> (1 subscriber)</td><td><a href="Topic.html">Topic</a></td></tr>
+      <tr><td>Request / reply</td><td>Panel → Controller: <code>StatusRequest</code> / <code>StatusReply</code>, 1 s timeout</td><td><a href="ReplyTo.html">ReplyTo</a></td></tr>
+      <tr><td><code>System</code></td><td>Starts the four components in order, stops them in reverse order</td><td><a href="ActiveObject.html">ActiveObject</a></td></tr>
+      <tr><td>A single message pool</td><td>32 blocks of 64 bytes; at the end all of them come back</td><td><a href="MessagePool.html">MessagePool</a></td></tr>
+      </tbody></table></div>
+</section>
+
+<section id="arch">
+  <div class="eyebrow">02 · ARCHITECTURE</div>
+  <h2>Who sends what to whom?</h2>
+  <p class="sub">Four components, four threads. There is no shared data and no mutex between them: every arrow is a message and is handled in the thread of its receiver. Choose a flow and follow it step by step.</p>
+  <div class="card app" id="apArch">
+    <div class="row" id="apFlows"><button class="btn sm" data-f="loop">One round of the control loop</button><button class="btn sm" data-f="mode">When the mode changes</button><button class="btn sm" data-f="fail">Sensor failure</button></div>
+    <div class="svgwrap"><svg viewBox="0 0 760 360" role="img" aria-label="The components and the messages between them">
+  <defs><marker id="apAr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+  <rect class="box" id="apMain" x="20" y="20" width="130" height="44" rx="10"/><text x="85" y="40" text-anchor="middle">main (operator)</text><text x="85" y="56" text-anchor="middle" class="muted">SetTarget(40.0)</text>
+  <rect class="box" id="apCtl" x="280" y="20" width="210" height="78" rx="10"/><text x="385" y="42" text-anchor="middle">Controller</text><text x="385" y="60" text-anchor="middle" class="muted">hysteresis, mode</text><text x="385" y="78" text-anchor="middle" class="tm">⏱ watchdog 300 ms (one-shot)</text>
+  <rect class="box" id="apPanel" x="592" y="20" width="150" height="78" rx="10"/><text x="665" y="48" text-anchor="middle">Panel</text><text x="665" y="66" text-anchor="middle" class="muted">display history</text>
+  <rect class="box" id="apTank" x="280" y="250" width="210" height="78" rx="10"/><text x="385" y="272" text-anchor="middle">Tank (simulation)</text><text x="385" y="290" text-anchor="middle" class="muted">temperature, heater</text><text x="385" y="308" text-anchor="middle" class="tm">⏱ StepTick 10 ms (periodic)</text>
+  <rect class="box" id="apRec" x="20" y="250" width="150" height="78" rx="10"/><text x="95" y="284" text-anchor="middle">Recorder</text><text x="95" y="302" text-anchor="middle" class="muted">all readings</text>
+  <rect class="tp" id="apTR" x="300" y="156" width="80" height="36" rx="18"/><text x="340" y="172" text-anchor="middle">Readings</text><text x="340" y="186" text-anchor="middle" class="muted">topic</text>
+  <rect class="tp" id="apTM" x="503" y="24" width="76" height="36" rx="18"/><text x="541" y="40" text-anchor="middle">Modes</text><text x="541" y="54" text-anchor="middle" class="muted">topic</text>
+
+  <path class="path" id="apP0" d="M150 42H278" marker-end="url(#apAr)"/><text x="213" y="34" text-anchor="middle" class="muted">SetTargetCommand</text>
+  <path class="path" id="apP1" d="M340 250V194" marker-end="url(#apAr)"/>
+  <path class="path" id="apP2" d="M340 156V100" marker-end="url(#apAr)"/><text x="334" y="132" text-anchor="end" class="muted">TemperatureReading</text>
+  <path class="path" id="apP3" d="M300 174H95V248" marker-end="url(#apAr)"/>
+  <path class="path" id="apP4" d="M430 98V248" marker-end="url(#apAr)"/><text x="438" y="178">HeaterCommand</text>
+  <path class="path" id="apP5" d="M490 42H501" marker-end="url(#apAr)"/><path class="path" id="apP6" d="M579 42H590" marker-end="url(#apAr)"/>
+  <path class="path" id="apP7" d="M592 72H492" marker-end="url(#apAr)"/><text x="556" y="88" text-anchor="middle" class="muted">StatusRequest</text>
+  <path class="path back" id="apP8" d="M490 90H520V112H665V100" marker-end="url(#apAr)"/><text x="592" y="128" text-anchor="middle" class="muted">StatusReply</text>
+</svg></div>
+    <div class="row" id="apNav"><button class="btn" data-a="prev">← Back</button><button class="btn pri" data-a="next">Next →</button></div>
+    <div class="say" id="apSay"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:14px"><table class="tbl">
+    <thead><tr><th>Message</th><th>From whom → to whom</th><th>Form</th><th>Note</th></tr></thead>
+    <tbody>
+      <tr><td><code>SetTargetCommand</code></td><td>main → Controller</td><td>Command</td><td>Sent before the threads start; waits in the mailbox.</td></tr>
+      <tr><td><code>StepTick</code></td><td>Tank → itself</td><td>Periodic timer</td><td>The pool block is taken once and used again in every tick.</td></tr>
+      <tr><td><code>TemperatureReading</code></td><td>Tank → Controller, Recorder</td><td>Topic</td><td>One block, two owners.</td></tr>
+      <tr><td><code>HeaterCommand</code></td><td>Controller → Tank</td><td>Command</td><td>The answer to every reading: only after it does the tank take the next step.</td></tr>
+      <tr><td><code>WatchdogExpired</code></td><td>Controller → itself</td><td>One-shot timer</td><td>Every reading starts it again; if it runs out, the readings have stopped.</td></tr>
+      <tr><td><code>ModeChanged</code></td><td>Controller → Panel</td><td>Topic</td><td>The changes to Heating, Holding, Fault.</td></tr>
+      <tr><td><code>StatusRequest</code> / <code>StatusReply</code></td><td>Panel ⇄ Controller</td><td>Request / reply</td><td>The panel does not wait; the reply or a <code>ReplyTimeout</code> comes as a message.</td></tr>
+      </tbody></table></div>
+</section>
+
+<section id="tour">
+  <div class="eyebrow">03 · CODE TOUR</div>
+  <h2>The important places</h2>
+  <p class="sub">The pieces below are taken from the program at the end of the page.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Tank: the timer</button><button>Controller: the decision</button><button>Controller: watchdog</button><button>Panel: request / reply</button><button>main: the connections</button></div>
+    <div class="tab on">
+<pre class="hl">virtual void OnStart() override { stepTimer = StartPeriodicTimer(10_ms, StepTick{}); }
+
+virtual void OnMessage(const StepTick&amp; message) override
+{
+    static_cast&lt;void&gt;(message);
+    if (isWaitingForCommand)
+    {
+        return; // the controller has not answered the previous reading yet: no step in this tick
+    }
+    ++step;
+    tenths += isHeaterOn ? Model::HeatPerStep : -Model::CoolPerStep;
+    if (step == Model::SensorFailsAtStep)
+    {
+        std::printf("[tank]       step %d: the sensor failed (simulation): no more readings, the heater stayed %s\n",
+                    step, isHeaterOn ? "ON" : "OFF");
+        std::fflush(stdout);
+        CancelTimer(stepTimer);
+        return;
+    }
+    isWaitingForCommand = true;
+    static_cast&lt;void&gt;(Readings.Publish(TemperatureReading{.Step = step, .Tenths = tenths}));
+}</pre></div>
+    <div class="tab">
+<pre class="hl">virtual void OnMessage(const TemperatureReading&amp; message) override
+{
+    static_cast&lt;void&gt;(RestartTimer(watchdog)); // a reading came: the watchdog starts again
+    if (mode == Mode::Heating || mode == Mode::Holding)
+    {
+        // Hysteresis: off when the target is reached, on when it is 3.0 °C below, in between leave it as it is.
+        const bool isHotEnough{message.Tenths &gt;= targetTenths};
+        const bool isTooCold{message.Tenths &lt;= targetTenths - Limits::BandTenths};
+        const bool wantOn{isTooCold || (isHeaterOn &amp;&amp; !isHotEnough)};
+        if (wantOn != isHeaterOn)
+        {
+            isHeaterOn = wantOn;
+            ++switchCount;
+            std::printf("[controller] step %2d: %d.%d °C -&gt; heater %s\n", message.Step, message.Tenths / 10,
+                        message.Tenths % 10, isHeaterOn ? "ON" : "OFF");
+        }
+        if (mode == Mode::Heating &amp;&amp; message.Tenths &gt;= targetTenths)
+        {
+            ChangeMode(Mode::Holding, message.Step, message.Tenths);
+        }
+    }
+    lastStep = message.Step;
+    lastTenths = message.Tenths;
+    static_cast&lt;void&gt;(tank.SetHeater(message.Step, isHeaterOn)); // the answer to every reading
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// If no reading comes for 300 ms, WatchdogExpired comes. Every reading starts the timer again.
+virtual void OnStart() override { watchdog = StartOneShotTimer(300_ms, WatchdogExpired{}); }
+
+virtual void OnMessage(const WatchdogExpired&amp; message) override
+{
+    static_cast&lt;void&gt;(message);
+    std::printf("[controller] watchdog: no reading for 300 ms -&gt; heater OFF\n");
+    isHeaterOn = false;
+    ChangeMode(Mode::Fault, lastStep, lastTenths);
+    static_cast&lt;void&gt;(tank.SetHeater(lastStep, false)); // go to the safe state
+}</pre></div>
+    <div class="tab">
+<pre class="hl">virtual void OnMessage(const ModeChanged&amp; message) override
+{
+    if (lineCount == lines.size())
+    {
+        return;
+    }
+    lines[lineCount].Event = message; // the message is valid only during the handler: it is copied
+    // The handler ends here; the answer comes as a separate message (or a timeout after 1 s).
+    static_cast&lt;void&gt;(controller.AskStatus(MakeReplyTo&lt;StatusReply&gt;(1_s)));
+}
+
+virtual void OnMessage(const StatusReply&amp; message) override
+{
+    lines[lineCount].Reply = message;
+    lines[lineCount].RequestId = GetCurrentRequestId();
+    ++lineCount;
+    if (message.CurrentMode == Mode::Fault)
+    {
+        faultShown.Give();
+    }
+}</pre></div>
+    <div class="tab">
+<pre class="hl">plant.Add(recorder, MakeSettings("recorder", 0, 0)); // the order of Add is the order of starting
+plant.Add(panel, MakeSettings("panel", 0, 2));       // at most 2 requests waiting for an answer at the same time
+plant.Add(controller, MakeSettings("controller", 1, 0));
+plant.Add(tank, MakeSettings("tank", 1, 0)); // starts last, stops first
+if (!plant.StartUp(pool).IsOk())
+{
+    return 1;
+}
+
+// Who listens to whom: all connections of the application are in these lines.
+tank.Readings.StartUp(pool);
+tank.Readings.Subscribe(controller);
+tank.Readings.Subscribe(recorder);
+controller.Modes.StartUp(pool);
+controller.Modes.Subscribe(panel);
+
+// A command sent before the threads start waits in the mailbox: the controller handles it first.
+if (!controller.SetTarget(400).IsOk() || !plant.Start().IsOk())
+{
+    return 1;
+}
+
+// ---- Run phase: main only waits. All the work is done in the components' own threads. ----
+if (!panel.WaitUntilFaultIsShown())
+{
+    return 1;
+}
+
+plant.Stop(); // in reverse order: tank, controller, panel, recorder</pre></div>
+  </div>
+</section>
+
+<section id="notes">
+  <div class="eyebrow">04 · DESIGN NOTES</div>
+  <h2>Why was it written like this?</h2>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no mutex at all?</h3><div class="why"><p>The data of every component (the tank's temperature, the controller's mode, the panel's lines) is read and written only from its own thread. Anybody else who wants something sends a message. Even main reads what the components kept only after the threads have ended.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the watchdog a timer message?</h3><div class="why"><p>No separate monitoring thread is needed and there is no race: <code>WatchdogExpired</code> goes through the same line as the readings. The case "a reading came, but the timer ran out too" is consistent, because both are handled in the same thread.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the Panel not wait?</h3><div class="why"><p>If the panel blocked while waiting for a <code>StatusReply</code>, a new <code>ModeChanged</code> coming in at that time would stay in the mailbox. Because the reply is a message, the panel can always respond; even if the controller never answers, a timeout comes after 1 s.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are the public functions one line?</h3><div class="why"><p><code>SetTarget()</code>, <code>SetHeater()</code>, <code>AskStatus()</code> only post a message in the caller's thread. The work is always done in the component's own thread; the caller does not have to think "did this run now or later?".</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the tank wait for an answer to every reading?</h3><div class="why"><p>Only for the example: tying the simulation step to the controller's answer makes the result independent of thread timing (the output is the same in every run, and the test checks that). A real tank waits for nobody; in a real system the tick produces a reading directly.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>The order of starting and stopping</h3><div class="why"><p><code>System</code> starts the components in the order in which they were added: first the listeners (recorder, panel), then the controller, the tank last. So everybody is ready when the first reading is published. Stopping is in reverse order: the source of the data goes silent first.</p></div></div>
+  </div>
+  <div class="tip" style="margin-top:14px"><b>✓</b><span><b>Sizing.</b> Every mailbox takes 8 messages; the busiest moment is when a reading goes to two subscribers. The pool has 32 blocks; the last line of the output shows that no message was refused and that all blocks came back. If you make a capacity smaller, <code>Busy</code> / <code>NoResources</code> appear in the counters.</span></div>
+</section>
+
+<section id="try">
+  <div class="eyebrow">05 · TRY IT</div>
+  <h2>Change it and watch</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Narrow the band</h3><p class="sub" style="margin:0">Lower <code>Limits::BandTenths</code> from 30 to 10: the heater is switched much more often. Look at the number "switched … times" in the output.</p></div></div>
+    <div class="step"><div><h3>Shorten the watchdog</h3><p class="sub" style="margin:0">Make it 5 ms instead of 300 ms: because the tick is 10 ms, the controller goes to Fault while it is still waiting for the first readings. A timeout must be longer than the period of what it watches.</p></div></div>
+    <div class="step"><div><h3>Silence the controller</h3><p class="sub" style="margin:0">Remove the line with <code>ReplyTo.Send</code> in <code>OnMessage(const StatusRequest&amp;)</code>: the panel gets a <code>ReplyTimeout</code> for every question; there are no display lines, the number of timeouts goes up, and main runs into its timeout while it waits.</p></div></div>
+    <div class="step"><div><h3>Slow the recorder down</h3><p class="sub" style="margin:0">Put a sleep into the recorder's handler and set its mailbox to 2: <code>Readings.Publish()</code> returns <code>Busy</code>, the recorder misses readings; the controller is not affected.</p></div></div>
+    <div class="step"><div><h3>Remove the sensor failure</h3><p class="sub" style="margin:0">Make <code>Model::SensorFailsAtStep</code> very large: the watchdog never runs out and the application does not stop (main gives up after 10 seconds). In normal operation the watchdog cannot be seen.</p></div></div>
+  </div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">06 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">The whole program and its output. The controller's lines are printed when things happen; the panel and the recorder print what they kept after the threads have ended.</p>
+  <div class="codehead"><span>AppThermostatExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Example application 1: temperature control of a water tank, in one process.
+//
+//   Tank        the simulated hardware: takes a step with a periodic timer, publishes the reading
+//   Controller  switches the heater on / off by the reading; if readings stop, goes to Fault with a watchdog timer
+//   Panel       listens to mode changes, asks the controller for its status at every change
+//   Recorder    keeps all readings
+//
+// The components do not touch each other's data: only messages go between them.
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/ReplyTo.hpp&gt;
+#include &lt;rt/core/System.hpp&gt;
+#include &lt;rt/core/Topic.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+// ---- Messages. Temperatures are integers in tenths of a degree: 405 = 40.5 °C. ----
+struct TemperatureReading // published by Tank
+{
+    int Step{0};
+    int Tenths{0};
+};
+struct HeaterCommand // Controller -&gt; Tank: the answer to every reading
+{
+    int Step{0};
+    bool IsOn{false};
+};
+struct StepTick // the Tank's periodic timer
+{
+};
+struct SetTargetCommand // operator -&gt; Controller
+{
+    int Tenths{0};
+};
+struct WatchdogExpired // the Controller's one-shot timer
+{
+};
+enum class Mode : std::uint8_t
+{
+    Idle,
+    Heating,
+    Holding,
+    Fault
+};
+struct ModeChanged // published by Controller
+{
+    Mode NewMode{Mode::Idle};
+    int Step{0};
+    int Tenths{0};
+};
+struct StatusReply
+{
+    Mode CurrentMode{Mode::Idle};
+    int TargetTenths{0};
+};
+struct StatusRequest // Panel -&gt; Controller
+{
+    rt::core::ReplyTo&lt;StatusReply&gt; ReplyTo;
+};
+
+const char* ToText(Mode mode)
+{
+    switch (mode)
+    {
+    case Mode::Idle:
+        return "Idle";
+    case Mode::Heating:
+        return "Heating";
+    case Mode::Holding:
+        return "Holding";
+    case Mode::Fault:
+        return "Fault";
+    }
+    return "?";
+}
+
+// ---- Tank: the simulated hardware ----
+// In every step it warms by 1.5 °C if the heater is on and cools by 0.5 °C if it is off. In step 40 the sensor fails.
+// It takes the next step after the controller has answered the previous reading: that makes the simulation
+// independent of thread timing, and the example gives the same result in every run.
+class Tank final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;StepTick, HeaterCommand&gt;&gt;
+{
+public:
+    rt::Status SetHeater(int forStep, bool isOn) { return Post(HeaterCommand{.Step = forStep, .IsOn = isOn}); }
+
+    [[nodiscard]] bool IsHeaterOn() const { return isHeaterOn; } // read after the thread has ended
+    [[nodiscard]] int GetTenths() const { return tenths; }
+
+    rt::core::Topic&lt;TemperatureReading, 2&gt; Readings; // NOLINT(*-non-private-member-variables-in-classes)
+
+private:
+    struct Model
+    {
+        static constexpr int StartTenths{200};
+        static constexpr int HeatPerStep{15};
+        static constexpr int CoolPerStep{5};
+        static constexpr int SensorFailsAtStep{40};
+    };
+
+    virtual void OnStart() override { stepTimer = StartPeriodicTimer(10_ms, StepTick{}); }
+
+    virtual void OnMessage(const StepTick&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        if (isWaitingForCommand)
+        {
+            return; // the controller has not answered the previous reading yet: no step in this tick
+        }
+        ++step;
+        tenths += isHeaterOn ? Model::HeatPerStep : -Model::CoolPerStep;
+        if (step == Model::SensorFailsAtStep)
+        {
+            std::printf("[tank]       step %d: the sensor failed (simulation): no more readings, the heater stayed %s\n",
+                        step, isHeaterOn ? "ON" : "OFF");
+            std::fflush(stdout);
+            CancelTimer(stepTimer);
+            return;
+        }
+        isWaitingForCommand = true;
+        static_cast&lt;void&gt;(Readings.Publish(TemperatureReading{.Step = step, .Tenths = tenths}));
+    }
+
+    virtual void OnMessage(const HeaterCommand&amp; message) override
+    {
+        isHeaterOn = message.IsOn;
+        isWaitingForCommand = false;
+    }
+
+    rt::core::TimerHandle stepTimer;
+    int step{0};
+    int tenths{Model::StartTenths};
+    bool isHeaterOn{false};
+    bool isWaitingForCommand{false};
+};
+
+// ---- Controller: the control logic ----
+class Controller final : public rt::core::ActiveObject&lt;
+                             rt::core::Handles&lt;SetTargetCommand, TemperatureReading, StatusRequest, WatchdogExpired&gt;&gt;
+{
+public:
+    explicit Controller(Tank&amp; tankToUse) :
+        tank{tankToUse}
+    { }
+
+    // Public API: each function only posts a message and does no work in the caller's thread.
+    rt::Status SetTarget(int tenths) { return Post(SetTargetCommand{.Tenths = tenths}); }
+    rt::Status AskStatus(const rt::core::ReplyTo&lt;StatusReply&gt;&amp; replyTo)
+    {
+        return Post(StatusRequest{.ReplyTo = replyTo});
+    }
+
+    [[nodiscard]] int GetSwitchCount() const { return switchCount; } // read after the thread has ended
+
+    rt::core::Topic&lt;ModeChanged, 2&gt; Modes; // NOLINT(*-non-private-member-variables-in-classes)
+
+private:
+    struct Limits
+    {
+        static constexpr int BandTenths{30}; // heat again when it is 3.0 °C below the target
+    };
+
+    // If no reading comes for 300 ms, WatchdogExpired comes. Every reading starts the timer again.
+    virtual void OnStart() override { watchdog = StartOneShotTimer(300_ms, WatchdogExpired{}); }
+
+    virtual void OnMessage(const SetTargetCommand&amp; message) override
+    {
+        targetTenths = message.Tenths;
+        std::printf("[controller] target %d.%d °C\n", targetTenths / 10, targetTenths % 10);
+        ChangeMode(Mode::Heating, 0, 0);
+    }
+
+    virtual void OnMessage(const TemperatureReading&amp; message) override
+    {
+        static_cast&lt;void&gt;(RestartTimer(watchdog)); // a reading came: the watchdog starts again
+        if (mode == Mode::Heating || mode == Mode::Holding)
+        {
+            // Hysteresis: off when the target is reached, on when it is 3.0 °C below, in between leave it as it is.
+            const bool isHotEnough{message.Tenths &gt;= targetTenths};
+            const bool isTooCold{message.Tenths &lt;= targetTenths - Limits::BandTenths};
+            const bool wantOn{isTooCold || (isHeaterOn &amp;&amp; !isHotEnough)};
+            if (wantOn != isHeaterOn)
+            {
+                isHeaterOn = wantOn;
+                ++switchCount;
+                std::printf("[controller] step %2d: %d.%d °C -&gt; heater %s\n", message.Step, message.Tenths / 10,
+                            message.Tenths % 10, isHeaterOn ? "ON" : "OFF");
+            }
+            if (mode == Mode::Heating &amp;&amp; message.Tenths &gt;= targetTenths)
+            {
+                ChangeMode(Mode::Holding, message.Step, message.Tenths);
+            }
+        }
+        lastStep = message.Step;
+        lastTenths = message.Tenths;
+        static_cast&lt;void&gt;(tank.SetHeater(message.Step, isHeaterOn)); // the answer to every reading
+    }
+
+    virtual void OnMessage(const WatchdogExpired&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        std::printf("[controller] watchdog: no reading for 300 ms -&gt; heater OFF\n");
+        isHeaterOn = false;
+        ChangeMode(Mode::Fault, lastStep, lastTenths);
+        static_cast&lt;void&gt;(tank.SetHeater(lastStep, false)); // go to the safe state
+    }
+
+    virtual void OnMessage(const StatusRequest&amp; message) override
+    {
+        // Answers without knowing who asked.
+        static_cast&lt;void&gt;(message.ReplyTo.Send(StatusReply{.CurrentMode = mode, .TargetTenths = targetTenths}));
+    }
+
+    void ChangeMode(Mode newMode, int step, int tenths)
+    {
+        mode = newMode;
+        std::printf("[controller] mode %s\n", ToText(mode));
+        std::fflush(stdout);
+        static_cast&lt;void&gt;(Modes.Publish(ModeChanged{.NewMode = mode, .Step = step, .Tenths = tenths}));
+    }
+
+    Tank&amp; tank;
+    rt::core::TimerHandle watchdog;
+    Mode mode{Mode::Idle};
+    int targetTenths{0};
+    int lastStep{0};
+    int lastTenths{0};
+    int switchCount{0};
+    bool isHeaterOn{false};
+};
+
+// ---- Panel: the operator display ----
+// Asks the controller for its status at every mode change. Keeps what it showed; main prints it at the end.
+class Panel final
+    : public rt::core::ActiveObject&lt;rt::core::Handles&lt;ModeChanged, StatusReply, rt::core::ReplyTimeout&lt;StatusReply&gt;&gt;&gt;
+{
+public:
+    explicit Panel(Controller&amp; controllerToUse) :
+        controller{controllerToUse}
+    {
+        static_cast&lt;void&gt;(faultShown.StartUp(0, 1));
+    }
+
+    bool WaitUntilFaultIsShown() { return faultShown.TryTakeFor(10_s); }
+
+    void Print() const // called after the thread has ended
+    {
+        std::printf("[panel]      shown on the display (%zu lines, timeouts: %d):\n", lineCount, timeoutCount);
+        for (std::size_t index = 0; index &lt; lineCount; ++index) // ends: at most 8 steps
+        {
+            const Line&amp; line{lines[index]};
+            std::printf(
+                "[panel]        ModeChanged{%s, step %d, %d.%d °C}  -&gt;  status reply #%u: mode %s, target %d.%d °C\n",
+                ToText(line.Event.NewMode), line.Event.Step, line.Event.Tenths / 10, line.Event.Tenths % 10,
+                line.RequestId, ToText(line.Reply.CurrentMode), line.Reply.TargetTenths / 10,
+                line.Reply.TargetTenths % 10);
+        }
+    }
+
+private:
+    struct Line
+    {
+        ModeChanged Event;
+        StatusReply Reply;
+        std::uint32_t RequestId{0};
+    };
+
+    virtual void OnMessage(const ModeChanged&amp; message) override
+    {
+        if (lineCount == lines.size())
+        {
+            return;
+        }
+        lines[lineCount].Event = message; // the message is valid only during the handler: it is copied
+        // The handler ends here; the answer comes as a separate message (or a timeout after 1 s).
+        static_cast&lt;void&gt;(controller.AskStatus(MakeReplyTo&lt;StatusReply&gt;(1_s)));
+    }
+
+    virtual void OnMessage(const StatusReply&amp; message) override
+    {
+        lines[lineCount].Reply = message;
+        lines[lineCount].RequestId = GetCurrentRequestId();
+        ++lineCount;
+        if (message.CurrentMode == Mode::Fault)
+        {
+            faultShown.Give();
+        }
+    }
+
+    virtual void OnMessage(const rt::core::ReplyTimeout&lt;StatusReply&gt;&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        ++timeoutCount;
+    }
+
+    Controller&amp; controller;
+    std::array&lt;Line, 8&gt; lines{};
+    std::size_t lineCount{0};
+    int timeoutCount{0};
+    rt::os::Semaphore faultShown;
+};
+
+// ---- Recorder: keeps all readings ----
+class Recorder final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;TemperatureReading&gt;&gt;
+{
+public:
+    void Print() const // called after the thread has ended
+    {
+        int lowest{values[0]};
+        int highest{values[0]};
+        for (std::size_t index = 0; index &lt; count; ++index) // ends: at most 64 steps
+        {
+            lowest = values[index] &lt; lowest ? values[index] : lowest;
+            highest = values[index] &gt; highest ? values[index] : highest;
+        }
+        std::printf("[recorder]   %zu readings, lowest %d.%d °C, highest %d.%d °C\n", count, lowest / 10, lowest % 10,
+                    highest / 10, highest % 10);
+        for (std::size_t index = 0; index &lt; count; ++index) // ends: at most 64 steps
+        {
+            const bool isRowStart{index % PerRow == 0};
+            const bool isRowEnd{index % PerRow == PerRow - 1 || index + 1 == count};
+            std::printf("%s%d%s", isRowStart ? "[recorder]   series: " : "", values[index], isRowEnd ? "\n" : "");
+            if (!isRowEnd)
+            {
+                std::printf(" ");
+            }
+        }
+    }
+
+private:
+    static constexpr std::size_t PerRow{13};
+
+    virtual void OnMessage(const TemperatureReading&amp; message) override
+    {
+        if (count &lt; values.size())
+        {
+            values[count] = message.Tenths;
+            ++count;
+        }
+    }
+
+    std::array&lt;int, 64&gt; values{};
+    std::size_t count{0};
+};
+
+rt::core::ActiveObjectSettings MakeSettings(const char* name, std::size_t timerCapacity, std::size_t requestCapacity)
+{
+    return rt::core::ActiveObjectSettings{.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+                                          .MailboxCapacity = 8,
+                                          .UrgentMailboxCapacity = 1,
+                                          .TimerCapacity = timerCapacity,
+                                          .PendingRequestCapacity = requestCapacity};
+}
+
+// The components and the pool are large objects: they are static, not on the stack.
+rt::core::MessagePool pool;
+Tank tank;
+Controller controller{tank};
+Panel panel{controller};
+Recorder recorder;
+rt::core::System&lt;4&gt; plant;
+
+int main()
+{
+    // ---- Start-up phase: the pool, the components, the connections. The heap is used only here. ----
+    if (!pool.StartUp({32, 0, 0, 0}).IsOk())
+    {
+        return 1;
+    }
+    plant.Add(recorder, MakeSettings("recorder", 0, 0)); // the order of Add is the order of starting
+    plant.Add(panel, MakeSettings("panel", 0, 2));       // at most 2 requests waiting for an answer at the same time
+    plant.Add(controller, MakeSettings("controller", 1, 0));
+    plant.Add(tank, MakeSettings("tank", 1, 0)); // starts last, stops first
+    if (!plant.StartUp(pool).IsOk())
+    {
+        return 1;
+    }
+
+    // Who listens to whom: all connections of the application are in these lines.
+    tank.Readings.StartUp(pool);
+    tank.Readings.Subscribe(controller);
+    tank.Readings.Subscribe(recorder);
+    controller.Modes.StartUp(pool);
+    controller.Modes.Subscribe(panel);
+
+    // A command sent before the threads start waits in the mailbox: the controller handles it first.
+    if (!controller.SetTarget(400).IsOk() || !plant.Start().IsOk())
+    {
+        return 1;
+    }
+
+    // ---- Run phase: main only waits. All the work is done in the components' own threads. ----
+    if (!panel.WaitUntilFaultIsShown())
+    {
+        return 1;
+    }
+
+    plant.Stop(); // in reverse order: tank, controller, panel, recorder
+
+    // ---- The threads have ended: what the components kept can now be read safely. ----
+    panel.Print();
+    recorder.Print();
+    std::printf("[main]       tank: heater %s, last temperature %d.%d °C; heater switched %d times\n",
+                tank.IsHeaterOn() ? "ON" : "OFF", tank.GetTenths() / 10, tank.GetTenths() % 10,
+                controller.GetSwitchCount());
+    std::printf("[main]       messages handled: controller %llu, recorder %llu, panel %llu\n",
+                static_cast&lt;unsigned long long&gt;(controller.GetCounters().HandledCount),
+                static_cast&lt;unsigned long long&gt;(recorder.GetCounters().HandledCount),
+                static_cast&lt;unsigned long long&gt;(panel.GetCounters().HandledCount));
+    std::printf("[main]       messages refused: %u, blocks still out of the pool: %zu\n",
+                controller.GetCounters().RejectedCount + recorder.GetCounters().RejectedCount +
+                    panel.GetCounters().RejectedCount + tank.GetCounters().RejectedCount,
+                pool.GetUsedCount(0));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>[controller] target 40.0 °C
+[controller] mode Heating
+[controller] step  1: 19.5 °C -&gt; heater ON
+[controller] step 15: 40.5 °C -&gt; heater OFF
+[controller] mode Holding
+[controller] step 22: 37.0 °C -&gt; heater ON
+[controller] step 24: 40.0 °C -&gt; heater OFF
+[controller] step 30: 37.0 °C -&gt; heater ON
+[controller] step 32: 40.0 °C -&gt; heater OFF
+[controller] step 38: 37.0 °C -&gt; heater ON
+[tank]       step 40: the sensor failed (simulation): no more readings, the heater stayed ON
+[controller] watchdog: no reading for 300 ms -&gt; heater OFF
+[controller] mode Fault
+[panel]      shown on the display (3 lines, timeouts: 0):
+[panel]        ModeChanged{Heating, step 0, 0.0 °C}  -&gt;  status reply #1: mode Heating, target 40.0 °C
+[panel]        ModeChanged{Holding, step 15, 40.5 °C}  -&gt;  status reply #2: mode Holding, target 40.0 °C
+[panel]        ModeChanged{Fault, step 39, 38.5 °C}  -&gt;  status reply #3: mode Fault, target 40.0 °C
+[recorder]   39 readings, lowest 19.5 °C, highest 40.5 °C
+[recorder]   series: 195 210 225 240 255 270 285 300 315 330 345 360 375
+[recorder]   series: 390 405 400 395 390 385 380 375 370 385 400 395 390
+[recorder]   series: 385 380 375 370 385 400 395 390 385 380 375 370 385
+[main]       tank: heater OFF, last temperature 40.0 °C; heater switched 7 times
+[main]       messages handled: controller 44, recorder 39, panel 6
+[main]       messages refused: 0, blocks still out of the pool: 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Reading the output.</b> The first command (<code>target 40.0</code>) was in the queue before the threads started: the controller handled it before the first reading. The panel's three lines are the three mode changes; next to each is the reply to the same request (<code>#1</code>, <code>#2</code>, <code>#3</code>). The recorder kept 39 readings: in step 40 the sensor went silent. The controller handled 44 messages: 1 command + 39 readings + 3 status requests + 1 watchdog. The last line: no message refused, no block left out of the pool.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Example application · Tank heating control · code: <code>Src/RtCore/examples/AppThermostatExample.cpp</code> · <a href="index.html">All components</a></footer>
+<script>
+// The page's own walk through the example's message flow (the handlers of AppThermostatExample.cpp).
+(function () {
+  const FLOWS = {
+    loop: [
+      { on: ["apTank"], say: "1 · The Tank's periodic timer is due: OnMessage(const StepTick&) runs in the tank's own thread. The temperature moves by one step (+1.5 °C with the heater on, −0.5 °C with it off)." },
+      { on: ["apTank", "apP1", "apTR"], say: "2 · The Tank announces the reading with Readings.Publish(TemperatureReading{step, tenths}). It does not know who listens. The message is built once, in the pool." },
+      { on: ["apTR", "apP2", "apP3", "apCtl", "apRec"], say: "3 · Two subscribers get the same block: Controller and Recorder. Each handles it in its own thread, in the order of its own mailbox; neither keeps the other waiting." },
+      { on: ["apCtl"], say: "4 · Controller: starts its watchdog timer again (RestartTimer), decides by the hysteresis; if the heater changes it prints that, and when the target is reached for the first time the mode becomes Holding." },
+      { on: ["apCtl", "apP4", "apTank"], say: "5 · The Controller answers every reading with a HeaterCommand (tank.SetHeater(...) is only a Post). The Tank handles it in its own thread and takes the next step in the next tick." }
+    ],
+    mode: [
+      { on: ["apCtl", "apP5", "apTM"], say: "1 · The mode changed (e.g. Heating → Holding): the Controller does Modes.Publish(ModeChanged{...})." },
+      { on: ["apTM", "apP6", "apPanel"], say: "2 · The Panel gets ModeChanged in its own thread and keeps a copy." },
+      { on: ["apPanel", "apP7", "apCtl"], say: "3 · The Panel asks for the details: controller.AskStatus(MakeReplyTo<StatusReply>(1_s)). The handler ends here; the panel does not wait." },
+      { on: ["apCtl", "apP8", "apPanel"], say: "4 · Between the readings, when its turn comes, the Controller handles the StatusRequest: message.ReplyTo.Send(StatusReply{...}). The reply goes into the panel's mailbox; OnMessage(const StatusReply&) runs. If it had not come within 1 s, a ReplyTimeout<StatusReply> would have come." }
+    ],
+    fail: [
+      { on: ["apTank"], say: "1 · Step 40: the sensor fails (simulation). The Tank cancels its timer and publishes no more readings. At that moment the heater is ON." },
+      { on: ["apCtl"], say: "2 · No reading comes to the Controller: nobody starts the watchdog timer again. The Controller is not blocked meanwhile; if another message came, it would handle it." },
+      { on: ["apCtl"], say: "3 · The timer runs out after 300 ms: OnMessage(const WatchdogExpired&) runs in the controller's own thread, like an ordinary message. The mode becomes Fault." },
+      { on: ["apCtl", "apP4", "apTank"], say: "4 · The Controller goes to the safe state: tank.SetHeater(lastStep, false). The Tank switches the heater off." },
+      { on: ["apCtl", "apP5", "apTM", "apP6", "apPanel"], say: "5 · The Controller publishes ModeChanged{Fault}; the panel asks for the status and shows Fault. main was waiting for this: it stops the system." }
+    ]
+  };
+  let flow = "loop", index = 0;
+  const say = document.getElementById("apSay");
+  function draw() {
+    document.querySelectorAll("#apArch .on").forEach(function (e) { e.classList.remove("on"); });
+    FLOWS[flow][index].on.forEach(function (id) { document.getElementById(id).classList.add("on"); });
+    say.textContent = FLOWS[flow][index].say;
+    document.querySelectorAll("#apFlows button").forEach(function (b) { b.classList.toggle("on", b.dataset.f === flow); });
+  }
+  document.querySelectorAll("#apFlows button").forEach(function (b) { b.addEventListener("click", function () { flow = b.dataset.f; index = 0; draw(); }); });
+  document.querySelectorAll("#apNav button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      const n = FLOWS[flow].length;
+      index = b.dataset.a === "next" ? (index + 1) % n : (index + n - 1) % n;
+      draw();
+    });
+  });
+  draw();
+})();
+</script>
+</body>
+</html>

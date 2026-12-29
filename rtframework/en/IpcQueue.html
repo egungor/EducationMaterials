@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · IpcQueue</title>
+<link rel="alternate" hreflang="tr" href="../IpcQueue.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tokens { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; min-height: 40px; align-items: center }
+.token { min-width: 34px; height: 34px; padding: 0 8px; display: flex; align-items: center; justify-content: center; font: 500 12px var(--mono); color: var(--ink); border-radius: 9px; border: 1px dashed var(--line); background: var(--bg2) }
+.token.on { border: 1px solid var(--ok-line); background: var(--ok-bg) }
+.procs { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 12px }
+.proc { border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: var(--bg2); min-width: 0 }
+.proc h4 { margin: 0 0 4px; font: 600 14px var(--mono); color: var(--ink) }
+.proc .state { font: 500 12px var(--mono); color: var(--dim); margin-bottom: 10px }
+.proc.down { border-style: dashed; opacity: .75 }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+.none { font: 500 13px var(--mono); color: var(--dim) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>IpcQueue<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · IPCQUEUE</div>
+  <h1>Between processes:<br><span class="grad">a queue that outlives them</span></h1>
+  <p class="lead"><code>rt::os::IpcQueue&lt;T&gt;</code> is a queue between processes that carries messages of a fixed size. The queue lives in the operating system under a name: every process that gives the name sends to it or receives from it. When a process exits or crashes, the queue and the messages in it stay in place; a process that is restarted goes on with the same <code>StartUp()</code> call.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="4">0</b><span>ways to send and receive: without limit, without waiting, with a timeout, until a point in time</span></div>
+    <div class="stat"><b data-count="1">0</b><span>call both opens and creates: the order of starting does not matter</span></div>
+    <div class="stat"><b data-count="0">0</b><span>messages lost in a crash</span></div>
+    <div class="stat"><b data-count="31">0</b><span>characters at most in a queue name</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/IpcQueue.hpp</code>, POSIX back end: <code>Src/RtOs/src/posix/IpcQueue.cpp</code> (POSIX message queue), tests: <code>Src/RtOs/tests/IpcQueueTest.cpp</code> (with real processes). There is no back end on Windows yet: the type compiles, <code>StartUp()</code> returns <code>NotSupported</code>. Between the threads of one process use <a href="MessageQueue.html"><code>rt::os::MessageQueue</code></a>. For large data there are the shared memory types: <a href="SharedMemory.html"><code>SharedMemory</code></a>, <a href="IpcPool.html"><code>IpcPool</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Some systems are built as several processes instead of several threads: a crash or memory corruption in one process does not spread to the others, and that process can be restarted on its own. The price is that processes have no memory in common: <code>rt::os::MessageQueue</code> cannot cross the process boundary. The POSIX message queue does this job, but its raw API has no types, measures timeouts with the wall clock, and every user writes the same details again.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ The raw POSIX API</span><span>no types, written again in every place</span></div>
+<pre class="hl">mq_attr attributes{};
+attributes.mq_maxmsg = 8;
+attributes.mq_msgsize = sizeof(Command);
+mqd_t queue = mq_open("/motor-commands",
+                      O_RDWR | O_CREAT, 0600, &amp;attributes);
+// If the queue already exists, the attributes are ignored:
+// nobody looks whether its size is different.
+
+timespec deadline{};
+clock_gettime(CLOCK_REALTIME, &amp;deadline);   // wall clock
+deadline.tv_nsec += 5'000'000;               // truncation?
+if (mq_timedsend(queue, (const char*)&amp;command,
+                 sizeof(command), 0, &amp;deadline) != 0)
+{
+    // EINTR or ETIMEDOUT?
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::IpcQueue</span><span>typed, the same calls as MessageQueue</span></div>
+<pre class="hl">rt::os::IpcQueue&lt;Command&gt; commands;
+RT_TRY(commands.StartUp("motor-commands", 8));
+// If the existing queue has another capacity or
+// message size: AlreadyExists.
+
+if (!commands.TrySendFor(command, 5_ms))
+{
+    ++droppedCommandCount;   // still full: the decision is mine
+}
+
+// the other process
+Command command;
+if (commands.TryReceiveFor(command, 10_ms))
+{
+    Handle(command);
+}</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Message type</button><button>Open</button><button>Send</button><button>Receive</button><button>Delete</button><button>Restart</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/IpcQueue.hpp&gt;
+
+// The message is copied to another address space as bytes.
+struct Command
+{
+    std::uint32_t Kind{0};      // a kind field for different kinds of message
+    std::int32_t Value{0};
+};
+// Allowed: numbers, enums, arrays of fixed size, structs made of these.
+// Not allowed: a pointer, a reference, rt::Owned&lt;T&gt;, std::string, a type with virtual functions.
+// A type that is not trivially copyable does not compile. A struct that contains a pointer compiles but is wrong:
+// the address means nothing in the other process.
+
+// The two processes use the same struct definition (a common header).</pre></div>
+    <div class="tab">
+<pre class="hl">rt::os::IpcQueue&lt;Command&gt; commands;
+
+rt::Status Controller::StartUp()
+{
+    // Creates the queue if it does not exist, opens it if it does. Sender and receiver write the same line;
+    // which one starts first does not matter.
+    RT_TRY(commands.StartUp("motor-commands", 8));
+    return rt::Ok();
+}
+// Name: 1-31 characters; letters, digits, '_' and '-'. Otherwise ErrKind::InvalidArgument.
+// Capacity 0: ErrKind::InvalidArgument.
+// If a queue with the same name but another capacity or message size exists: ErrKind::AlreadyExists.
+// If the operating system refuses (capacity above the system limit, no permission), its error code is returned.
+// On Linux the limit is 10 messages per queue unless the system has been configured.</pre></div>
+    <div class="tab">
+<pre class="hl">using namespace rt::literals;
+
+if (!commands.TrySend(command)) { ... }             // never waits; false: the queue is full
+if (!commands.TrySendFor(command, 5_ms)) { ... }    // waits at most 5 ms
+if (!commands.TrySendUntil(command, next)) { ... }  // waits until that moment
+commands.Send(command);                             // waits without limit until there is room
+
+// Between processes use a limited form: if there is no receiving process and the queue is full,
+// Send() waits forever.
+
+// Every send through this object that returns false is counted:
+const std::size_t lostCount = commands.GetRejectedCount();</pre></div>
+    <div class="tab">
+<pre class="hl">Command command;                                     // the received message is copied here
+
+if (commands.TryReceive(command)) { ... }            // never waits; false: the queue is empty
+if (commands.TryReceiveFor(command, 10_ms)) { ... }  // waits at most 10 ms
+if (commands.TryReceiveUntil(command, next)) { ... } // waits until that moment
+commands.Receive(command);                           // waits without limit until a message arrives
+
+// When it returns false, command is not touched. First in, first out.
+// A zero or negative duration and a point in the past: tries once.
+// rt::Duration::Infinite() and rt::TimePoint::Max(): waits without limit. A wait never ends early.</pre></div>
+    <div class="tab">
+<pre class="hl">// When the object is destroyed, only this process's connection closes; the queue and the messages stay.
+// Deleting the queue is a separate call:
+RT_TRY(rt::os::IpcQueue&lt;Command&gt;::Remove("motor-commands"));
+
+// Returns Ok even if there is no queue: "this name is free now".
+// Processes that hold the queue open go on using the nameless queue until they close it;
+// the next StartUp() creates a new, empty queue.
+
+// The side that starts the system from the beginning first deletes the queues left by the previous run;
+// otherwise the first receiver reads the old messages.</pre></div>
+    <div class="tab">
+<pre class="hl">// The receiving process crashed and was restarted. Its code is the same:
+RT_TRY(commands.StartUp("motor-commands", 8));       // the queue is in place: opens it
+
+// The messages that came while it was down wait in the queue. They may be out of date;
+// whether to drop them is the receiver's decision:
+Command stale;
+while (commands.TryReceive(stale))                   // ends: the queue gets empty
+{
+}
+
+// The sending side did not hang meanwhile, because it works with TrySend / TrySendFor;
+// if the queue got full, it sees the refused messages with GetRejectedCount().</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Every message is a system call in each direction. Do not send thousands of small records a second one by one; collect them in blocks and hand them over through shared memory. The queue is for commands, states and the notice "this block is ready".</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The queue is not in the memory of the processes but in the kernel of the operating system. The processes connect to it by a name. Try it below: send messages, crash the receiver, start it again; see that the queue and the messages stay in place.</p>
+  <div class="card">
+    <div class="procs">
+      <div class="proc" id="pA"><h4>Process A (sender)</h4><div class="state" id="pAState"></div>
+        <div class="controls"><button class="btn pri" id="aSend">TrySend()</button><button class="btn" id="aToggle"></button></div></div>
+      <div class="proc" id="pB"><h4>Process B (receiver)</h4><div class="state" id="pBState"></div>
+        <div class="controls"><button class="btn pri" id="bRecv">TryReceive()</button><button class="btn" id="bToggle"></button></div></div>
+    </div>
+    <div class="controls"><button class="btn" id="qRemove">Remove("commands")</button><button class="btn" id="qReset">Reset</button></div>
+    <div class="cap">The queue "commands" in the kernel, capacity 4 (the leftmost goes out first)</div>
+    <div class="tokens" id="qSlots"></div>
+    <div class="out" id="qInfo"></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th>Call</th><th>What it is in the POSIX back end</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp(name, capacity)</code></td><td><code>mq_open("/name", O_RDWR | O_CREAT, 0600)</code>, then the capacity and message size of an existing queue are compared with <code>mq_getattr</code></td></tr>
+      <tr><td><code>Send</code>, <code>Receive</code></td><td><code>mq_send</code>, <code>mq_receive</code>; if a signal cuts in (<code>EINTR</code>), the call is repeated</td></tr>
+      <tr><td><code>TrySend</code>, <code>TryReceive</code></td><td>An <code>mq_timedsend</code> / <code>mq_timedreceive</code> whose deadline has passed: if the work can be done at once it is done, otherwise it returns without waiting</td></tr>
+      <tr><td><code>...For</code>, <code>...Until</code></td><td>The time left is converted to the wall clock; if the kernel says "timeout", the monotonic clock is checked, and if the time is not up it waits again</td></tr>
+      <tr><td>Destructor</td><td><code>mq_close</code></td></tr>
+      <tr><td><code>Remove(name)</code></td><td><code>mq_unlink</code></td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:14px">The platform code is in a core that is not a template; <code>IpcQueue&lt;T&gt;</code> is a thin header on top of it and gives the message as <code>sizeof(T)</code> bytes.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>No pointers in a message</h3><p class="sub" style="margin:0">The message type must be trivially copyable; the compiler checks that. It cannot check that there is no pointer or reference inside: the address is invalid in the other process. Do not put large data into the message; keep it in shared memory and send its place (an index or an offset) in the message.</p></div></div>
+    <div class="step"><div><h3>Two processes use the same type and capacity</h3><p class="sub" style="margin:0">The message struct is in a common header. If the size or the capacity does not match, <code>StartUp()</code> returns <code>AlreadyExists</code>. Two structs of the same size but with a different order of fields cannot be caught by the code: build the two processes from the same source.</p></div></div>
+    <div class="step"><div><h3>A send between processes is limited</h3><p class="sub" style="margin:0">If the receiving process has died and the queue is full, <code>Send()</code> waits forever. Use <code>TrySend()</code> or the form with a timeout and look at its result. The queue does not tell that "the other side died"; that is the job of whoever watches the processes.</p></div></div>
+    <div class="step"><div><h3>One queue, one direction, one receiver</h3><p class="sub" style="margin:0">The type allows both directions, but use a queue in one direction and with one receiver: with several receivers it is not known which one gets the message. For a conversation in both directions open two queues.</p></div></div>
+    <div class="step"><div><h3>Allow for old messages</h3><p class="sub" style="margin:0">The queue lives longer than the processes. When the system starts from the beginning, delete the queues of the previous run with <code>Remove()</code>. A receiver that is restarted alone decides itself whether to handle the messages that piled up while it was down.</p></div></div>
+    <div class="step"><div><h3>Do not step the wall clock while running</h3><p class="sub" style="margin:0">The operating system measures the timed waits of this queue with the wall clock. A wait never ends early; but if the clock is set back during a wait, the wait gets longer by that much. In the run phase only slew the clock slowly, do not make it jump.</p></div></div>
+    <div class="step"><div><h3>Do not call it from an interrupt or signal handler</h3><p class="sub" style="margin:0">The calls are system calls and can wait. Using it before <code>StartUp()</code> and calling <code>StartUp()</code> a second time are programming errors (<code>RT_ASSERT</code>). The object is neither copied nor moved.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Do not use this type between the threads of one process: <a href="MessageQueue.html"><code>rt::os::MessageQueue</code></a> is cheaper (mostly no system call) and carries every movable type and ownership (<code>rt::Owned&lt;T&gt;</code>).</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp</code>, <code>Remove</code></td><td class="no">✗</td><td>Creates or deletes a kernel object. Only in the start-up phase.</td></tr>
+      <tr><td><code>TrySend</code>, <code>TryReceive</code></td><td class="mid">~</td><td>Does not wait, uses no heap; but each one is a system call, and the message is copied into (or out of) the kernel. Its time grows with the message size.</td></tr>
+      <tr><td><code>TrySendFor</code>, <code>TrySendUntil</code>, <code>TryReceiveFor</code>, <code>TryReceiveUntil</code></td><td class="mid">~</td><td>Waits at most for the given duration or until the given point; never shorter. Gets longer if the wall clock is set back.</td></tr>
+      <tr><td><code>Send</code>, <code>Receive</code></td><td class="mid">~</td><td>Waits without limit: only in a thread for which waiting is no problem; <code>Send</code> is not recommended between processes.</td></tr>
+      <tr><td><code>GetCapacity</code>, <code>GetRejectedCount</code></td><td class="yes">✓</td><td>Only reads a number.</td></tr>
+      <tr><td><code>GetSize</code></td><td class="mid">~</td><td>Asks the kernel (a system call). For monitoring.</td></tr>
+      <tr><td>Any call from an interrupt or signal handler</td><td class="no">✗</td><td>A system call; can wait.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>The calls of the run phase do not return an <code>rt::Status</code>: the normal results are a <code>bool</code>. Waking the receiver is a process switch; that is more expensive than a thread switch inside one process. Measure the real times on the target system.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why a kernel queue and not our own queue in shared memory?</h3><div class="why"><p>A process that crashes while holding the lock of a queue in shared memory leaves the shared state half done; repairing that needs a robust mutex and a recovery protocol. A kernel queue has no such moment: a process that crashes breaks nothing, the messages wait. The price is a system call per message.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why typed and not raw bytes?</h3><div class="why"><p>With an API of raw bytes every user writes the conversion themselves, and two processes can silently disagree about the type. In a typed queue the message size is checked when it is opened. If messages of variable length are needed, they can be added later.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does everyone call "open or create"?</h3><div class="why"><p>If only one process created it, the order of starting would matter and a restarted process would need a special path. With one call the order does not matter; a mismatch (another capacity, another message size) is still caught.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the destructor not delete the queue?</h3><div class="why"><p>If it did, one process shutting down would destroy the queue of the others and the waiting messages. Deleting is a deliberate, separate decision: <code>Remove()</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are there no message priorities?</h3><div class="why"><p>The POSIX queue supports them; but <code>rt::os::MessageQueue</code> does not have them, and a Windows back end might not. It is FIFO so that the two queues work by the same rules. If needed, they can be added with an overload.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are there timed forms in spite of the wall clock?</h3><div class="why"><p>Without them, a high-priority thread could not follow the rule "every wait has a timeout" on this queue. It is guaranteed that a wait does not end early; the case of the clock being set back is covered by a rule of use.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> a Windows back end, messages of variable length, message priorities, a timed wait with the monotonic clock (where the operating system offers it). For communication through a socket: <a href="LocalStream.html"><code>LocalStream</code></a>. Not verified on the custom OS: the <code>mq_*</code> calls and their limits.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">The program starts two processes, one after the other. The sending process creates the queue, sends three speed commands and a "stop" message, sees that the full queue refuses, and exits. The receiving process starts after it and finds the messages in the queue.</p>
+  <div class="codehead"><span>IpcQueueExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// One process sends commands and exits; another process, started after it, receives the commands from the queue.
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/IpcQueue.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;sys/wait.h&gt;
+#include &lt;unistd.h&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+constexpr rt::StringView QueueName{"rt-example-commands"};
+constexpr std::size_t QueueCapacity = 4;
+
+// Copied between processes as bytes: contains no field that carries a pointer or ownership.
+struct Command
+{
+    std::uint32_t Kind{0}; // 1: set the speed; 0: "stop"
+    std::int32_t Value{0};
+};
+
+int RunSender()
+{
+    rt::os::IpcQueue&lt;Command&gt; commands;
+    if (!commands.StartUp(QueueName, QueueCapacity).IsOk()) // there is no queue yet: this call creates it
+    {
+        return 1;
+    }
+    for (std::int32_t speed = 100; speed &lt;= 300; speed += 100)
+    {
+        if (!commands.TrySendFor(Command{.Kind = 1, .Value = speed}, 1_s))
+        {
+            return 2;
+        }
+    }
+    commands.Send(Command{}); // "stop"
+    std::printf("sender: messages waiting in the queue: %zu / %zu\n", commands.GetSize(), commands.GetCapacity());
+
+    // The queue is full and there is no receiver yet: a send without waiting is refused, the waiting messages are not lost.
+    const bool isSent = commands.TrySend(Command{.Kind = 1, .Value = 400});
+    std::printf("sender: TrySend to the full queue: %s, refused: %zu\n", isSent ? "got in" : "refused",
+                commands.GetRejectedCount());
+    return 0;
+} // the object is destroyed, the process exits; the queue and the messages stay in the operating system
+
+int RunReceiver()
+{
+    rt::os::IpcQueue&lt;Command&gt; commands;
+    if (!commands.StartUp(QueueName, QueueCapacity).IsOk()) // the same call: the queue exists, it opens it
+    {
+        return 1;
+    }
+    Command command;
+    // Ends: when the "stop" message arrives, or if no message arrives for 1 second.
+    while (commands.TryReceiveFor(command, 1_s) &amp;&amp; command.Kind != 0)
+    {
+        std::printf("receiver: speed = %d\n", command.Value);
+    }
+    std::printf("receiver: the stop message arrived\n");
+    std::printf("receiver: receive from the empty queue with 20 ms: %s\n",
+                commands.TryReceiveFor(command, 20_ms) ? "taken" : "timeout");
+    return 0;
+}
+
+// Runs `body` in a separate process and returns its exit code.
+int RunInNewProcess(int (*body)())
+{
+    std::fflush(stdout);
+    const pid_t child = fork();
+    if (child == 0)
+    {
+        const int exitCode = body();
+        std::fflush(stdout);
+        _exit(exitCode);
+    }
+    int state = 0;
+    static_cast&lt;void&gt;(waitpid(child, &amp;state, 0));
+    return WIFEXITED(state) ? WEXITSTATUS(state) : -1;
+}
+
+int main()
+{
+    // If a queue is left from an earlier run, it is deleted together with its old messages.
+    if (!rt::os::IpcQueue&lt;Command&gt;::Remove(QueueName).IsOk())
+    {
+        std::printf("the queue could not be deleted\n");
+        return 1;
+    }
+
+    const int senderExitCode = RunInNewProcess(&amp;RunSender);
+    std::printf("the sending process ended, exit code %d\n", senderExitCode);
+
+    const int receiverExitCode = RunInNewProcess(&amp;RunReceiver);
+    std::printf("the receiving process ended, exit code %d\n", receiverExitCode);
+
+    const bool isRemoved = rt::os::IpcQueue&lt;Command&gt;::Remove(QueueName).IsOk();
+    std::printf("queue deleted: %s\n", isRemoved ? "yes" : "no");
+    return (senderExitCode == 0 &amp;&amp; receiverExitCode == 0 &amp;&amp; isRemoved) ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>sender: messages waiting in the queue: 4 / 4
+sender: TrySend to the full queue: refused, refused: 1
+the sending process ended, exit code 0
+receiver: speed = 100
+receiver: speed = 200
+receiver: speed = 300
+receiver: the stop message arrived
+receiver: receive from the empty queue with 20 ms: timeout
+the receiving process ended, exit code 0
+queue deleted: yes</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The two processes never run at the same time: the receiver, which starts after the sender has exited, gets all four messages in the order in which they were sent, because the queue lives in the operating system. The two processes write the same <code>StartUp()</code> line; the first creates, the second opens. The fifth message is refused and the four that wait are not touched. The program calls <code>Remove()</code> at the start and at the end, so that no message is left from an earlier run and no queue is left behind.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · IpcQueue · code: <code>Src/RtOs/include/rt/os/IpcQueue.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+// The same rules as in the C++ code: the queue is in the kernel; when a process exits or crashes, the queue and
+// the messages stay; a full queue refuses TrySend; Remove() deletes the queue with its messages and the next
+// StartUp() creates a new one.
+(function () {
+  const Capacity = 4;
+  let queue, exists, aUp, bUp, next, rejected, note;
+  function reset() { queue = []; exists = true; aUp = true; bUp = true; next = 1; rejected = 0; note = "Both processes have opened the queue. The queue is empty."; }
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  // A running process has called StartUp(): if there is no queue, that call creates it.
+  function open(who) {
+    if (!exists) { exists = true; queue = []; return " " + who + " called StartUp(): there was no queue, a new, empty one was created."; }
+    return " " + who + " called StartUp(): there was a queue, it was opened (" + queue.length + " messages waiting).";
+  }
+  function render() {
+    const slots = document.getElementById("qSlots"); slots.innerHTML = "";
+    if (!exists) { slots.innerHTML = '<span class="none">no queue (deleted)</span>'; }
+    else {
+      for (let slot = 0; slot < Capacity; slot += 1) {
+        const box = document.createElement("div"); box.className = "token" + (slot < queue.length ? " on" : "");
+        box.textContent = slot < queue.length ? "m" + queue[slot] : ""; slots.appendChild(box);
+      }
+    }
+    document.getElementById("pA").className = "proc" + (aUp ? "" : " down");
+    document.getElementById("pB").className = "proc" + (bUp ? "" : " down");
+    document.getElementById("pAState").textContent = aUp ? "running" : "down";
+    document.getElementById("pBState").textContent = bUp ? "running" : "down (crash)";
+    document.getElementById("aToggle").textContent = aUp ? "Shut down" : "Start";
+    document.getElementById("bToggle").textContent = bUp ? "Crash it" : "Start again";
+    document.getElementById("aSend").disabled = !aUp || !exists;
+    document.getElementById("bRecv").disabled = !bUp || !exists;
+    document.getElementById("qInfo").innerHTML =
+      row("last operation", note) + row("GetSize() / GetCapacity()", exists ? queue.length + " / " + Capacity : "-") +
+      row("A's GetRejectedCount()", rejected);
+  }
+  document.getElementById("aSend").onclick = function () {
+    if (queue.length >= Capacity) { rejected += 1; note = "A: TrySend() false. The queue is full; the waiting messages are in place." + (bUp ? "" : " B is down, so nobody receives; A did not hang."); }
+    else { const message = next; next += 1; queue.push(message); note = "A: TrySend() true, m" + message + " got into the queue in the kernel." + (bUp ? "" : " B is down; the message waits."); }
+    render();
+  };
+  document.getElementById("bRecv").onclick = function () {
+    if (queue.length === 0) { note = "B: TryReceive() false. The queue is empty; returned without waiting."; }
+    else { note = "B: TryReceive() true, m" + queue.shift() + " received (the oldest)."; }
+    render();
+  };
+  document.getElementById("aToggle").onclick = function () {
+    if (aUp) { aUp = false; note = "A shut down. Its object closed only its own connection; the queue and " + (exists ? queue.length : 0) + " messages are in place."; }
+    else { aUp = true; rejected = 0; note = "A started." + open("A") + " The counter belongs to each object: it starts at zero."; }
+    render();
+  };
+  document.getElementById("bToggle").onclick = function () {
+    if (bUp) { bUp = false; note = "B crashed before it could close anything. The queue is in the kernel, so it is not broken; " + (exists ? queue.length : 0) + " messages wait."; }
+    else { bUp = true; note = "B was started again." + open("B"); }
+    render();
+  };
+  document.getElementById("qRemove").onclick = function () {
+    exists = false; queue = [];
+    note = "Remove(): the queue was deleted together with its messages. When a process calls StartUp() again (Start), a new queue comes into being.";
+    aUp = false; bUp = false;
+    note += " In the model both processes were shut down.";
+    render();
+  };
+  document.getElementById("qReset").onclick = function () { reset(); render(); };
+  reset(); render();
+})();
+</script>
+</body>
+</html>

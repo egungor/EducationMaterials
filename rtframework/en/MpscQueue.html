@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · MpscQueue</title>
+<link rel="alternate" hreflang="tr" href="../MpscQueue.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: normal }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; background: var(--bg2); font: 500 11.5px var(--mono); color: var(--dim); min-width: 0 }
+.slot b { display: block; color: var(--strong); font-weight: 600 }
+.slot.used { border-color: var(--ok-line) }
+.slot.claimed { border-color: var(--busy-line); border-style: dashed }
+.slot.front { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 4px }
+.side { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0 }
+.side h4 { margin: 0 0 8px; font: 600 13px var(--mono); color: var(--strong) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>MpscQueue<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · MPSCQUEUE</div>
+  <h1>Many producers, one consumer,<br><span class="grad">a lock-free queue</span></h1>
+  <p class="lead"><code>rt::MpscQueue&lt;T, N&gt;</code> is a queue of fixed capacity that carries data from many threads to a single thread (MPSC: multiple producers, single consumer). No lock, no wait, no heap; the sender wakes nobody. It is the queue of the Logger.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>locks and system calls</span></div><div class="stat"><b data-count="1">0</b><span>consumer; any number of producers</span></div><div class="stat"><b data-count="8">0</b><span>bytes: the sequence in each cell</span></div><div class="stat"><b data-count="0">0</b><span>heap allocations (in the run phase)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/container/MpscQueue.hpp</code> (header only; <code>rt::MpscQueue&lt;T, N&gt;</code> and <code>rt::DynamicMpscQueue&lt;T&gt;</code>), tests: <code>Src/RtBase/tests/container/MpscQueueTest.cpp</code> (including a load test with eight real producer threads; also run with ThreadSanitizer).</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Many threads give work to a single thread: log lines, events, records. In a queue with a mutex the senders wait for each other, and every send wakes the receiver; in one measurement such a log call took about 8 µs, nearly all of it spent on the wake-up; with a lock-free queue the same call took 50 – 250 ns (a shared virtual machine, Release build; look at the ratios). <a href="SpscQueue.html"><code>rt::SpscQueue</code></a> is lock-free but allows only one producer. <code>rt::MpscQueue</code> is between the two: many producers, one consumer, no lock, no wake-up.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ A queue with a mutex, a wake-up at every call</span><span>the caller waits</span></div>
+<pre class="hl">void Motor::Step()
+{
+    // take the mutex: wait if another sender holds it
+    // give the semaphore: the receiver thread wakes up (system call)
+    static_cast&lt;void&gt;(events.TrySend(Event{...}));
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::MpscQueue</span><span>no lock, no system call</span></div>
+<pre class="hl">void Motor::Step()
+{
+    // one compare-and-swap and one copy
+    static_cast&lt;void&gt;(events.TryPush(Event{...}));
+}
+// The receiver wakes up at its own period and empties the queue.</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Send and receive</button><button>Construct in place</button><button>Keep room for what matters</button><button>Capacity in StartUp</button><button>Monitor</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/MpscQueue.hpp&gt;
+
+rt::MpscQueue&lt;Event, 256&gt; events;
+
+void Motor::Step()                         // producer: from any thread
+{
+    static_cast&lt;void&gt;(events.TryPush(Event{.Kind = EventKind::Stalled}));   // full: it is dropped and counted
+}
+
+void Recorder::Drain()                     // consumer: only ONE thread
+{
+    Event event;
+    while (events.TryPop(event))           // ends: the queue gets empty
+    {
+        Write(event);
+    }
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Construct the element inside the queue without a copy: the arguments go to T's constructor.
+if (!events.TryEmplace(EventKind::Stalled, motorId, speed))
+{
+    ++lostEventCount;   // full: the arguments were not touched
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Ordinary traffic leaves the last 32 places free; important traffic uses them too.
+// Because it is one queue, the order of the elements is kept.
+if (isAlarm)
+{
+    static_cast&lt;void&gt;(events.TryPush(event));
+}
+else
+{
+    static_cast&lt;void&gt;(events.TryEmplaceLeaving(32, event));
+}</pre></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicMpscQueue&lt;Event&gt; events;        // the capacity comes from the configuration
+
+rt::Status Recorder::StartUp(const Config&amp; config)
+{
+    RT_TRY(events.StartUp(config.EventQueueLength));   // the only heap allocation is here
+    return rt::Ok();
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Can be read from any thread; for monitoring, not for decisions.
+const std::uint64_t rejected{events.GetRejectedCount()};   // those rejected because it was full
+const std::size_t waiting{events.GetApproximateSize()};    // approximate: it may change while you read
+const std::size_t capacity{events.GetCapacity()};</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The queue is a ring of cells, and every cell has a <b>sequence</b> number. Positions go up and are never reset (64 bits); the cell of a position is <code>position &amp; mask</code>. The producer takes two steps: it takes the position with a compare-and-swap on <b>tail</b>, then constructs the element in that cell and publishes it by writing the cell's sequence. The consumer takes a cell only if it has been published. The model below follows the same steps as <code>MpscQueue.hpp</code>.</p>
+  <div class="card">
+    <div class="sides">
+      <div class="side"><h4>Producer A</h4>
+        <div class="controls"><button class="btn pri" id="mPushA">TryPush</button><button class="btn" id="mClaimA">Only take the place</button><button class="btn" id="mPublishA">Publish</button></div></div>
+      <div class="side"><h4>Producer B</h4>
+        <div class="controls"><button class="btn pri" id="mPushB">TryPush</button><button class="btn" id="mPushB1">TryEmplaceLeaving(1)</button></div></div>
+      <div class="side"><h4>Consumer</h4>
+        <div class="controls"><button class="btn pri" id="mPop">TryPop</button><button class="btn" id="mDrain">Until empty</button></div></div>
+    </div>
+    <div class="cap">Capacity 4, 4 cells (solid frame: head; dashed edge: a producer is constructing the element)</div>
+    <div class="slots" id="mCells"></div>
+    <div class="out" id="mOut"></div>
+    <div class="controls"><button class="btn" id="mReset">Reset</button></div>
+  </div>
+  <div class="tip"><b>✓</b><span><b>Try it:</b> "Only take the place" with A, then <code>TryPush</code> with B, then <code>TryPop</code>. B's element is ready, but A's comes first and has not been published yet: <code>TryPop</code> returns false. Once A does "Publish", both are taken in order.</span></div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>What does the sequence say?</h3>
+      <p class="sub" style="margin:0">If the sequence of a cell equals position <code>p</code>, the cell is free for the producer that takes <code>p</code>. If it is <code>p + 1</code>, it holds the element of <code>p</code> and is ready for the consumer. When the consumer takes the element, it turns the sequence into the position one lap later.</p></div>
+    <div class="card"><h3>Do the producers wait for each other?</h3>
+      <p class="sub" style="margin:0">No. A producer tries again only when another producer has grabbed the position it was about to take; in every round one producer is sure to advance (lock-free). With a single producer the loop runs once.</p></div>
+    <div class="card"><h3>Capacity and number of cells</h3>
+      <p class="sub" style="margin:0">The number of cells is the capacity rounded up to a power of two (at least 2); that way finding the cell is one <code>&amp;</code> and not a division. The capacity is still exactly the number you asked for: if you ask for 100, 128 cells are allocated but at most 100 elements wait.</p></div>
+    <div class="card"><h3>Separate cache lines</h3>
+      <p class="sub" style="margin:0">The <code>tail</code> that the producers write and the <code>head</code> that the consumer writes are in separate blocks aligned to 64 bytes. If <code>std::atomic&lt;std::uint64_t&gt;</code> is not lock-free on the target, the code does not compile.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Exactly one consumer</h3><p class="sub" style="margin:0"><code>TryPop</code> is always called by the same single thread. The compiler cannot check this; a second consumer breaks the queue. There is no limit on the number of producers.</p></div></div>
+    <div class="step"><div><h3>Full and empty are normal</h3><p class="sub" style="margin:0">Both return <code>false</code>; no call waits. The producer decides what to do when the queue is full: drop and count, or try again later.</p></div></div>
+    <div class="step"><div><h3>The order is the order of taking a place</h3><p class="sub" style="margin:0">Elements come out in the order in which the producers took their positions. The elements of one producer keep their own order; the order between the elements of different producers depends on who won the CAS.</p></div></div>
+    <div class="step"><div><h3>An unfinished push holds up those behind it</h3><p class="sub" style="margin:0">A producer that is preempted after taking the position and before publishing the element makes <code>TryPop</code> return false for that element and for those behind it. Nothing is lost; when the producer goes on, all of them become visible. The consumer must not read a "false" as "completely empty".</p></div></div>
+    <div class="step"><div><h3>With a single producer, SpscQueue</h3><p class="sub" style="margin:0">Here every cell carries 8 more bytes and a push is a compare-and-swap. For one producer and one consumer <a href="SpscQueue.html"><code>rt::SpscQueue</code></a> is lighter.</p></div></div>
+    <div class="step"><div><h3>Building and destroying belong to one side</h3><p class="sub" style="margin:0">While <code>DynamicMpscQueue::StartUp()</code> or the destructor runs, no other thread may touch the queue.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>The constructor of the element type runs in the producer's thread, its move assignment and destructor in the consumer's thread. Use types that are short and do not wait.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>TryPush</code>, <code>TryEmplace</code>, <code>TryEmplaceLeaving</code></td><td class="yes">✓</td><td>No lock, system call or heap. It tries again only when another producer takes a place at the same time.</td></tr>
+      <tr><td><code>TryPop</code></td><td class="yes">✓</td><td>A fixed number of steps; no lock and no heap.</td></tr>
+      <tr><td><code>GetRejectedCount</code>, <code>GetApproximateSize</code>, <code>GetCapacity</code></td><td class="yes">✓</td><td>Atomic read.</td></tr>
+      <tr><td><code>DynamicMpscQueue::StartUp</code></td><td class="no">✗</td><td>Allocates from the heap: only in the start-up phase.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>The producer side is lock-free, not wait-free: if many producers push at the same moment, one of them may have to try again a few times. In a measurement with four threads sending heavily at the same time, a call took about 0.5 µs; a queue with a mutex took about 60 µs in the same case (on a shared cloud machine, with an early version of this queue).</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why a ring of cells with a sequence?</h3><div class="why"><p>Fixed memory, no heap, and one compare-and-swap per element. Lock-free queues made of linked lists want to allocate nodes; we have no heap in the run phase. The method is D. Vyukov's bounded queue, reduced to a single consumer.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a single consumer?</h3><div class="why"><p>That is the need: many threads write to a single thread (the Logger). A single consumer makes <code>TryPop</code> free of compare-and-swap and gives it a fixed number of steps.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the reserved room inside the one queue?</h3><div class="why"><p>A second queue for the important traffic would lose the order between the elements of the two queues. <code>TryEmplaceLeaving(reserve)</code> leaves room in the same queue; the order is kept, and the limit holds exactly for the producer that wins the position.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does nothing wake the consumer?</h3><div class="why"><p>A wake-up is a system call and the most expensive part of the call. The queue only carries data; the consumer decides when to empty it (periodically, or with its own semaphore).</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> a "take a place, fill it, publish it" interface for filling the element inside the queue (as the Logger needs it), a separate verification for sending from an interrupt.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">Three producer threads send 50 000 events each; every thousandth event is an alarm. Ordinary events leave the last 8 places free and are dropped if there is no room; alarms use the reserved places and are never dropped. A single consumer collects them all. How many events are dropped changes from run to run; that is why the program prints the equalities that must hold, not the numbers.</p>
+  <div class="codehead"><span>MpscQueueExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Three producer threads send events, a single consumer thread collects them. No lock; the consumer is not woken.
+#include &lt;rt/container/MpscQueue.hpp&gt;
+
+#include &lt;array&gt;
+#include &lt;atomic&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+
+constexpr int ProducerCount = 3;
+constexpr int EventCountPerProducer = 50000;
+
+struct Event
+{
+    int Producer{0};
+    int Sequence{0};
+    bool IsAlarm{false};
+};
+
+rt::MpscQueue&lt;Event, 64&gt; events; // many producers, only ONE consumer
+
+std::atomic&lt;int&gt; droppedCount{0};
+
+void Produce(int producer) // producer side: can be called from any thread
+{
+    for (int sequence = 0; sequence &lt; EventCountPerProducer; ++sequence)
+    {
+        const bool isAlarm = sequence % 1000 == 0;
+        const Event event{.Producer = producer, .Sequence = sequence, .IsAlarm = isAlarm};
+        if (!isAlarm)
+        {
+            // An ordinary event: leaves the last 8 places to the alarms. With no room it is dropped, the producer does not wait.
+            if (!events.TryEmplaceLeaving(8, event))
+            {
+                ++droppedCount;
+            }
+            continue;
+        }
+        // An alarm: uses the reserved places too. If it is still full, it tries until there is room.
+        while (!events.TryPush(event)) // ends: the consumer makes room
+        {
+            std::this_thread::yield();
+        }
+    }
+}
+
+int main()
+{
+    std::array&lt;std::thread, ProducerCount&gt; producers;
+    for (int producer = 0; producer &lt; ProducerCount; ++producer)
+    {
+        producers.at(producer) = std::thread{&amp;Produce, producer};
+    }
+
+    // Consumer side: only this thread calls TryPop.
+    std::array&lt;int, ProducerCount&gt; lastSequence{-1, -1, -1};
+    int receivedCount = 0;
+    int alarmCount = 0;
+    bool isEachProducerInOrder = true;
+    const int alarmTotal = ProducerCount * (EventCountPerProducer / 1000);
+    Event event;
+    while (alarmCount &lt; alarmTotal || events.GetApproximateSize() &gt; 0) // ends: the producers finish and the queue gets empty
+    {
+        if (!events.TryPop(event))
+        {
+            std::this_thread::yield();
+            continue;
+        }
+        ++receivedCount;
+        alarmCount += event.IsAlarm ? 1 : 0;
+        isEachProducerInOrder = isEachProducerInOrder &amp;&amp; event.Sequence &gt; lastSequence.at(event.Producer);
+        lastSequence.at(event.Producer) = event.Sequence;
+    }
+    for (std::thread&amp; producer : producers)
+    {
+        producer.join();
+    }
+    while (events.TryPop(event)) // ends: nobody adds any more
+    {
+        ++receivedCount;
+        isEachProducerInOrder = isEachProducerInOrder &amp;&amp; event.Sequence &gt; lastSequence.at(event.Producer);
+        lastSequence.at(event.Producer) = event.Sequence;
+    }
+
+    const int sentCount = ProducerCount * EventCountPerProducer;
+    std::printf("sent                   : %d\n", sentCount);
+    std::printf("received+dropped = sent: %s\n", receivedCount + droppedCount.load() == sentCount ? "yes" : "no");
+    std::printf("all alarms arrived     : %s (%d / %d)\n", alarmCount == alarmTotal ? "yes" : "no", alarmCount,
+                alarmTotal);
+    std::printf("each producer in order : %s\n", isEachProducerInOrder ? "yes" : "no");
+    std::printf("queue counted the drops: %s\n",
+                events.GetRejectedCount() &gt;= static_cast&lt;std::uint64_t&gt;(droppedCount.load()) ? "yes" : "no");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>sent                   : 150000
+received+dropped = sent: yes
+all alarms arrived     : yes (150 / 150)
+each producer in order : yes
+queue counted the drops: yes</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The sum of received and dropped equals the number sent: no event is lost and none arrives twice. All alarms arrive, because the ordinary traffic leaves them room. The events of each producer come out in their own order. The consumer's loop does not end when <code>TryPop</code> returns false: a producer may not have published its element yet; the loop ends when the producers have finished and the queue is empty.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · MpscQueue · code: <code>Src/RtBase/include/rt/container/MpscQueue.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: rt::MpscQueue<int, 4>. The same steps as MpscQueue.hpp: a sequence in every cell, a CAS on tail,
+// publishing after the element is constructed. It also shows a producer stopped between "take the place" and "publish".
+(function () {
+  const CELL_COUNT = 4, CAPACITY = 4;
+  let cells, head, tail, rejected, nextValue, pending, lastNote;
+  function reset() {
+    cells = []; for (let i = 0; i < CELL_COUNT; ++i) { cells.push({ sequence: i, value: null }); }
+    head = 0; tail = 0; rejected = 0; nextValue = 1; pending = { A: null, B: null }; lastNote = "ready";
+  }
+  // The first half of TryEmplaceLeaving: take the place (compare-and-swap on tail).
+  function claim(who, reserve) {
+    if (pending[who] !== null) { lastNote = who + " must first publish the place it took"; return false; }
+    const limit = reserve < CAPACITY ? CAPACITY - reserve : 0;
+    const position = tail, cell = cells[position % CELL_COUNT];
+    if (cell.sequence < position || (cell.sequence === position && position - head >= limit)) {
+      ++rejected; lastNote = who + ": push → false (" + (reserve > 0 && position - head < CAPACITY ? "does not use the reserved room" : "full") + "), rejected " + rejected; return false;
+    }
+    tail = position + 1; pending[who] = { position: position, value: nextValue++ };
+    lastNote = who + ": position " + position + " taken (tail " + tail + "); the element is not published yet";
+    return true;
+  }
+  // The second half: construct the element and publish it by writing the sequence.
+  function publish(who) {
+    const mine = pending[who];
+    if (mine === null) { lastNote = who + ": no place to publish"; return false; }
+    const cell = cells[mine.position % CELL_COUNT];
+    cell.value = mine.value; cell.sequence = mine.position + 1; pending[who] = null;
+    lastNote = who + ": element " + mine.value + " published (sequence " + cell.sequence + ")";
+    return true;
+  }
+  function push(who, reserve) { if (claim(who, reserve)) { const value = pending[who].value; publish(who); lastNote = who + ": push(" + value + ") → true"; } }
+  function tryPop() {
+    const cell = cells[head % CELL_COUNT];
+    if (cell.sequence !== head + 1) {
+      lastNote = "TryPop → false (" + (tail === head ? "empty" : "the oldest element is not published yet") + ")"; return false;
+    }
+    lastNote = "TryPop → true, out = " + cell.value;
+    cell.value = null; ++head; cell.sequence = head - 1 + CELL_COUNT;
+    return true;
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function owner(index) {
+    for (const who of ["A", "B"]) { if (pending[who] !== null && pending[who].position % CELL_COUNT === index) { return who; } }
+    return null;
+  }
+  function render() {
+    const box = document.getElementById("mCells");
+    box.innerHTML = "";
+    cells.forEach(function (cell, index) {
+      const who = owner(index), element = document.createElement("div");
+      element.className = "slot" + (cell.value !== null ? " used" : "") + (who !== null ? " claimed" : "") + (index === head % CELL_COUNT ? " front" : "");
+      element.innerHTML = "<b>" + (cell.value !== null ? cell.value : who !== null ? who + " constructing" : "empty") + "</b>cell " + index + " · seq " + cell.sequence + (index === head % CELL_COUNT ? " · head" : "");
+      box.appendChild(element);
+    });
+    document.getElementById("mOut").innerHTML =
+      row("last operation", lastNote) +
+      row("head · tail", head + " · " + tail) +
+      row("waiting · capacity", (tail - head) + " · " + CAPACITY) +
+      row("rejected", rejected);
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("mPushA", function () { push("A", 0); });
+  on("mClaimA", function () { claim("A", 0); });
+  on("mPublishA", function () { publish("A"); });
+  on("mPushB", function () { push("B", 0); });
+  on("mPushB1", function () { push("B", 1); });
+  on("mPop", tryPop);
+  on("mDrain", function () { let taken = 0; while (tryPop()) { ++taken; } lastNote = "TryPop × " + taken + ", then: " + lastNote; });
+  on("mReset", reset);
+  reset(); push("A", 0); push("B", 0); lastNote = "two elements added"; render();
+})();
+</script>
+</body>
+</html>

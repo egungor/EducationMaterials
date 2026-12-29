@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · SecureZero</title>
+<link rel="alternate" hreflang="tr" href="../SecureZero.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>SecureZero<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · SECUREZERO</div>
+  <h1>Really zero the memory<br><span class="grad">that holds a secret</span></h1>
+  <p class="lead"><code>rt::SecureZero</code> zeroes memory that holds a password or a key. The difference from a <code>memset</code>: the compiler cannot drop this write by saying "nobody reads this memory again".</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>function: takes a <code>Span</code> or an object</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap and OS calls</span></div>
+    <div class="stat"><b data-count="0">0</b><span>error cases: it cannot fail</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/memory/SecureZero.h&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/memory/SecureZero.h</code> and <code>Src/RtBase/src/memory/SecureZero.cpp</code>, tests: <code>Src/RtBase/tests/memory/SecureZeroTest.cpp</code>. The <code>AsconCipher</code> class of <a href="RecordManager.html">RecordManager</a> wipes its key with it.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">If a key that is no longer needed stays in memory, code that uses the same memory later, a core dump or a debugger can see it. The <code>memset</code> that comes to mind first fails exactly here: the lifetime of the object is about to end, nobody reads the zeros, and an optimising compiler deletes the line.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ memset</span><span>can disappear in a Release build</span></div>
+<pre class="hl">void Connect()
+{
+    std::array&lt;std::byte, 32&gt; key{};
+    LoadKey(key);
+    Use(key);
+    std::memset(key.data(), 0, key.size());
+}   // the key is not read again: the compiler drops the memset</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::SecureZero</span><span>written in every build</span></div>
+<pre class="hl">void Connect()
+{
+    std::array&lt;std::byte, 32&gt; key{};
+    LoadKey(key);
+    Use(key);
+    rt::SecureZero(key);
+}   // no trace of the key stays on the stack</pre></div>
+  </div>
+  <div class="warn"><b>!</b><span>This error does not show in a test: a Debug build leaves the <code>memset</code> in place, the line disappears only in an optimised build.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Object</button><button>Piece of memory</button><button>Class member</button><button>What does not compile</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/memory/SecureZero.h&gt;
+
+std::array&lt;std::byte, 16&gt; key{};
+rt::SecureZero(key);           // the whole array
+
+rt::FixedString&lt;32&gt; password{};
+rt::SecureZero(password);      // the letters and the length: password.empty() == true
+
+struct Login { std::uint32_t Id{8}; std::array&lt;char, 16&gt; Password{}; };
+Login login{};
+rt::SecureZero(login);         // all members and the padding between them
+// login.Id == 0: the default value (8) does not come back</pre></div>
+    <div class="tab">
+<pre class="hl">// Only the part of the Buffer that is in use.
+std::array&lt;std::byte, 1024&gt; buffer{};
+rt::SecureZero(rt::Span&lt;std::byte&gt;(buffer).GetSubspan(0, used));
+
+// When a Span is given, what is wiped is the elements it points to, not the Span itself.
+void Decrypt(rt::Span&lt;std::byte&gt; plain)
+{
+    // ...
+    rt::SecureZero(plain);
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Wiping in the destructor prevents forgetting: it runs on every way out.
+class Session
+{
+public:
+    ~Session() { rt::SecureZero(key); }
+    Session(const Session&amp;) = delete;             // a copy is a second place that has to be wiped
+    Session&amp; operator=(const Session&amp;) = delete;
+
+private:
+    std::array&lt;std::byte, 16&gt; key{};
+};</pre></div>
+    <div class="tab">
+<pre class="hl">char* first = buffer;
+rt::SecureZero(first);         // DOES NOT COMPILE: the address would be wiped and the password would stay
+
+rt::StringView password{"..."};
+rt::SecureZero(password);      // DOES NOT COMPILE: a view does not own the letters
+
+const std::array&lt;std::byte, 16&gt; key{};
+rt::SecureZero(key);           // DOES NOT COMPILE: const memory
+
+std::string text;
+rt::SecureZero(text);          // DOES NOT COMPILE: not trivially copyable</pre>
+<div class="tip"><b>✓</b><span>If you have a pointer and a length, build an <code>rt::Span</code>: <code>rt::SecureZero(rt::Span(first, count))</code>.</span></div></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">For the compiler not to drop the write, it must believe that the memory is read, or the write must count as observable. Which one is used depends on the compiler; the behaviour is the same.</p>
+  <div class="grid g2">
+    <div class="card"><h3>GCC and Clang</h3>
+      <p class="sub" style="margin:0">An ordinary <code>memset</code>, followed by an empty <code>asm</code> statement. The statement generates no instruction, but tells the compiler "I read this memory". The speed is that of <code>memset</code>.</p></div>
+    <div class="card"><h3>MSVC</h3>
+      <p class="sub" style="margin:0">Zeroed byte by byte with <code>volatile</code> writes. A <code>volatile</code> write can be neither dropped nor merged; for large memory it is therefore slower than <code>memset</code>.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Wipe every copy separately</h3><p class="sub" style="margin:0">Only the memory you give is zeroed. If you passed the key to a function by value or copied it to another buffer, that place must be wiped too. Best of all is never to copy it.</p></div></div>
+    <div class="step"><div><h3>Know what it does not wipe</h3><p class="sub" style="margin:0">Registers, intermediate values that the compiler put on the stack, the swap area and a core dump taken earlier are out of reach of this function.</p></div></div>
+    <div class="step"><div><h3>A pointer inside is not followed</h3><p class="sub" style="margin:0">If the struct you wipe contains a pointer or a view, only the address is zeroed; wipe the memory it points to separately.</p></div></div>
+    <div class="step"><div><h3>Zero must be a valid value</h3><p class="sub" style="margin:0">If you use the object after wiping it, the state with all bytes zero must make sense for that type. The default values of the members do not come back.</p></div></div>
+    <div class="step"><div><h3>It does not wipe files</h3><p class="sub" style="margin:0">Data on a disk is not the job of this function.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>SecureZero(object)</code></td><td class="yes">✓</td><td>The time depends on the <code>sizeof</code> known at compile time; there is no heap, lock or OS call.</td></tr>
+      <tr><td><code>SecureZero(span)</code>, small memory</td><td class="yes">✓</td><td>The same; the time is proportional to the number of bytes.</td></tr>
+      <tr><td><code>SecureZero(span)</code>, megabytes of memory</td><td class="mid">~</td><td>It does not wait, but it eats the time of the cycle. Split it into pieces or leave it to a thread that is not RT.</td></tr>
+      <tr><td>While another thread uses the same memory</td><td class="no">✗</td><td>It does no synchronisation; this is a data race.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why not <code>explicit_bzero</code> or <code>SecureZeroMemory</code>?</h3><div class="why"><p>Their name and header differ on every platform, and some have none at all. RtBase uses no OS header; this method relies on the compiler only.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no type that wipes itself?</h3><div class="why"><p>Writing one line in a destructor is enough. A separate type would bring along rules about access, moving and being written to a log.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why do pointers and views not compile?</h3><div class="why"><p>If both counted as an "object", only the address would be zeroed, the secret would stay in place and the code would look right. Such an error has to be caught at compile time.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does it not return a <code>Status</code>?</h3><div class="why"><p>There is no case in which it could fail. An empty <code>Span</code> is valid too: there is nothing to do.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A key is made from a password and the password is wiped at once. The key is copied into a session object; the copy outside is wiped by hand, the copy in the session in its destructor. The last step wipes only the secret part of a line.</p>
+  <div class="codehead"><span>SecureZeroExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A password is wiped from memory as soon as it has been used, whichever way the code leaves.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/memory/SecureZero.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using SessionKey = std::array&lt;std::uint8_t, 8&gt;;
+
+// The class that holds the key wipes it in its destructor: its owner cannot forget.
+class Session
+{
+public:
+    explicit Session(const SessionKey&amp; key) :
+        key(key)
+    { }
+    ~Session() { rt::SecureZero(key); }
+    Session(const Session&amp;) = delete;
+    Session&amp; operator=(const Session&amp;) = delete;
+    Session(Session&amp;&amp;) = delete;
+    Session&amp; operator=(Session&amp;&amp;) = delete;
+
+    [[nodiscard]] unsigned Sign(unsigned value) const { return value ^ key[0]; }
+
+private:
+    SessionKey key;
+};
+
+// For the example only, not a real way to derive a key.
+SessionKey MakeKey(rt::StringView password)
+{
+    SessionKey key{};
+    for (std::size_t i = 0; i &lt; password.size(); ++i) // ends: each letter once
+    {
+        key[i % key.size()] ^= static_cast&lt;std::uint8_t&gt;(password[i]);
+    }
+    return key;
+}
+
+template &lt;typename T&gt;
+int CountNonZero(rt::Span&lt;const T&gt; memory)
+{
+    int count{0};
+    for (const T&amp; value : memory) // ends: each element once
+    {
+        count += value != T{} ? 1 : 0;
+    }
+    return count;
+}
+
+int main()
+{
+    rt::FixedString&lt;16&gt; password{"cats-42"};
+    SessionKey key{MakeKey(password.GetView())};
+    std::printf("password: %zu letters, key: %d non-zero bytes\n", password.size(), CountNonZero&lt;std::uint8_t&gt;(key));
+
+    rt::SecureZero(password); // the key has been made, the password is no longer needed
+    std::printf("password wiped: %zu letters\n", password.size());
+
+    const Session session{key}; // The Session keeps its own copy...
+    rt::SecureZero(key);        // ...this copy has to be wiped separately
+    std::printf("key wiped: %d non-zero bytes\n", CountNonZero&lt;std::uint8_t&gt;(key));
+    std::printf("session works: %u\n", session.Sign(1));
+
+    // Only the part in use: with a Span.
+    std::array&lt;char, 12&gt; line{'P', 'I', 'N', '=', '1', '2', '3', '4'};
+    rt::SecureZero(rt::Span&lt;char&gt;(line).GetSubspan(4, 4));
+    std::printf("line: \"%s\", %d non-zero bytes\n", line.data(), CountNonZero&lt;char&gt;(line));
+    return 0;
+} // the session ends here: its destructor wipes its key</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>password: 7 letters, key: 7 non-zero bytes
+password wiped: 0 letters
+key wiped: 0 non-zero bytes
+session works: 98
+line: "PIN=", 4 non-zero bytes</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The key is in two places: the array in <code>main</code> and the member of <code>Session</code>. When one is wiped, the other stays; that is why the session goes on working. Every copy has its own place where it is wiped.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · SecureZero · code: <code>Src/RtBase/include/rt/memory/SecureZero.h</code> · <a href="index.html">All components</a></footer>
+</body>
+</html>

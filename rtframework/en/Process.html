@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Process</title>
+<link rel="alternate" hreflang="tr" href="../Process.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+#how .tbl td:first-child code { white-space: nowrap }
+.life { display: grid; gap: 12px }
+.life .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.life .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px }
+.life .box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0 }
+.life .box small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px }
+.life .box b { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere }
+.life .box.on { border-color: var(--ok-line); background: var(--ok-bg) }
+.life .box.on b { color: var(--ok-ink) }
+.life .box.off { border-color: var(--err-line); background: var(--err-bg) }
+.life .box.off b { color: var(--err-ink) }
+.life .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 108px; overflow-wrap: anywhere; white-space: pre-wrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>Process<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#attach">Attach</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · PROCESS · ENVIRONMENT</div>
+  <h1>Start another program,<br><span class="grad">watch it and stop it</span></h1>
+  <p class="lead"><code>rt::os::Process</code> starts a program as a child process, tells whether and how it ended, and terminates it and what it started when needed. It can also take over a running process that it did not start (<code>Attach()</code>): that is how a starter that crashes and starts again finds the programs it left behind. <code>rt::os::Environment</code> lets the started program read the environment variables it was given.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="32">0</b><span>arguments: at most</span></div>
+    <div class="stat"><b data-count="16">0</b><span>environment variables added</span></div>
+    <div class="stat"><b data-count="255">0</b><span>characters: the longest path</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations in RtOs code</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/Process.h</code> and <code>Environment.h</code>; common part <code>Src/RtOs/src/common/Process.cpp</code>, back ends <code>Src/RtOs/src/posix/ProcessNative.cpp</code> and <code>src/windows/ProcessNative.cpp</code>; tests <code>Src/RtOs/tests/ProcessTest.cpp</code> (with real processes, POSIX), <code>tests/windows/ProcessTest.cpp</code> (Windows) and <code>ProcessSupportTest.cpp</code> (every platform). Tested on Linux. The Windows back end and the Windows tests were written but have not been run on a Windows machine yet; whether the system calls it needs exist on the custom OS has not been verified yet.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">A system mostly consists of several programs, and one program starts and watches the others. Writing this directly with <code>fork</code>/<code>exec</code> or <code>CreateProcess</code> looks easy; but every detail that is overlooked becomes a failure in the field.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>What is overlooked</th><th>What it leads to</th><th>What does <code>Process</code> do?</th></tr></thead>
+    <tbody>
+      <tr><td>The child gets the parent's open files and sockets</td><td>The port or file stays open even if the parent closes it; a parent that is restarted cannot open the same port</td><td>The child starts with only standard input, output and error</td></tr>
+      <tr><td>The child gets the parent's real-time scheduling</td><td>An ordinary helper program runs with an RT priority and makes RT threads wait</td><td>The child starts as an ordinary process; it does not stay in the CPU set of the parent's thread either</td></tr>
+      <tr><td>The child gets the blocked and ignored signals</td><td>The program cannot be stopped with <code>SIGTERM</code></td><td>No signal is blocked in the child, all have their default behaviour</td></tr>
+      <tr><td>The child starts children of its own</td><td>The program is terminated, what it started goes on running</td><td>The child and what it started are one group; the group is terminated together</td></tr>
+      <tr><td>The program file does not exist or cannot be run</td><td>The error is seen only inside the child; the parent thinks "it started"</td><td>The error is returned by <code>StartUp()</code> itself</td></tr>
+      <tr><td>The state of a child that ended is not read</td><td>Zombie processes pile up</td><td>The child is reaped when its end is seen; the destructor reaps too</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Start</button><button>Watch for the end</button><button>Stop</button><button>Output and environment</button><button>Read the environment</button><button>Take over (Attach)</button><button>A leftover process</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/Process.h&gt;
+
+rt::os::Process tracker;
+
+const std::array&lt;rt::StringView, 2&gt; arguments{"--config", "/etc/sys/tracker.ini"};
+RT_TRY(tracker.StartUp({.Path = "/opt/sys/Tracker", .Arguments = arguments}));
+// If we got here, the program file was found and has started to run.
+
+// Errors are returned by StartUp() itself; no child comes into being:
+//   ErrKind::NotFound          there is no program file (or working directory)
+//   ErrKind::PermissionDenied  the file cannot be run
+//   ErrKind::InvalidArgument   an empty or too long path, text that contains a NUL
+//   ErrKind::OutOfRange        more arguments or variables than the limits
+
+// The path is used as it is: PATH is not searched. Give an absolute path.
+// The program sees its own name (argv[0]) as Path; Arguments come after it.</pre></div>
+    <div class="tab">
+<pre class="hl">// Ask without waiting: in every cycle or in a timer.
+const rt::Result&lt;rt::os::ProcessExit&gt; ended{tracker.TryWait()};
+if (ended.HasFailedWith(rt::ErrKind::WouldBlock))
+{
+    // Still running.
+}
+else if (ended.IsOk())
+{
+    const rt::os::ProcessExit exit{ended.GetValue()};
+    if (exit.Kind == rt::os::ExitKind::Exited)
+    {
+        // It ended by itself: exit.Code is the program's exit code (0: success).
+    }
+    else
+    {
+        // It was terminated or it crashed: on POSIX exit.Code is the signal number
+        // (SIGKILL 9, SIGSEGV 11, SIGTERM 15); on Windows the code that the system recorded.
+    }
+    // The object is now in the not started state: StartUp() can be called again.
+}
+
+// Ask with a wait: at most 500 ms. If the time runs out, ErrKind::Timeout.
+const rt::Result&lt;rt::os::ProcessExit&gt; later{tracker.TryWaitFor(500_ms)};</pre></div>
+    <div class="tab">
+<pre class="hl">// First ask politely, give it time, terminate it by force if it does not end.
+rt::Result&lt;rt::os::ProcessExit&gt; Stop(rt::os::Process&amp; process, rt::Duration grace)
+{
+    RT_TRY(process.RequestTerminate());      // POSIX: SIGTERM to the group. The program catches it and shuts down properly.
+    rt::Result&lt;rt::os::ProcessExit&gt; exit{process.TryWaitFor(grace)};
+    if (exit.HasFailedWith(rt::ErrKind::Timeout))
+    {
+        RT_TRY(process.Kill());              // terminates the program and what it started at once
+        exit = process.TryWaitFor(rt::Duration::Infinite());
+    }
+    return exit;
+}
+
+// Kill() does not wait: the end is seen right after it with TryWait().
+// If no child was started, RequestTerminate(), Kill() and TryWait() return ErrKind::InvalidState.</pre></div>
+    <div class="tab">
+<pre class="hl">const std::array&lt;rt::os::EnvironmentVariable, 2&gt; variables{
+    rt::os::EnvironmentVariable{.Name = "SYS_ROLE", .Value = "tracker"},
+    rt::os::EnvironmentVariable{.Name = "SYS_INSTANCE", .Value = "2"},
+};
+
+RT_TRY(tracker.StartUp({
+    .Path = "/opt/sys/Tracker",
+    .Arguments = arguments,
+    .WorkingDirectory = "/var/sys/tracker",     // empty: the parent's
+    .Environment = variables,                   // added to the parent's environment; replaces a variable of the same name
+    .OutputPath = "/var/log/sys/tracker.out",   // stdout + stderr are appended to this file; empty: the parent's
+}));
+
+// The output file is created if it does not exist (only its owner reads and writes it), appended to if it does:
+// the earlier output of a program that is restarted is not deleted. The directory must already exist.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/Environment.h&gt;
+
+// In the started program: a variable given by the starter is read.
+std::array&lt;char, 32&gt; buffer{};
+const rt::Result&lt;rt::StringView&gt; role{rt::os::Environment::Get("SYS_ROLE", buffer)};
+if (role.IsOk())
+{
+    // role.GetValue() points to the start of the buffer: "tracker"
+}
+else if (role.HasFailedWith(rt::ErrKind::NotFound))
+{
+    // There is no such variable: the program was started by hand.
+}
+// ErrKind::OutOfRange: the value is longer than the buffer (nothing is copied).
+
+// The program's own process id:
+const rt::os::ProcessId self{rt::os::Process::GetCurrentId()};</pre></div>
+    <div class="tab">
+<pre class="hl">// When the starter starts the program, it writes its id and start stamp to a permanent place.
+rt::os::Process tracker;
+RT_TRY(tracker.StartUp({.Path = "/opt/sys/Tracker", .OutlivesStarter = true}));
+const rt::os::ProcessId id{tracker.GetId()};
+RT_TRY_ASSIGN(const rt::os::ProcessStartStamp stamp, tracker.GetStartStamp());
+// ... id and stamp.Value are written to a file ...
+
+// The starter crashed and started again. If the program is still running, the new run takes it over:
+rt::os::Process again;
+const rt::Status attached{again.Attach(savedId, rt::os::ProcessStartStamp{.Value = savedStamp})};
+// Ok:                 again now watches that program: TryWait(), Kill(), the destructor as with a child.
+// ErrKind::NotFound:  the program has ended, or the id now belongs to another process (the stamp does not match).
+// ErrKind::NotSupported: the stamp cannot be read on this system (POSIX without /proc).
+
+// Without a stamp: only to a process that has just proved who it is, with its id.
+const rt::Status byId{again.Attach(idFromHeartbeat)};
+
+// The stamp of any process (for example of the program whose heartbeat arrives):
+const rt::Result&lt;rt::os::ProcessStartStamp&gt; other{rt::os::Process::GetStartStampOf(idFromHeartbeat)};</pre>
+<div class="note"><b>ℹ</b><span><b><code>OutlivesStarter</code>.</b> On POSIX it makes no difference: when the starter crashes, its programs go on running anyway. On Windows a child is terminated by the system when the starter is gone; a child started with <code>OutlivesStarter = true</code> goes on living and can be taken over later. When the object is destroyed, the child is terminated in both cases.</span></div></div>
+    <div class="tab">
+<pre class="hl">// The parent crashed and started again: the child left from its previous run may still be alive.
+// There is no Process object at hand; only a process id that was written down somewhere earlier.
+const rt::Status status{rt::os::Process::KillLeftOver(savedId)};
+// ErrKind::NotFound: there is no such process (group); nothing is left to do.
+// ErrKind::InvalidArgument: 0, 1 or the caller's own process and group.</pre>
+<div class="warn"><b>!</b><span><b>A dangerous call.</b> A process id does not tell which program it belongs to now. If the leftover process has ended, the system can give the same id to a new process, and this call terminates that one. Use it only for an id that was seen alive just now (for example if a message that only that program sends still arrives); never for an id read from an old file. If you have the start stamp together with the id, <code>Attach(id, stamp)</code> and <code>Kill()</code> do the same without this danger.</span></div></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">A <code>Process</code> object owns one child. The model below shows the state of the object and the results of the calls; it follows the behaviour in <code>Src/RtOs/src/common/Process.cpp</code>.</p>
+  <div class="card life">
+    <div class="boxes">
+      <div class="box" id="po"><small>Process object</small><b></b></div>
+      <div class="box" id="pc"><small>child process</small><b></b></div>
+      <div class="box" id="pg"><small>a helper started by the child</small><b></b></div>
+    </div>
+    <div class="row">
+      <button class="btn pri" data-a="start">StartUp()</button>
+      <button class="btn" data-a="wait">TryWait()</button>
+      <button class="btn" data-a="term">RequestTerminate()</button>
+      <button class="btn" data-a="kill">Kill()</button>
+      <button class="btn" data-a="exit">The child ends by itself (exit 0)</button>
+      <button class="btn" data-a="stubborn">The child ignores SIGTERM: <span id="ps">no</span></button>
+      <button class="btn" data-a="reset">Reset</button>
+    </div>
+    <div class="log" id="pl"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Step</th><th>POSIX</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp()</code></td><td>The settings are checked; the argument and environment tables are built in a fixed area. The program is started with <code>posix_spawn</code>: the spawn attributes give the child its own process group and reset its scheduling and signals; the file actions change the directory, connect the output file to 1 and 2, and close all other descriptors. If a step or running the program fails, the error is the return value of <code>posix_spawn</code>. Right after that the parent takes the child out of the CPU set of its own thread.</td><td>The command line is built with quotes by the rules of <code>CommandLineToArgvW</code>. The process is created suspended, put into a job object and then let run. The job terminates what is in it when its last handle is closed; with <code>OutlivesStarter</code> this limit is not set, the job gets a name made of the child's id and start stamp, and a handle of the job is copied into the child. Handles are not inherited (except for the output file).</td></tr>
+      <tr><td><code>TryWait()</code></td><td>If the child has ended, its state is read, those left in its group are terminated with <code>SIGKILL</code>, and the child is reaped.</td><td>The process handle is checked; if it has ended, the exit code is read and those left in the job are terminated with <code>TerminateJobObject</code>.</td></tr>
+      <tr><td><code>TryWaitFor()</code></td><td>Looks every 2 ms (<code>PollInterval</code>): the end is noticed at most this late.</td><td>Waits on the process handle.</td></tr>
+      <tr><td><code>RequestTerminate()</code></td><td><code>SIGTERM</code> to the group.</td><td>A Ctrl+Break event to the group: it arrives only if the same console is shared with the child.</td></tr>
+      <tr><td><code>Kill()</code></td><td><code>SIGKILL</code> to the group.</td><td><code>TerminateJobObject</code>: the exit code is <code>KilledExitCode</code>.</td></tr>
+      <tr><td><code>~Process()</code></td><td colspan="2">If the child is still running, terminates its group and waits until it has ended.</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:24px">What depends on the C library on POSIX</h3>
+  <p class="sub">The standard form of <code>posix_spawn</code> cannot do three things. The build looks for a counterpart in the C library; if it does not find one, it says so with a warning, and the behaviour is as below.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Task</th><th>What it needs</th><th>If it is there</th><th>If it is missing</th></tr></thead>
+    <tbody>
+      <tr><td><code>WorkingDirectory</code></td><td><code>posix_spawn_file_actions_addchdir</code> or <code>..._addchdir_np</code></td><td>The program starts in the given directory.</td><td>A <code>StartUp()</code> with a directory returns <code>NotSupported</code>; without a directory everything works.</td></tr>
+      <tr><td>Closing all other descriptors</td><td><code>posix_spawn_file_actions_addclosefrom_np</code></td><td>The child starts with only 0, 1 and 2.</td><td>Descriptors that are not close-on-exec pass to the child. All those that RtOs opens are close-on-exec; those that pass are the ones the application or another library opened without <code>O_CLOEXEC</code>.</td></tr>
+      <tr><td>Resetting the CPU set</td><td><code>sched_setaffinity</code></td><td>The parent opens the child to all cores as soon as it starts. If the child creates a thread in that first moment, that thread stays on the cores of the parent's thread.</td><td>The child stays on the cores of the thread that started it.</td></tr>
+      <tr><td>Reporting a program that cannot be run</td><td>A <code>posix_spawn</code> that returns the error (as on Linux)</td><td>Every step that fails is an error of <code>StartUp()</code>.</td><td>A program file that does not exist or has no permission to run is still an error of <code>StartUp()</code> (it is checked in advance). The others (for example a working directory that does not exist) appear as "the program ended with code 127".</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>A build with <code>fork</code>.</b> With <code>-DRT_OS_PROCESS_USE_FORK=ON</code> the same class starts the program with <code>fork</code> + <code>execve</code>. On this path none of the four rows above depends on the C library, and <code>StartUp()</code> uses no heap at all; in return <code>fork</code> copies the parent's page tables: the larger the parent (especially if it has locked its memory), the longer it takes. On a system without <code>posix_spawn</code> the build chooses this path by itself.</span></div>
+  <div class="note"><b>ℹ</b><span><b>"How did it end?" on Windows.</b> Windows has no signals; every end is an exit code. Codes with the top two bits set (the exception code of a crash, for example <code>0xC0000005</code>; and <code>KilledExitCode</code>, given by <code>Kill()</code>) count as <code>ExitKind::Killed</code>, the others as <code>ExitKind::Exited</code>.</span></div>
+</section>
+
+<section id="attach">
+  <div class="eyebrow">04 · ATTACH</div>
+  <h2>Taking over a running process</h2>
+  <p class="sub">If a starter crashes, the programs it started go on running (on Windows only those started with <code>OutlivesStarter</code>). A starter that starts again takes them over with <code>Attach()</code> instead of starting them a second time. A process that was taken over is not a child of the object; the calls are the same but some results differ by platform.</p>
+  <div class="grid g2">
+    <div class="card"><h3>The id is not enough: the start stamp</h3><p class="sub" style="margin:0">When a process ends, the system can give its id to a new process. <code>ProcessStartStamp</code> is a 64-bit value made from the moment the process started: together with the id it identifies a single process. It is the same whoever reads it, and after the machine restarts it matches no process; so <code>Value</code> can be written to a file and compared later. It is not a time and cannot be ordered. <code>Value == 0</code> means "no stamp" (<code>IsNone()</code>).</p></div>
+    <div class="card"><h3>To whom to attach?</h3><p class="sub" style="margin:0">Only to a process whose identity is known: either one that has just proved itself (a message that only that program sends and that contains its process id: <code>Attach(id)</code>), or one whose stamp was stored together with its id (<code>Attach(id, stamp)</code>). Never with only an id read from an old file. 0, 1, the caller itself and (POSIX) the caller's process group leader are rejected: <code>InvalidArgument</code>.</p></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>In a process that was taken over</th><th>Linux</th><th>POSIX without <code>/proc</code></th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td>Start stamp (<code>GetStartStamp()</code>, <code>GetStartStampOf()</code>)</td><td>Yes: the start time in <code>/proc/&lt;id&gt;/stat</code>, the id and the system's boot id.</td><td>No: <code>NotSupported</code>.</td><td>Yes: the creation time of the process and the id.</td></tr>
+      <tr><td><code>Attach(id)</code></td><td>The stamp is read at that moment and stored.</td><td>Attaches without a stamp: the object watches the id, not the process.</td><td>Held by the process handle; the stamp is read and stored.</td></tr>
+      <tr><td><code>Attach(id, stamp)</code></td><td>Attaches if the id belongs to the process with that stamp now; otherwise <code>NotFound</code>.</td><td><code>NotSupported</code>.</td><td>As on Linux.</td></tr>
+      <tr><td>Seeing the end</td><td>The process itself is held (<code>pidfd</code>); without that, <code>/proc</code> is read at every call. A process that has ended but was not reaped by its parent (a zombie) counts as ended.</td><td>When no process carries the id any more. A zombie that was not reaped still carries the id and looks as if it were running: <code>TryWait()</code> goes on saying <code>WouldBlock</code>.</td><td>The process handle.</td></tr>
+      <tr><td>How did it end?</td><td colspan="2"><code>ExitKind::Unknown</code>, <code>Code</code> 0: only the parent can read the exit status.</td><td>The exit code, as with a child.</td></tr>
+      <tr><td>If the id was given to another process</td><td>Cannot happen with a <code>pidfd</code>. With <code>/proc</code>: <code>TryWait()</code> returns <code>NotFound</code> (the process that was taken over has ended; the object becomes empty), <code>Kill()</code> and <code>RequestTerminate()</code> return <code>NotFound</code> and touch nothing.</td><td>Cannot be noticed.</td><td>Cannot happen: while the handle is open, the id is not given to another.</td></tr>
+      <tr><td><code>Kill()</code></td><td colspan="2">If the process is the leader of its own process group (every child started with <code>Process</code> is), <code>SIGKILL</code> to the group. If it is not the leader, nothing is touched: <code>NotFound</code>.</td><td>If it was started with <code>Process</code> and <code>OutlivesStarter</code>, the whole group (found by the job name). A process started in another way is terminated alone; what it started goes on running.</td></tr>
+      <tr><td><code>RequestTerminate()</code></td><td colspan="2">The same rule as for <code>Kill()</code>, with <code>SIGTERM</code>.</td><td><code>NotSupported</code>: Ctrl+Break needs a common console.</td></tr>
+      <tr><td>Those left when the end is seen</td><td colspan="2">Those left in the group whose leader the process was are terminated.</td><td>Only for a process whose job was found (the row above).</td></tr>
+      <tr><td><code>~Process()</code></td><td colspan="3">Terminates like <code>Kill()</code> and waits for its end for at most <code>AttachedEndTimeout</code> (5 s). A process that <code>Kill()</code> does not touch is left as it is and is not waited for.</td></tr>
+    </tbody></table></div>
+  <div class="warn" style="margin-top:16px"><b>!</b><span><b>On a system without <code>/proc</code>.</b> The object can watch only the id. If a program that was taken over has stopped proving who it is (its heartbeat stopped), the caller treats it as ended, calls <code>Kill()</code> and starts the program again; it does not wait for <code>TryWait()</code> to report the end. On such a system a program that has no stamp and does not prove itself is never attached to.</span></div>
+  <div class="note"><b>ℹ</b><span><b>The limit of the start stamp (Linux).</b> The start time is counted in clock ticks (10 ms on most systems). For the same id to be given to two processes within the same tick, the system would have to hand out all ids once in that time; only then would two processes carry the same stamp.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">05 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>StartUp() is not called in a real-time loop</h3><p class="sub" style="margin:0">Creating a process is work for the operating system: the program file is read from disk, memory is set up. Its time has no limit. Call it in the start-up phase, or in a thread whose job is to manage programs and for which waiting is no problem.</p></div></div>
+    <div class="step"><div><h3>The object owns the child</h3><p class="sub" style="margin:0">If the child is running while the object is destroyed, its group is terminated and waited for. A program that shuts down properly cannot leave its child running without an object. If the child is to live, the object must live too. The only case in which a child is left without an object is a crash of the starter; the new run takes it over with <code>Attach()</code>.</p></div></div>
+    <div class="step"><div><h3>It is not started again before the end is seen</h3><p class="sub" style="margin:0">After <code>TryWait()</code> or <code>TryWaitFor()</code> has reported the end, <code>StartUp()</code> or <code>Attach()</code> can be called again with the same object. While the object has a process, both are a programming error (<code>RT_ASSERT</code>).</p></div></div>
+    <div class="step"><div><h3>Seeing the end also terminates those left behind</h3><p class="sub" style="margin:0">If the child has ended but a helper it started is still running, that is terminated too the moment the end is seen. A program that must live longer than the child is not the child's job but the parent's: start it with a separate <code>Process</code>.</p></div></div>
+    <div class="step"><div><h3>Do not touch SIGCHLD (POSIX)</h3><p class="sub" style="margin:0">If the program ignores <code>SIGCHLD</code> or installs a handler that reaps children, the state of the end is lost and <code>TryWait()</code> returns <code>NotFound</code>. <code>Process</code> installs no signal handler.</p></div></div>
+    <div class="step"><div><h3>One object is used by one thread</h3><p class="sub" style="margin:0">Different objects can be used from different threads; <code>StartUp()</code> calls wait for each other. While a process is being started or <code>Environment::Get()</code> is called, another thread must not change the environment (<code>setenv</code>).</p></div></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="bad"><div class="codehead"><span>✗ a local object</span><span>the child ends together with the function</span></div>
+<pre class="hl">// The object is destroyed at the end of the function,
+// and the child is terminated together with it.
+rt::Status StartTracker()
+{
+    rt::os::Process tracker;
+    return tracker.StartUp({.Path = "/opt/sys/Tracker"});
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ a member object</span><span>the child lives as long as the object</span></div>
+<pre class="hl">// The object lives for as long as
+// the child has to live.
+class Launcher
+{
+    rt::os::Process tracker;
+public:
+    rt::Status StartUp()
+    {
+        return tracker.StartUp({.Path = "/opt/sys/Tracker"});
+    }
+};</pre></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Limit</th><th>Value</th><th>If it is exceeded</th></tr></thead>
+    <tbody>
+      <tr><td><code>MaxPathLength</code> (path, working directory, output path)</td><td>255 characters</td><td><code>InvalidArgument</code></td></tr>
+      <tr><td><code>MaxArguments</code></td><td>32</td><td><code>OutOfRange</code></td></tr>
+      <tr><td><code>MaxArgumentsLength</code> (all arguments together)</td><td>1024 characters</td><td><code>OutOfRange</code></td></tr>
+      <tr><td><code>MaxEnvironmentVariables</code> (those added)</td><td>16</td><td><code>OutOfRange</code></td></tr>
+      <tr><td><code>MaxEnvironmentLength</code> (the added names and values together)</td><td>1024 characters</td><td><code>OutOfRange</code></td></tr>
+      <tr><td>The parent's own environment</td><td>POSIX: 1024 variables; Windows: 32767 characters</td><td><code>NoResources</code></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">06 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp()</code></td><td class="no">✗</td><td>The RtOs code uses no heap (on POSIX the C library's <code>posix_spawn</code> allocates a small list; in a build with <code>fork</code> there is not even that); but it creates a process, opens files, reads from disk and waits for other <code>StartUp()</code> calls. Its time is unbounded.</td></tr>
+      <tr><td><code>TryWait()</code>, <code>RequestTerminate()</code>, <code>Kill()</code></td><td class="mid">◐</td><td>Does not wait, uses no heap. It is a few system calls: its time is bounded but not fixed; it should be measured on the target.</td></tr>
+      <tr><td><code>TryWaitFor()</code></td><td class="no">✗</td><td>Waits for as long as the given duration.</td></tr>
+      <tr><td><code>~Process()</code> (while the process is running)</td><td class="no">✗</td><td>Waits until the child has ended; for a process that was taken over at most <code>AttachedEndTimeout</code>.</td></tr>
+      <tr><td><code>IsStarted()</code>, <code>IsAttached()</code>, <code>GetId()</code></td><td class="yes">✓</td><td>Reads a field in the object.</td></tr>
+      <tr><td><code>Attach()</code>, <code>GetStartStamp()</code>, <code>GetStartStampOf()</code></td><td class="no">✗</td><td>Uses no heap and does not wait; but on Linux it reads small files from <code>/proc</code>, on Windows it opens the process. No limit is given for its time: it belongs to the start of the starter.</td></tr>
+      <tr><td><code>TryWait()</code>, <code>Kill()</code>, <code>RequestTerminate()</code> on a process that was taken over</td><td class="mid">◐</td><td>Does not wait, uses no heap. On Linux a few system calls with a <code>pidfd</code>; without a <code>pidfd</code> a file from <code>/proc</code> is read at every call.</td></tr>
+      <tr><td><code>Process::GetCurrentId()</code></td><td class="yes">✓</td><td>A single system call that does not wait.</td></tr>
+      <tr><td><code>Environment::Get()</code></td><td class="no">✗</td><td>For the start-up phase: not safe while another thread changes the environment; on Windows it can take a lock of the system.</td></tr>
+      <tr><td><code>Process::KillLeftOver()</code></td><td class="no">✗</td><td>Clean-up work of the start-up phase.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">07 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why does the child inherit no open file?</h3><div class="why"><p>A socket that is inherited stays open in the child after the parent has closed it: the port does not become free, and the other side does not see that the connection was closed. Which descriptor is open is known only to the code that opened it; so the rule is built the other way round: the child starts with only 0, 1 and 2. In addition every descriptor that RtOs opens is close-on-exec; with a C library that has no "close them all" step, these are the ones that do not pass to the child.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the end of the child also terminate its group?</h3><div class="why"><p>After the end has been seen, there is no safe way left to reach the group: once the child is reaped, its id can be given to another process. The only moment when it is safe to terminate what is left is when the child is seen to have ended but has not been reaped yet.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the destructor terminate the child?</h3><div class="why"><p>The other two options are worse: letting go of the child means a process without an owner and a zombie that is not reaped; waiting for it to end can make a destructor wait forever. Terminating and waiting is bounded and leaves nothing behind.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the id not enough, why is a start stamp needed?</h3><div class="why"><p>Process ids are reused. An id written to a file can belong to a completely different program when the starter starts again; attaching to it and calling <code>Kill()</code> terminates an unrelated program. The stamp is made from the moment the process started and from this boot of the system: even if the id is the same, a new process has a different stamp, and if the machine was restarted the old stamp matches no process.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the end of a process that was taken over <code>Unknown</code> on POSIX?</h3><div class="why"><p>On POSIX only the parent can read the exit status of a process. The parent of the process that was taken over was the starter that crashed; now it is the system itself. The one that took it over sees that it ended, but cannot see the exit code or the signal. Instead of an invented value there is a separate <code>ExitKind</code> that says so.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a process that is not a group leader not touched?</h3><div class="why"><p><code>Kill()</code> terminates not a single process but its group; the id of the group is the id of its leader. Sending a signal to a group with the id of a process that is not a leader reaches either nobody or an unrelated group. Every child started with <code>Process</code> is the leader of its own group; a process that is not one is not a program that this class started. On a system where the stamp cannot be read, this is also the only protection against an id that belongs to the wrong process.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is <code>OutlivesStarter</code> a separate setting on Windows?</h3><div class="why"><p>On Windows the group is a job object, and by default the job terminates what is in it when the starter is gone: no program is left behind without an owner. For a program that should live on after the starter crashes, this limit is lifted. So that the new starter can find the group, the job gets a name of its own for that child; because the name disappears when the last handle that holds it is closed, a handle is copied into the child too, and the name lives as long as the child.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the error returned by <code>StartUp()</code>?</h3><div class="why"><p>A missing program file is the most common configuration mistake, and it must not be confused with "it started and ended at once". On POSIX <code>posix_spawn</code> returns its error if the program could not be run, and <code>StartUp()</code> passes it on unchanged; for a C library that cannot do this, the program file is also checked before the call.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is PATH not searched?</h3><div class="why"><p>Which program runs must not change with the environment. The path is used as it is; the system design knows where the programs are.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why <code>posix_spawn</code>, and why is <code>fork</code> still there?</h3><div class="why"><p><code>fork</code> copies the parent's page tables; in a large process that has locked its memory, this time grows with the size of the process. <code>posix_spawn</code> creates the child without copying the parent's memory: the cost does not depend on the size of the parent. The price is that a few things depend on the C library and that the C library makes a small heap allocation. If one of these is not acceptable, the same class is built with <code>fork</code>; the interface does not change.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why fixed limits?</h3><div class="why"><p>The argument and environment tables are not built on the heap but in a fixed area. Because this area is large, it is not in the object but exists once, statically: a <code>Process</code> object is as small as a few fields, and in return <code>StartUp()</code> calls run one after another.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no signal handler?</h3><div class="why"><p>A <code>SIGCHLD</code> handler belongs to the whole process: if a library installs one, it clashes with the handler of the application or of another library. The end is learned when it is asked for. The price: on POSIX a timed wait looks every 2 ms.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the output file appended to?</h3><div class="why"><p>A program is mostly restarted because it crashed, and the reason for the crash is in the last lines of the earlier output. Resetting the file at every start would delete exactly those lines.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> writing to the child's standard input or reading its output through a pipe; giving the child another user, priority or CPU set; rotating the output file by size. On a POSIX system without <code>waitid</code>, helpers left behind are not terminated when the child's end is seen (the build says so with a warning).</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">08 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">One program manages two others: one does its work and ends, the other runs until it is stopped. In the last step a running program is taken over by a second object that did not start it. So that the example stays in one file, the program starts itself as the child; the first argument tells the child its role.</p>
+  <div class="codehead"><span>ProcessExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A program starts other programs, watches for their end and stops them when needed. So that the example
+// stays in one file, it starts itself as the child: the first argument tells the child what to do.
+// StartUp() and TryWaitFor() are not bounded-time: this code does not run in the run phase of a thread but
+// in the start-up phase, or in a separate thread whose job is to manage programs.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Environment.h&gt;
+#include &lt;rt/os/Process.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstring&gt;
+
+using namespace rt::literals;
+
+constexpr rt::StringView StarterVariable{"RT_EXAMPLE_STARTER"};
+
+// ---- the child's side ----------------------------------------------------------------------------
+
+// Learns from an environment variable who started it, writes a line, ends with exit code 3.
+int RunWorker()
+{
+    std::array&lt;char, 32&gt; buffer{};
+    const rt::Result&lt;rt::StringView&gt; starter{rt::os::Environment::Get(StarterVariable, buffer)};
+    if (starter.IsOk())
+    {
+        std::printf("  worker: started by %.*s\n", static_cast&lt;int&gt;(starter.GetValue().size()),
+                    starter.GetValue().data());
+    }
+    else
+    {
+        std::printf("  worker: started by hand\n"); // no such variable: ErrKind::NotFound
+    }
+    return 3;
+}
+
+// A program that does not end by itself.
+int RunService()
+{
+    rt::os::ThisThread::SleepFor(60_s);
+    return 0;
+}
+
+// ---- the parent's side ---------------------------------------------------------------------------
+
+void PrintExit(const char* name, const rt::os::ProcessExit&amp; exit)
+{
+    if (exit.Kind == rt::os::ExitKind::Exited)
+    {
+        std::printf("%s ended: exit code %u\n", name, static_cast&lt;unsigned&gt;(exit.Code));
+    }
+    else if (exit.Kind == rt::os::ExitKind::Killed)
+    {
+        std::printf("%s was terminated: signal %u\n", name, static_cast&lt;unsigned&gt;(exit.Code));
+    }
+    else
+    {
+        std::printf("%s ended: how it ended cannot be read\n", name); // ExitKind::Unknown: not our child
+    }
+}
+
+// First asks politely; if the program does not end in time, terminates it and what it started by force.
+rt::Result&lt;rt::os::ProcessExit&gt; Stop(rt::os::Process&amp; process, rt::Duration grace)
+{
+    RT_TRY(process.RequestTerminate());
+    rt::Result&lt;rt::os::ProcessExit&gt; exit{process.TryWaitFor(grace)};
+    if (exit.HasFailedWith(rt::ErrKind::Timeout))
+    {
+        RT_TRY(process.Kill());
+        exit = process.TryWaitFor(rt::Duration::Infinite());
+    }
+    return exit;
+}
+
+// An object takes over a running program that it did not start. In real use the one that takes over is the
+// starter that crashed and started again: in its previous run it wrote the id and the start stamp to a file. So
+// that the example stays in one program, both are here: `starter` starts the program, `watcher` takes it over.
+rt::Status RunTakeOver(rt::StringView ownPath)
+{
+    const std::array&lt;rt::StringView, 1&gt; serviceArguments{"service"};
+    rt::os::Process starter;
+    // OutlivesStarter: on Windows the program is not terminated together with the starter when that crashes.
+    RT_TRY(starter.StartUp({.Path = ownPath, .Arguments = serviceArguments, .OutlivesStarter = true}));
+    const rt::os::ProcessId id{starter.GetId()};
+    const rt::Result&lt;rt::os::ProcessStartStamp&gt; stamp{starter.GetStartStamp()}; // what would be written to the file
+
+    rt::os::Process watcher;
+    if (stamp.IsOk())
+    {
+        // If the id was given to another process since then, the stamp does not match: ErrKind::NotFound.
+        RT_TRY(watcher.Attach(id, stamp.GetValue()));
+    }
+    else
+    {
+        // A system where the stamp cannot be read (ErrKind::NotSupported): only to a process that has just
+        // proved who it is (for example one whose heartbeat arrives), with its id.
+        RT_TRY(watcher.Attach(id));
+    }
+    std::printf("service taken over: IsAttached %s, running %s\n", watcher.IsAttached() ? "true" : "false",
+                watcher.TryWait().HasFailedWith(rt::ErrKind::WouldBlock) ? "true" : "false");
+
+    RT_TRY(watcher.Kill()); // as with a child: the program and what it started
+    // Only the parent can read the exit status; the one that took it over sees that it ended.
+    RT_TRY_ASSIGN(const rt::os::ProcessExit seenByParent, starter.TryWaitFor(10_s));
+    PrintExit("service, for starter", seenByParent);
+    RT_TRY_ASSIGN(const rt::os::ProcessExit seenByWatcher, watcher.TryWaitFor(10_s));
+    PrintExit("service, for watcher", seenByWatcher);
+    return {};
+}
+
+rt::Status RunParent(rt::StringView ownPath)
+{
+    rt::os::Process process; // the same object can be started again after the child's end has been seen
+
+    // 1) A program that ends: it is given arguments and an environment variable, its exit code is read.
+    const std::array&lt;rt::StringView, 1&gt; workerArguments{"worker"};
+    const std::array&lt;rt::os::EnvironmentVariable, 1&gt; variables{
+        rt::os::EnvironmentVariable{.Name = StarterVariable, .Value = "supervisor"}};
+    std::printf("starting worker\n");
+    std::fflush(stdout); // the child will write to the same output: keep the order
+    RT_TRY(process.StartUp({.Path = ownPath, .Arguments = workerArguments, .Environment = variables}));
+    RT_TRY_ASSIGN(const rt::os::ProcessExit workerExit, process.TryWaitFor(10_s));
+    PrintExit("worker", workerExit);
+
+    // 2) A program that does not end: it is seen running, then stopped.
+    const std::array&lt;rt::StringView, 1&gt; serviceArguments{"service"};
+    RT_TRY(process.StartUp({.Path = ownPath, .Arguments = serviceArguments}));
+    if (process.TryWait().HasFailedWith(rt::ErrKind::WouldBlock))
+    {
+        std::printf("service is running\n");
+    }
+    RT_TRY_ASSIGN(const rt::os::ProcessExit serviceExit, Stop(process, 2_s));
+    PrintExit("service", serviceExit);
+
+    // 3) A program that does not exist: the error is returned by StartUp() itself, no child comes into being.
+    const rt::Status missing{process.StartUp({.Path = "/no/such/program"})};
+    std::printf("program that does not exist: %s, IsStarted %s\n",
+                missing.HasFailedWith(rt::ErrKind::NotFound) ? "NotFound" : "another result",
+                process.IsStarted() ? "true" : "false");
+
+    // 4) A running program started by another object is taken over.
+    return RunTakeOver(ownPath);
+}
+
+int main(int argc, char** argv)
+{
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic): argv is the interface of main
+    const char* const role{argc &gt; 1 ? argv[1] : ""};
+    if (std::strcmp(role, "worker") == 0)
+    {
+        return RunWorker();
+    }
+    if (std::strcmp(role, "service") == 0)
+    {
+        return RunService();
+    }
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic): argv is the interface of main
+    const rt::Status status{RunParent(rt::StringView{argv[0], std::strlen(argv[0])})};
+    return status.IsOk() ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>starting worker
+  worker: started by supervisor
+worker ended: exit code 3
+service is running
+service was terminated: signal 15
+program that does not exist: NotFound, IsStarted false
+service taken over: IsAttached true, running true
+service, for starter was terminated: signal 9
+service, for watcher ended: how it ended cannot be read</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The worker learned who started it from the environment variable, not from an argument; if the same program had been started by hand, there would be no such variable. The worker's line is inside the parent's output: no output file was given, so the child wrote to the parent's standard output. The service did not end by itself; <code>RequestTerminate()</code> sent it a <code>SIGTERM</code> and the end was seen as "signal 15", <code>Kill()</code> was not needed. For the program that does not exist, the error was returned by <code>StartUp()</code> and the object stayed not started. The same <code>Process</code> object was used three times. In the last step two objects watched the service: <code>starter</code>, its parent, read the end as "signal 9", while <code>watcher</code>, which took it over, only saw that it had ended (<code>ExitKind::Unknown</code>). Because the example shows a signal number, it is for POSIX.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Process · code: <code>Src/RtOs/include/rt/os/Process.h</code> · <a href="index.html">All components</a></footer>
+<script>
+// The page's own model of one Process object and its child. It follows Process::StartUp(), TryWait(),
+// RequestTerminate() and Kill() in src/common/Process.cpp, with the POSIX results (signal numbers).
+(function () {
+  let started = false, child = "none", helper = false, stubborn = false, lines = [];
+  // child: "none" | "running" | "exited" (ended, not seen yet) with `how`
+  let how = "";
+  const po = document.getElementById("po"), pc = document.getElementById("pc"), pg = document.getElementById("pg");
+  const pl = document.getElementById("pl"), ps = document.getElementById("ps");
+  function log(text) { lines.push(text); if (lines.length > 5) lines.shift(); }
+  function draw() {
+    po.querySelector("b").textContent = started ? "IsStarted() true" : "IsStarted() false";
+    po.className = "box" + (started ? " on" : "");
+    pc.querySelector("b").textContent = child === "none" ? "none" : child === "running" ? "running" : "ended, not seen yet";
+    pc.className = "box" + (child === "running" ? " on" : child === "exited" ? " off" : "");
+    pg.querySelector("b").textContent = helper ? "running" : "none";
+    pg.className = "box" + (helper ? " on" : "");
+    ps.textContent = stubborn ? "yes" : "no";
+    pl.textContent = lines.join("\n");
+  }
+  function act(a) {
+    if (a === "reset") { started = false; child = "none"; helper = false; stubborn = false; lines = []; }
+    else if (a === "stubborn") { stubborn = !stubborn; }
+    else if (a === "start") {
+      if (started) log("StartUp() → a programming error (RT_ASSERT): the end of the child has not been seen yet");
+      else { started = true; child = "running"; helper = true; log("StartUp() → Ok: the child is running and has started a helper"); }
+    }
+    else if (a === "exit") {
+      if (child !== "running") log("there is no running child");
+      else { child = "exited"; how = "Exited, Code 0"; log("the child ended by itself; its helper is still running"); }
+    }
+    else if (a === "term") {
+      if (!started) log("RequestTerminate() → ErrKind::InvalidState");
+      else if (child !== "running") { helper = stubborn && helper; log("RequestTerminate() → Ok: SIGTERM to the group (the child had already ended)"); }
+      else if (stubborn) log("RequestTerminate() → Ok: SIGTERM to the group; the child ignored it and is running");
+      else { child = "exited"; helper = false; how = "Killed, Code 15 (SIGTERM)"; log("RequestTerminate() → Ok: SIGTERM to the group; the child and its helper ended"); }
+    }
+    else if (a === "kill") {
+      if (!started) log("Kill() → ErrKind::InvalidState");
+      else {
+        if (child === "running") { child = "exited"; how = "Killed, Code 9 (SIGKILL)"; }
+        helper = false;
+        log("Kill() → Ok: SIGKILL to the group; the child and its helper ended");
+      }
+    }
+    else if (a === "wait") {
+      if (!started) log("TryWait() → ErrKind::InvalidState");
+      else if (child === "running") log("TryWait() → ErrKind::WouldBlock: the child is running");
+      else {
+        const left = helper;
+        started = false; child = "none"; helper = false;
+        log("TryWait() → " + how + (left ? "; the helper left behind was terminated" : "") + ". The object can be started again");
+      }
+    }
+    draw();
+  }
+  document.querySelectorAll(".life button").forEach(function (b) { b.addEventListener("click", function () { act(b.dataset.a); }); });
+  draw();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Configuration</title>
+<link rel="alternate" hreflang="tr" href="../Configuration.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.cf { display: grid; gap: 12px }
+.cf .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px }
+.cf label { display: block; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); min-width: 0; font-size: 13px; color: var(--muted) }
+.cf input { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; font-family: var(--mono); font-size: 14px }
+.cf label.win { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ok-ink) }
+.cf label.err { border-color: var(--err-line); background: var(--err-bg); color: var(--err-ink) }
+.cf .log { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 130px; overflow-wrap: anywhere; white-space: pre-wrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ext<span>::</span>configuration<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · CONFIGURATION</div>
+  <h1>From a file to a struct<br><span class="grad">checked settings</span></h1>
+  <p class="lead"><code>rt::ext::configuration::Configuration</code> fills the settings structs of a project from INI files and the command line, once, at start-up. Which key goes to which field and what may be written is in a table that is checked at compile time. Without a file the program starts with the default values; but what is written has to be right.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>time it is read: <code>Load()</code>, at start-up</span></div>
+    <div class="stat"><b data-count="8">0</b><span>sources at most; the one added later wins</span></div>
+    <div class="stat"><b data-count="64">0</b><span>sections at most, each with its own struct</span></div>
+    <div class="stat"><b data-count="0">0</b><span>dependencies of the components on this module</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtExt/Configuration/</code>, CMake target <code>Rt::Ext::Configuration</code>. It was written for Windows too, but has not been run there yet.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub"><a href="IniReader.html"><code>rt::IniReader</code></a> knows the format of the file, not the meaning of the settings. If settings are asked for by name in the code, a misspelt name silently turns into the default value, and limits and defaults are scattered over the code.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Asking by name</span><span>a wrong name is not noticed</span></div>
+<pre class="hl">// Inside a component, at run time:
+const auto port{ini.GetOr&lt;std::uint16_t&gt;("Netwrok", "Port", 47110)};
+// The section name is misspelt: no error, always 47110.
+// There is no range check. In another file the same
+// default value may be written as 47111.</pre></div>
+    <div class="good"><div class="codehead"><span>✓ A struct and a table</span><span>checked at compile time</span></div>
+<pre class="hl">struct NetworkSettings
+{
+    std::uint16_t Port{47110};      // the default value
+    rt::Duration Timeout{500_ms};
+};
+
+static constexpr Schema NetworkSchema{
+    Bind&lt;&amp;NetworkSettings::Port&gt;("Port", Range{1, 65535}),
+    Bind&lt;&amp;NetworkSettings::Timeout&gt;("Timeout", Range{10_ms, 10_s}),
+};
+// The component only reads settings.Port.</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Load</button><button>Types</button><button>Required, secret</button><button>A rule between fields</button><button>Template</button><button>Test</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/configuration/Configuration.h&gt;
+using namespace rt::ext::configuration;
+
+int main(int argc, char** argv)
+{
+    static NetworkSettings network;                 // its values: the defaults
+    static Configuration configuration;
+
+    configuration.Add("Network", network, NetworkSchema);
+    configuration.AddFile("app.ini");               // may be missing
+    configuration.AddFile("local.ini");             // overrides app.ini
+    configuration.AddCommandLine(argc, argv);       // --set Network.Port=5000 overrides all of them
+
+    const rt::Status loaded{configuration.Load()};  // if there is an error, network is not touched
+    // ... the Logger is started ...
+    configuration.LogReport();
+    if (loaded.HasFailed())
+    {
+        return 1;                                   // or go on with the default values: the project decides
+    }
+    // give network to the component
+}</pre>
+<div class="tip"><b>✓</b><span><code>Load()</code> does not need the Logger; so the Logger's own settings can come from the file too. If the Logger cannot start at all, you can print the report on the screen with <code>FormatReportLine()</code>.</span></div></div>
+    <div class="tab">
+<pre class="hl">enum class Level : std::uint8_t { Low = 1, High };
+static constexpr std::array Levels{rt::Choice{"Low", Level::Low}, rt::Choice{"High", Level::High}};
+
+static constexpr Schema AlarmSchema{
+    Bind&lt;&amp;AlarmSettings::Count&gt;("Count", Range{1, 10}),       // Count = 3
+    Bind&lt;&amp;AlarmSettings::Gain&gt;("Gain", Range{0.0, 1.0}),      // Gain = 0.25
+    Bind&lt;&amp;AlarmSettings::Enabled&gt;("Enabled"),                 // Enabled = yes
+    Bind&lt;&amp;AlarmSettings::Hold&gt;("Hold", Range{10_ms, 5_s}),    // Hold = 250ms   (the unit is required)
+    Bind&lt;&amp;AlarmSettings::Limit&gt;("Limit", Levels),             // Limit = High
+    Bind&lt;&amp;AlarmSettings::Name&gt;("Name"),                       // Name = Pump 2 (rt::FixedString&lt;N&gt;)
+    Bind&lt;&amp;AlarmSettings::Server&gt;("Server"),                   // Server = 10.0.0.5:4000 (Ipv4Endpoint)
+};</pre>
+<div class="note"><b>ℹ</b><span>A type of your own works too: it only needs a static <code>Parse(rt::StringView)</code>, an <code>==</code> and output to <a href="TextBuilder.html"><code>TextBuilder</code></a>. An enum whose words are not given in the table does not compile.</span></div></div>
+    <div class="tab">
+<pre class="hl">static constexpr Schema DeviceSchema{
+    // There is no sensible default: if it is in no source, Load() returns an error.
+    Bind&lt;&amp;DeviceSettings::Serial&gt;("Serial").AsRequired(),
+
+    // The report, the log and the template do not show the value (***).
+    Bind&lt;&amp;DeviceSettings::Password&gt;("Password").AsSecret(),
+
+    // One line for the person who edits the file; it appears in the template.
+    Bind&lt;&amp;DeviceSettings::MaxRpm&gt;("MaxRpm", Range{100, 3000}).WithDescription("See the motor plate."),
+};
+
+// The file itself can be required too:
+configuration.AddFile("/etc/device.ini", FileUse::Required);</pre>
+<div class="warn"><b>!</b><span><code>AsSecret()</code> only keeps the value from being shown. It does not protect the password in the file and in memory.</span></div></div>
+    <div class="tab">
+<pre class="hl">// A rule that no single setting can break. Called only if every value of the section is right on its own.
+rt::Status CheckPump(const PumpSettings&amp; settings)
+{
+    return settings.MinRpm &lt; settings.MaxRpm ? rt::Ok() : rt::Status{StationErr::RpmLimitsCrossed};
+}
+
+// The same table serves more than one section; each has its own struct.
+configuration.Add("Pump.Left", left, PumpSchema, CheckPump);
+configuration.Add("Pump.Right", right, PumpSchema, CheckPump);</pre></div>
+    <div class="tab">
+<pre class="hl">// All settings of the table with their limits and default values:
+RT_TRY(configuration.WriteTemplate("app.template.ini"));   // does not overwrite a file that exists
+
+// Inside the file:
+//   [Network]
+//
+//   # whole number, 1..65535
+//   #Port = 47110
+//
+//   # time with its unit (us, ms, s, min, h), 10ms..10s
+//   #Timeout = 500ms</pre>
+<div class="tip"><b>✓</b><span>If the product has no file at all, nobody has to search the code to see which settings exist. Delete the <code>#</code> at the start of the line you want to change, that is all.</span></div></div>
+    <div class="tab">
+<pre class="hl">// A component does not know Configuration: in a test it is enough to fill in the struct by hand.
+NetworkSettings settings;
+settings.Timeout = 1_ms;
+Client client{settings};
+
+// No file is needed to try the table itself:
+configuration.AddText("test", "[Network]\nPort = 0\n");
+EXPECT_EQ(configuration.Load().GetError(), Err::HasProblems);
+EXPECT_EQ(configuration.GetProblems()[0].Error, Err::ValueOutOfRange);</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The sources are read in the order in which they were added, the later one wins. The values are collected in copies of the structs; if there is no error anywhere, they are written to the real structs. The model shows a single setting: <code>Port</code>, default 47110, limits 1..65535. Leaving a box empty means “not written in this source”.</p>
+  <div class="card cf">
+    <div class="boxes">
+      <label>app.ini → [Network] Port<input data-s="app.ini" value="47200" inputmode="numeric"></label>
+      <label>local.ini → [Network] Port<input data-s="local.ini" value="" inputmode="numeric"></label>
+      <label>--set Network.Port=<input data-s="command line" value="" inputmode="numeric"></label>
+    </div>
+    <div class="log" id="cfLog"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>State</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>The file does not exist</td><td>Not an error; an error if it was added with <code>FileUse::Required</code></td></tr>
+      <tr><td>The file exists but cannot be read, or is larger than 256 KB</td><td>An error: if it were ignored, the settings you wrote would silently have no effect</td></tr>
+      <tr><td>The setting is in no source</td><td>The default value; an error with <code>AsRequired()</code></td></tr>
+      <tr><td>An unknown section or key</td><td>An error: most of these are typing mistakes</td></tr>
+      <tr><td>A wrong type, a value outside the limits, a text that does not fit</td><td>An error. Even if a later source gives a right value</td></tr>
+      <tr><td>The same key or section twice in the same source</td><td>An error. Overriding is only between sources</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>All errors together.</b> It does not stop at the first wrong line; it looks at every line of every source. <code>GetProblems()</code> gives the source, line, setting and cause of every error (64 of them at most; the full number is in <code>GetProblemCount()</code>).</span></div>
+  <div class="note"><b>ℹ</b><span><b>Command line.</b> <code>--set Section.Key=value</code> or <code>--set=Section.Key=value</code>. The last dot before the first <code>=</code> ends the name of the section: <code>Network.Left.Port</code> → <code>[Network.Left]</code>, <code>Port</code>. The other arguments belong to the program; what comes after <code>--</code> is not looked at.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Keep the table <code>static constexpr</code></h3><p class="sub" style="margin:0"><code>Configuration</code> looks at the table, the names, the paths, the text of <code>AddText()</code> and <code>argv</code>, it does not copy them: all of them must outlive it. A temporary table does not compile.</p></div></div>
+    <div class="step"><div><h3>Write every field into the table</h3><p class="sub" style="margin:0">The compiler cannot see a field that was added to the struct but forgotten in the table; that field always keeps its default value.</p></div></div>
+    <div class="step"><div><h3>First all the <code>Add…()</code> calls, then <code>Load()</code> once</h3><p class="sub" style="margin:0">Adding after <code>Load()</code>, a second <code>Load()</code> and giving the same section name twice are caught by <code>RT_ASSERT</code>.</p></div></div>
+    <div class="step"><div><h3>Decide what to do with the result of <code>Load()</code></h3><p class="sub" style="margin:0">When there is an error, the structs have their default values. The program can shut down or start in a safe mode; write the report to the log in every case.</p></div></div>
+    <div class="step"><div><h3>Beware of a forgotten file</h3><p class="sub" style="margin:0">An <code>app.ini</code> left on a release machine is still read. The report shows this; a project that does not want it at all does not call <code>AddFile()</code> in that build.</p></div></div>
+    <div class="step"><div><h3>Letters, digits, <code>_</code> and <code>-</code> in key names</h3><p class="sub" style="margin:0">The dot is for section names (<code>[Network.Left]</code>). Upper and lower case are different.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Reading the struct: <code>settings.Port</code></td><td class="yes">✓</td><td>A plain field. After <code>Load()</code> Configuration never writes to it again; all threads read it without a lock.</td></tr>
+      <tr><td><code>Add()</code>, <code>AddFile()</code>, <code>AddText()</code>, <code>AddCommandLine()</code></td><td class="mid">startup</td><td>Only takes a note; belongs to the start-up phase.</td></tr>
+      <tr><td><code>Load()</code>, <code>WriteTemplate()</code></td><td class="no">✗</td><td>Reads or writes a file, takes memory from the heap.</td></tr>
+      <tr><td><code>FormatReportLine()</code>, <code>FormatTemplate()</code>, <code>LogReport()</code></td><td class="no">✗</td><td>Does not wait and uses no heap, but produces long texts; used at start-up.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why a struct and not asking by name?</h3><div class="why"><p>If you misspell the name of a field, it does not compile. The type conversion and the check are done once; in the run phase there is neither a search nor a possible error left. The components do not know this module.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is an unknown key an error?</h3><div class="why"><p>If <code>Prot = 5000</code> were let through, the system would start with the default port and nobody would notice. An error with a line number is cheaper than a problem hunted in the field.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a missing file not an error?</h3><div class="why"><p>In the product the default values are mostly enough. The file is needed while developing or for setting up a single machine.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why all or nothing?</h3><div class="why"><p>Nobody has asked for, or tried, a system that gets half of its values from the file and half from the defaults.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is it not read again at run time?</h3><div class="why"><p>A buffer size, a port and a thread priority can only be used at start-up anyway. Every thread reads a struct that does not change without a lock.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are there no environment variables?</h3><div class="why"><p>The value would be visible in no file; a forgotten variable silently changes the behaviour.</p></div></div>
+  </div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A station with two pumps: the same table serves two sections. First the right settings from three sources, then a file with mistakes in it, at the end the template.</p>
+  <div class="codehead"><span>ConfigurationExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Example: the settings of a pump station.
+//
+//   app.ini       comes with the product: the same on every machine
+//   local.ini     only this machine
+//   command line  a one-off trial
+//
+// The program first loads the right settings, then a file with mistakes in it. The texts come from memory
+// with AddText() here so that the output is the same on every machine; a real program uses AddFile() and the
+// argc, argv of main().
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/ErrorDomain.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/configuration/Configuration.h&gt;
+#include &lt;rt/ext/configuration/Schema.hpp&gt;
+#include &lt;rt/os/Ipv4Endpoint.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/Parse.h&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::configuration;
+
+// ---- The settings of the components: plain structs. The default values are here. ----
+
+enum class PumpMode : std::uint8_t
+{
+    Manual = 1,
+    Automatic,
+};
+
+struct PumpSettings
+{
+    PumpMode Mode{PumpMode::Automatic};
+    std::uint16_t MinRpm{600};
+    std::uint16_t MaxRpm{2400};
+    rt::Duration RampUp{2_s};
+};
+
+struct LinkSettings
+{
+    rt::os::Ipv4Endpoint Server{};
+    rt::Duration Timeout{500_ms};
+    rt::FixedString&lt;32&gt; Password;
+};
+
+// A rule that no single setting can break: two fields must fit each other. Its error comes from the project's own
+// error domain, so the report says what is wanted.
+enum class StationErr : std::int32_t
+{
+    RpmLimitsCrossed = 1,
+};
+
+struct StationErrDomain
+{
+    static constexpr std::array Entries{
+        rt::ErrorEntry{1, "RpmLimitsCrossed", "MinRpm must be below MaxRpm", rt::ErrKind::InvalidArgument}};
+    static constexpr rt::ErrorDomain Domain = rt::MakeDomain("station", Entries);
+};
+
+constexpr const rt::ErrorDomain&amp; GetErrorDomain(StationErr /*unused*/)
+{
+    return StationErrDomain::Domain;
+}
+
+rt::Status CheckPump(const PumpSettings&amp; settings)
+{
+    return settings.MinRpm &lt; settings.MaxRpm ? rt::Ok() : rt::Status{StationErr::RpmLimitsCrossed};
+}
+
+// ---- Which key fills which field, what may be written. Checked at compile time. ----
+
+struct Schemas
+{
+    static constexpr std::array Modes{rt::Choice{"Manual", PumpMode::Manual},
+                                      rt::Choice{"Automatic", PumpMode::Automatic}};
+
+    static constexpr Schema Pump{
+        Bind&lt;&amp;PumpSettings::Mode&gt;("Mode", Modes),
+        Bind&lt;&amp;PumpSettings::MinRpm&gt;("MinRpm", Range{100, 3000}),
+        Bind&lt;&amp;PumpSettings::MaxRpm&gt;("MaxRpm", Range{100, 3000})
+            .WithDescription("Do not exceed the speed on the motor plate."),
+        Bind&lt;&amp;PumpSettings::RampUp&gt;("RampUp", Range{100_ms, 30_s}),
+    };
+
+    static constexpr Schema Link{
+        Bind&lt;&amp;LinkSettings::Server&gt;("Server"),
+        Bind&lt;&amp;LinkSettings::Timeout&gt;("Timeout", Range{10_ms, 10_s}),
+        Bind&lt;&amp;LinkSettings::Password&gt;("Password").AsSecret(),
+    };
+};
+
+// ---- The "files" of the example ----
+
+struct Files
+{
+    static constexpr const char* App{"[Pump.Left]\n"
+                                     "MaxRpm = 2000\n"
+                                     "\n"
+                                     "[Link]\n"
+                                     "Server = 10.0.0.5:4000\n"
+                                     "Password = station-7\n"};
+    static constexpr const char* Local{"[Pump.Left]\n"
+                                       "MaxRpm = 1800\n"
+                                       "\n"
+                                       "[Pump.Right]\n"
+                                       "Mode = Manual\n"};
+    static constexpr const char* Wrong{"[Pump.Left]\n"
+                                       "MaxRmp = 1800\n"
+                                       "RampUp = 5\n"
+                                       "\n"
+                                       "[Pump.Right]\n"
+                                       "MinRpm = 2900\n"};
+};
+
+void PrintReport(const Configuration&amp; configuration)
+{
+    for (std::size_t i{0}; i &lt; configuration.GetReportLineCount(); ++i)
+    {
+        rt::FixedString&lt;Configuration::ReportLineLength&gt; line;
+        rt::TextBuilder text{line};
+        configuration.FormatReportLine(i, text);
+        std::printf("  %s\n", line.GetCString());
+    }
+}
+
+int main()
+{
+    PumpSettings left;
+    PumpSettings right;
+    LinkSettings link;
+
+    // The same table serves two sections.
+    const auto addAll = [&amp;left, &amp;right, &amp;link](Configuration&amp; configuration) {
+        configuration.Add("Pump.Left", left, Schemas::Pump, CheckPump);
+        configuration.Add("Pump.Right", right, Schemas::Pump, CheckPump);
+        configuration.Add("Link", link, Schemas::Link);
+    };
+
+    std::printf("1) The right settings\n");
+    {
+        const std::array arguments{"station", "--set", "Link.Timeout=2s"};
+        static Configuration configuration;
+        addAll(configuration);
+        configuration.AddText("app.ini", Files::App);
+        configuration.AddText("local.ini", Files::Local);
+        configuration.AddCommandLine(static_cast&lt;int&gt;(arguments.size()), arguments.data());
+        if (configuration.Load().HasFailed())
+        {
+            return 1;
+        }
+        PrintReport(configuration);
+        std::printf("  -&gt; left pump at most %u, right pump at most %u rpm\n", static_cast&lt;unsigned&gt;(left.MaxRpm),
+                    static_cast&lt;unsigned&gt;(right.MaxRpm));
+    }
+
+    std::printf("2) A file with mistakes in it\n");
+    {
+        static Configuration configuration;
+        addAll(configuration);
+        configuration.AddText("app.ini", Files::Wrong);
+        const rt::Status loaded{configuration.Load()};
+        PrintReport(configuration);
+        std::printf("  -&gt; %s, left pump still at most %u rpm\n", loaded.HasFailed() ? "not loaded" : "loaded",
+                    static_cast&lt;unsigned&gt;(left.MaxRpm));
+    }
+
+    std::printf("3) The template\n");
+    {
+        PumpSettings defaults;
+        static Configuration configuration;
+        configuration.Add("Pump", defaults, Schemas::Pump);
+        static std::array&lt;char, 1024&gt; memory{};
+        rt::TextBuilder text{rt::Span&lt;char&gt;{memory}};
+        configuration.FormatTemplate(text);
+        std::printf("%.*s", static_cast&lt;int&gt;(text.GetLength()), text.GetView().data());
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>1) The right settings
+  app.ini: 3 settings
+  local.ini: 2 settings
+  command line: 1 setting
+  Pump.Left.MaxRpm = 1800 (local.ini:2, default 2400)
+  Pump.Right.Mode = Manual (local.ini:5, default Automatic)
+  Link.Server = 10.0.0.5:4000 (app.ini:5, default 0.0.0.0:0)
+  Link.Timeout = 2s (command line, default 500ms)
+  Link.Password = *** (app.ini:6)
+  -&gt; left pump at most 1800, right pump at most 2400 rpm
+2) A file with mistakes in it
+  app.ini: 1 setting
+  app.ini:2: Pump.Left.MaxRmp: unknown key
+  app.ini:3: Pump.Left.RampUp = 5: not a value of this kind (time with its unit (us, ms, s, min, h), 100ms..30s)
+  [Pump.Right]: MinRpm must be below MaxRpm
+  -&gt; not loaded, left pump still at most 1800 rpm
+3) The template
+# Every setting with its default. Take the # in front of a setting away to change it.
+
+[Pump]
+
+# one of Manual, Automatic
+#Mode = Automatic
+
+# whole number, 100..3000
+#MinRpm = 600
+
+# Do not exceed the speed on the motor plate.
+# whole number, 100..3000
+#MaxRpm = 2400
+
+# time with its unit (us, ms, s, min, h), 100ms..30s
+#RampUp = 2s</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> <code>MaxRpm</code> is in both files; the one in <code>local.ini</code> won, and the report shows its line. The password is not in the report. In the second load three errors were listed together, and no struct changed although <code>MinRpm = 2900</code> is right on its own: the left pump stayed at the 1800 of the first load.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Configuration · code: <code>Src/RtExt/Configuration/</code> · <a href="index.html">All components</a></footer>
+<script>
+// The page's own model of Configuration::Load() for one setting (Src/RtExt/Configuration/src/Loader.cpp):
+// Port, a whole number in 1..65535, decimal or 0x..., default 47110.
+(function () {
+  const DEFAULT = 47110, inputs = Array.from(document.querySelectorAll(".cf input")), log = document.getElementById("cfLog");
+  const LINE = ":2", EXPECTED = " (whole number, 1..65535)";
+  function read(text) {
+    const m = /^([+-]?)(?:0[xX]([0-9a-fA-F]+)|([0-9]+))$/.exec(text);
+    if (!m) return { error: "not a value of this kind" };
+    const size = m[2] ? parseInt(m[2], 16) : parseInt(m[3], 10), value = m[1] === "-" ? -size : size;
+    return value < 1 || value > 65535 ? { error: "out of range" } : { value: value };
+  }
+  function draw() {
+    let value = DEFAULT, winner = null; const sources = [], problems = [];
+    inputs.forEach(function (input) {
+      const name = input.dataset.s, text = input.value.trim(), isLine = name === "command line";
+      input.parentNode.className = "";
+      let count = 0;
+      if (text !== "") {
+        const got = read(text);
+        if (got.error) { problems.push(name + (isLine ? "" : LINE) + ": Network.Port = " + text + ": " + got.error + EXPECTED); input.parentNode.className = "err"; }
+        else { value = got.value; winner = input; count = 1; }
+      }
+      sources.push(name + ": " + count + (count === 1 ? " setting" : " settings"));
+    });
+    const lines = sources.concat(problems);
+    if (problems.length === 0 && winner) {
+      winner.parentNode.className = "win";
+      if (value !== DEFAULT) lines.push("Network.Port = " + value + " (" + winner.dataset.s + (winner.dataset.s === "command line" ? "" : LINE) + ", default " + DEFAULT + ")");
+    }
+    log.textContent = lines.join("\n") + "\n\n" + (problems.length ? "Load() → Err::HasProblems;  network.Port: " + DEFAULT + " (not touched)" : "Load() → Ok;  network.Port: " + value);
+  }
+  inputs.forEach(function (input) { input.addEventListener("input", draw); });
+  draw();
+})();
+</script>
+</body>
+</html>

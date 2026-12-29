@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · ReplyTo</title>
+<link rel="alternate" hreflang="tr" href="../ReplyTo.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: nowrap }
+.seq { display: grid; gap: 12px }
+.seq .svgwrap { overflow-x: auto }
+.seq svg { width: 100%; min-width: 560px; height: auto; display: block }
+.seq .row { display: flex; flex-wrap: wrap; gap: 8px }
+.seq .say { font-family: var(--mono); font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); min-height: 44px; overflow-wrap: anywhere }
+.seq text { font-family: var(--mono); font-size: 12px; fill: var(--ink) }
+.seq .lane { stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 4 4 }
+.seq .head { fill: var(--inset); stroke: var(--line) }
+.seq .req { stroke: var(--info); fill: none; stroke-width: 2 }
+.seq .rep { stroke: var(--ok); fill: none; stroke-width: 2 }
+.seq .late { stroke: var(--err); fill: none; stroke-width: 2; stroke-dasharray: 5 4 }
+.seq .tmo { stroke: var(--busy); fill: none; stroke-width: 2 }
+.seq .wait { fill: var(--busy-bg); stroke: var(--busy) }
+.seq .hid { display: none }
+.seq .muted { fill: var(--muted) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>core<span>::</span>ReplyTo<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTCORE · REQUEST / REPLY</div>
+  <h1>Ask, but do not wait:<br><span class="grad">the answer comes as a message</span></h1>
+  <p class="lead"><code>rt::core::ReplyTo&lt;T&gt;</code> is the address to which the answer to a request goes. The component that asks puts the address into the request and goes on with its work; the answer comes to its own thread as a message. If it does not come in time, a <code>ReplyTimeout&lt;T&gt;</code> comes in its place.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>outcome: a reply or a timeout</span></div><div class="stat"><b data-count="0">0</b><span>handlers that wait</span></div><div class="stat"><b data-count="3">0</b><span>words: the size of the address</span></div><div class="stat"><b data-count="0">0</b><span>heap: run phase</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtCore/include/rt/core/ReplyTo.hpp</code>, <code>ReplyWaiter.hpp</code> and <code>ActiveObject.hpp</code> (<code>MakeReplyTo</code>); tests: <code>Src/RtCore/tests/ReplyTest.cpp</code>. Read the page <a href="ActiveObject.html">ActiveObject</a> first: this page builds on it.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Sometimes a component has to ask another component something: "what is your speed?", "has the recording finished?". The first solution that comes to mind is to ask and wait for the answer. But a handler that waits keeps all other messages and timers of the component waiting too; and if two components ask each other, there is a deadlock.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>Ask and wait (a blocking call)</th><th><code>ReplyTo&lt;T&gt;</code></th></tr></thead>
+    <tbody>
+      <tr><td>While the component that asks waits</td><td>Its mailbox is not handled, its timers are late</td><td>It goes on handling its other messages</td></tr>
+      <tr><td>If two components ask each other</td><td>Deadlock</td><td>No problem: neither of them waits</td></tr>
+      <tr><td>If no answer comes</td><td>Waits forever, or a timeout by hand in every call</td><td>The timeout is mandatory: a <code>ReplyTimeout&lt;T&gt;</code> message comes</td></tr>
+      <tr><td>Must the one who answers know the one who asks?</td><td>Yes (it knows the object to call back)</td><td>No: it only sends to the address in the request</td></tr>
+      <tr><td>If the answer is not ready at once</td><td>The caller is blocked</td><td>The address is kept, the answer is sent later</td></tr>
+      <tr><td>An answer that comes late</td><td>A race: the timeout and the answer can both be handled</td><td>Is dropped and counted: a request ends with a single outcome</td></tr>
+      </tbody></table></div>
+  <div class="tip"><b>✓</b><span><b>The rule in one sentence:</b> for every request the one who asks handles either the reply or the timeout. Never both; and, as long as the component runs, never neither.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Messages</button><button>The one who asks (requester)</button><button>The one who answers (responder)</button><button>Answer later</button><button>Which request?</button><button>ReplyWaiter</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/core/ReplyTo.hpp&gt;
+
+struct StatusReply { int Rpm; };
+
+struct StatusRequest
+{
+    rt::core::ReplyTo&lt;StatusReply&gt; ReplyTo;   // the address to which the reply goes: filled in by the one who asks
+};
+
+// If the member has the same name as the type, write the type with its namespace (rt::core::ReplyTo&lt;...&gt;);
+// shortened with "using rt::core::ReplyTo;" it does not compile.</pre></div>
+    <div class="tab">
+<pre class="hl">class Panel final
+    : public rt::core::ActiveObject&lt;rt::core::Handles&lt;
+          RefreshCommand, StatusReply, rt::core::ReplyTimeout&lt;StatusReply&gt;&gt;&gt;
+{
+private:
+    virtual void OnMessage(const RefreshCommand&amp; message) override
+    {
+        const rt::core::ReplyTo&lt;StatusReply&gt; replyTo{MakeReplyTo&lt;StatusReply&gt;(20_ms)};
+        if (!replyTo.IsValid()) { return; }            // the number of waiting requests is at its limit
+        static_cast&lt;void&gt;(motor.AskStatus(replyTo));   // a timeout comes even if it could not be sent
+    }                                                  // the handler ends: no waiting
+
+    virtual void OnMessage(const StatusReply&amp; message) override
+    {
+        Show(message.Rpm);                             // in the panel's own thread
+    }
+
+    virtual void OnMessage(const rt::core::ReplyTimeout&lt;StatusReply&gt;&amp; message) override
+    {
+        ShowUnknown();                                 // message.RequestId: which request
+    }
+};</pre></div>
+    <div class="tab">
+<pre class="hl">class Motor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;StatusRequest&gt;&gt;
+{
+public:
+    rt::Status AskStatus(rt::core::ReplyTo&lt;StatusReply&gt; replyTo)
+    {
+        return Post(StatusRequest{.ReplyTo = replyTo});
+    }
+
+private:
+    virtual void OnMessage(const StatusRequest&amp; message) override
+    {
+        // Does not know who asked: it can be a component, it can be a ReplyWaiter.
+        static_cast&lt;void&gt;(message.ReplyTo.Send(StatusReply{.Rpm = rpm}));
+    }
+    int rpm{0};
+};</pre></div>
+    <div class="tab">
+<pre class="hl">// If the answer is not ready at once, keep the address; send when it is ready.
+virtual void OnMessage(const SaveRequest&amp; message) override
+{
+    pending = message.ReplyTo;          // ReplyTo is a small value and can be copied freely
+    StartWriting();
+}
+
+virtual void OnMessage(const WriteDone&amp; message) override
+{
+    static_cast&lt;void&gt;(pending.Send(SaveReply{.IsSaved = true}));
+    pending = {};
+}
+// How late is "too late"? The timeout of the one who asks decides that.</pre></div>
+    <div class="tab">
+<pre class="hl">// If several requests wait at the same time, match them by the id.
+const rt::core::ReplyTo&lt;StatusReply&gt; replyTo{MakeReplyTo&lt;StatusReply&gt;(50_ms)};
+leftMotorRequest = replyTo.GetRequestId();
+static_cast&lt;void&gt;(leftMotor.AskStatus(replyTo));
+
+virtual void OnMessage(const StatusReply&amp; message) override
+{
+    if (GetCurrentRequestId() == leftMotorRequest) { ... }
+}
+
+CancelRequest(leftMotorRequest);        // give up: neither the reply nor the timeout is handled
+IsRequestPending(leftMotorRequest);     // is it still waiting?</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/core/ReplyWaiter.hpp&gt;
+
+// main(), a test or a plain rt::os::Thread: a thread that is not an Active Object
+// asks and waits. NEVER used inside a handler.
+rt::core::ReplyWaiter&lt;StatusReply&gt; waiter;
+RT_TRY(waiter.StartUp());
+
+RT_TRY(motor.AskStatus(waiter.MakeReplyTo()));
+const rt::Result&lt;StatusReply&gt; reply{waiter.WaitFor(100_ms)};
+if (reply.HasFailedWith(rt::ErrKind::Timeout)) { ... }
+else if (reply.IsOk()) { Use(reply.GetValue().Rpm); }</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub"><code>MakeReplyTo&lt;T&gt;(timeout)</code> does two things: it puts an entry (id + deadline) into the component's "waiting requests" list of fixed size and returns an address of three words: the target, the function that sends, the request id. <code>Send()</code> puts the reply into the mailbox of the one who asked like an ordinary message; its envelope has the request id.</p>
+  <div class="card seq">
+    <div class="row"><button class="btn" data-s="ok">Reply in time</button><button class="btn" data-s="late">Reply too late</button></div>
+    <div class="svgwrap"><svg viewBox="0 0 640 300" role="img" aria-label="Request / reply sequence diagram">
+  <defs>
+    <marker id="aI" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="var(--info)"/></marker>
+    <marker id="aO" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="var(--ok)"/></marker>
+    <marker id="aE" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="var(--err)"/></marker>
+  </defs>
+  <rect class="head" x="60" y="8" width="150" height="30" rx="8"/><text x="135" y="28" text-anchor="middle">Panel (requester)</text>
+  <rect class="head" x="430" y="8" width="150" height="30" rx="8"/><text x="505" y="28" text-anchor="middle">Motor (responder)</text>
+  <line class="lane" x1="135" y1="38" x2="135" y2="292"/><line class="lane" x1="505" y1="38" x2="505" y2="292"/>
+  <text x="20" y="72" class="muted">1</text><text x="145" y="60">MakeReplyTo&lt;StatusReply&gt;(20_ms)</text>
+  <path class="req" d="M135 78H497" marker-end="url(#aI)"/><text x="320" y="72" text-anchor="middle">StatusRequest{ReplyTo}</text>
+  <rect class="wait" id="sqWait" x="129" y="84" width="12" height="60" rx="3"/>
+  <text x="20" y="100" class="muted">2</text><text x="148" y="104" class="muted">the handler ends; the panel does not wait</text>
+  <g id="sqOk"><text x="20" y="150" class="muted">3</text>
+    <path class="rep" d="M505 146H143" marker-end="url(#aO)"/><text x="320" y="140" text-anchor="middle">ReplyTo.Send(StatusReply{1500})</text>
+    <text x="145" y="172">OnMessage(const StatusReply&amp;)</text><text x="145" y="190" class="muted">the request is closed: no timeout comes any more</text></g>
+  <g id="sqLate" class="hid"><text x="20" y="166" class="muted">3</text>
+    <rect class="wait" x="129" y="144" width="12" height="20" rx="3"/>
+    <path class="tmo" d="M60 166H127"/><text x="145" y="170">20 ms are over → OnMessage(const ReplyTimeout&lt;StatusReply&gt;&amp;)</text>
+    <text x="20" y="232" class="muted">4</text>
+    <path class="late" d="M505 228H143" marker-end="url(#aE)"/><text x="320" y="222" text-anchor="middle">ReplyTo.Send(...) → Ok (late)</text>
+    <text x="145" y="252">the request is closed: the reply is dropped, LateReplyCount + 1</text><text x="145" y="270" class="muted">no handler is called</text></g>
+</svg></div>
+    <div class="say" id="sqSay"></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:14px"><table class="tbl">
+    <thead><tr><th>Event</th><th>What the thread of the one who asks does</th></tr></thead>
+    <tbody>
+      <tr><td>A reply came, the request is waiting</td><td>Deletes the entry, <code>OnMessage(const T&amp;)</code> runs</td></tr>
+      <tr><td>The deadline has passed, the request is waiting</td><td>Deletes the entry, <code>OnMessage(const ReplyTimeout&lt;T&gt;&amp;)</code> runs</td></tr>
+      <tr><td>A reply came, there is no entry (timed out or cancelled)</td><td>The block of the reply goes back to the pool, <code>LateReplyCount</code> goes up; no handler is called</td></tr>
+      <tr><td>A second reply to the same request</td><td>As above: dropped and counted</td></tr>
+      </tbody></table></div>
+  <div class="note" style="margin-top:16px"><b>ℹ</b><span><b>The timeout is not a separate timer.</b> The loop of the component waits "until a message comes or until the nearest deadline" anyway; the deadlines of the waiting requests go into the same calculation as those of the timers. A timeout needs no pool block and no place in the mailbox, so it cannot be lost.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>The one who asks handles both outcomes</h3><p class="sub" style="margin:0"><code>MakeReplyTo&lt;T&gt;()</code> compiles only if the <code>Handles</code> list has both <code>T</code> and <code>ReplyTimeout&lt;T&gt;</code>. The question "what if no answer comes?" is asked at compile time.</p></div></div>
+    <div class="step"><div><h3>No waiting in a handler</h3><p class="sub" style="margin:0"><code>ReplyWaiter::WaitFor()</code> is not called in a handler of an Active Object. A component asks with its own <code>MakeReplyTo()</code>.</p></div></div>
+    <div class="step"><div><h3>If the request cannot be sent, nothing has to be undone</h3><p class="sub" style="margin:0">Even if <code>AskStatus()</code> returns <code>Busy</code>, the entry stays and the timeout comes. If you do not want to wait, call <code>CancelRequest(id)</code>.</p></div></div>
+    <div class="step"><div><h3><code>PendingRequestCapacity</code> is given in the settings</h3><p class="sub" style="margin:0">The largest number of requests that wait for an answer at the same time. When it is reached, <code>MakeReplyTo()</code> returns an invalid address: check with <code>IsValid()</code>.</p></div></div>
+    <div class="step"><div><h3>The one who asks outlives the last <code>Send()</code></h3><p class="sub" style="margin:0">The address points to the one who asked. A <code>Send()</code> to a component that has stopped returns <code>InvalidState</code>; sending to one that was destroyed is an error. Because components live as long as the program, this takes care of itself in practice.</p></div></div>
+    <div class="step"><div><h3>No timeout comes after the stop</h3><p class="sub" style="margin:0">After <code>RequestStop()</code> the replies in the queue are still handled, but no <code>ReplyTimeout</code> runs for requests whose time is over.</p></div></div>
+    <div class="step"><div><h3><code>MakeReplyTo()</code> only from your own thread</h3><p class="sub" style="margin:0">From a handler, from <code>OnStart()</code> or from <code>OnInit()</code>. Calling it from another thread is a programming error (<code>RT_ASSERT</code>).</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>MakeReplyTo()</code>, <code>CancelRequest()</code></td><td class="yes">✓</td><td>Walks through a list of fixed size (as many steps as the capacity); no heap.</td></tr>
+      <tr><td><code>ReplyTo::Send()</code></td><td class="yes">✓</td><td>It is a <code>Post()</code>: does not wait, uses no heap.</td></tr>
+      <tr><td>Reply / timeout dispatch</td><td class="yes">✓</td><td>A search in the list and a call through a function pointer.</td></tr>
+      <tr><td><code>ReplyWaiter::MakeReplyTo()</code></td><td class="yes">✓</td><td>A short mutex; no heap. The reply is moved into the waiter and uses no pool block.</td></tr>
+      <tr><td><code>ReplyWaiter::WaitFor()</code></td><td class="no">✗</td><td>Waits: only in threads for which waiting is acceptable (main, a test, a helper thread).</td></tr>
+      <tr><td><code>ReplyWaiter::StartUp()</code></td><td class="no">✗</td><td>Creates an OS object: start-up phase.</td></tr>
+      </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Test: <code>ReplyTest.AskingAndReplyingDoNotUseTheHeap</code> runs twenty request / reply rounds and one timeout under <a href="AllocGuard.html">AllocGuard</a>.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why is the reply a message and not a return value?</h3><div class="why"><p>A return value means waiting. A reply that is a message means that still only its own thread touches the state of the one who asked: no lock, and no callback running in another thread.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the timeout the job of the one who asks?</h3><div class="why"><p>It is the one who knows how long it can wait. The one who answers needs no settings such as "how many requests can pile up" or "when to give up"; the framework drops an answer that comes too late.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a late reply dropped?</h3><div class="why"><p>Giving an old answer to a component that has already handled the timeout and set its display to "---" would make every handler check "is this request still valid?". A request ends with one outcome.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the inside of the address closed?</h3><div class="why"><p><code>ReplyTo</code> is a plain, small value that can be copied, and the user does not see the inside. So it can later also point to somebody in another process; the request message does not change.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is <code>ReplyWaiter</code> a separate type?</h3><div class="why"><p>Waiting is acceptable only in threads that are not Active Objects. A separate type makes it visible in the code where waiting happens.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> request / reply between processes (the remote form of the address), a reply at the urgent level.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">The panel asks the motor for its speed three times: first the motor answers at once, then it is busy and cannot answer (timeout), then it sends the late answer (dropped). In between, <code>main</code> asks the same question with a <code>ReplyWaiter</code> and waits.</p>
+  <div class="codehead"><span>ReplyToExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Request / reply: the panel asks the motor for its speed. The reply comes as a message, to the panel's own thread;
+// if it does not come in time, a ReplyTimeout comes in its place. No handler waits.
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/ReplyTo.hpp&gt;
+#include &lt;rt/core/ReplyWaiter.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+struct StatusReply
+{
+    int Rpm{0};
+};
+struct StatusRequest
+{
+    rt::core::ReplyTo&lt;StatusReply&gt; ReplyTo; // the address to which the reply goes: filled in by the one who asks
+};
+struct SetBusyCommand // true: the motor is busy and does not answer questions at once
+{
+    bool IsBusy{false};
+};
+
+// The one who answers: does not know who asked, only sends to the address in the request.
+class Motor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;StatusRequest, SetBusyCommand&gt;&gt;
+{
+public:
+    rt::Status AskStatus(rt::core::ReplyTo&lt;StatusReply&gt; replyTo) { return Post(StatusRequest{.ReplyTo = replyTo}); }
+    rt::Status SetBusy(bool isBusyNow) { return Post(SetBusyCommand{.IsBusy = isBusyNow}); }
+
+private:
+    virtual void OnMessage(const StatusRequest&amp; message) override
+    {
+        if (isBusy)
+        {
+            waiting = message.ReplyTo; // the address can be kept: the answer can be sent later too
+            return;
+        }
+        static_cast&lt;void&gt;(message.ReplyTo.Send(StatusReply{.Rpm = rpm}));
+    }
+
+    virtual void OnMessage(const SetBusyCommand&amp; message) override
+    {
+        isBusy = message.IsBusy;
+        if (!isBusy &amp;&amp; waiting.IsValid())
+        {
+            const rt::Status sent{waiting.Send(StatusReply{.Rpm = rpm})};
+            std::printf("[motor] waiting request #%u answered now: Send %s\n", waiting.GetRequestId(),
+                        sent.IsOk() ? "Ok" : "failed");
+            waiting = {};
+        }
+    }
+
+    int rpm{1500};
+    bool isBusy{false};
+    rt::core::ReplyTo&lt;StatusReply&gt; waiting;
+};
+
+struct RefreshCommand
+{
+};
+
+// The one who asks: handles the reply and the timeout as two separate messages.
+class Panel final
+    : public rt::core::ActiveObject&lt;rt::core::Handles&lt;RefreshCommand, StatusReply, rt::core::ReplyTimeout&lt;StatusReply&gt;&gt;&gt;
+{
+public:
+    explicit Panel(Motor&amp; motorToUse) :
+        motor{motorToUse}
+    {
+        static_cast&lt;void&gt;(refreshed.StartUp(0, 1));
+    }
+
+    rt::Status Refresh() { return Post(RefreshCommand{}); }
+    bool WaitUntilRefreshed() { return refreshed.TryTakeFor(5_s); } // only for the example: main waits
+
+private:
+    virtual void OnMessage(const RefreshCommand&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        // Within 200 ms either a StatusReply or a ReplyTimeout&lt;StatusReply&gt; will come: never both.
+        const rt::core::ReplyTo&lt;StatusReply&gt; replyTo{MakeReplyTo&lt;StatusReply&gt;(200_ms)};
+        std::printf("[panel] request #%u: asked the motor for its speed\n", replyTo.GetRequestId());
+        static_cast&lt;void&gt;(motor.AskStatus(replyTo)); // a timeout comes even if it could not be sent
+        // The handler ends here. The panel does not wait: it can go on handling other messages.
+    }
+
+    virtual void OnMessage(const StatusReply&amp; message) override
+    {
+        std::printf("[panel] reply   #%u: %d rpm\n", GetCurrentRequestId(), message.Rpm);
+        refreshed.Give();
+    }
+
+    virtual void OnMessage(const rt::core::ReplyTimeout&lt;StatusReply&gt;&amp; message) override
+    {
+        std::printf("[panel] timeout #%u: no answer came, display '---'\n", message.RequestId);
+        refreshed.Give();
+    }
+
+    Motor&amp; motor;
+    rt::os::Semaphore refreshed;
+};
+
+rt::core::MessagePool pool;
+Motor motor;
+Panel panel{motor};
+
+int main()
+{
+    if (!pool.StartUp({16, 0, 0, 0}).IsOk())
+    {
+        return 1;
+    }
+    const rt::core::ActiveObjectSettings motorSettings{
+        .Thread = {.Name = "motor", .Priority = rt::os::ThreadPriority::Normal()},
+        .MailboxCapacity = 8,
+        .UrgentMailboxCapacity = 1,
+        .TimerCapacity = 0,
+        .PendingRequestCapacity = 0}; // the motor asks nobody anything
+    const rt::core::ActiveObjectSettings panelSettings{
+        .Thread = {.Name = "panel", .Priority = rt::os::ThreadPriority::Normal()},
+        .MailboxCapacity = 8,
+        .UrgentMailboxCapacity = 1,
+        .TimerCapacity = 0,
+        .PendingRequestCapacity = 2};          // at most 2 requests waiting for an answer at the same time
+    rt::core::ReplyWaiter&lt;StatusReply&gt; waiter; // main is not an Active Object: it asks and waits
+    if (!motor.StartUp(motorSettings, pool).IsOk() || !panel.StartUp(panelSettings, pool).IsOk() ||
+        !waiter.StartUp().IsOk() || !motor.Start().IsOk() || !panel.Start().IsOk())
+    {
+        return 1;
+    }
+
+    // 1) The motor answers at once.
+    if (!panel.Refresh().IsOk() || !panel.WaitUntilRefreshed())
+    {
+        return 1;
+    }
+
+    // 2) The motor is busy: no answer comes within 200 ms, the panel handles the timeout.
+    if (!motor.SetBusy(true).IsOk() || !panel.Refresh().IsOk() || !panel.WaitUntilRefreshed())
+    {
+        return 1;
+    }
+
+    // 3) The motor sends the late answer now. The panel has closed that request: the reply is dropped and counted.
+    if (!motor.SetBusy(false).IsOk())
+    {
+        return 1;
+    }
+
+    // 4) A thread that is not an Active Object asks with a ReplyWaiter and waits (never done in a handler).
+    if (!motor.AskStatus(waiter.MakeReplyTo()).IsOk())
+    {
+        return 1;
+    }
+    const rt::Result&lt;StatusReply&gt; answer{waiter.WaitFor(5_s)};
+    if (!answer.IsOk())
+    {
+        return 1;
+    }
+    std::printf("[main]  ReplyWaiter: %d rpm\n", answer.GetValue().Rpm);
+
+    // 5) The panel asks again: the new request has a new id.
+    if (!panel.Refresh().IsOk() || !panel.WaitUntilRefreshed())
+    {
+        return 1;
+    }
+
+    panel.RequestStop();
+    panel.Join();
+    motor.RequestStop();
+    motor.Join();
+
+    std::printf("[main]  late replies dropped by the panel: %u\n", panel.GetCounters().LateReplyCount);
+    std::printf("[main]  blocks still out of the pool: %zu\n", pool.GetUsedCount(0));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>[panel] request #1: asked the motor for its speed
+[panel] reply   #1: 1500 rpm
+[panel] request #2: asked the motor for its speed
+[panel] timeout #2: no answer came, display '---'
+[motor] waiting request #2 answered now: Send Ok
+[main]  ReplyWaiter: 1500 rpm
+[panel] request #3: asked the motor for its speed
+[panel] reply   #3: 1500 rpm
+[main]  late replies dropped by the panel: 1
+[main]  blocks still out of the pool: 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> Request #2 ended with a single outcome: a timeout. For the answer that the motor sent later, <code>Send</code> returned <code>Ok</code> (the motor does not know that the one who asked has given up), but the panel's function <code>OnMessage(const StatusReply&amp;)</code> was not called; the counter became 1. With the same <code>StatusRequest</code> handler the motor answered both the panel and <code>main</code>: it does not know who asks. No handler of the panel waited.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · ReplyTo · code: <code>Src/RtCore/include/rt/core/ReplyTo.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+// The page's own picture of the two endings of a request (ActiveObjectCore::Dispatch, RunDueRequests).
+(function () {
+  const ok = document.getElementById("sqOk"), late = document.getElementById("sqLate"), say = document.getElementById("sqSay");
+  function show(which) {
+    ok.classList.toggle("hid", which !== "ok"); late.classList.toggle("hid", which !== "late");
+    say.textContent = which === "ok"
+      ? "The reply came in time: the panel runs OnMessage(const StatusReply&). The timeout is cancelled."
+      : "The reply did not come within 20 ms: the panel handles the ReplyTimeout. The reply that comes later is silently dropped and counted; the panel does not see two outcomes for the same request.";
+    document.querySelectorAll(".seq button").forEach(function (b) { b.classList.toggle("pri", b.dataset.s === which); });
+  }
+  document.querySelectorAll(".seq button").forEach(function (b) { b.addEventListener("click", function () { show(b.dataset.s); }); });
+  show("ok");
+})();
+</script>
+</body>
+</html>

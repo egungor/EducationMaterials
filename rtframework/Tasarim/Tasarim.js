@@ -7,35 +7,37 @@
 // bir kart eklemek yeter: bütün tasarımlarda kendiliğinden görünür. Tek ek bilgi Iliski.js içindedir (kim kimi kullanır).
 //
 // Yeni tasarım: aşağıdaki TASARIMLAR listesine bir satır ekle, Tasarim/<dosya>.js içinde RtTasarim.kaydet(id, ciz) çağır,
-// biçimini Tasarim/<dosya>.css içine yaz. Bir tasarımı kaldırmak için satırını ve iki dosyasını sil.
+// biçimini Tasarim/<dosya>.css içine yaz. Görünen her metni iki dilde ver: d("Türkçe", "English"), tasarımın içinde y.d(...). Bir tasarımı kaldırmak için satırını ve iki dosyasını sil.
 (function () {
   "use strict";
-  var SURUM = "1", ANAHTAR = "rt-ana-tasarim", MEVCUT = "mevcut";
+  var SURUM = "2", ANAHTAR = "rt-ana-tasarim", MEVCUT = "mevcut";
   var KLASOR = document.currentScript.src.replace(/[^\/]*$/, "");
-  var kok = document.documentElement;
+  var kok = document.documentElement, INGILIZCE = kok.lang === "en";
+  // Metnin sayfanın dilindeki hali: index.html Türkçe, en/index.html İngilizce.
+  function d(turkce, ingilizce) { return INGILIZCE ? ingilizce : turkce; }
 
   var TASARIMLAR = [
-    { id: MEVCUT, ad: "Şimdiki sayfa", alt: "Konulara göre kartlar",
+    { id: MEVCUT, ad: d("Şimdiki sayfa", "Current page"), alt: d("Konulara göre kartlar", "Cards by topic"),
       resim: '<rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/>' },
-    { id: "halkalar", dosya: "Halkalar", ad: "Halkalar", alt: "İçten dışa dört katman",
+    { id: "halkalar", dosya: "Halkalar", ad: d("Halkalar", "Rings"), alt: d("İçten dışa dört katman", "Four layers from the inside out"),
       resim: '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.2"/><circle cx="12" cy="12" r="9.4"/>' },
-    { id: "baglantilar", dosya: "Baglantilar", ad: "Bağlantılar", alt: "Kim kimi kullanıyor",
+    { id: "baglantilar", dosya: "Baglantilar", ad: d("Bağlantılar", "Connections"), alt: d("Kim kimi kullanıyor", "Who uses whom"),
       resim: '<circle cx="4.5" cy="6" r="2"/><circle cx="4.5" cy="18" r="2"/><circle cx="12" cy="12" r="2.6"/><circle cx="19.5" cy="6" r="2"/><circle cx="19.5" cy="18" r="2"/><path d="M6.3 7l3.6 3.4M6.3 17l3.6-3.4M17.7 7l-3.6 3.4M17.7 17l-3.6-3.4"/>' },
-    { id: "rota", dosya: "Rota", ad: "Rota", alt: "Neyi hangi sırayla okumalı",
+    { id: "rota", dosya: "Rota", ad: d("Rota", "Route"), alt: d("Neyi hangi sırayla okumalı", "What to read in which order"),
       resim: '<path d="M5 20h9a3.5 3.5 0 0 0 0-7H10a3.5 3.5 0 0 1 0-7h8"/><circle cx="5" cy="20" r="1.6"/><circle cx="19.5" cy="6" r="1.6"/>' },
-    { id: "komut", dosya: "Komut", ad: "Komut satırı", alt: "Yaz, bul, aç",
+    { id: "komut", dosya: "Komut", ad: d("Komut satırı", "Command line"), alt: d("Yaz, bul, aç", "Type, find, open"),
       resim: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12.5 15H17"/>' },
-    { id: "tablo", dosya: "Tablo", ad: "Periyodik tablo", alt: "Bütün bileşenler tek bakışta",
+    { id: "tablo", dosya: "Tablo", ad: d("Periyodik tablo", "Periodic table"), alt: d("Bütün bileşenler tek bakışta", "All components at a glance"),
       resim: '<path d="M3 5h4v14H3zM7 9h5v10H7zM12 12h5v7h-5zM17 7h4v12h-4zM3 12h4M7 14h5M17 13h4"/>' }
   ];
 
   var KATMANLAR = [
-    { id: "base", etiket: "RTBASE", ad: "RtBase", uzay: "rt", ne: "Hata sistemi, kapsayıcılar, havuzlar, metin ve süre tipleri. Hiçbir işletim sistemi başlığı yok." },
-    { id: "os", etiket: "RTOS", ad: "RtOs", uzay: "rt::os", ne: "Thread, kilit, saat, dosya, ağ ve process’ler arası iletişim; her platformda aynı arayüz." },
-    { id: "core", etiket: "RTCORE", ad: "RtCore", uzay: "rt::core", ne: "Platformdan bağımsız servisler: Active Object, Logger, RecordSession." },
-    { id: "ext", etiket: "RTEXT", ad: "RtExt", uzay: "rt::ext", ne: "İsteğe bağlı paketler: RecordManager ve log adapter’ları." }
+    { id: "base", etiket: "RTBASE", ad: "RtBase", uzay: "rt", ne: d("Hata sistemi, kapsayıcılar, havuzlar, metin ve süre tipleri. Hiçbir işletim sistemi başlığı yok.", "The error system, containers, pools, text and time types. No operating system headers.") },
+    { id: "os", etiket: "RTOS", ad: "RtOs", uzay: "rt::os", ne: d("Thread, kilit, saat, dosya, ağ ve process’ler arası iletişim; her platformda aynı arayüz.", "Threads, locks, clocks, files, network and communication between processes; the same interface on every platform.") },
+    { id: "core", etiket: "RTCORE", ad: "RtCore", uzay: "rt::core", ne: d("Platformdan bağımsız servisler: Active Object, Logger, RecordSession.", "Services independent of the platform: Active Object, Logger, RecordSession.") },
+    { id: "ext", etiket: "RTEXT", ad: "RtExt", uzay: "rt::ext", ne: d("İsteğe bağlı paketler: RecordManager ve log adapter’ları.", "Optional packages: RecordManager and the log adapters.") }
   ];
-  var KATMANSIZ = { id: "yok", etiket: "", ad: "Katmanı yazılmamış", uzay: "", ne: "Kartında katman etiketi olmayan bileşenler." };
+  var KATMANSIZ = { id: "yok", etiket: "", ad: d("Katmanı yazılmamış", "No layer given"), uzay: "", ne: d("Kartında katman etiketi olmayan bileşenler.", "Components whose card has no layer label.") };
 
   function sakli() { try { return localStorage.getItem(ANAHTAR); } catch (e) { return null; } }
   function sakla(id) { try { localStorage.setItem(ANAHTAR, id); } catch (e) { /* gizli sekme: seçim bu açılışta kalır */ } }
@@ -74,7 +76,7 @@
         kullanir: [], kullanan: [], no: 0
       };
       if (d.closest("#api")) { api = b; return; }
-      if (!grup) { grup = { id: "diger", ad: "Diğer", bilesenler: [] }; gruplar.push(grup); }
+      if (!grup) { grup = { id: "diger", ad: d("Diğer", "Other"), bilesenler: [] }; gruplar.push(grup); }
       b.katmanlar = KATMANLAR.filter(function (k) { return new RegExp("(^|[^A-Z])" + k.etiket + "([^A-Z]|$)").test(etiket); });
       b.katman = b.katmanlar[0] || KATMANSIZ;
       b.grup = grup; b.no = bilesenler.length + 1;
@@ -95,10 +97,10 @@
   // Bir bileşenin tanıtımı: simge, ad, katman, cümle, sayfasının bağlantısı.
   function tanitim(b) {
     return '<div class="tsr-tanitim k-' + b.katman.id + '"><div class="tsr-bas"><span class="tsr-kutu">' + simge(b, 26) + "</span><div><strong>" + kacir(b.ad) +
-      "</strong><small>" + kacir(katmanAdi(b)) + " · " + kacir(b.grup.ad) + "</small></div></div><p>" + b.ozetHtml + '</p><a class="tsr-ac" href="' + kacir(b.href) + '">Sayfayı aç <span aria-hidden="true">→</span></a></div>';
+      "</strong><small>" + kacir(katmanAdi(b)) + " · " + kacir(b.grup.ad) + "</small></div></div><p>" + b.ozetHtml + '</p><a class="tsr-ac" href="' + kacir(b.href) + '">' + d("Sayfayı aç", "Open the page") + ' <span aria-hidden="true">→</span></a></div>';
   }
   function apiBaglantisi(veri, yazi) {
-    return veri.api ? '<a class="tsr-api" href="' + kacir(veri.api.href) + '">' + (yazi || "API başvurusu") + ' <span aria-hidden="true">→</span></a>' : "";
+    return veri.api ? '<a class="tsr-api" href="' + kacir(veri.api.href) + '">' + (yazi || d("API başvurusu", "API reference")) + ' <span aria-hidden="true">→</span></a>' : "";
   }
   // data-b="Mutex" taşıyan bağlantılar: tıklama (dokunma, Enter) bileşeni seçer ve tanıtımını gösterir; seçim, fare başka
   // yere gidince değişmez. Sayfa tanıtımdaki düğmeden ya da seçili olana ikinci tıklamayla açılır. Ctrl, Cmd ve orta tuş
@@ -119,7 +121,7 @@
   function altKart(kap, veri, sinyal, isaretle) {
     var kart = document.createElement("div");
     kart.className = "tsr-altkart"; kart.hidden = true;
-    kart.innerHTML = '<div class="tsr-ic" aria-live="polite"></div><button type="button" class="tsr-kapat" aria-label="Kapat">×</button>';
+    kart.innerHTML = '<div class="tsr-ic" aria-live="polite"></div><button type="button" class="tsr-kapat" aria-label="' + d("Kapat", "Close") + '">×</button>';
     kap.appendChild(kart);
     var izle = tanit(kap, veri, sinyal, function (b) { kart.firstChild.innerHTML = tanitim(b); kart.hidden = false; isaretle(b); },
       function () { kart.hidden = true; isaretle(null); });
@@ -151,7 +153,7 @@
     if (durdur) { durdur.abort(); }
     durdur = new AbortController();
     sahne.className = "tsr-sahne tsr-" + id; sahne.innerHTML = "";
-    try { cizenler[id](sahne, veri, { kacir: kacir, katla: katla, simge: simge, bol: bol, kucukEkran: kucukEkran, dokunmatik: dokunmatik, tanitim: tanitim, tanit: tanit,
+    try { cizenler[id](sahne, veri, { kacir: kacir, katla: katla, simge: simge, bol: bol, d: d, kucukEkran: kucukEkran, dokunmatik: dokunmatik, tanitim: tanitim, tanit: tanit,
       altKart: altKart, api: apiBaglantisi, katmanAdi: katmanAdi, sinyal: durdur.signal }); }
     catch (e) { if (window.console) { console.error(e); } vazgec(); }
   }
@@ -187,26 +189,26 @@
       a.setAttribute("href", !acik ? a.dataset.asil : a.dataset.asil === "#api" && kart ? kart.getAttribute("href") : "#tasarim");
       if (acik) { a.classList.remove("act"); }
     });
-    if (dugme) { dugme.querySelector("b").textContent = acik ? tasarim(secili).ad : "Tasarım"; }
+    if (dugme) { dugme.querySelector("b").textContent = acik ? tasarim(secili).ad : d("Tasarım", "Layout"); }
     if (menu) { menu.querySelectorAll("button").forEach(function (b) { b.setAttribute("aria-checked", String(b.dataset.id === secili)); }); }
   }
   function cizgi(resim) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">' + resim + "</svg>"; }
   function menuKur() {
-    var cubuk = document.querySelector("nav .in"), tema = cubuk && cubuk.querySelector(".themebtn");
+    var cubuk = document.querySelector("nav .in"), tema = cubuk && (cubuk.querySelector(".barbtns") || cubuk.querySelector(".themebtn"));
     if (!cubuk) { return; }
     var kutu = document.createElement("div");
     kutu.className = "tsr-ust";
     dugme = document.createElement("button");
     dugme.type = "button"; dugme.className = "tsr-dugme";
-    dugme.setAttribute("aria-haspopup", "menu"); dugme.setAttribute("aria-expanded", "false"); dugme.title = "Sayfanın tasarımını seç";
-    dugme.innerHTML = cizgi('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M10 10v10"/>') + '<b>Tasarım</b><i aria-hidden="true">▾</i>';
+    dugme.setAttribute("aria-haspopup", "menu"); dugme.setAttribute("aria-expanded", "false"); dugme.title = d("Sayfanın tasarımını seç", "Choose the layout of the page");
+    dugme.innerHTML = cizgi('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M10 10v10"/>') + '<b>' + d("Tasarım", "Layout") + '</b><i aria-hidden="true">▾</i>';
     kutu.appendChild(dugme);
     if (tema) { cubuk.insertBefore(kutu, tema); kutu.appendChild(tema); } else { cubuk.appendChild(kutu); }
 
     // Menü gövdeye eklenir: üst çubuk yana kaydığı için içine konan bir menü kesilirdi.
     menu = document.createElement("div");
     menu.className = "tsr-menu"; menu.hidden = true;
-    menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", "Tasarım");
+    menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", d("Tasarım", "Layout"));
     menu.innerHTML = TASARIMLAR.map(function (t) {
       return '<button type="button" role="menuitemradio" tabindex="-1" data-id="' + t.id + '">' + cizgi(t.resim) + "<span><b>" + t.ad + "</b><small>" + t.alt + "</small></span></button>";
     }).join("");

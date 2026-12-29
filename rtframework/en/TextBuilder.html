@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · TextBuilder</title>
+<link rel="alternate" hreflang="tr" href="../TextBuilder.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.pieces { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 4px }
+.piece { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; font: 500 12.5px var(--mono); color: var(--dim); background: var(--bg2); white-space: pre }
+.piece.done { border-color: var(--ok-line); background: var(--ok-bg); color: var(--strong) }
+.piece.cut { border-color: var(--busy-line); color: var(--busy) }
+.piece.skip { border-color: var(--err-line); color: var(--err); text-decoration: line-through }
+.result { font: 600 15px var(--mono); color: var(--strong); white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; background: var(--bg2); margin-top: 8px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>TextBuilder<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · TEXTBUILDER</div>
+  <h1>Turn numbers into text,<br><span class="grad">without <code>snprintf</code></span></h1>
+  <p class="lead"><code>rt::TextBuilder</code> writes text piece by piece into a fixed buffer: <code>text &lt;&lt; "speed=" &lt;&lt; speed</code>. The target is an <a href="FixedString.html"><code>rt::FixedString</code></a> or any <code>Span&lt;char&gt;</code>. The types are checked at compile time, there is no heap and no locale, and the buffer never overflows.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>heap allocations</span></div>
+    <div class="stat"><b data-count="0">0</b><span>format strings: a type error shows at compile time</span></div>
+    <div class="stat"><b data-count="64">0</b><span>characters: the longest form of a number</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/text/TextBuilder.h&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/text/TextBuilder.h</code> (header only), tests: <code>Src/RtBase/tests/text/TextBuilderTest.cpp</code>. The error system's <code>ErrCode::Format()</code> uses it too. Durations and time points can be written as well: <a href="Duration.html"><code>rt::Duration</code></a>. A format with <code>{}</code> placeholders and scientific notation are at the <span class="soon">DESIGN</span> stage.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">A log line or a status text contains numbers. <code>snprintf</code> does not check types, looks at the locale, and tells nobody that the text was cut unless they look at the return value; <code>std::ostringstream</code> uses the heap.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ snprintf</span><span>a type error shows while running</span></div>
+<pre class="hl">char line[32];
+std::snprintf(line, sizeof(line),
+              "motor %d speed=%d state=%s",
+              id, speed, flags);
+// flags is a number: %s takes it for an address and crashes
+// if the line was cut, nobody knows</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::TextBuilder</span><span>types at compile time, truncation can be asked</span></div>
+<pre class="hl">rt::FixedString&lt;31&gt; line;
+rt::TextBuilder text{line};
+text &lt;&lt; "motor " &lt;&lt; id &lt;&lt; " speed=" &lt;&lt; speed
+     &lt;&lt; " state=" &lt;&lt; rt::Hex(flags);
+
+if (text.IsTruncated()) { ++cutLineCount; }</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Build a line</button><button>Number formats</button><button>Your own type</button><button>A raw buffer</button><button>When it does not fit</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+
+rt::FixedString&lt;63&gt; line{"[pump] "};     // appends to the text that is there
+rt::TextBuilder text{line};
+
+text &lt;&lt; "id=" &lt;&lt; id &lt;&lt; ' ' &lt;&lt; "ready=" &lt;&lt; isReady;   // text, number, char, bool
+
+// line ends with '\0' after every write:
+Log(line.GetCString());
+
+// Instead of the chain, it can be written by name too:
+text.Put(" error=").Put(errorCount);</pre>
+<div class="tip"><b>✓</b><span><code>std::uint8_t</code> and <code>std::int8_t</code> are written as <b>numbers</b> (<code>65</code>); only <code>char</code> is a character (<code>A</code>). <code>bool</code> writes <code>true</code> / <code>false</code>.</span></div></div>
+    <div class="tab">
+<pre class="hl">text &lt;&lt; speed;                     // -1250
+text &lt;&lt; rt::Dec(speed, 6);         // " -1250"   width 6, right-aligned
+text &lt;&lt; rt::Dec(7, 3, '0');        // "007"      fill character
+text &lt;&lt; rt::Dec(-7, 4, '0');       // "-007"     zeros after the sign
+
+text &lt;&lt; rt::Hex(flags);            // "0x1f"
+text &lt;&lt; rt::Hex(flags, 8);         // "0x0000001f"
+
+text &lt;&lt; rt::Fixed(voltage, 3);     // "12.346"   3 decimals
+text &lt;&lt; rt::Fixed(voltage, 0);     // "12"
+text &lt;&lt; rt::Fixed(voltage, 2, 8);  // "   12.35" width 8
+
+text &lt;&lt; rt::Ptr(&amp;object);          // "0x00007ffc1234abcd"
+text &lt;&lt; status.GetError();         // ErrCode: the same text as Format()</pre>
+<div class="warn"><b>!</b><span><code>rt::Fixed</code> rounds a half away from zero and computes from the binary value of the number; the last digit can differ from the output of <code>printf</code>. Out of range it writes <code>nan</code>, <code>inf</code> or <code>ovf</code> (absolute value 2⁶³ and above).</span></div></div>
+    <div class="tab">
+<pre class="hl">namespace motor
+{
+
+struct Motor
+{
+    std::uint8_t Id{0};
+    std::int32_t Speed{0};
+};
+
+// A free Put in the type's own namespace: the builder finds it by itself.
+constexpr void Put(rt::TextBuilder&amp; text, const Motor&amp; motor)
+{
+    text &lt;&lt; "motor " &lt;&lt; motor.Id &lt;&lt; " speed=" &lt;&lt; motor.Speed;
+}
+
+} // namespace motor
+
+text &lt;&lt; "state: " &lt;&lt; pump;         // "state: motor 7 speed=-1250"</pre>
+<div class="tip"><b>✓</b><span>This is the way for an <code>enum</code> too: write its name with a <code>switch</code> inside <code>Put</code>. An <code>enum</code> is not written as a number by itself.</span></div></div>
+    <div class="tab">
+<pre class="hl">std::array&lt;char, 48&gt; buffer{};
+rt::TextBuilder text{rt::Span&lt;char&gt;(buffer)};
+
+text &lt;&lt; "seq=" &lt;&lt; sequence;
+Send(text.GetView());              // no '\0': the length is in the view
+
+text.Terminate();                  // add a '\0' for a C interface (call it last)
+std::puts(buffer.data());
+
+// Together with a function that fills the buffer itself:
+const std::size_t written{ReadDeviceName(text.GetFreeSpan())};
+text.Advance(written);</pre></div>
+    <div class="tab">
+<pre class="hl">rt::FixedString&lt;8&gt; line;
+rt::TextBuilder text{line};
+
+text &lt;&lt; "abcdef" &lt;&lt; "ghijk";       // "abcdefgh": text is cut
+text.IsTruncated();                // true
+text.GetTruncatedCount();          // 3
+
+rt::FixedString&lt;8&gt; other{"n="};
+rt::TextBuilder number{other};
+number &lt;&lt; 123456789;               // "n=": a number is never written in half
+number &lt;&lt; "x";                     // still "n=": nothing is written after the first cut
+
+text &lt;&lt; Mode::Run;                 // DOES NOT COMPILE: enum
+text &lt;&lt; 1.5;                       // DOES NOT COMPILE: write rt::Fixed(1.5, 2)
+text &lt;&lt; &amp;object;                   // DOES NOT COMPILE: write rt::Ptr(&amp;object)
+rt::Hex(-1);                       // DOES NOT COMPILE: needs an unsigned value</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The builder keeps the target buffer, the length written and the number of bytes left out. Every piece is first prepared in a small local array, then copied into the buffer. Change the values of the line below and the capacity of the target: the results are the same as those of the C++ code.</p>
+  <div class="card">
+<pre class="hl">rt::FixedString&lt;N&gt; line;
+rt::TextBuilder text{line};
+text &lt;&lt; "motor " &lt;&lt; id &lt;&lt; " speed=" &lt;&lt; rt::Dec(speed, 6) &lt;&lt; " f=" &lt;&lt; rt::Hex(flags, 4) &lt;&lt; " v=" &lt;&lt; rt::Fixed(voltage, 2);</pre>
+    <div class="fields">
+      <label>N (capacity) <input id="bCap" type="number" min="1" max="63" value="48"></label>
+      <label>id (uint8_t) <input id="bId" type="number" min="0" max="255" value="7"></label>
+      <label>speed (int32_t) <input id="bSpeed" type="number" value="-1250"></label>
+      <label>flags (uint32_t) <input id="bFlags" type="number" min="0" value="31"></label>
+      <label>voltage (double) <input id="bVolt" type="number" step="any" value="12.3456"></label>
+    </div>
+    <div class="pieces" id="bPieces"></div>
+    <div class="result" id="bResult"></div>
+    <div class="out" id="bOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>When it does not fit</h3>
+      <p class="sub" style="margin:0">Text is cut at a character boundary. A number is left out as a whole: writing <code>12</code> instead of <code>1250</code> is writing another number. After the first cut nothing more is written; the text does not go on after a gap.</p></div>
+    <div class="card"><h3>The link to FixedString</h3>
+      <p class="sub" style="margin:0">If the target is a <code>FixedString</code>, the builder updates its length and terminator after every write. In a <code>Span&lt;char&gt;</code> target no terminator is written; the length is read with <code>GetLength()</code>.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>The target lives longer</h3><p class="sub" style="margin:0">The builder looks into the target. Its work must be finished before the target is destroyed; do not change the target in another way in the meantime.</p></div></div>
+    <div class="step"><div><h3>Text that must fit is not given to a builder</h3><p class="sub" style="margin:0">The builder cuts and goes on. For text such as a name, a path or a command use <code>FixedString::Append</code>: it returns an error if it does not fit.</p></div></div>
+    <div class="step"><div><h3>If truncation matters, ask</h3><p class="sub" style="margin:0"><code>IsTruncated()</code> at the end of the chain. To make the buffer larger, <code>GetTruncatedCount()</code> tells how many bytes were missing.</p></div></div>
+    <div class="step"><div><h3>Width and decimals are limited</h3><p class="sub" style="margin:0">Width at most 64, decimals at most 9, hex digits 1–16. Going outside is a programming error: <code>RT_ASSERT</code>.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Text, <code>char</code>, <code>bool</code></td><td class="yes">✓</td><td>A byte copy as long as the text.</td></tr>
+      <tr><td>Integer, <code>rt::Dec</code>, <code>rt::Hex</code>, <code>rt::Ptr</code></td><td class="yes">✓</td><td>At most 20 divisions and at most 64 characters; no heap, no locale.</td></tr>
+      <tr><td><code>rt::Fixed</code></td><td class="yes">✓</td><td>A few floating-point operations and at most 29 divisions; no table lookup.</td></tr>
+      <tr><td><code>ErrCode</code> — with a table, a bitmask, a static message</td><td class="yes">✓</td><td>A copy of static text.</td></tr>
+      <tr><td><code>ErrCode</code> — an errno that is not in the table, Win32</td><td class="no">✗</td><td><code>strerror_r</code> / <code>FormatMessage</code> is called; see the <a href="ErrorSystem.html">error system</a> page.</td></tr>
+      <tr><td>Your own <code>Put</code> function</td><td class="mid">~</td><td>Depends on what it does.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no <code>{}</code> format string?</h3><div class="why"><p>A format string has to be checked at compile time; making that work the same on three compilers is the most expensive option, and it runs a parser at run time. Chained appending is the core of that form too: it can be added on top later, and today's code does not change.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a number never written in half?</h3><div class="why"><p><code>speed=12</code> and <code>speed=1250</code> are different facts. Truncated text can be read, a truncated number misleads. That is why a number is written either whole or not at all.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does writing stop after the first cut?</h3><div class="why"><p>If a long piece did not fit and the short one after it did, the line would be missing something in the middle and it would not show. Stopping makes sure that the line is always a correct prefix, right from the start.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why do <code>enum</code> and pointers not compile?</h3><div class="why"><p>An <code>enum</code> would silently turn into a number and a pointer silently into <code>true</code>; both make the log wrong. The explicit form (<code>rt::Ptr</code>, your own <code>Put</code> function) shows the intention.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is floating point only with fixed decimals?</h3><div class="why"><p>The shortest exact form and scientific notation need an algorithm of hundreds of lines, and tables. Fixed decimals are enough for telemetry and logs; the others are added when the need comes up.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>What happened to <code>detail::TextWriter</code>?</h3><div class="why"><p>It was an internal helper of the error system and did a small part of the same job. It was removed; <code>ErrCode::Format()</code> now uses the builder, with the same signature and the same output.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A reading is turned into a log line: an aligned sequence number, a temperature with two decimals, a hexadecimal status word. Then the same line is written into a target that is too small.</p>
+  <div class="codehead"><span>TextBuilderExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Build a log line without printf and without the heap.
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+struct Sample
+{
+    std::uint32_t Sequence;
+    double Temperature;
+    std::uint16_t StatusBits;
+    bool IsValid;
+};
+
+// To print your own type, a free Put function is enough.
+void Put(rt::TextBuilder&amp; text, const Sample&amp; sample)
+{
+    text &lt;&lt; '[' &lt;&lt; rt::Dec(sample.Sequence, 5) &lt;&lt; "] temp=" &lt;&lt; rt::Fixed(sample.Temperature, 2)
+         &lt;&lt; " status=" &lt;&lt; rt::Hex(sample.StatusBits, 4) &lt;&lt; " valid=" &lt;&lt; sample.IsValid;
+}
+
+int main()
+{
+    rt::FixedString&lt;64&gt; line;
+    rt::TextBuilder text{line};
+    text &lt;&lt; Sample{42, 23.456, 0x00A5, true};
+    std::printf("%s\n", line.GetCString());
+
+    // A small target: what does not fit is cut, and you can ask how many bytes were cut.
+    rt::FixedString&lt;24&gt; small;
+    rt::TextBuilder cut{small};
+    cut &lt;&lt; Sample{7, -4.5, 0xFFFF, false};
+    std::printf("%s  (cut: %s, %zu bytes)\n", small.GetCString(), cut.IsTruncated() ? "yes" : "no",
+                cut.GetTruncatedCount());
+
+    // It writes into a plain char array too.
+    char buffer[24];
+    rt::TextBuilder raw{rt::Span&lt;char&gt;{buffer}};
+    raw &lt;&lt; "channel " &lt;&lt; 3 &lt;&lt; ": " &lt;&lt; rt::Dec(7, 3, '0');
+    raw.Terminate();
+    std::printf("%s\n", buffer);
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>[   42] temp=23.46 status=0x00a5 valid=true
+[    7] temp=-4.50 statu  (cut: yes, 20 bytes)
+channel 3: 007</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The free <code>Put</code> function written for <code>Sample</code> is what makes <code>text &lt;&lt; sample</code> work. In the small target the line was cut, but the program did not break: <code>IsTruncated()</code> and <code>GetTruncatedCount()</code> tell how much is missing.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · TextBuilder · code: <code>Src/RtBase/include/rt/text/TextBuilder.h</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: rt::TextBuilder writes into an rt::FixedString<N> target. The same results as TextBuilder.h.
+(function () {
+  function clampInt(id, low, high, fallback) {
+    const value = Math.trunc(Number(document.getElementById(id).value));
+    if (!Number.isFinite(value)) { return fallback; }
+    return Math.min(high, Math.max(low, value));
+  }
+  function dec(value, width) {            // rt::Dec(value, width): right-aligned, filled with spaces
+    return String(value).padStart(width, " ");
+  }
+  function hex(value, digits) {           // rt::Hex(value, digits)
+    return "0x" + value.toString(16).padStart(digits, "0");
+  }
+  function fixed(value, decimals) {       // TextBuilder::FormatFixed
+    if (Number.isNaN(value)) { return "nan"; }
+    const negative = value < 0 || Object.is(value, -0);
+    const magnitude = Math.abs(value);
+    if (!Number.isFinite(value) || magnitude >= 9223372036854775808) { return (negative ? "-" : "") + (Number.isFinite(value) ? "ovf" : "inf"); }
+    const scale = Math.pow(10, decimals);
+    let whole = BigInt(Math.trunc(magnitude));
+    let scaled = Math.trunc((magnitude - Math.trunc(magnitude)) * scale + 0.5);
+    if (scaled >= scale) { scaled -= scale; whole += 1n; }
+    const sign = negative && (whole !== 0n || scaled !== 0) ? "-" : "";
+    return sign + whole.toString() + (decimals > 0 ? "." + String(scaled).padStart(decimals, "0") : "");
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const capacity = clampInt("bCap", 1, 63, 48);
+    const id = clampInt("bId", 0, 255, 0);
+    const speed = clampInt("bSpeed", -2147483648, 2147483647, 0);
+    const flags = clampInt("bFlags", 0, 4294967295, 0);
+    const voltage = Number(document.getElementById("bVolt").value);
+    const pieces = [                      // [text, is it a number]
+      ["motor ", false], [String(id), true], [" speed=", false], [dec(speed, 6), true],
+      [" f=", false], [hex(flags, 4), true], [" v=", false], [fixed(voltage, 2), true]];
+    let line = "", truncated = 0, html = "";
+    pieces.forEach(function (piece) {
+      const text = piece[0], whole = piece[1], room = capacity - line.length;
+      let state = "done";
+      if (truncated > 0) { truncated += text.length; state = "skip"; }
+      else if (text.length <= room) { line += text; }
+      else if (whole) { truncated += text.length; state = "skip"; }
+      else { line += text.slice(0, room); truncated += text.length - room; state = room > 0 ? "cut" : "skip"; }
+      const span = document.createElement("span");
+      span.className = "piece " + state;
+      span.textContent = text;
+      html += span.outerHTML;
+    });
+    document.getElementById("bPieces").innerHTML = html;
+    document.getElementById("bResult").textContent = '"' + line + '"';
+    document.getElementById("bOut").innerHTML =
+      row("line.size() · GetFreeCount()", line.length + " · " + (capacity - line.length)) +
+      row("IsTruncated()", truncated > 0 ? "true" : "false") +
+      row("GetTruncatedCount()", truncated);
+  }
+  ["bCap", "bId", "bSpeed", "bFlags", "bVolt"].forEach(function (id) { document.getElementById(id).oninput = render; });
+  render();
+})();
+</script>
+</body>
+</html>

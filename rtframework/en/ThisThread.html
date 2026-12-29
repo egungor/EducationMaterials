@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · ThisThread</title>
+<link rel="alternate" hreflang="tr" href="../ThisThread.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.lane { margin: 10px 0 4px }
+.lane .cap { font: 500 12px var(--mono); color: var(--dim); margin-bottom: 4px }
+.track { display: flex; height: 26px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg2) }
+.seg-work { background: var(--busy-bg); border-right: 1px solid var(--busy-line); height: 100% }
+.seg-sleep { background: var(--ok-bg); border-right: 1px solid var(--ok-line); height: 100% }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>ThisThread<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · THISTHREAD</div>
+  <h1>The calling thread<br><span class="grad">sleeps, waits, gives up its turn</span></h1>
+  <p class="lead"><code>rt::os::ThisThread</code> gathers the three things a thread does for itself: sleeping for a duration (<code>SleepFor</code>), sleeping until a point in time (<code>SleepUntil</code>) and leaving the processor to others (<code>YieldNow</code>). It also tells the thread's identity (<code>GetId</code>). A sleep is never shorter than requested.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="3">0</b><span>functions</span></div>
+    <div class="stat"><b data-count="0">0</b><span>objects to set up</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations</span></div>
+    <div class="stat"><b data-count="2">0</b><span>backends: POSIX and Windows</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/ThisThread.h</code>, back ends: <code>Src/RtOs/src/posix/ThisThread.cpp</code> and <code>src/windows/ThisThread.cpp</code>, tests: <code>Src/RtOs/tests/ThisThreadTest.cpp</code>. The type that creates a thread: <a href="Thread.html"><code>rt::os::Thread</code></a>. For time points: <a href="MonotonicClock.html"><code>rt::os::MonotonicClock</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">A loop that has to run every 10 ms cannot keep its period if it says "sleep 10 ms" after its work: the time of the work is added to the period in every cycle, and drift builds up. The right way is to sleep until the next deadline. Besides, the sleep call of every operating system is different, and some can return early; here there is one name and one rule.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ Relative sleep</span><span>period = 10 ms + the time of the work</span></div>
+<pre class="hl">while (isRunning)
+{
+    DoCycle();        // if it took 3 ms,
+    usleep(10'000);   // the cycle is 13 ms;
+}                     // 300 ms of drift in 100 cycles</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::ThisThread::SleepUntil</span><span>period = 10 ms</span></div>
+<pre class="hl">rt::TimePoint next{rt::os::MonotonicClock::Now()};
+while (isRunning)
+{
+    next += 10_ms;    // previous deadline + period
+    DoCycle();
+    rt::os::ThisThread::SleepUntil(next);
+}</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Periodic loop</button><button>Delay</button><button>Give up the turn</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+
+using namespace rt::literals;
+
+rt::TimePoint next{rt::os::MonotonicClock::Now()};
+while (isRunning)                          // ends: Stop() sets isRunning to false
+{
+    next += 10_ms;
+    DoCycle();
+    rt::os::ThisThread::SleepUntil(next);    // returns at once if the deadline has passed
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Waiting for the hardware to settle after it is switched on (start-up phase).
+device.PowerOn();
+rt::os::ThisThread::SleepFor(50_ms);         // at least 50 ms; never shorter
+device.Configure();
+
+// A zero or negative duration: returns at once.
+// rt::Duration::Infinite(): a programming error (RT_ASSERT).</pre></div>
+    <div class="tab">
+<pre class="hl">// A long computation of low priority: makes room for other work of the same priority now and then.
+for (std::size_t index = 0; index &lt; blocks.size(); ++index)
+{
+    Compress(blocks[index]);
+    rt::os::ThisThread::YieldNow();          // returns at once if no other work is ready
+}</pre></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>If the loop also waits for an event (a command, data), do not sleep: an event cannot wake a sleeping thread. Use a timed wait: <a href="Semaphore.html"><code>Semaphore::TryTakeUntil(next)</code></a>.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">Below, two ways of writing the same loop are compared. Green is sleep, yellow is work. Change the time of the work: with the relative sleep the cycle gets longer, with the absolute sleep it stays at the period. If the work takes longer than the period, the absolute sleep does not sleep at all and the loop tries to catch up.</p>
+  <div class="card">
+    <div class="fields">
+      <label>period (ms)<input id="tPeriod" type="number" min="1" max="100" value="10"></label>
+      <label>time of the work (ms)<input id="tWork" type="number" min="0" max="100" value="3"></label>
+    </div>
+    <div class="lane"><div class="cap">SleepFor(period): 5 cycles</div><div class="track" id="tRel"></div></div>
+    <div class="lane"><div class="cap">SleepUntil(next): 5 cycles</div><div class="track" id="tAbs"></div></div>
+    <div class="out" id="tInfo"></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th></th><th>POSIX (Linux, the custom OS)</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td>Sleep</td><td><code>clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME)</code>: a single, absolute wait. If the C library lacks it, a loop of <code>nanosleep</code> measured with the monotonic clock</td><td>A high-resolution waitable timer, measured with the monotonic clock; if it cannot be created, <code>Sleep()</code></td></tr>
+      <tr><td>A signal in between</td><td>The wait goes on with the same deadline</td><td>None</td></tr>
+      <tr><td>Giving up the turn</td><td><code>sched_yield</code></td><td><code>SwitchToThread</code></td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:14px"><code>SleepFor(duration)</code> works as <code>SleepUntil(now + duration)</code>. Both use the same clock as <a href="MonotonicClock.html"><code>rt::os::MonotonicClock</code></a>: the sleep does not change even if the date or time of the system is set.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3><code>SleepUntil</code> for a period, <code>SleepFor</code> for a delay</h3><p class="sub" style="margin:0">In periodic work the next deadline is "previous deadline + period", not "now + period".</p></div></div>
+    <div class="step"><div><h3>A sleep is at least as long as requested, not exactly as long</h3><p class="sub" style="margin:0">The wake-up can be late by the step of the clock and by the time the scheduler takes to run the thread again. On the custom OS the clock advances in steps of 500 µs. If you want to measure the delay, read the clock when you wake up.</p></div></div>
+    <div class="step"><div><h3>A loop that waits for an event does not sleep</h3><p class="sub" style="margin:0">A sleep cannot be cut short. A loop that waits for a request to stop or for a command uses a timed <code>Semaphore</code> or queue wait.</p></div></div>
+    <div class="step"><div><h3>Do not sleep while holding a lock</h3><p class="sub" style="margin:0">If a thread that holds a <a href="Mutex.html"><code>Mutex</code></a> sleeps, everyone who waits for that lock sleeps too.</p></div></div>
+    <div class="step"><div><h3><code>YieldNow</code> is not a way to wait</h3><p class="sub" style="margin:0">Waiting for a condition by calling <code>YieldNow</code> in a loop burns the processor. At a real-time priority it makes room only for work of the same priority; work of lower priority still cannot run.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>SleepUntil</code></td><td class="mid">~</td><td>Waits until the given point: fits as the waiting point of a periodic loop. Uses no heap.</td></tr>
+      <tr><td><code>SleepFor</code></td><td class="mid">~</td><td>Waits for the given duration. Do not use it as a delay inside a cycle: it makes the cycle longer.</td></tr>
+      <tr><td><code>YieldNow</code></td><td class="yes">✓</td><td>Does not wait; returns at once if no other work is ready.</td></tr>
+      <tr><td><code>GetId</code></td><td class="yes">✓</td><td>Gives the identity of the calling thread (<code>rt::os::ThreadId</code>). Does not wait; on POSIX it makes no system call. It is for the check "does this code run in its own thread?": <code>RT_ASSERT(rt::os::ThisThread::GetId() == ownerId)</code>.</td></tr>
+      <tr><td>Sleep or <code>YieldNow</code> from an interrupt handler</td><td class="no">✗</td><td>An interrupt can neither sleep nor give up its turn.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>The calls do not return an <code>rt::Status</code>. An infinite sleep (<code>Duration::Infinite()</code>, <code>TimePoint::Max()</code>) is a programming error and stops with <code>RT_ASSERT</code>: nothing could wake that thread.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why is it not a member of <code>Thread</code>?</h3><div class="why"><p><code>thread.SleepFor(5_ms)</code> would read as "put that thread to sleep", but the one that sleeps is the calling thread. A separate name prevents that misreading. The functions also work in a thread that was not created with a <code>Thread</code> (<code>main</code>, tests).</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why <code>YieldNow</code> and not <code>Yield</code>?</h3><div class="why"><p>The Windows headers define a macro named <code>Yield</code>. In a file that includes that header, <code>ThisThread::Yield()</code> would not compile.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is an infinite sleep an error?</h3><div class="why"><p>In a semaphore an unlimited wait makes sense: a <code>Give()</code> ends it. Nothing can end a sleep; an infinite sleep is a call that never returns, and most likely a duration computed wrongly.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why not <code>Sleep()</code> on Windows?</h3><div class="why"><p><code>Sleep()</code> counts in timer steps (15.6 ms in the usual setting): a sleep of 1 ms can take 15 ms. The high-resolution waitable timer wakes up in much finer steps. Even so, no hard real-time guarantee is given on Windows.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> "which thread am I" queries (a thread context; <a href="ActiveObject.html"><code>ActiveObject</code></a> did not need it). Whether the C library of the custom OS has <code>clock_nanosleep</code> has not been verified yet; if it does not, a sleep is still never too short, it only consists of several separate waits.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">Five cycles with a period of 10 ms; the work of every cycle takes a different time (between 1 and 5 ms). So that the output is the same at every run, the program prints the planned time and the results of comparisons, not measured durations.</p>
+  <div class="codehead"><span>ThisThreadExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A loop with a period of 10 ms: every cycle does its work, then sleeps until the next deadline.
+#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+constexpr int CycleCount = 5;
+constexpr rt::Duration Period{10_ms};
+
+// The work of the cycle: its time changes in every cycle (1, 2, 3, 4, 5 ms).
+void DoCycle(int cycle)
+{
+    rt::os::ThisThread::SleepFor(rt::Duration::FromMilliseconds(cycle + 1));
+}
+
+int main()
+{
+    const rt::TimePoint start{rt::os::MonotonicClock::Now()};
+
+    rt::TimePoint next{start};
+    int earlyCount = 0;
+    for (int cycle = 0; cycle &lt; CycleCount; ++cycle)
+    {
+        next += Period; // previous deadline + period: the time of the work is not added to the period
+        DoCycle(cycle);
+        rt::os::ThisThread::SleepUntil(next);
+        if (rt::os::MonotonicClock::Now() &lt; next)
+        {
+            ++earlyCount; // the sleep ended before the deadline: must not happen
+        }
+    }
+
+    const rt::Duration planned{next - start};
+    std::printf("number of cycles: %d\n", CycleCount);
+    std::printf("planned total time: %lld ms\n", static_cast&lt;long long&gt;(planned.GetMilliseconds()));
+    std::printf("wake-ups before the deadline: %d\n", earlyCount);
+    std::printf("is the elapsed time shorter than planned: %s\n",
+                (rt::os::MonotonicClock::Now() - start) &lt; planned ? "yes" : "no");
+
+    // A point in the past and a zero duration: returns without waiting.
+    rt::os::ThisThread::SleepUntil(start);
+    rt::os::ThisThread::SleepFor(rt::Duration::Zero());
+    rt::os::ThisThread::YieldNow(); // leaves the processor to another thread if one is ready
+    std::printf("done\n");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>number of cycles: 5
+planned total time: 50 ms
+wake-ups before the deadline: 0
+is the elapsed time shorter than planned: no
+done</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> Although the time of the work changes from cycle to cycle, the deadlines are exactly 10 ms apart: the planned total is 50 ms, and the 15 ms the work takes in total is not added to it. In no cycle does the sleep end before the deadline. The example uses <code>SleepFor</code> in place of work; in real code there would be a computation there.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · ThisThread · code: <code>Src/RtOs/include/rt/os/ThisThread.h</code> · <a href="index.html">All components</a></footer>
+<script>
+// The timelines of the two loops: relative sleep (work + period) and absolute sleep (until the deadline).
+(function () {
+  const CYCLES = 5;
+  function read(id, low, high, fallback) {
+    const value = parseInt(document.getElementById(id).value, 10);
+    return Math.min(high, Math.max(low, isNaN(value) ? fallback : value));
+  }
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  function draw(id, segments, total) {
+    const track = document.getElementById(id); track.innerHTML = "";
+    segments.forEach(function (segment) {
+      if (segment[1] <= 0) { return; }
+      const box = document.createElement("div");
+      box.className = segment[0] === "work" ? "seg-work" : "seg-sleep";
+      box.style.width = (100 * segment[1] / total) + "%";
+      track.appendChild(box);
+    });
+  }
+  function render() {
+    const period = read("tPeriod", 1, 100, 10), work = read("tWork", 0, 100, 3);
+    const relative = [], absolute = [];
+    let now = 0, next = 0;
+    for (let cycle = 0; cycle < CYCLES; cycle += 1) { relative.push(["work", work], ["sleep", period]); }
+    for (let cycle = 0; cycle < CYCLES; cycle += 1) {
+      next += period; now += work; absolute.push(["work", work]);
+      const sleep = Math.max(0, next - now); absolute.push(["sleep", sleep]); now += sleep;
+    }
+    const relativeTotal = CYCLES * (work + period), scale = Math.max(relativeTotal, now);
+    draw("tRel", relative, scale); draw("tAbs", absolute, scale);
+    const late = now - CYCLES * period;
+    document.getElementById("tInfo").innerHTML =
+      row("SleepFor: time of 5 cycles", relativeTotal + " ms (cycle " + (work + period) + " ms)") +
+      row("SleepUntil: time of 5 cycles", now + " ms (cycle " + (late > 0 ? "exceeds the period" : period + " ms") + ")") +
+      row("drift built up with the relative sleep", (relativeTotal - CYCLES * period) + " ms") +
+      (late > 0 ? row("warning", "the work is longer than the period: the absolute sleep never sleeps, " + late + " ms late") : "");
+  }
+  document.getElementById("tPeriod").oninput = render;
+  document.getElementById("tWork").oninput = render;
+  render();
+})();
+</script>
+</body>
+</html>

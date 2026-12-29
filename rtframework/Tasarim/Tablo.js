@@ -15,8 +15,8 @@ RtTasarim.kaydet("tablo", function (kap, veri, y) {
   function kutu(b) {
     return '<a class="tbl-k k-' + b.katman.id + '" href="' + y.kacir(b.href) + '" data-b="' + y.kacir(b.kok) + '" aria-label="' + y.kacir(b.ad + ", " + y.katmanAdi(b)) + '"><small>' + b.no + "</small><b>" + kisa[b.kok] + "</b><span>" + y.bol(b.kok) + "</span></a>";
   }
-  kap.innerHTML = '<div class="tsr-orta tbl-duzen"><header><div><h1>Bileşenlerin periyodik tablosu</h1><p class="tsr-giris">Sütun konuyu, renk katmanı gösterir. Bir katmana basınca yalnızca onun kutuları yanar.</p></div>' + y.api(veri) + "</header>" +
-    '<div class="tbl-suz" role="group" aria-label="Katmanı öne çıkar">' + veri.katmanlar.map(function (k) { return '<button type="button" class="k-' + k.id + '" data-kat="' + k.id + '" aria-pressed="false"><i></i>' + k.ad + " <span>" + k.bilesenler.length + "</span></button>"; }).join("") + "</div>" +
+  kap.innerHTML = '<div class="tsr-orta tbl-duzen"><header><div><h1>' + y.d("Bileşenlerin periyodik tablosu", "The periodic table of the components") + '</h1><p class="tsr-giris">' + y.d("Sütun konuyu, renk katmanı gösterir. Bir katmana basınca yalnızca onun kutuları yanar.", "The column shows the topic, the colour the layer. Press a layer and only its boxes light up.") + '</p></div>' + y.api(veri) + "</header>" +
+    '<div class="tbl-suz" role="group" aria-label="' + y.d("Katmanı öne çıkar", "Highlight a layer") + '">' + veri.katmanlar.map(function (k) { return '<button type="button" class="k-' + k.id + '" data-kat="' + k.id + '" aria-pressed="false"><i></i>' + k.ad + " <span>" + k.bilesenler.length + "</span></button>"; }).join("") + "</div>" +
     '<div class="tbl-izgara" style="--n:' + veri.gruplar.length + '">' + veri.gruplar.map(function (g) {
       return '<section><h2>' + y.kacir(g.ad) + '</h2><div>' + g.bilesenler.slice().sort(function (a, b) { return sira[b.katman.id] - sira[a.katman.id] || a.no - b.no; }).map(kutu).join("") + "</div></section>";
     }).join("") + "</div></div>";

@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · StaticVector</title>
+<link rel="alternate" hreflang="tr" href="../StaticVector.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+.cells { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin: 14px 0 6px }
+.cell { border: 1px dashed var(--line); border-radius: 8px; padding: 10px 0 6px; text-align: center; background: var(--bg2); font: 600 15px var(--mono); color: var(--dim); min-height: 58px }
+.cell small { display: block; font: 500 10.5px var(--mono); color: var(--dim); margin-top: 3px }
+.cell.in { border: 1px solid var(--ok-line); background: var(--ok-bg); color: var(--strong) }
+.cell.hit { border: 1px solid var(--info-line); background: var(--info-bg); color: var(--strong) }
+.stat { min-width: 0 } main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.meter { font: 12.5px var(--mono); color: var(--muted); margin-bottom: 4px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>StaticVector<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · STATICVECTOR</div>
+  <h1>A vector without the heap:<br><span class="grad">an overflow is never silent</span></h1>
+  <p class="lead"><code>rt::StaticVector&lt;T, Capacity&gt;</code> holds its elements inside the object itself: at most <code>Capacity</code> elements, never any heap. It is used in place of <code>std::vector</code>. Adding to a full vector is an <code>rt::Status</code> error; the compiler does not let you ignore the result.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>heap allocations, in every phase</span></div>
+    <div class="stat"><b data-count="6">0</b><span>functions that add, all of them return <code>Status</code></span></div>
+    <div class="stat"><b data-count="1">0</b><span>comparison: an O(1) <code>PushBack</code></span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/container/StaticVector.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/container/StaticVector.hpp</code> (header only), tests: <code>Src/RtBase/tests/container/StaticVectorTest.cpp</code>. Related pages: <a href="Span.html">Span</a>, <a href="ErrorSystem.html">Error system</a>, <a href="FaultHandler.html">RT_ASSERT</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub"><code>std::vector</code> is forbidden in real-time code: it allocates from the heap as it grows, the time that takes is unknown, and it throws an exception when memory runs out. An "array + counter" written by hand leaves the overflow check to every place of use, and somewhere it is bound to be forgotten.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ array + counter</span><span>checked by hand, forgotten</span></div>
+<pre class="hl">std::array&lt;Order, MaxOrders&gt; orders;
+std::size_t orderCount{0};
+
+void Add(const Order&amp; order)
+{
+    orders[orderCount++] = order;   // when full, it overwrites the memory next to it
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ StaticVector</span><span>returns an error when full</span></div>
+<pre class="hl">rt::StaticVector&lt;Order, MaxOrders&gt; orders;
+
+rt::Status Add(const Order&amp; order)
+{
+    RT_TRY(orders.PushBack(order)); // full: NoResources goes up
+    return rt::Ok();
+}</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <p class="sub">The capacity is chosen at compile time and is a named constant: <code>StaticVector&lt;Order, MaxOrders&gt;</code>.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Adding</button><button>Reading</button><button>Removing</button><button>Bulk operations</button><button>Passing to a function</button><button>On error</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/StaticVector.hpp&gt;
+
+rt::StaticVector&lt;Order, MaxOrders&gt; orders;      // empty; no Order is constructed
+
+RT_TRY(orders.PushBack(order));                 // copy
+RT_TRY(orders.PushBack(std::move(order)));      // move
+RT_TRY(orders.EmplaceBack(id, price, quantity));// construct in place: Order(id, price, quantity)
+RT_TRY(orders.Insert(0, urgentOrder));          // at the front, keeping the order: O(n)
+
+rt::StaticVector&lt;int, 8&gt; primes{2, 3, 5, 7};    // a list written in the source</pre>
+<div class="tip"><b>✓</b><span>Every function that adds returns a <code>[[nodiscard]] rt::Status</code>. Writing <code>orders.PushBack(order);</code> and leaving the result is a compile error.</span></div></div>
+    <div class="tab">
+<pre class="hl">for (const Order&amp; order : orders)       // range-for
+{
+    total += order.Quantity;
+}
+
+const Order&amp; first = orders.GetFront(); // RT_ASSERT if it is empty
+const Order&amp; last  = orders.GetBack();
+Order&amp; third       = orders[2];         // RT_ASSERT if 2 &gt;= size()
+
+orders.size();          // number of elements
+orders.empty();
+orders.IsFull();        // size() == GetCapacity()
+orders.GetFreeCount();  // how many more elements fit
+orders.GetCapacity();   // MaxOrders (static constexpr)</pre></div>
+    <div class="tab">
+<pre class="hl">orders.PopBack();              // removes the last one: O(1)
+orders.RemoveAt(2);            // keeps the order: the ones after it move by one, O(n)
+orders.RemoveAtUnordered(2);   // moves the last one into the gap: O(1), the order changes
+orders.Clear();                // removes all of them
+
+// Removing while iterating: start from the back, the indices do not shift.
+for (std::size_t i = orders.size(); i &gt; 0; --i)
+{
+    if (orders[i - 1].IsCancelled())
+    {
+        orders.RemoveAtUnordered(i - 1);
+    }
+}</pre>
+<div class="tip"><b>✓</b><span>If the order does not matter, use <code>RemoveAtUnordered</code>: it stays O(1) in the cycle.</span></div></div>
+    <div class="tab">
+<pre class="hl">const std::array&lt;int, 3&gt; defaults{1, 2, 3};
+
+RT_TRY(values.Assign(defaults));     // replace the content
+RT_TRY(values.Append(defaults));     // append: all of it or none of it
+RT_TRY(values.Resize(6));            // grow: the new elements are T{} (0 for numbers)
+RT_TRY(values.Resize(8, -1));        // grow: the new elements are -1
+RT_TRY(values.Resize(2));            // shrink: removes from the end
+
+if (values == otherValues) { ... }   // the same length and the same elements</pre>
+<div class="note"><b>ℹ</b><span>An <code>Append</code> / <code>Assign</code> / <code>Resize</code> that does not fit returns an error and <b>does not change the vector at all</b>.</span></div></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/container/Span.hpp&gt;
+
+// A function that looks at the elements need not know the capacity: it takes an rt::Span.
+std::uint32_t Sum(rt::Span&lt;const std::uint8_t&gt; bytes);
+void Scale(rt::Span&lt;float&gt; samples, float factor);
+
+rt::StaticVector&lt;std::uint8_t, 64&gt; bytes;
+rt::StaticVector&lt;float, 256&gt; samples;
+
+Sum(bytes);              // rt::Span&lt;const std::uint8_t&gt; by itself
+Scale(samples, 0.5F);    // rt::Span&lt;float&gt; by itself
+
+// A function that adds or removes elements takes the vector itself:
+rt::Status Collect(rt::StaticVector&lt;Order, MaxOrders&gt;&amp; out);</pre></div>
+    <div class="tab">
+<pre class="hl">// 1) Full vector: a run-time condition -&gt; returns an error, the caller decides.
+const rt::Status status = orders.PushBack(order);
+if (status.HasFailedWith(rt::ErrKind::NoResources))
+{
+    ++droppedOrderCount;             // we drop it on purpose: a counter is kept
+}
+
+// 2) Wrong index, empty vector: a programming error -&gt; RT_ASSERT, the program stops.
+orders[orders.size()];               // RT_ASSERT: index &lt; count
+emptyOrders.PopBack();               // RT_ASSERT: count &gt; 0
+orders.Insert(orders.size() + 1, order); // RT_ASSERT: index &lt;= count</pre>
+<div class="warn"><b>⚠</b><span>If a list written in the source is longer than the capacity (<code>StaticVector&lt;int, 2&gt; v{1, 2, 3};</code>), that is a programming error too: a constructor cannot return an error, so <code>RT_ASSERT</code> runs.</span></div></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">Inside the object there are a counter and a raw buffer for <code>Capacity</code> elements. Only the first <code>size()</code> elements are constructed objects; the rest is untouched memory. Below is a model of <code>StaticVector&lt;int, 6&gt;</code>: the operations give the same result as the C++ code.</p>
+  <div class="card">
+    <div class="controls">
+      <button class="btn pri" id="bPush">PushBack(n)</button>
+      <button class="btn" id="bInsert">Insert(1, n)</button>
+      <button class="btn" id="bPop">PopBack()</button>
+      <button class="btn" id="bRemove">RemoveAt(1)</button>
+      <button class="btn" id="bSwap">RemoveAtUnordered(1)</button>
+      <button class="btn" id="bClear">Clear()</button>
+    </div>
+    <div class="meter" id="meter"></div>
+    <div class="cells" id="cells"></div>
+    <div class="out" id="vecOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Memory layout</h3>
+      <div class="out prose">
+        <div class="orow"><span>size</span><b><code>sizeof(std::size_t) + Capacity * sizeof(T)</code>, with alignment padding</b></div>
+        <div class="orow"><span>place</span><b>Wherever the object is: a member, static or local. No pointers.</b></div>
+        <div class="orow"><span>construction</span><b>An empty vector constructs no <code>T</code>; the buffer is not cleared.</b></div>
+        <div class="orow"><span>addresses</span><b>There is no reallocation, so the address of an element is valid until that element is removed or shifted.</b></div>
+      </div>
+    </div>
+    <div class="card"><h3>Copying</h3>
+      <p class="sub" style="margin:0">If <code>T</code> is plain data (trivially copyable), so is the vector: it can be copied with <code>memcpy</code> and can be a member of a plain-data message. In that case a copy copies <b>the whole buffer</b>. For other types only the constructed elements are copied or moved; a vector that was moved from is left empty.</p>
+    </div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>This is used in place of <code>std::vector</code></h3><p class="sub" style="margin:0">In real-time code, the start-up phase included. The capacity is a named constant (<code>MaxOrders</code>), not a bare number.</p></div></div>
+    <div class="step"><div><h3>The result of adding is always handled</h3><p class="sub" style="margin:0">Pass it up with <code>RT_TRY</code>, or store the result and handle the <code>HasFailed()</code> case. Do not silence it with <code>(void)</code>.</p></div></div>
+    <div class="step"><div><h3>A large vector is not a local variable</h3><p class="sub" style="margin:0">A function's frame is at most 1024 bytes. A large <code>StaticVector</code> is a member or static; it does not live on the stack.</p></div></div>
+    <div class="step"><div><h3>The structure is not changed while iterating</h3><p class="sub" style="margin:0"><code>Insert</code> and <code>RemoveAt</code> shift the elements after them; do not call them in a range-<code>for</code>. When removing, iterate from the back.</p></div></div>
+    <div class="step"><div><h3>It has no lock</h3><p class="sub" style="margin:0">A single thread uses it at a time. Data between threads goes through a queue, not through a shared vector.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>PushBack</code>, <code>EmplaceBack</code>, <code>PopBack</code></td><td class="yes">✓</td><td>O(1); no heap. The cost is constructing or destroying one <code>T</code>.</td></tr>
+      <tr><td><code>operator[]</code>, <code>GetFront</code>, <code>GetBack</code>, <code>size</code>, <code>IsFull</code></td><td class="yes">✓</td><td>O(1); one comparison.</td></tr>
+      <tr><td><code>RemoveAtUnordered</code></td><td class="yes">✓</td><td>O(1): one move assignment.</td></tr>
+      <tr><td><code>Insert</code>, <code>RemoveAt</code></td><td class="mid">~</td><td>O(n), but n is at most <code>Capacity</code>: the upper bound is known at compile time.</td></tr>
+      <tr><td><code>Append</code>, <code>Assign</code>, <code>Resize</code>, <code>Clear</code>, copying</td><td class="mid">~</td><td>O(n), upper bound <code>Capacity</code>. For plain data a copy copies the whole buffer.</td></tr>
+      <tr><td>A large vector as a local variable</td><td class="no">✗</td><td>Fills the stack; make it a member or static.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">Coding guide: <code>Doc/Guides/CppRealtime.md</code>, Memory.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why does adding return a <code>Status</code>?</h3><div class="why"><p>A full vector does not have to be a programming error: the incoming data can exceed the capacity. There are no exceptions, and dropping silently is not acceptable; what remains is an error that the caller sees. The kind of error is <code>NoResources</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does a wrong index not return an error?</h3><div class="why"><p>An index is the code's own calculation; if it is wrong, there is a bug in the code. If <code>operator[]</code> returned a <code>Result</code>, every access would need a check. Hence <code>RT_ASSERT</code>: it is caught in every build, and the program stops.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a raw buffer and not <code>std::array&lt;T, N&gt;</code>?</h3><div class="why"><p><code>std::array&lt;T, N&gt;</code> constructs all N elements at the start: <code>T</code> must have a default constructor, and even an empty vector calls N constructors. In a raw buffer only an element that is added is constructed.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is it not <code>constexpr</code>?</h3><div class="why"><p>Seeing the raw buffer as a <code>T*</code> needs a <code>reinterpret_cast</code>, and that does not work at compile time. For a compile-time table there is <code>std::array</code> already.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are there two separate functions for removing?</h3><div class="why"><p>If the order is needed, O(n) shifting cannot be avoided (<code>RemoveAt</code>). In most cyclic code the order does not matter; <code>RemoveAtUnordered</code> removes in O(1). Its name makes the difference visible at the call.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the whole buffer copied for plain data?</h3><div class="why"><p>For the vector to stay plain data (trivially copyable), the copy must be the one the compiler generates. That way the vector can be a member of plain-data messages. The price: copying a large vector with few elements costs more than necessary.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A radar scan finds five targets, but the track list has room for four. The program collects the targets, counts what does not fit, then removes from the list those farther than 10 km.</p>
+  <div class="codehead"><span>StaticVectorExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Collect the targets found in a radar scan in a list of fixed capacity.
+#include &lt;rt/container/StaticVector.hpp&gt;
+
+#include &lt;cstdio&gt;
+
+struct Target
+{
+    int Id;
+    double RangeKm;
+};
+
+int main()
+{
+    rt::StaticVector&lt;Target, 4&gt; targets; // at most 4 targets; the memory is inside the object
+
+    const Target detections[] = {{1, 12.5}, {2, 3.2}, {3, 48.0}, {4, 7.7}, {5, 1.1}};
+    int droppedCount = 0;
+    for (const Target&amp; detection : detections)
+    {
+        if (targets.PushBack(detection).HasFailed()) // when full, nothing is added
+        {
+            ++droppedCount;
+        }
+    }
+    std::printf("added %zu, did not fit %d\n", targets.size(), droppedCount);
+
+    // Remove those farther than 10 km. Go from the end to the start: RemoveAtUnordered fills the gap with the last element.
+    for (std::size_t index = targets.size(); index &gt; 0; --index)
+    {
+        if (targets[index - 1].RangeKm &gt; 10.0)
+        {
+            targets.RemoveAtUnordered(index - 1);
+        }
+    }
+
+    for (const Target&amp; target : targets)
+    {
+        std::printf("target %d: %.1f km\n", target.Id, target.RangeKm);
+    }
+    std::printf("free places: %zu / %zu\n", targets.GetFreeCount(), targets.GetCapacity());
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>added 4, did not fit 1
+target 4: 7.7 km
+target 2: 3.2 km
+free places: 2 / 4</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The fifth target did not disappear silently: <code>PushBack</code> returned an error and it was counted. <code>RemoveAtUnordered</code> fills the gap with the last element, so the order of the remaining targets changed (4, 2); if the order matters, use <code>RemoveAt</code>.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · StaticVector · code: <code>Src/RtBase/include/rt/container/StaticVector.hpp</code> · <a href="index.html">All components</a></footer>
+
+<script>
+"use strict";
+// Model: rt::StaticVector<int, 6>. Each button applies the same precondition and result as the function in StaticVector.hpp.
+(function () {
+  const capacity = 6;
+  let values = [], next = 10, hit = -1;
+
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+
+  function render(call, result) {
+    let cells = "";
+    for (let i = 0; i < capacity; ++i) {
+      const used = i < values.length;
+      cells += '<div class="cell' + (used ? (i === hit ? " hit" : " in") : "") + '">' + (used ? values[i] : "·") + "<small>[" + i + "]</small></div>";
+    }
+    document.getElementById("cells").innerHTML = cells;
+    document.getElementById("meter").textContent = "size() = " + values.length + " · GetCapacity() = " + capacity + " · GetFreeCount() = " + (capacity - values.length) + " · IsFull() = " + (values.length === capacity);
+    document.getElementById("vecOut").innerHTML = call ? row("call", call) + row("result", result) : row("state", "empty vector; no element has been constructed");
+  }
+
+  const full = "rt::ErrKind::NoResources — the vector did not change";
+  const ok = "rt::Ok()";
+
+  document.getElementById("bPush").onclick = function () {
+    const call = "PushBack(" + next + ")";
+    if (values.length === capacity) { hit = -1; render(call, full); return; }
+    values.push(next); hit = values.length - 1; next += 10; render(call, ok + " — O(1)");
+  };
+  document.getElementById("bInsert").onclick = function () {
+    const call = "Insert(1, " + next + ")";
+    if (values.length < 1) { hit = -1; render(call, "RT_ASSERT(index <= count) — fault handler, abort (the model does not stop)"); return; }
+    if (values.length === capacity) { hit = -1; render(call, full); return; }
+    values.splice(1, 0, next); hit = 1; next += 10; render(call, ok + " — the ones after it moved up by one: O(n)");
+  };
+  document.getElementById("bPop").onclick = function () {
+    if (values.length === 0) { hit = -1; render("PopBack()", "RT_ASSERT(count > 0) — fault handler, abort (the model does not stop)"); return; }
+    values.pop(); hit = -1; render("PopBack()", "the last element was destroyed — O(1)");
+  };
+  document.getElementById("bRemove").onclick = function () {
+    if (values.length < 2) { hit = -1; render("RemoveAt(1)", "RT_ASSERT(index < count) — fault handler, abort (the model does not stop)"); return; }
+    values.splice(1, 1); hit = -1; render("RemoveAt(1)", "the ones after it moved down by one, the order was kept — O(n)");
+  };
+  document.getElementById("bSwap").onclick = function () {
+    if (values.length < 2) { hit = -1; render("RemoveAtUnordered(1)", "RT_ASSERT(index < count) — fault handler, abort (the model does not stop)"); return; }
+    const last = values.pop();
+    if (values.length > 1) { values[1] = last; hit = 1; } else { hit = -1; }
+    render("RemoveAtUnordered(1)", "the last element moved into the gap, the order changed — O(1)");
+  };
+  document.getElementById("bClear").onclick = function () {
+    values = []; hit = -1; render("Clear()", "all elements were destroyed; the buffer stayed as it was");
+  };
+  render();
+})();
+</script>
+</body>
+</html>

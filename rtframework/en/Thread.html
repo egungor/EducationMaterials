@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Thread</title>
+<link rel="alternate" hreflang="tr" href="../Thread.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input, .fields select { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.flow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 14px }
+.state { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font: 500 13px var(--mono); background: var(--bg2); color: var(--dim) }
+.state.on { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ink) }
+.arrow { color: var(--dim); font: 500 13px var(--mono) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>Thread<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · THREAD</div>
+  <h1>A thread with a known name,<br><span class="grad">priority and stack</span></h1>
+  <p class="lead"><code>rt::os::Thread</code> wraps the operating system's thread: it creates it with a name, a priority, a stack size and an optional set of cores, and waits for it to finish. It does nothing else: the loop, the message queue and stopping are the job of the component that owns it.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="32">0</b><span>real-time priority levels</span></div>
+    <div class="stat"><b data-count="15">0</b><span>characters: the longest name</span></div>
+    <div class="stat"><b data-count="64">0</b><span>KB: default stack</span></div>
+    <div class="stat"><b data-count="2">0</b><span>backends: POSIX and Windows</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/Thread.h</code>, <code>ThreadPriority.h</code>, <code>CpuSet.h</code>; common part <code>Src/RtOs/src/common/Thread.cpp</code>, back ends <code>src/posix/Thread.cpp</code> and <code>src/windows/Thread.cpp</code>; tests <code>Src/RtOs/tests/ThreadTest.cpp</code> (with real threads). For putting the calling thread to sleep: <a href="ThisThread.html"><code>rt::os::ThisThread</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">In a real-time system the priority of a thread, its stack size and the core it runs on are design decisions; they cannot be left to a default. <code>std::thread</code> can set none of these and reports errors with an exception. The calls of the operating system itself differ on every platform, and it is easy to forget a setting or not to check its result.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ std::thread</span><span>no priority, stack or name</span></div>
+<pre class="hl">// Priority: that of the creator. Stack: the system's default
+// (8 MB on Linux). No name. Errors: an exception.
+std::thread worker{[this] { Run(); }};
+
+// std::terminate if it is not joined in the destructor.</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::Thread</span><span>everything explicit, errors as a Status</span></div>
+<pre class="hl">const rt::os::ThreadSettings settings{
+    .Name = "control",
+    .Priority = rt::os::ThreadPriority::RealTime(20),
+    .StackSize = 128 * 1024,
+    .Cpus = rt::os::CpuSet{2},
+};
+RT_TRY(thread.StartUp(settings, &amp;Control::RunEntry, this));</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Build</button><button>Choose a priority</button><button>Stop and wait</button><button>Pin to a core</button><button>Without the permission</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/Thread.h&gt;
+
+class Recorder
+{
+public:
+    rt::Status StartUp()
+    {
+        const rt::os::ThreadSettings settings{.Name = "recorder",
+                                            .Priority = rt::os::ThreadPriority::Normal()};
+        return thread.StartUp(settings, &amp;Recorder::RunEntry, this);   // the thread runs at once
+    }
+
+private:
+    // Thread takes a function pointer and a context; this bridge turns the context into the object.
+    static void RunEntry(void* context) { static_cast&lt;Recorder*&gt;(context)-&gt;Run(); }
+    void Run();   // when it returns, the thread ends
+
+    rt::os::Thread thread;
+};
+// The name and the priority are required: a ThreadSettings without a priority does not compile.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/ThreadPriority.h&gt;
+
+rt::os::ThreadPriority::RealTime(20)   // real-time; level 1..32, a larger number is a higher priority
+rt::os::ThreadPriority::Normal()       // not real-time: the logger's writer, recording, tools
+rt::os::ThreadPriority::Background()   // not real-time, below Normal
+
+// Can be ordered:
+// Background() &lt; Normal() &lt; RealTime(1) &lt; ... &lt; RealTime(32)
+
+// A level out of range (0, 33) is a programming error (RT_ASSERT).</pre></div>
+    <div class="tab">
+<pre class="hl">void Recorder::ShutDown()
+{
+    isRunning.store(false);          // 1. tell the thread to return
+    wakeUp.Give();                   // 2. wake it from where it waits
+    if (!thread.TryJoinFor(2_s))       // 3. wait for it to finish
+    {
+        ReportStuckThread(thread.GetName());   // it hangs: the Thread still counts as "started"
+        thread.Join();                       // wait without limit (or report it to the layer above)
+    }
+}
+// Thread does not stop the thread and does not end it by force.
+// A Thread destroyed without being joined is a programming error (RT_ASSERT).</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/CpuSet.h&gt;
+
+rt::os::ThreadSettings settings{.Name = "control", .Priority = rt::os::ThreadPriority::RealTime(20)};
+settings.Cpus = rt::os::CpuSet{2, 3};      // runs only on cores 2 and 3
+
+const rt::Status status{thread.StartUp(settings, &amp;Control::RunEntry, this)};
+// A core that the machine does not have: ErrKind::InvalidArgument.
+// A platform that does not support pinning: ErrKind::NotSupported (it is not silently ignored).
+// An empty set (the default): no restriction.</pre></div>
+    <div class="tab">
+<pre class="hl">// On Linux a real-time priority needs a permission. Without it, StartUp() returns an error:
+const rt::Status status{thread.StartUp(settings, &amp;Control::RunEntry, this)};
+if (status.HasFailedWith(rt::ErrKind::PermissionDenied)) { ... }
+
+// For tests and development runs, once at the start of the process:
+rt::os::Thread::AllowPriorityFallback();
+
+// Now, without the permission, the thread is created with a normal priority, and says so:
+if (!thread.HasRequestedPriority())
+{
+    ReportDegradedPriority(thread.GetName());   // your function: log it, show it to the operator
+}
+// A product in the field does not call AllowPriorityFallback().</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>The threads of an application will be <code>ActiveObject</code> (RtCore), which holds a <code>Thread</code> inside. Using <code>Thread</code> directly is for tests, tools and the framework itself.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">A <code>Thread</code> is in one of three states. Move around with the buttons: it shows which call is valid in which state.</p>
+  <div class="card">
+    <div class="flow"><span class="state" id="lNone">not started</span><span class="arrow">StartUp() →</span><span class="state" id="lRun">running</span><span class="arrow">the entry function returns →</span><span class="state" id="lDone">finished, waits for a join</span><span class="arrow">Join() → not started</span></div>
+    <div class="controls"><button class="btn pri" id="lStart">StartUp()</button><button class="btn" id="lReturn">let the entry function return</button><button class="btn" id="lTry">TryJoinFor(10_ms)</button><button class="btn" id="lJoin">Join()</button><button class="btn" id="lDestroy">destroy</button></div>
+    <div class="out" id="lInfo"></div>
+  </div>
+
+  <h3 style="margin-top:28px">Priority mapping</h3>
+  <p class="sub">The priorities are the framework's own levels; every platform turns them into its own numbers. Choose a priority:</p>
+  <div class="card">
+    <div class="fields">
+      <label>priority<select id="pKind"><option value="rt">RealTime(level)</option><option value="normal">Normal()</option><option value="bg">Background()</option></select></label>
+      <label>level (1..32)<input id="pLevel" type="number" min="1" max="32" value="20"></label>
+    </div>
+    <div class="out" id="pInfo"></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th></th><th>POSIX (Linux, the custom OS)</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td>Thread</td><td><code>pthread</code>; the settings are given as thread attributes</td><td><code>CreateThread</code>, created suspended and started after the settings</td></tr>
+      <tr><td>When the settings take effect</td><td colspan="2">Before the entry function runs. If a setting is refused, no thread is left behind.</td></tr>
+      <tr><td>Stack</td><td>Rounded up to the page size; <code>InvalidArgument</code> if it is below the operating system's lower limit</td><td>Given as the reserved size; <code>InvalidArgument</code> if it is 0</td></tr>
+      <tr><td>Set of cores</td><td><code>pthread_attr_setaffinity_np</code>; <code>NotSupported</code> if the C library lacks it</td><td><code>SetThreadAffinityMask</code></td></tr>
+      <tr><td>Name</td><td><code>pthread_setname_np</code>, as the first thing the thread does</td><td><code>SetThreadDescription</code></td></tr>
+      <tr><td>Waiting for the end</td><td colspan="2">When the entry function returns, the thread gives an internal <a href="Semaphore.html"><code>Semaphore</code></a>; <code>Join()</code> and <code>TryJoinFor()</code> wait for it, then call the operating system's <code>join</code>.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Create it in the start-up phase</h3><p class="sub" style="margin:0">Creating a thread is a slow operating system call of unknown duration. <code>StartUp()</code> is called only in the start-up phase; no thread is created in the run phase.</p></div></div>
+    <div class="step"><div><h3>Stopping is the owner's job</h3><p class="sub" style="margin:0"><code>Thread</code> has no stop flag, no forced ending and no suspending. The owner tells the thread to return, wakes it from where it waits, then calls <code>Join()</code>.</p></div></div>
+    <div class="step"><div><h3>Join before you destroy</h3><p class="sub" style="margin:0">Destroying a <code>Thread</code> that was started and not joined is a programming error (<code>RT_ASSERT</code>). The destructor does not wait by itself: that would be a hidden wait without limit.</p></div></div>
+    <div class="step"><div><h3>The context must live until the join is finished</h3><p class="sub" style="margin:0">The <code>context</code> pointer given to <code>StartUp()</code> must stay valid until the thread has finished. The easiest way: the <code>Thread</code> and the context are members of the same object, and the shutdown of that object joins.</p></div></div>
+    <div class="step"><div><h3>Work out the stack size</h3><p class="sub" style="margin:0">The default is 64 KB; the coding guide limits the frame of a function to 1 KB. If a deep chain of calls or a large local buffer is needed, increase <code>StackSize</code> explicitly. A stack that overflows can silently corrupt other memory.</p></div></div>
+    <div class="step"><div><h3>Choose the priority for a reason</h3><p class="sub" style="margin:0">As long as a real-time thread does not wait, it stops all those of lower priority. Work without a time limit (files, network, logging) runs with <code>Normal()</code> or <code>Background()</code>.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Programming errors (<code>RT_ASSERT</code>): an empty entry function, a second <code>StartUp()</code> on a started <code>Thread</code>, <code>Join()</code> before <code>StartUp()</code>, a thread joining its own <code>Thread</code>, destroying without a join.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>StartUp</code></td><td class="no">✗</td><td>Creates a thread and a stack; only in the start-up phase. The operating system allocates the memory for the stack.</td></tr>
+      <tr><td><code>Join</code>, <code>TryJoinFor</code></td><td class="no">✗</td><td>Waits for another thread to finish; this belongs to the shutdown phase.</td></tr>
+      <tr><td><code>IsStarted</code>, <code>HasFinished</code>, <code>GetName</code>, <code>HasRequestedPriority</code></td><td class="yes">✓</td><td>Only reads a field. <code>HasFinished</code> can be asked from any thread; the others from the owner of the <code>Thread</code>.</td></tr>
+      <tr><td>Operations of <code>ThreadPriority</code>, <code>CpuSet</code></td><td class="yes">✓</td><td>Value types: integer operations, <code>constexpr</code>.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>On Windows the real-time levels are spread over only three thread priorities, and no hard real-time guarantee is given; <code>Thread::HasDistinctRealTimeLevels</code> is <code>false</code> there.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why a plain wrapper?</h3><div class="why"><p>The loop, the period, the message queue and the state machine are the job of <code>ActiveObject</code>. If <code>Thread</code> did the same, there would be two life cycles in two places. <code>Thread</code> only hides the differences between operating systems.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a function pointer and a context?</h3><div class="why"><p>It needs no virtual call, no heap and no template; it is the same as the operating system's own form. The price is a bridge function of one line, and in practice only <code>ActiveObject</code> writes it. A typed form with a member function can be added on top of it later.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the priority have no default?</h3><div class="why"><p>A default priority means a priority left without thought. A <code>ThreadSettings</code> without a priority does not compile. Real-time and not real-time are written with different names, because the difference is not a number but another scheduling policy.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the priority not lowered silently?</h3><div class="why"><p>A system installed without the permission mostly works even when it is not real-time, and the trouble shows only under load. That is why <code>StartUp()</code> returns an error. For tests there is an explicit permission, and even then <code>HasRequestedPriority()</code> tells the truth.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why no stopping and no forced ending?</h3><div class="why"><p>To stop a thread it has to be woken from where it waits; only its owner knows where that is. A thread ended by force leaves the locks and resources it holds half done.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the destructor not join?</h3><div class="why"><p>A destructor that waits by itself silently locks up the program if the thread does not return. Leaving it detached is no solution either: the thread goes on touching objects that have been destroyed. An explicit <code>Join()</code> and a <code>TryJoinFor()</code> with a timeout make the problem visible.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> a thread context ("which component am I"), locking memory and touching the stack in advance (the job of the process), changing the priority while running. <b>Not verified on the custom OS:</b> the range of priorities and the permission rule, whether a stack of 64 KB is enough, whether the calls for pinning to a core and for naming exist. The "10 + level" mapping on Linux is a starting value.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A small component with a thread of its own: it is started, triggered three times, then stopped and joined.</p>
+  <div class="codehead"><span>ThreadExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A component with a thread of its own: starts the Thread, wakes it with a signal, stops it and waits on shutdown.
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/Thread.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;atomic&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+class Counter
+{
+public:
+    rt::Status StartUp()
+    {
+        RT_TRY(wakeUp.StartUp(0, 1));
+        RT_TRY(handled.StartUp(0, 1));
+        // The name and the priority are required; the stack size and the set of cores were left at their defaults.
+        const rt::os::ThreadSettings settings{.Name = "counter", .Priority = rt::os::ThreadPriority::Normal()};
+        return thread.StartUp(settings, &amp;Counter::RunEntry, this);
+    }
+
+    // Called from other threads: wakes the thread so that it adds one to the counter.
+    void Trigger() { wakeUp.Give(); }
+
+    // Waits until the thread has handled a trigger.
+    void WaitUntilHandled() { handled.Take(); }
+
+    // Stopping is the owner's job: lower the flag, wake the thread from where it waits, wait for it to finish.
+    bool ShutDown()
+    {
+        isRunning.store(false);
+        wakeUp.Give();
+        return thread.TryJoinFor(5_s); // a thread that hangs is noticed here
+    }
+
+    int GetCount() const { return count.load(); }
+    rt::StringView GetThreadName() const { return thread.GetName(); }
+    bool IsThreadStarted() const { return thread.IsStarted(); }
+
+private:
+    // Thread takes a function pointer and a context; this bridge turns the context into the object.
+    static void RunEntry(void* context) { static_cast&lt;Counter*&gt;(context)-&gt;Run(); }
+
+    void Run()
+    {
+        while (true) // ends: ShutDown() sets isRunning to false and gives the semaphore
+        {
+            wakeUp.Take();
+            if (!isRunning.load())
+            {
+                return; // when the entry function returns, the thread ends
+            }
+            count.fetch_add(1);
+            handled.Give();
+        }
+    }
+
+    rt::os::Thread thread;
+    rt::os::Semaphore wakeUp;  // the signal "there is work" or "stop"
+    rt::os::Semaphore handled; // given for every trigger that was handled
+    std::atomic&lt;bool&gt; isRunning{true};
+    std::atomic&lt;int&gt; count{0};
+};
+
+int main()
+{
+    Counter counter;
+    if (!counter.StartUp().IsOk())
+    {
+        std::printf("could not be started\n");
+        return 1;
+    }
+    const rt::StringView name{counter.GetThreadName()};
+    std::printf("thread: %.*s, running: %s\n", static_cast&lt;int&gt;(name.size()), name.data(),
+                counter.IsThreadStarted() ? "yes" : "no");
+
+    for (int round = 0; round &lt; 3; ++round)
+    {
+        counter.Trigger();
+        counter.WaitUntilHandled();
+    }
+    std::printf("triggers handled: %d\n", counter.GetCount());
+
+    const bool isJoined{counter.ShutDown()};
+    std::printf("finished on shutdown: %s, running: %s\n", isJoined ? "yes" : "no",
+                counter.IsThreadStarted() ? "yes" : "no");
+    return isJoined ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>thread: counter, running: yes
+triggers handled: 3
+finished on shutdown: yes, running: no</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The <code>Thread</code>, its context (<code>this</code>) and everything the thread uses are members of the same object; the object is not destroyed before the thread is joined. Stopping has three steps: the flag, the wake-up, the wait. The thread does not poll, it sleeps on a semaphore. Because shutdown uses a wait with a timeout, a thread that hangs does not lock up the program; it comes back as <code>false</code>.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Thread · code: <code>Src/RtOs/include/rt/os/Thread.h</code> · <a href="index.html">All components</a></footer>
+<script>
+// The life cycle of a Thread: the same rules as in the C++ code (which call is valid in which state).
+(function () {
+  let state = "none", note = "The Thread object was built; there is no thread.";
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  function render() {
+    document.getElementById("lNone").className = "state" + (state === "none" ? " on" : "");
+    document.getElementById("lRun").className = "state" + (state === "run" ? " on" : "");
+    document.getElementById("lDone").className = "state" + (state === "done" ? " on" : "");
+    document.getElementById("lInfo").innerHTML = row("last operation", note) +
+      row("IsStarted()", state === "none" ? "false" : "true") + row("HasFinished()", state === "done" ? "true" : "false");
+  }
+  document.getElementById("lStart").onclick = function () {
+    if (state === "none") { state = "run"; note = "StartUp(): the thread was created and runs the entry function."; }
+    else { note = "StartUp(): a programming error (RT_ASSERT). The Thread is already started; a Join() is needed first."; }
+    render();
+  };
+  document.getElementById("lReturn").onclick = function () {
+    if (state === "run") { state = "done"; note = "The entry function returned: the thread has finished. The Thread still counts as started."; }
+    else { note = "There is no running thread."; }
+    render();
+  };
+  document.getElementById("lTry").onclick = function () {
+    if (state === "none") { note = "TryJoinFor(): a programming error (RT_ASSERT). The Thread was not started."; }
+    else if (state === "run") { note = "TryJoinFor(10_ms): false. The time is up and the thread is still running; the Thread stays started."; }
+    else { state = "none"; note = "TryJoinFor(10_ms): true. The thread had finished; the Thread can be started again."; }
+    render();
+  };
+  document.getElementById("lJoin").onclick = function () {
+    if (state === "none") { note = "Join(): a programming error (RT_ASSERT). The Thread was not started."; }
+    else if (state === "run") { note = "Join(): waiting. It does not return until the entry function returns (first \"let the entry function return\")."; }
+    else { state = "none"; note = "Join(): returned. The Thread can be started again."; }
+    render();
+  };
+  document.getElementById("lDestroy").onclick = function () {
+    if (state === "none") { note = "Destroying: no problem. A Thread that was not started or has been joined can be destroyed."; }
+    else { note = "Destroying: a programming error (RT_ASSERT). A started Thread must be joined first."; }
+    render();
+  };
+  render();
+})();
+// Priority mapping: the same as src/posix/Thread.cpp and src/windows/Thread.cpp.
+(function () {
+  function row(key, value) { return "<div><b>" + key + ":</b> " + value + "</div>"; }
+  function render() {
+    const kind = document.getElementById("pKind").value;
+    const input = document.getElementById("pLevel");
+    input.disabled = kind !== "rt";
+    const raw = parseInt(input.value, 10);
+    const level = Math.min(32, Math.max(1, isNaN(raw) ? 1 : raw));
+    let linux, custom, windows;
+    if (kind === "rt") {
+      linux = "SCHED_FIFO, priority " + (10 + level) + " (10 + level)";
+      custom = "SCHED_FIFO, the system's lowest FIFO priority + " + (level - 1) + "; NotSupported if the range does not hold 32 levels";
+      windows = level <= 10 ? "THREAD_PRIORITY_ABOVE_NORMAL (level 1..10)" : (level <= 21 ? "THREAD_PRIORITY_HIGHEST (level 11..21)" : "THREAD_PRIORITY_TIME_CRITICAL (level 22..32)");
+    } else if (kind === "normal") {
+      linux = "SCHED_OTHER, nice unchanged"; custom = "the normal policy, its highest priority"; windows = "THREAD_PRIORITY_NORMAL";
+    } else {
+      linux = "SCHED_OTHER, nice 10"; custom = "the normal policy, its lowest priority"; windows = "THREAD_PRIORITY_BELOW_NORMAL";
+    }
+    document.getElementById("pInfo").innerHTML = row("Linux", linux) + row("The custom OS", custom) + row("Windows", windows) +
+      (kind === "rt" ? row("permission", "on Linux a real-time priority needs a permission; without it StartUp() returns PermissionDenied") : "");
+  }
+  document.getElementById("pKind").onchange = render;
+  document.getElementById("pLevel").oninput = render;
+  render();
+})();
+</script>
+</body>
+</html>

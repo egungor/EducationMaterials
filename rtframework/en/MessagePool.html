@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · MessagePool</title>
+<link rel="alternate" hreflang="tr" href="../MessagePool.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0; min-height: 46px }
+.node { border: 1px solid var(--ok-line); background: var(--ok-bg); border-radius: 10px; padding: 7px 10px; font: 500 12px var(--mono); color: var(--dim) }
+.node b { display: block; font: 600 15px var(--mono); color: var(--strong) }
+.arrow { font: 500 14px var(--mono); color: var(--dim) }
+.emptylist { font: 500 13px var(--mono); color: var(--dim) }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; background: var(--bg2); font: 500 11.5px var(--mono); color: var(--dim); min-width: 0 }
+.slot.used { border-color: var(--ok-line) }
+.slot.front { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 4px }
+.side { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0 }
+.side h4 { margin: 0 0 8px; font: 600 13px var(--mono); color: var(--strong) }
+.stack { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 12px; min-height: 46px }
+.toggle { display: flex; align-items: center; gap: 8px; font: 500 13px var(--mono); color: var(--dim); margin: 0 0 10px }
+.node.out { border-color: var(--busy-line); background: var(--bg2) }
+.classes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 12px 0 }
+.klass { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0 }
+.klass h4 { margin: 0 0 8px; font: 600 13px var(--mono); color: var(--strong) }
+.blocks { display: flex; flex-wrap: wrap; gap: 6px; min-height: 40px; margin-bottom: 8px }
+.blk { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; background: var(--bg2); font: 500 11.5px var(--mono); color: var(--dim) }
+.blk.used { border-color: var(--busy-line); color: var(--strong) }
+.kstat { font: 500 12px var(--mono); color: var(--dim) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>MessagePool<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#block">OwnedBlock</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · MESSAGEPOOL</div>
+  <h1>Messages of any size<br><span class="grad">from one pool</span></h1>
+  <p class="lead"><code>rt::MessagePool</code> is a lock-free pool shared by threads and made of a few size classes. <code>Acquire&lt;T&gt;()</code> chooses the smallest class the type fits in <b>at compile time</b>, and again gives an <a href="Owned.html"><code>rt::Owned&lt;T&gt;</code></a>. Beside it, <code>rt::OwnedBlock</code> is an owner that has forgotten its type, so that owners of different types can pass through a single queue.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>run-time searches: the class is chosen at compile time</span></div>
+    <div class="stat"><b data-count="0">0</b><span>bytes: hidden header in the block</span></div>
+    <div class="stat"><b data-count="16">0</b><span>bytes: <code>OwnedBlock</code> (two pointers)</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations (in the run phase)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/memory/MessagePool.hpp</code> and <code>OwnedBlock.hpp</code>; the core is shared with <a href="SharedPool.html"><code>rt::SharedPool</code></a> (<code>memory/detail/BlockPool.h</code>). Tests: <code>Src/RtBase/tests/memory/MessagePoolTest.cpp</code>. The message envelope and the mailbox are in RtCore: <a href="ActiveObject.html">ActiveObject</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">The messages that go to a thread have different types, and their sizes vary a lot: a command of 8 bytes, a packet of readings of 400 bytes. A separate <code>rt::SharedPool</code> for every type means dozens of pools; taking all of them from one pool of the largest size wastes memory. Size classes are the middle way: a few block sizes, and every type takes from the smallest one it fits in.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ A pool for every type</span><span>they multiply and are hard to tune</span></div>
+<pre class="hl">rt::SharedPool&lt;Started, 16&gt; startedPool;
+rt::SharedPool&lt;Stopped, 16&gt; stoppedPool;
+rt::SharedPool&lt;Reading, 32&gt; readingPool;
+rt::SharedPool&lt;Image, 4&gt;    imagePool;
+// ... a pool for every new message type
+// and one more decision about capacity</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::MessagePool</span><span>three classes, any type</span></div>
+<pre class="hl">#include &lt;rt/memory/MessagePool.hpp&gt;
+
+rt::MessagePool&lt;rt::BlockClass&lt;32, 64&gt;,
+                rt::BlockClass&lt;128, 32&gt;,
+                rt::BlockClass&lt;512, 4&gt;&gt; messages;
+
+auto started = messages.Acquire&lt;Started&gt;();  // from the 32s
+auto image   = messages.Acquire&lt;Image&gt;();    // from the 512s</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Define and take</button><button>Exhaustion</button><button>Counters</button><button>Counts at start-up</button><button>What does not compile</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/memory/MessagePool.hpp&gt;
+
+// BlockClass&lt;block size (bytes), number of blocks&gt;; written from the smallest size to the largest.
+rt::MessagePool&lt;rt::BlockClass&lt;32, 64&gt;, rt::BlockClass&lt;128, 32&gt;, rt::BlockClass&lt;512, 4&gt;&gt; messages;
+
+RT_TRY_ASSIGN(rt::Owned&lt;Started&gt; started, messages.Acquire&lt;Started&gt;());          // value-initialised
+RT_TRY_ASSIGN(rt::Owned&lt;Reading&gt; reading, messages.Acquire&lt;Reading&gt;(sequence));  // with constructor arguments
+
+reading-&gt;Values[0] = value;
+// When the scope ends, the object is destroyed with its own type's destructor and the block goes back to its class;
+// it does not matter in which thread.</pre></div>
+    <div class="tab">
+<pre class="hl">// If a class has no blocks left, Acquire does not wait and does NOT borrow from a larger class.
+auto acquired = messages.Acquire&lt;Started&gt;();
+if (acquired.HasFailedWith(rt::ErrKind::NoResources))
+{
+    // Nothing was constructed. That class's GetExhaustedCount() went up by one.
+    // This is so even if blocks of 128 and 512 are free: every class carries its own load.
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// The counters are per class; class numbers start at 0, and 0 is the smallest size.
+for (std::size_t index = 0; index &lt; messages.ClassCount; ++index)
+{
+    messages.GetBlockSize(index);        // block size (bytes)
+    messages.GetCapacity(index);         // total blocks
+    messages.GetUsedCount(index);        // blocks outside
+    messages.GetFreeCount(index);        // blocks that can be taken
+    messages.GetPeakUsedCount(index);    // the most blocks that were outside at the same time
+    messages.GetExhaustedCount(index);   // how many times this class came back empty
+}
+messages.ResetCounters();                // in every class: peak = current use, exhausted = 0
+
+// Which class a type is taken from can be asked at compile time:
+static_assert(decltype(messages)::GetClassOf&lt;Reading&gt;() == 1);</pre></div>
+    <div class="tab">
+<pre class="hl">// The sizes are again part of the type; the numbers of blocks are given in StartUp().
+rt::DynamicMessagePool&lt;32, 128, 512&gt; messages;
+
+rt::Status Node::StartUp(const Config&amp; config)
+{
+    RT_TRY(messages.StartUp({config.SmallCount, config.MediumCount, config.LargeCount}));
+    return rt::Ok();
+}
+// If a count is 0 or greater than MaxBlockCount: InvalidArgument. If the memory cannot be allocated: NoResources.
+// If an error is returned, the pool stays not started (IsStarted() == false); no class is left half built.
+// StartUp() is called before the other threads start; Acquire before it is a programming error.
+// A class may be given 0 blocks: Acquire returns NoResources for that class. They cannot all be 0.</pre></div>
+    <div class="tab">
+<pre class="hl">struct Huge { char Data[2000]; };
+messages.Acquire&lt;Huge&gt;();        // ✗ fits in no class: add a larger class or make the type smaller
+
+struct alignas(64) Line { ... };
+messages.Acquire&lt;Line&gt;();        // ✗ blocks are aligned to alignof(std::max_align_t); nothing stricter is possible
+
+rt::MessagePool&lt;rt::BlockClass&lt;128, 4&gt;, rt::BlockClass&lt;32, 4&gt;&gt; a;   // ✗ the sizes do not go from small to large
+rt::DynamicMessagePool&lt;30, 128&gt; b;   // ✗ the size is not a multiple of alignof(std::max_align_t)
+rt::MessagePool&lt;int, long&gt; c;        // ✗ the arguments must be rt::BlockClass
+
+// All of these are static_asserts: the error appears at compile time, not in the field.</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>If you will hold objects of a single type, <a href="SharedPool.html"><code>rt::SharedPool&lt;T, N&gt;</code></a> is simpler; if one thread uses the pool, <a href="ObjectPool.html"><code>rt::ObjectPool</code></a> is cheaper.</span></div>
+</section>
+
+<section id="block">
+  <div class="eyebrow">03 · THE UNTYPED OWNER</div>
+  <h2><code>rt::OwnedBlock</code>: different types in one queue</h2>
+  <p class="sub"><code>rt::Owned&lt;Started&gt;</code> and <code>rt::Owned&lt;Reading&gt;</code> are different types; they cannot go into the same queue. <code>rt::OwnedBlock</code> is the same ownership with its type forgotten: it is moved, not copied, and when it is released the object goes back to its pool <b>with the right destructor</b>. The receiver gives the type back; it knows what the object is from the data itself (for example from a type number at its start).</p>
+  <div class="grid g2">
+    <div class="card"><div class="codehead"><span>The sender</span><span>Owned → OwnedBlock</span></div>
+<pre class="hl">#include &lt;rt/memory/OwnedBlock.hpp&gt;
+
+rt::SpscQueue&lt;rt::OwnedBlock, 16&gt; mailbox;
+
+RT_TRY_ASSIGN(rt::Owned&lt;Reading&gt; reading,
+              messages.Acquire&lt;Reading&gt;());
+reading-&gt;Sequence = next;
+
+rt::OwnedBlock block{std::move(reading)};
+if (!mailbox.TryPush(std::move(block)))
+{
+    // the queue is full: you still have the block;
+    // when the scope ends the message goes back to the pool
+}</pre></div>
+    <div class="card"><div class="codehead"><span>Field</span><span>OwnedBlock → Owned</span></div>
+<pre class="hl">rt::OwnedBlock next;
+while (mailbox.TryPop(next))
+{
+    switch (ReadTypeId(next.Get()))   // your function
+    {
+    case Reading::TypeId:
+        Handle(*std::move(next).ToOwned&lt;Reading&gt;());
+        break;
+    default:
+        break;      // an unknown message
+    }
+    next.Reset();   // goes back to the pool even if it was not handled
+}</pre></div>
+  </div>
+  <div class="warn"><b>⚠</b><span><code>ToOwned&lt;T&gt;()</code> trusts the caller: naming a type the object is not is undefined behaviour, and no check can catch it. Application code rarely needs this type; the framework's mailbox will be built on it and will choose the type for you.</span></div>
+  <div class="tip"><b>✓</b><span><code>OwnedBlock</code> works with every pool: <code>MessagePool</code>, <code>SharedPool</code>, <code>ObjectPool</code>, <code>ResourcePool</code>. In which thread it may be released is again decided by the pool (the rule on the <a href="Owned.html">Owned</a> page).</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">04 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">Every size class is a separate instance of the lock-free core in <a href="SharedPool.html">SharedPool</a>: its own blocks, its own free list, its own counters. When <code>Acquire&lt;T&gt;()</code> is compiled, the first class that <code>sizeof(T)</code> fits in is found; at run time only a block of that class is taken. The model below behaves like <code>MessagePool&lt;BlockClass&lt;32, 4&gt;, BlockClass&lt;128, 2&gt;, BlockClass&lt;512, 1&gt;&gt;</code>.</p>
+  <div class="card">
+    <div class="controls"><button class="btn pri" id="mSmall">Acquire&lt;Started&gt; · 8 byte</button><button class="btn pri" id="mMedium">Acquire&lt;Reading&gt; · 72 byte</button><button class="btn pri" id="mLarge">Acquire&lt;Image&gt; · 404 bytes</button></div>
+    <div class="controls"><button class="btn" id="mRelease">Release the oldest message</button><button class="btn" id="mCounters">ResetCounters</button><button class="btn" id="mReset">Reset</button></div>
+    <div class="classes" id="mClasses"></div>
+    <div class="out" id="mInfo"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>The whole block is payload</h3>
+      <p class="sub" style="margin:0">There is no hidden header of the pool in the block: a 32-byte type fits in a 32-byte block. Everything the pool needs (the free-list link, the number of owners, the address of the destructor) is in the 16-byte side records beside the blocks.</p></div>
+    <div class="card"><h3>The destructor is written at every take</h3>
+      <p class="sub" style="margin:0">The same block can be a <code>Started</code> once and a <code>Reading</code> later. <code>Acquire&lt;T&gt;()</code> writes the address of <code>T</code>'s destructor into the block's side record; when the block comes back, that one is called. For types whose destructor does nothing the address is empty and no call is made.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">05 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Size the classes by measuring</h3><p class="sub" style="margin:0">There is no overflow into a larger class, so every class must cover its own busiest moment. Run the system under load, look at <code>GetPeakUsedCount</code> and <code>GetExhaustedCount</code>, and set the numbers accordingly.</p></div></div>
+    <div class="step"><div><h3>A type's class changes with its size</h3><p class="sub" style="margin:0">Adding a field to a message can silently move it up to the next class. For important types write <code>static_assert(Pool::GetClassOf&lt;T&gt;() == ...)</code>.</p></div></div>
+    <div class="step"><div><h3>The constructor and destructor run in the caller's context</h3><p class="sub" style="margin:0">The object is constructed in the thread that calls <code>Acquire</code> and destroyed in the thread that destroys its owner. If one of them is an interrupt, use types that are short and do not wait.</p></div></div>
+    <div class="step"><div><h3>Name the right type with <code>ToOwned&lt;T&gt;()</code></h3><p class="sub" style="margin:0">Read the type from the data itself; do not guess. Because it gives the ownership away, it can be written only as <code>std::move(block).ToOwned&lt;T&gt;()</code>.</p></div></div>
+    <div class="step"><div><h3>The pool is destroyed last</h3><p class="sub" style="margin:0">Destroying the pool while a block is outside (including an <code>OwnedBlock</code> waiting in a queue) is a programming error (<code>RT_ASSERT</code>). The pool is neither copied nor moved.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>The core is the same as SharedPool's, so the same limit applies: if a 64-bit <code>std::atomic</code> is not lock-free on the target, the code does not compile.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">06 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Acquire&lt;T&gt;</code></td><td class="yes">✓</td><td>The class is chosen at compile time; lock-free, no heap; <code>T</code>'s constructor. Can be called from an interrupt.</td></tr>
+      <tr><td>Destroying the <code>Owned&lt;T&gt;</code> / <code>OwnedBlock</code>, <code>Reset</code></td><td class="yes">✓</td><td>Lock-free; <code>T</code>'s destructor and indirect calls. From any thread.</td></tr>
+      <tr><td>Building an <code>OwnedBlock</code>, <code>ToOwned&lt;T&gt;</code>, moving</td><td class="yes">✓</td><td>Two pointers are copied.</td></tr>
+      <tr><td>Counters</td><td class="yes">✓</td><td>Atomic read; the value is approximate.</td></tr>
+      <tr><td><code>ResetCounters</code></td><td class="mid">~</td><td>Safe; one or two counts made at that moment may be lost.</td></tr>
+      <tr><td><code>DynamicMessagePool::StartUp</code></td><td class="no">✗</td><td>Allocates memory; only in the start-up phase, before the other threads start.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">07 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no overflow into a larger class?</h3><div class="why"><p>With overflow, a rain of small messages uses up the large blocks and leaves the message that is really large with nothing, and it hides wrong sizing. In a pool without overflow the counter of every class tells its own trouble.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the class chosen at compile time?</h3><div class="why"><p>There is no search and no branch at run time; a type that fits in no class gives an error at compile time, not in the field. The price is that there is no call for data whose size is known only at run time; it will be added if needed.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no header in the block?</h3><div class="why"><p>The pool does not know the message envelope. RtCore will allocate the envelope and the payload as one type; the pool's own data is in the side record, so the whole block belongs to the user.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>OwnedBlock</code> not check the type?</h3><div class="why"><p>RTTI is off, and writing type information into the block would add space and work to every message. It is the envelope that knows the type anyway; the check is done there, once.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> taking an untyped block whose size is given at run time, taking with a wait (RtOs).</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">08 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">There are two message types: a command of 8 bytes and a telemetry packet of 88 bytes. Both are taken from the same pool, pass through the same mailbox and are told apart at the receiver by the type number.</p>
+  <div class="codehead"><span>MessagePoolExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Messages of different types and sizes are taken from one pool and pass through one mailbox.
+#include &lt;rt/container/StaticQueue.hpp&gt;
+#include &lt;rt/memory/MessagePool.hpp&gt;
+#include &lt;rt/memory/OwnedBlock.hpp&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;utility&gt;
+
+// Every message starts with its type number; the receiver knows the type from it.
+struct SetSpeed
+{
+    static constexpr std::uint32_t TypeId = 1;
+    std::uint32_t Id{TypeId};
+    int Rpm{0};
+};
+
+struct Telemetry
+{
+    static constexpr std::uint32_t TypeId = 2;
+    std::uint32_t Id{TypeId};
+    std::array&lt;double, 10&gt; Values{};
+};
+
+using Messages = rt::MessagePool&lt;rt::BlockClass&lt;32, 8&gt;, rt::BlockClass&lt;128, 2&gt;&gt;;
+static_assert(Messages::GetClassOf&lt;SetSpeed&gt;() == 0);  // 8 bytes: the class of 32
+static_assert(Messages::GetClassOf&lt;Telemetry&gt;() == 1); // 88 bytes: the class of 128
+
+Messages messages;
+rt::StaticQueue&lt;rt::OwnedBlock, 8&gt; mailbox;
+
+template &lt;typename TMessage&gt;
+rt::Status Post(rt::Owned&lt;TMessage&gt; message)
+{
+    return mailbox.PushBack(rt::OwnedBlock{std::move(message)}); // the type is forgotten here
+}
+
+rt::Status SendAll()
+{
+    RT_TRY_ASSIGN(rt::Owned&lt;SetSpeed&gt; speed, messages.Acquire&lt;SetSpeed&gt;());
+    speed-&gt;Rpm = 1500;
+    RT_TRY(Post(std::move(speed)));
+
+    RT_TRY_ASSIGN(rt::Owned&lt;Telemetry&gt; telemetry, messages.Acquire&lt;Telemetry&gt;());
+    telemetry-&gt;Values[0] = 36.6;
+    RT_TRY(Post(std::move(telemetry)));
+    return rt::Ok();
+}
+
+void Dispatch()
+{
+    rt::OwnedBlock next;
+    while (mailbox.TryPopFront(next))
+    {
+        switch (*static_cast&lt;const std::uint32_t*&gt;(next.Get()))
+        {
+        case SetSpeed::TypeId:
+            std::printf("SetSpeed : %d rpm\n", std::move(next).ToOwned&lt;SetSpeed&gt;()-&gt;Rpm);
+            break;
+        case Telemetry::TypeId:
+            std::printf("Telemetry: first value %.1f\n", std::move(next).ToOwned&lt;Telemetry&gt;()-&gt;Values[0]);
+            break;
+        default:
+            break; // an unknown message: the next TryPopFront gives it back to its pool
+        }
+    }
+}
+
+int main()
+{
+    if (SendAll().HasFailed())
+    {
+        return 1;
+    }
+    std::printf("%zu messages in the mailbox; %zu blocks outside in the class of 32, %zu in the class of 128\n", mailbox.size(),
+                messages.GetUsedCount(0), messages.GetUsedCount(1));
+
+    Dispatch();
+    std::printf("outside after handling: %zu and %zu\n", messages.GetUsedCount(0), messages.GetUsedCount(1));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>2 messages in the mailbox; 1 blocks outside in the class of 32, 1 in the class of 128
+SetSpeed : 1500 rpm
+Telemetry: first value 36.6
+outside after handling: 0 and 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The <code>static_assert</code> lines fix at compile time which class each type is taken from. The type is forgotten inside <code>Post</code> (<code>OwnedBlock</code>) and found again inside <code>Dispatch</code> from the number at the start of the data. Every message that was handled went back to its own class: at the end neither class has a block outside.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · MessagePool · code: <code>Src/RtBase/include/rt/memory/MessagePool.hpp</code> · <a href="index.html">All components</a></footer>
+
+<script>
+"use strict";
+// Model: rt::MessagePool<BlockClass<32, 4>, BlockClass<128, 2>, BlockClass<512, 1>> (memory/MessagePool.hpp).
+(function () {
+  const SIZES = [32, 128, 512], COUNTS = [4, 2, 1];
+  let used, peak, exhausted, order, lastNote;
+  function reset() {
+    used = [[], [], []]; peak = [0, 0, 0]; exhausted = [0, 0, 0]; order = []; lastNote = "ready: all blocks are free";
+  }
+  function findClass(size) {               // MessagePoolBase::FindClass: the first class it fits in
+    for (let index = 0; index < SIZES.length; ++index) { if (size <= SIZES[index]) { return index; } }
+    return SIZES.length;
+  }
+  function acquire(name, size) {
+    const index = findClass(size);
+    if (used[index].length === COUNTS[index]) {      // no overflow: no other class is tried
+      ++exhausted[index];
+      lastNote = "Acquire<" + name + "> → NoResources: the class of " + SIZES[index] + " is exhausted; it does not go on to a larger class";
+      return;
+    }
+    used[index].push(name); order.push({ index: index, name: name });
+    if (used[index].length > peak[index]) { peak[index] = used[index].length; }
+    lastNote = "Acquire<" + name + "> → " + size + " bytes, from the class of " + SIZES[index];
+  }
+  function release() {
+    if (order.length === 0) { lastNote = "no message to release"; return; }
+    const item = order.shift();
+    used[item.index].splice(used[item.index].indexOf(item.name), 1);
+    lastNote = item.name + " released: its block went back to the class of " + SIZES[item.index];
+  }
+  function resetCounters() {
+    for (let index = 0; index < SIZES.length; ++index) { peak[index] = used[index].length; exhausted[index] = 0; }
+    lastNote = "ResetCounters: peak = current use, exhausted = 0";
+  }
+  function render() {
+    const box = document.getElementById("mClasses"); box.innerHTML = "";
+    for (let index = 0; index < SIZES.length; ++index) {
+      const klass = document.createElement("div"); klass.className = "klass";
+      const title = document.createElement("h4"); title.textContent = "class " + index + " · " + SIZES[index] + " bytes × " + COUNTS[index];
+      const blocks = document.createElement("div"); blocks.className = "blocks";
+      for (let place = 0; place < COUNTS[index]; ++place) {
+        const block = document.createElement("div");
+        const name = used[index][place];
+        block.className = "blk" + (name === undefined ? "" : " used");
+        block.textContent = name === undefined ? "free" : name;
+        blocks.appendChild(block);
+      }
+      const stat = document.createElement("div"); stat.className = "kstat";
+      stat.textContent = "used " + used[index].length + " · peak " + peak[index] + " · exhausted " + exhausted[index];
+      klass.appendChild(title); klass.appendChild(blocks); klass.appendChild(stat); box.appendChild(klass);
+    }
+    document.getElementById("mInfo").innerHTML = '<div class="orow"><span>last operation</span><b></b></div>';
+    document.querySelector("#mInfo b").textContent = lastNote;
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("mSmall", function () { acquire("Started", 8); });
+  on("mMedium", function () { acquire("Reading", 72); });
+  on("mLarge", function () { acquire("Image", 404); });
+  on("mRelease", release); on("mCounters", resetCounters); on("mReset", reset);
+  reset(); render();
+})();
+</script>
+</body>
+</html>

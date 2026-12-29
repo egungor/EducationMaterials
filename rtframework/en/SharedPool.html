@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · SharedPool</title>
+<link rel="alternate" hreflang="tr" href="../SharedPool.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0; min-height: 46px }
+.node { border: 1px solid var(--ok-line); background: var(--ok-bg); border-radius: 10px; padding: 7px 10px; font: 500 12px var(--mono); color: var(--dim) }
+.node b { display: block; font: 600 15px var(--mono); color: var(--strong) }
+.arrow { font: 500 14px var(--mono); color: var(--dim) }
+.emptylist { font: 500 13px var(--mono); color: var(--dim) }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; background: var(--bg2); font: 500 11.5px var(--mono); color: var(--dim); min-width: 0 }
+.slot.used { border-color: var(--ok-line) }
+.slot.front { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 4px }
+.side { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0 }
+.side h4 { margin: 0 0 8px; font: 600 13px var(--mono); color: var(--strong) }
+.stack { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 12px; min-height: 46px }
+.toggle { display: flex; align-items: center; gap: 8px; font: 500 13px var(--mono); color: var(--dim); margin: 0 0 10px }
+.node.out { border-color: var(--busy-line); background: var(--bg2) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>SharedPool<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · SHAREDPOOL</div>
+  <h1>One thread takes it,<br><span class="grad">another releases it</span></h1>
+  <p class="lead"><code>rt::SharedPool&lt;T, N&gt;</code> is a pool of objects shared by threads: any thread takes an object, any thread gives it back. No lock, no wait, no heap. It is for handing data that one thread has filled to another thread without copying it. Its interface is the same as that of <a href="ObjectPool.html"><code>rt::ObjectPool</code></a>.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>locks: taking and releasing are lock-free</span></div>
+    <div class="stat"><b data-count="64">0</b><span>bits: the head of the stack (block + counter)</span></div>
+    <div class="stat"><b data-count="16">0</b><span>bytes: side record per slot</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations (in the run phase)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/memory/SharedPool.hpp</code> and its core <code>memory/detail/BlockPool.h</code>, tests: <code>Src/RtBase/tests/memory/SharedPoolTest.cpp</code> (including a load test with four threads). The pool with size classes on the same core: <a href="MessagePool.html"><code>rt::MessagePool</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub"><code>rt::ObjectPool</code> is for a single thread: the thread that takes the object and the one that releases it must be the same. But a common flow is this: one thread produces the data, another handles it and releases it when it is done. Copying large data into a queue is expensive; protecting the pool with a lock cannot be used in an interrupt and is open to priority inversion.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ ObjectPool, two threads</span><span>the pool breaks</span></div>
+<pre class="hl">rt::ObjectPool&lt;Frame, 8&gt; frames;
+
+// Thread 1
+auto frame = frames.Acquire();
+queue.TryPush(std::move(frame).GetValue());
+
+// Thread 2
+rt::Owned&lt;Frame&gt; received;
+queue.TryPop(received);
+// received is released here: two threads
+// change the same free list without a lock</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::SharedPool</span><span>the same code, safe</span></div>
+<pre class="hl">#include &lt;rt/memory/SharedPool.hpp&gt;
+
+rt::SharedPool&lt;Frame, 8&gt; frames;
+
+// Thread 1: take, fill, hand over
+// Thread 2: handle, release
+
+// Whichever thread destroys the
+// Owned&lt;Frame&gt;, the object goes back
+// to the pool correctly.</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Take and release</button><button>Handing over between threads</button><button>Exhaustion</button><button>Counters</button><button>Capacity at start-up</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/memory/SharedPool.hpp&gt;
+
+rt::SharedPool&lt;Frame, 8&gt; frames;
+
+RT_TRY_ASSIGN(rt::Owned&lt;Frame&gt; frame, frames.Acquire());       // a value-initialised Frame
+RT_TRY_ASSIGN(rt::Owned&lt;Frame&gt; other, frames.Acquire(width, height));  // with constructor arguments
+
+frame-&gt;Timestamp = now;
+// When the scope ends or with frame.Reset() the object is destroyed and the slot goes back to the pool.</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/container/SpscQueue.hpp&gt;
+#include &lt;rt/memory/SharedPool.hpp&gt;
+
+rt::SharedPool&lt;Frame, 8&gt; frames;
+rt::SpscQueue&lt;rt::Owned&lt;Frame&gt;, 8&gt; ready;
+
+void Camera::Step()                                    // thread 1
+{
+    auto acquired = frames.Acquire();
+    if (!acquired.IsOk())
+    {
+        return;                                        // the pool is exhausted: this frame is skipped and counted
+    }
+    rt::Owned&lt;Frame&gt; frame{std::move(acquired).GetValue()};
+    Capture(*frame);
+    static_cast&lt;void&gt;(ready.TryPush(std::move(frame)));   // if the queue is full, the frame goes back to the pool here
+}
+
+void Encoder::Step()                                   // thread 2
+{
+    rt::Owned&lt;Frame&gt; frame;
+    while (ready.TryPop(frame))
+    {
+        Encode(*frame);
+    }                                                  // the frame goes back to the pool from this thread
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// If all objects are outside, Acquire does not wait: it returns NoResources.
+auto acquired = frames.Acquire();
+if (acquired.HasFailedWith(rt::ErrKind::NoResources))
+{
+    // Nothing was constructed, the arguments were not touched; GetExhaustedCount() went up by one.
+    // What to do is up to you: skip, try again later, report it upwards.
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Can be read from any thread. It is approximate: another thread may have changed it while you were reading.
+frames.GetCapacity();        // total slots
+frames.GetUsedCount();       // objects outside
+frames.GetFreeCount();       // objects that can be taken
+frames.GetPeakUsedCount();   // the most objects that were outside at the same time: size the pool by this
+frames.GetExhaustedCount();  // how many times Acquire came back empty
+
+frames.ResetCounters();      // peak = current use, exhausted = 0</pre></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicSharedPool&lt;Frame&gt; frames;
+
+rt::Status Camera::StartUp(const Config&amp; config)
+{
+    RT_TRY(frames.StartUp(config.FrameCount));   // the only allocation is here; no object is constructed
+    return rt::Ok();
+}
+// StartUp() is not protected against other threads: call it before they start.
+// Acquire before StartUp() is a programming error (RT_ASSERT).</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>If only one thread uses the pool, <a href="ObjectPool.html"><code>rt::ObjectPool</code></a> is cheaper: it does no atomic operations.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The free slots are a stack. The <b>head</b> of the stack is a single 64-bit atomic number: the number of the topmost slot, and a <b>counter</b> that goes up at every take and release. Taking works like this: read the head, compute the new head, and say "change it if the head is still the value I read" (compare-and-exchange). If someone else came in between, the exchange fails and the step is repeated.</p>
+  <p class="sub">Why is there a counter? Try it below: while one thread has read the head and waits, the others take A and B, then give A back. The topmost slot is A again, but what is below it is no longer B. Without the counter the exchange of the waiting thread would succeed, and it would count B, which is outside, as free again (the "ABA" bug). It behaves the same as the C++ code.</p>
+  <div class="card">
+    <label class="toggle"><input type="checkbox" id="pCounter" checked> the head has a counter (as in the real code)</label>
+    <div class="sides">
+      <div class="side"><h4>The waiting thread (in the middle of Acquire)</h4>
+        <div class="controls"><button class="btn pri" id="pRead">1 · Read the head</button><button class="btn" id="pSwap">3 · Try the exchange</button></div></div>
+      <div class="side"><h4>The other threads</h4>
+        <div class="controls"><button class="btn pri" id="pAcquire">Acquire</button><button class="btn" id="pRelease">Release the first one taken</button><button class="btn" id="pScenario">2 · Take A, take B, release A</button></div></div>
+    </div>
+    <div class="cap">Stack of free slots (top on the left)</div>
+    <div class="stack" id="pStack"></div>
+    <div class="cap">Objects outside</div>
+    <div class="stack" id="pOut"></div>
+    <div class="out" id="pInfo"></div>
+    <div class="controls"><button class="btn" id="pReset">Reset</button></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Side record</h3>
+      <p class="sub" style="margin:0">Every slot has a 16-byte record beside the object: the number of the slot below it in the stack, the number of owners and the address of the destructor. The number of owners is 0 in a free slot and 1 with an <code>rt::Owned&lt;T&gt;</code>; it catches giving back twice. <a href="Shared.html"><code>rt::Shared&lt;T&gt;</code></a> uses the same field for several owners.</p></div>
+    <div class="card"><h3>Lock-free, but not a fixed number of steps</h3>
+      <p class="sub" style="margin:0">No call waits, and none gets stuck because of someone who holds a lock. But if another thread came in between, the step is repeated: there is no strict upper bound on the number of turns. Every failed turn means that someone else finished their work; in practice it is one or two turns.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>The pool is shared, the object is not</h3><p class="sub" style="margin:0">What is lock-free is the pool itself. What protects the object you took is sole ownership: <code>rt::Owned&lt;T&gt;</code> is moved, not copied. Do not touch the object after you have handed it over.</p></div></div>
+    <div class="step"><div><h3>An object that passes between threads must come from this pool</h3><p class="sub" style="margin:0"><code>Owned&lt;T&gt;</code> does not carry in its type which pool it came from. Giving an object taken from <code>rt::ObjectPool</code> to another thread is still an error, and the compiler does not catch it.</p></div></div>
+    <div class="step"><div><h3>The constructor and destructor run in the caller's context</h3><p class="sub" style="margin:0">The object is constructed in the thread that calls <code>Acquire</code> and destroyed in the thread that destroys the <code>Owned</code>. If one of them is an interrupt, use types that are short and do not wait.</p></div></div>
+    <div class="step"><div><h3>Do not decide by the counters</h3><p class="sub" style="margin:0">There is no guarantee that <code>Acquire</code> succeeds when <code>GetFreeCount() &gt; 0</code>: someone else may have taken it in the meantime. <code>Acquire</code> tells the result.</p></div></div>
+    <div class="step"><div><h3>The pool is destroyed last</h3><p class="sub" style="margin:0">Destroying the pool while an object is outside is a programming error (<code>RT_ASSERT</code>). The pool is neither copied nor moved.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>If a 64-bit <code>std::atomic</code> is not lock-free on the target, the code does not compile (<code>static_assert</code>); it does not silently fall back to a lock. That is the case on some 32-bit targets; a backend with a lock will be written for them separately.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Acquire</code></td><td class="yes">✓</td><td>Lock-free, no heap; <code>T</code>'s constructor. Under contention the step is repeated. Can be called from an interrupt.</td></tr>
+      <tr><td>Destroying the <code>Owned&lt;T&gt;</code>, <code>Reset</code></td><td class="yes">✓</td><td>Lock-free; <code>T</code>'s destructor and one indirect call. From any thread.</td></tr>
+      <tr><td>Counters</td><td class="yes">✓</td><td>Atomic read; the value is approximate.</td></tr>
+      <tr><td><code>ResetCounters</code></td><td class="mid">~</td><td>Safe; one or two counts made at that moment may be lost.</td></tr>
+      <tr><td><code>DynamicSharedPool::StartUp</code></td><td class="no">✗</td><td>Allocates memory; only in the start-up phase, before the other threads start.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why not a lock?</h3><div class="why"><p>RtBase has no operating system header, so it has no lock type. Making the lock type a template parameter would spread it to every place of use. A lock-free list also works from an interrupt and does not cause priority inversion.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no separate ownership type?</h3><div class="why"><p><code>rt::Owned&lt;T&gt;</code> knows its pool through a small interface; this pool implements that interface without a lock. A second type would have meant conversions between two kinds of ownership and two pieces of code that do the same job.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why was <code>ObjectPool</code> not made lock-free too?</h3><div class="why"><p>In a single thread the price of the atomic operations is paid for nothing. The two types state their use in their names: <code>ObjectPool</code> is the pool of one thread, <code>SharedPool</code> the one that is shared.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no take with a wait?</h3><div class="why"><p>Waiting needs the operating system. If it is needed, it is done in the RtOs layer, by wrapping the pool with a semaphore; this type never waits.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> a backend with a lock for targets without a lock-free 64-bit atomic.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">The camera thread takes frames from the pool, fills them and puts their ownership into the queue; the main thread handles the frame and releases it. 1000 frames pass through a pool of four.</p>
+  <div class="codehead"><span>SharedPoolExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// One thread takes and fills the frame, the other handles and releases it. No copy, no lock.
+#include &lt;rt/container/SpscQueue.hpp&gt;
+#include &lt;rt/memory/SharedPool.hpp&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+#include &lt;utility&gt;
+
+struct Frame
+{
+    int Number{0};
+    std::array&lt;int, 256&gt; Pixels{}; // too large to want to copy into a queue
+};
+
+constexpr int FrameCount = 1000;
+
+rt::SharedPool&lt;Frame, 4&gt; frames;                // two threads share it
+rt::SpscQueue&lt;rt::Owned&lt;Frame&gt;, 4&gt; readyFrames; // only the ownership (16 bytes) is moved
+
+void RunCamera()
+{
+    int number = 1;
+    while (number &lt;= FrameCount) // ends: the encoder releases frames and makes room
+    {
+        auto acquired = frames.Acquire();
+        if (!acquired.IsOk())
+        {
+            std::this_thread::yield(); // the pool is exhausted: the encoder could not keep up
+            continue;
+        }
+        rt::Owned&lt;Frame&gt; frame{std::move(acquired).GetValue()};
+        frame-&gt;Number = number;
+        frame-&gt;Pixels[255] = number * 2;
+        // 4 frames in the pool, 4 places in the queue: a push cannot be refused. If it were, the frame would go back to the pool here.
+        static_cast&lt;void&gt;(readyFrames.TryPush(std::move(frame)));
+        ++number;
+    }
+}
+
+int main()
+{
+    std::thread camera{&amp;RunCamera};
+
+    long long sum = 0;
+    int receivedCount = 0;
+    bool isInOrder = true;
+    while (receivedCount &lt; FrameCount) // ends: the camera sends every frame
+    {
+        rt::Owned&lt;Frame&gt; frame;
+        if (!readyFrames.TryPop(frame))
+        {
+            std::this_thread::yield();
+            continue;
+        }
+        ++receivedCount;
+        isInOrder = isInOrder &amp;&amp; frame-&gt;Number == receivedCount;
+        sum += frame-&gt;Pixels[255];
+    } // the frame goes back to the pool in this thread
+    camera.join();
+
+    std::printf("frames handled: %d, in order: %s, sum: %lld\n", receivedCount, isInOrder ? "yes" : "no", sum);
+    std::printf("still outside the pool: %zu / %zu\n", frames.GetUsedCount(), frames.GetCapacity());
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>frames handled: 1000, in order: yes, sum: 1001000
+still outside the pool: 0 / 4</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The 1 KB frame was never copied: only the 16 bytes of ownership pass through the queue. The frame was taken in one thread and released in the other; with <code>rt::ObjectPool</code> that would be an error. If the pool is exhausted, the camera does not block: <code>Acquire</code> tells the result, and the camera tries again.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · SharedPool · code: <code>Src/RtBase/include/rt/memory/SharedPool.hpp</code> · <a href="index.html">All components</a></footer>
+
+<script>
+"use strict";
+// Model: the core of rt::SharedPool<T, 4> (memory/detail/BlockPool.h): head = counter + topmost slot, Next links.
+(function () {
+  const NAMES = ["A", "B", "C", "D"], NONE = -1;
+  let next, head, counter, out, stale, lastNote, broken;
+  function reset() {
+    next = [1, 2, 3, NONE]; head = 0; counter = 0; out = []; stale = null; broken = false; lastNote = "ready: all four slots are free";
+  }
+  function useCounter() { return document.getElementById("pCounter").checked; }
+  function name(slot) { return slot === NONE ? "none" : NAMES[slot]; }
+  function freeList() { const list = []; let slot = head, guard = 0; while (slot !== NONE && guard++ < 8) { list.push(slot); slot = next[slot]; } return list; }
+  function acquire() {                    // BlockPool::AcquireBlock, with nobody in between
+    if (head === NONE) { lastNote = "Acquire → NoResources (pool exhausted)"; return; }
+    const slot = head; head = next[slot]; ++counter; out.push(slot);
+    lastNote = "Acquire → " + name(slot);
+  }
+  function release() {                    // BlockPool::ReturnToPool
+    if (out.length === 0) { lastNote = "no object to release"; return; }
+    const slot = out.shift(); next[slot] = head; head = slot; ++counter;
+    lastNote = name(slot) + " released";
+  }
+  function read() {
+    if (head === NONE) { lastNote = "waiting thread: the head is empty, it would return NoResources"; stale = null; return; }
+    stale = { slot: head, counter: counter, next: next[head] };
+    lastNote = "the waiting thread has read: top " + name(stale.slot) + ", below it " + name(stale.next) + ", counter " + stale.counter;
+  }
+  function swap() {
+    if (stale === null) { lastNote = "first \"Read the head\""; return; }
+    const same = head === stale.slot && (!useCounter() || counter === stale.counter);
+    if (!same) {
+      lastNote = "the exchange FAILS: the head is no longer the value that was read (top " + name(head) + ", counter " + counter + "). The step starts again.";
+      stale = null; return;
+    }
+    const wrong = counter !== stale.counter;
+    const slot = stale.slot; head = stale.next; ++counter; out.push(slot);
+    if (wrong && out.indexOf(head) >= 0) { broken = true; }
+    lastNote = wrong ? "the exchange succeeded, AND IT SHOULD NOT HAVE: the new head is " + name(head) + (broken ? ", and that slot is outside. The pool is broken." : "") : "the exchange succeeded: " + name(slot) + " taken";
+    stale = null;
+  }
+  function scenario() {
+    if (stale === null) { lastNote = "first \"Read the head\""; return; }
+    const first = head; acquire(); acquire();
+    const index = out.indexOf(first); out.splice(index, 1); next[first] = head; head = first; ++counter;
+    lastNote = "the others: A taken, B taken, A released. " + name(head) + " is on top again, but below it is " + name(next[head]);
+  }
+  function chip(slot, cls, text) { const node = document.createElement("div"); node.className = "node " + cls; node.innerHTML = "<b></b>"; node.querySelector("b").textContent = name(slot); node.appendChild(document.createTextNode(text)); return node; }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const stack = document.getElementById("pStack"); stack.innerHTML = "";
+    const list = freeList();
+    if (list.length === 0) { stack.innerHTML = '<span class="emptylist">no free slot</span>'; }
+    list.forEach(function (slot, place) {
+      if (place > 0) { const arrow = document.createElement("span"); arrow.className = "arrow"; arrow.textContent = "→"; stack.appendChild(arrow); }
+      stack.appendChild(chip(slot, "", place === 0 ? "top" : "free"));
+    });
+    const box = document.getElementById("pOut"); box.innerHTML = "";
+    if (out.length === 0) { box.innerHTML = '<span class="emptylist">no object outside</span>'; }
+    out.forEach(function (slot) { box.appendChild(chip(slot, "out", list.indexOf(slot) >= 0 ? "outside AND in the free list" : "outside")); });
+    document.getElementById("pInfo").innerHTML =
+      row("last operation", lastNote) +
+      row("head (counter · topmost slot)", (useCounter() ? counter : "none") + " · " + name(head)) +
+      row("what the waiting thread read", stale === null ? "—" : (useCounter() ? stale.counter : "none") + " · " + name(stale.slot) + " (below it " + name(stale.next) + ")") +
+      row("state", broken ? "BROKEN: the same slot can be given to two owners" : "consistent");
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("pAcquire", acquire); on("pRelease", release); on("pRead", read); on("pSwap", swap); on("pScenario", scenario); on("pReset", reset);
+  document.getElementById("pCounter").onchange = function () { reset(); render(); };
+  reset(); render();
+})();
+</script>
+</body>
+</html>

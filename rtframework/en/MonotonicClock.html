@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · MonotonicClock</title>
+<link rel="alternate" hreflang="tr" href="../MonotonicClock.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>MonotonicClock<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · MONOTONICCLOCK</div>
+  <h1>When is "now"?<br><span class="grad">A clock that never goes back</span></h1>
+  <p class="lead"><code>rt::os::MonotonicClock::Now()</code> gives the current moment as an <a href="Duration.html"><code>rt::TimePoint</code></a>. It is for measuring durations and computing deadlines. The clock never goes back, and it does not jump when the date or time of the system is changed.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>function: Now()</span></div>
+    <div class="stat"><b data-count="0">0</b><span>objects to set up</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations</span></div>
+    <div class="stat"><b data-count="2">0</b><span>backends: POSIX and Windows</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/MonotonicClock.h</code>, back ends: <code>Src/RtOs/src/posix/MonotonicClock.cpp</code> and <code>src/windows/MonotonicClock.cpp</code>, tests: <code>Src/RtOs/tests/MonotonicClockTest.cpp</code>. The value types (<code>rt::Duration</code>, <code>rt::TimePoint</code>) are in RtBase: <a href="Duration.html">the Duration page</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">If you compute a timeout or an elapsed time with the wall clock (date and time), the result breaks when somebody sets the clock or a synchronisation arrives from the network: a wait of 5 ms can take an hour, or end at once. A monotonic clock only goes forward. Besides, the clock of every operating system is a different API; here it is one call, and its result is a typed point in time, not a bare number.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ A duration with the wall clock</span><span>breaks when the clock is set</span></div>
+<pre class="hl">const std::time_t start = std::time(nullptr);
+DoWork();
+// If the system clock was set back by 1 hour in between,
+// the result is negative.
+const double seconds =
+    std::difftime(std::time(nullptr), start);</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::MonotonicClock</span><span>only goes forward</span></div>
+<pre class="hl">#include &lt;rt/os/MonotonicClock.h&gt;
+
+const rt::TimePoint start{rt::os::MonotonicClock::Now()};
+DoWork();
+const rt::Duration elapsed{
+    rt::os::MonotonicClock::Now() - start};
+// elapsed is never negative</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Measure a duration</button><button>Deadline</button><button>Periodic work</button><button>Write to the log</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/MonotonicClock.h&gt;
+
+const rt::TimePoint start{rt::os::MonotonicClock::Now()};
+Process(frame);
+const rt::Duration elapsed{rt::os::MonotonicClock::Now() - start};   // point - point = duration
+
+if (elapsed &gt; 2_ms)
+{
+    ++overrunCount;
+}</pre></div>
+    <div class="tab">
+<pre class="hl">using namespace rt::literals;
+
+// One deadline for a job of several steps: every step waits for as long as is left.
+const rt::TimePoint deadline{rt::os::MonotonicClock::Now() + 50_ms};   // point + duration = point
+
+const rt::os::MutexTryLock guard{lock, deadline - rt::os::MonotonicClock::Now()};
+if (!guard.IsLocked())
+{
+    return rt::ErrKind::Timeout;
+}
+const rt::Duration remaining{deadline - rt::os::MonotonicClock::Now()};   // negative: the deadline has passed</pre></div>
+    <div class="tab">
+<pre class="hl">// Compute the next wake-up as "the previous point + the period", not "now + the period":
+// the time the work takes is not added to the period, no drift builds up.
+rt::TimePoint next{rt::os::MonotonicClock::Now()};
+while (isRunning)   // ends: Stop() sets isRunning to false
+{
+    next += 10_ms;
+    DoCycle();
+    WaitUntil(next);   // your wait function; a call that takes a time point: Semaphore::TryTakeUntil
+}</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/text/TextBuilder.h&gt;
+
+std::array&lt;char, 64&gt; buffer{};
+rt::TextBuilder text{buffer};
+text &lt;&lt; rt::os::MonotonicClock::Now() &lt;&lt; " motor ready";
+// "12.345678s motor ready": seconds since the clock's zero, six decimals</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>The arithmetic of <code>rt::TimePoint</code> and <code>rt::Duration</code> is typed and saturates (does not overflow): details on the <a href="Duration.html">Duration page</a>.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The clock belongs to the operating system; <code>Now()</code> reads it at every call. There is no clock object to set up, no start step and no stored state. <code>MonotonicClock.h</code> includes no operating system header.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>POSIX (Linux, the custom OS)</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td>Source</td><td><code>clock_gettime(CLOCK_MONOTONIC)</code></td><td>Performance counter (<code>QueryPerformanceCounter</code>)</td></tr>
+      <tr><td>Step</td><td>Linux: nanoseconds. The custom OS: a tick of 500 µs</td><td>Usually 100 ns</td></tr>
+      <tr><td>Zero</td><td colspan="2">Not specified; in practice the boot of the system. Only differences and comparisons have a meaning.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>It is not the time of day</h3><p class="sub" style="margin:0">No date or time of day comes out of this clock. Where a date is needed (a record header, showing it to a user), the wall clock is needed: <a href="WallClock.html"><code>rt::os::WallClock</code></a>.</p></div></div>
+    <div class="step"><div><h3>Do not store the point, do not send it to others</h3><p class="sub" style="margin:0">A <code>TimePoint</code> has no meaning after a restart or in another process: its zero is different. What goes to a file or over the network is a duration (<code>Duration</code>) or a wall-clock time.</p></div></div>
+    <div class="step"><div><h3>Do not expect readings finer than the step</h3><p class="sub" style="margin:0">On the custom OS the clock advances in steps of 500 µs: two readings in a row can give the same point, and work of 100 µs can be measured as "0".</p></div></div>
+    <div class="step"><div><h3>Do not read it in a loop to wait</h3><p class="sub" style="margin:0">Waiting by reading the clock in a loop burns the processor for nothing and starves the work of lower priority. To wait, use the waiting calls that take a duration or a time point.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>MonotonicClock::Now()</code></td><td class="yes">✓</td><td>Does not wait, takes no lock, uses no heap. Can be called from any thread.</td></tr>
+      <tr><td><code>TimePoint</code> / <code>Duration</code> arithmetic</td><td class="yes">✓</td><td>Only integer operations; saturates instead of overflowing.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>If the operating system cannot read the clock, that is a programming error or a broken system, and it stops with <code>RT_ASSERT</code>; <code>Now()</code> returns no error.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why a static function?</h3><div class="why"><p>There is one clock and it belongs to the operating system. A clock object or interface would be a parameter to be carried into every class that uses it. <code>Now()</code> is called the same way from everywhere.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why not <code>std::chrono::steady_clock</code>?</h3><div class="why"><p>The interfaces need one concrete type: <code>rt::TimePoint</code>. The clock gives that type directly, and the code shows plainly which operating system clock is read. If needed, there is a conversion (<code>rt/time/Chrono.hpp</code>).</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why only monotonic?</h3><div class="why"><p>Timeouts and measuring durations need a clock that does not go back. The date and time are another need, with other rules (time zone, being set, being invalid at boot); there is a separate clock for them: <a href="WallClock.html"><code>rt::os::WallClock</code></a>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no fake clock in the tests?</h3><div class="why"><p>A fake clock that changes only <code>Now()</code> does not change the waits of the operating system, and misleads. The tests run with the real clock and check only the side "a wait is not shorter than requested". The fake clock will come with the first component that really needs it.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> a fake clock for tests. The calls that sleep and "wait until this point" are in <a href="ThisThread.html"><code>rt::os::ThisThread</code></a>.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">The program measures how long some work takes, then checks whether a deadline of one second has passed. So that the output is the same at every run, it prints the results of comparisons, not durations.</p>
+  <div class="codehead"><span>MonotonicClockExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Measures how long some work takes and checks whether a deadline has passed.
+#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+// The work to measure: loops until the clock has advanced by at least 2 ms (in place of a real computation).
+long long Work()
+{
+    const rt::TimePoint end{rt::os::MonotonicClock::Now() + 2_ms};
+    long long roundCount = 0;
+    while (rt::os::MonotonicClock::Now() &lt; end) // ends: the clock advances
+    {
+        ++roundCount;
+    }
+    return roundCount;
+}
+
+int main()
+{
+    const rt::TimePoint start{rt::os::MonotonicClock::Now()};
+    const long long roundCount = Work();
+    const rt::Duration elapsed{rt::os::MonotonicClock::Now() - start};
+
+    std::printf("the work looped: %s\n", roundCount &gt; 0 ? "yes" : "no");
+    std::printf("took at least 2 ms: %s\n", elapsed &gt;= 2_ms ? "yes" : "no");
+
+    // A deadline: the sum of a time point and a duration. The time left is the difference of two points.
+    const rt::TimePoint deadline{start + 1_s};
+    const rt::Duration remaining{deadline - rt::os::MonotonicClock::Now()};
+    std::printf("has the 1 second deadline passed: %s\n", remaining &lt; rt::Duration::Zero() ? "yes" : "no");
+
+    // The clock does not go back: two readings in a row.
+    const rt::TimePoint first{rt::os::MonotonicClock::Now()};
+    const rt::TimePoint second{rt::os::MonotonicClock::Now()};
+    std::printf("is the second reading before the first: %s\n", second &lt; first ? "yes" : "no");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>the work looped: yes
+took at least 2 ms: yes
+has the 1 second deadline passed: no
+is the second reading before the first: no</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The difference of two points is a duration, and the sum of a point and a duration is again a point; the compiler accepts no other combination. When the time left becomes negative, the deadline has passed. <code>Work()</code> in the example waits by reading the clock in a loop: that is only to keep the example short; real code uses a waiting call.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · MonotonicClock · code: <code>Src/RtOs/include/rt/os/MonotonicClock.h</code> · <a href="index.html">All components</a></footer>
+</body>
+</html>

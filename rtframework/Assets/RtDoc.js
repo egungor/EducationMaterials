@@ -2,24 +2,75 @@
 //
 // Loaded in <head> (not deferred), so the theme is set before the page is painted. It gives every page:
 //   - the light / dark theme and its button in the navigation bar (the choice is kept in localStorage)
+//   - the language button beside it, and the move to the language chosen last (see "language" below)
 //   - the reading-progress line and the highlight of the current section in the navigation bar
 //   - C++ syntax colours for <pre class="hl">, and a "copy" button on every <pre>
 //   - tabs (.tabs), click-to-open cards (.dec) and count-up numbers ([data-count])
 // A page with its own script may use window.RtDoc.highlight(text) and RtDoc.highlightAll().
-// <body data-rt-manual> switches off everything but the theme, for a page that does those parts itself.
+// <body data-rt-manual> switches off everything but the theme and the language, for a page that does those
+// parts itself. A page without the navigation bar shows the language button in its [data-rt-lang] element.
 // No external resource is loaded: the documents work offline.
 (function () {
   "use strict";
   var KEY = "rt-doc-theme";
+  var LANGUAGE_KEY = "rt-doc-lang";
   var root = document.documentElement;
+  var language = root.lang === "en" ? "en" : "tr";
+  // The words this script writes itself, in the page's language.
+  var WORDS = {
+    tr: { dark: "☾ koyu", light: "☀ açık", theme: "Temayı değiştir", copy: "kopyala", copied: "kopyalandı" },
+    en: { dark: "☾ dark", light: "☀ light", theme: "Change the theme", copy: "copy", copied: "copied" }
+  }[language];
+
+  // ------------------------------------------------------------------ language
+  // A page is Turkish (<Name>.html) or English (en/<Name>.html). A page that exists in the other language
+  // says so in its head, before this script: <link rel="alternate" hreflang="en" href="en/<Name>.html">.
+  // Without that line there is no button and no redirect, so a missing translation never gives a dead link
+  // (a file:// page cannot find out by itself whether another file exists).
+  function counterpart() {
+    var link = document.querySelector('link[rel="alternate"][hreflang]');
+    return link && link.hreflang !== language ? link : null;
+  }
+  function storedLanguage() { try { return localStorage.getItem(LANGUAGE_KEY); } catch (e) { return null; } }
+  function storeLanguage(value) { try { localStorage.setItem(LANGUAGE_KEY, value); } catch (e) { /* as for the theme */ } }
+  // The choice goes along in the address ("?lang=en"): a browser may give every file:// page its own storage,
+  // and the page we arrive at must not send the reader back because of an older choice there.
+  function goTo(other) { location.replace(other.href + "?lang=" + other.hreflang + location.hash); }
+  function takeChoiceFromAddress() {
+    if (location.search !== "?lang=" + language) { return; }
+    storeLanguage(language);
+    try { history.replaceState(history.state, "", location.pathname + location.hash); } catch (e) { /* it stays visible */ }
+  }
+  function followStoredLanguage() {
+    var stored = storedLanguage(), other = counterpart();
+    if (!other || stored !== other.hreflang || location.search === "?lang=" + language) { root.style.visibility = ""; return; }
+    root.style.visibility = "hidden"; // no flash of the page we are leaving
+    goTo(other);
+  }
+  takeChoiceFromAddress();
+  followStoredLanguage();
+  // "Back" may show a page as it was left, without running this script again.
+  window.addEventListener("pageshow", function (event) { if (event.persisted) { followStoredLanguage(); } });
+
+  function makeLanguageButton() {
+    var other = counterpart();
+    if (!other) { return null; }
+    var button = document.createElement("button");
+    button.className = "themebtn langbtn"; button.type = "button"; button.lang = other.hreflang;
+    button.textContent = other.hreflang.toUpperCase();
+    button.title = other.hreflang === "en" ? "English" : "Türkçe";
+    button.setAttribute("aria-label", button.title);
+    button.onclick = function () { storeLanguage(other.hreflang); goTo(other); };
+    return button;
+  }
 
   // ------------------------------------------------------------------ theme
   function systemTheme() { return window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; }
   function storedTheme() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
   function applyTheme(theme) {
     root.setAttribute("data-theme", theme);
-    var button = document.querySelector(".themebtn");
-    if (button) { button.textContent = theme === "light" ? "☾ koyu" : "☀ açık"; button.title = "Temayı değiştir"; }
+    var button = document.querySelector(".themebtn:not(.langbtn)");
+    if (button) { button.textContent = theme === "light" ? WORDS.dark : WORDS.light; button.title = WORDS.theme; }
   }
   applyTheme(storedTheme() || systemTheme());
 
@@ -53,9 +104,14 @@
   window.RtDoc = { highlight: highlight, highlightAll: highlightAll, escapeHtml: escapeHtml, applyTheme: applyTheme };
 
   // ------------------------------------------------------------------ after the page is parsed
-  function addThemeButton() {
-    var bar = document.querySelector("nav .in");
-    if (!bar || bar.querySelector(".themebtn")) { return; }
+  function addBarButtons() {
+    var bar = document.querySelector("nav .in"), languageButton = makeLanguageButton();
+    if (!bar) {
+      var place = document.querySelector("[data-rt-lang]");
+      if (place && languageButton) { place.appendChild(languageButton); }
+      return;
+    }
+    if (bar.querySelector(".themebtn")) { return; }
     var button = document.createElement("button");
     button.className = "themebtn"; button.type = "button";
     button.onclick = function () {
@@ -63,7 +119,11 @@
       try { localStorage.setItem(KEY, next); } catch (e) { /* private mode: the choice lasts for this page only */ }
       applyTheme(next);
     };
-    bar.appendChild(button);
+    var group = document.createElement("span");
+    group.className = "barbtns";
+    if (languageButton) { group.appendChild(languageButton); }
+    group.appendChild(button);
+    bar.appendChild(group);
     applyTheme(root.getAttribute("data-theme"));
   }
 
@@ -71,11 +131,11 @@
     document.querySelectorAll("pre").forEach(function (pre) {
       if (pre.querySelector(".copybtn") || !navigator.clipboard) { return; }
       var button = document.createElement("button");
-      button.className = "copybtn"; button.type = "button"; button.textContent = "kopyala";
+      button.className = "copybtn"; button.type = "button"; button.textContent = WORDS.copy;
       button.onclick = function () {
-        var text = pre.textContent.replace(/kopyala$|kopyalandı$/, "");
+        var text = pre.textContent.slice(0, -button.textContent.length); // the button is the last thing in <pre>
         navigator.clipboard.writeText(text).then(function () {
-          button.textContent = "kopyalandı"; setTimeout(function () { button.textContent = "kopyala"; }, 1200);
+          button.textContent = WORDS.copied; setTimeout(function () { button.textContent = WORDS.copy; }, 1200);
         });
       };
       pre.appendChild(button);
@@ -131,7 +191,7 @@
   }
 
   document.addEventListener("DOMContentLoaded", function () {
-    addThemeButton();
+    addBarButtons();
     if (document.body.hasAttribute("data-rt-manual")) { return; }
     highlightAll(); addCopyButtons(); trackScroll(); wireTabs(); wireOpenCards(); countUp();
   });

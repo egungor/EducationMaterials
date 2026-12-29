@@ -1,0 +1,898 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · RecordManager</title>
+<link rel="alternate" hreflang="tr" href="../RecordManager.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl td:first-child code { white-space: normal }
+.halves { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 10px 0 12px }
+.half { border: 1px solid var(--line); border-radius: 12px; padding: 10px; min-width: 0; background: var(--bg2) }
+.half.active { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.half.waiting { border-color: var(--ok-line) }
+.half h4 { margin: 0 0 8px; font: 600 12.5px var(--mono); color: var(--dim) }
+.cells { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px }
+.cell { border: 1px dashed var(--line); border-radius: 8px; padding: 6px 4px; text-align: center; font: 500 11.5px var(--mono); color: var(--dim); min-width: 0 }
+.cell.used { border-style: solid; border-color: var(--ok-line) }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ext<span>::</span>recordmanager<span>::</span>RecordManager<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#channel">Channel</a><a href="#disk">Files and disk</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#tools">Tools</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · RECORDMANAGER</div>
+  <h1>Binary data in files,<br><span class="grad">without the producing thread waiting</span></h1>
+  <p class="lead"><code>rt::ext::recordmanager::RecordManager</code> records binary data to files, channel by channel. <code>Record()</code> copies the data into the channel's buffer and returns; a single writer thread writes to the file. The files describe themselves (header, record headers, CRC), are split into chunks and get their names from the program's <code>RecordSession</code>: the same timestamp as the log files.</p>
+  <div class="tip"><b>→</b><span><b>User guide.</b> Step-by-step use, all functions, clickable byte maps of the file header and the record layout, compression and encryption examples, a scenario player: <a href="RecordManagerGuide.html">RecordManager user guide</a>.</span></div>
+  <div class="stats">
+    <div class="stat"><b data-count="254">0</b><span>channels (at most)</span></div><div class="stat"><b data-count="1">0</b><span>writer thread</span></div><div class="stat"><b data-count="256">0</b><span>record types that can be filtered</span></div><div class="stat"><b data-count="0">0</b><span>heap and files (Record)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/<wbr>RtExt/<wbr>RecordManager/<wbr>include/<wbr>rt/<wbr>ext/<wbr>recordmanager/<wbr>RecordManager.h</code> (settings: <code>Settings.h</code>, <code>Qos.h</code>); tests: <code>Src/<wbr>RtExt/<wbr>RecordManager/<wbr>tests/</code>; CMake target: <code>Rt::Ext::RecordManager</code>. File format (file header and record layout, byte by byte): <a href="RecordManagerGuide.html#dosyabaslik">the user guide</a>. Session and naming rule: <a href="RecordSession.html">RecordSession</a>; log files that use the same session: <a href="FileLogAdapter.html">FileLogAdapter</a>. Compression and encryption: <code>Compressor.h</code>, <code>Lz4.h</code>, <code>Cipher.h</code>, <code>Ascon.h</code>. Tools that read the files: <code>Tools/<wbr>RecordTools/</code> (<a href="#tools">Tools</a>).</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Sensor data, a navigation solution, an image line: all of it has to be written to disk to be examined later. But the thread that produces it is mostly real-time and cannot wait for the disk. Besides, the disk fills up, files grow, the power is cut, the time becomes known late. Instead of solving this again, a project defines its channel and calls <code>Record()</code>.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ The producing thread writes to the file</span><span>if the disk gets slow, the control loop misses its time</span></div>
+<pre class="hl">void OnNavSolution(const NavSolution&amp; nav)
+{
+    std::fwrite(&amp;nav, sizeof(nav), 1, file);   // can wait for the disk
+}
+// - the file grows without limit, it is not clear what happens when the disk is full
+// - if the power is cut, the end of the file is undefined, and a reader cannot tell corrupt data
+// - which records were lost, and how many: nobody knows
+// - if the clock starts at 1970, every boot writes to the same name</pre></div>
+    <div class="good"><div class="codehead"><span>✓ RecordManager</span><span>copy and return; writing is the writer's job</span></div>
+<pre class="hl">void OnNavSolution(const NavSolution&amp; nav)
+{
+    (void)recorder.Record(navChannel, NavType, AsBytes(nav));
+}
+// - Record(): a copy into the buffer under a short mutex; does not touch the file
+// - chunks, a quota, a policy per channel for a full disk
+// - sequence / timestamp / CRC in every record (selectable)
+// - lost records are counted and written to the file as a loss record</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Set-up</button><button>Recording</button><button>Slot</button><button>Flush and shutdown</button><button>Pause and filter</button><button>Events and counters</button><button>Without a thread (Polled)</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/core/RecordSession.h&gt;
+#include &lt;rt/ext/recordmanager/RecordManager.h&gt;
+
+using namespace rt::ext::recordmanager;
+
+rt::core::RecordSession session;                  // one in the program; the log files use it too
+RT_ASSERT(session.StartUp().IsOk());
+
+static RecordManager recorder;                    // a large object: static, or a member of an object
+RT_ASSERT(recorder.StartUp(RecordManagerSettings{
+    .Session = &amp;session,
+    .Directory = "/data/rec",                     // created if it does not exist; it is tested that it can be written
+    .MaxChannels = 4}).IsOk());
+
+ChannelSettings navSettings;
+navSettings.Prefix = "nav";                       // file name: nav_20261116T142530Z_c0000.rec
+navSettings.TypeName = "nav";
+navSettings.ChunkSize = 8 * 1024 * 1024;          // chunks of 8 MiB
+navSettings.BufferSize = 256 * 1024;              // allocated by AddChannel(); split into two halves
+navSettings.MaxRecordSize = 512;
+const rt::Result&lt;ChannelId&gt; nav{recorder.AddChannel(navSettings)};
+RT_ASSERT(nav.IsOk());                            // if not: the error of the rule that was broken (Err::...)
+
+RT_ASSERT(recorder.Start().IsOk());               // the writer thread starts
+// CMake: target_link_libraries(&lt;target&gt; PRIVATE Rt::Ext::RecordManager)</pre></div>
+    <div class="tab">
+<pre class="hl">// From any thread. Copies and returns; the writer thread writes to the file.
+const rt::Result&lt;RecordOutcome&gt; outcome{recorder.Record(*nav, NavType, payload)};   // Span&lt;const std::byte&gt;
+
+if (outcome.IsOk())
+{
+    // RecordOutcome::Accepted : in the buffer, will be written
+    // RecordOutcome::Filtered : this type is off, dropped (not an error)
+    // RecordOutcome::Paused   : the channel is paused, dropped (not an error)
+}
+else
+{
+    // Err::BufferFull      : both halves are full; the record was dropped and counted
+    // Err::RecordTooLarge  : larger than MaxRecordSize
+    // Err::ChannelFaulted  : the channel stopped with an I/O error
+    // Err::DiskFull        : the channel stopped because the disk is full
+    // ErrKind::InvalidState: before Start() or after RequestStop()
+}
+
+// If the payload is in several pieces: the pieces are recorded one after the other as a single payload, without a copy in between.
+const std::array&lt;IoSlice, 2&gt; pieces{IoSlice{header}, IoSlice{samples}};
+(void)recorder.Record(*nav, NavType, rt::Span&lt;const IoSlice&gt;{pieces});
+
+// In a framed channel a small user header can be added to the record (ChannelSettings::MaxUserHeaderSize).
+(void)recorder.Record(*nav, NavType, payload, userHeader);</pre></div>
+    <div class="tab">
+<pre class="hl">// If the payload is produced in place (e.g. a driver writes directly into the buffer): reserve the room first.
+const rt::Result&lt;RecordSlot&gt; slot{recorder.Reserve(*image, RecordType{0}, LineSize)};
+if (slot.IsOk() &amp;&amp; !slot-&gt;IsEmpty())            // an empty slot: the type is off or the channel is paused
+{
+    FillLine(slot-&gt;Data);                         // exactly Data.size() bytes are written
+    RT_TRY(recorder.Commit(*slot));               // the record is complete
+}
+
+// In a framed channel it can be given up (Err::NotAllowed in a raw channel):
+RT_TRY(recorder.Cancel(*slot));
+
+// An open slot keeps the buffer half it is in from being written: the time between Reserve() and Commit() must be short.
+// A slot that stays open for longer than SlotTimeout (100 ms) produces a SlotStalled event.
+// At most 16 slots can be open in one half; more than that is Err::CapacityExceeded.</pre></div>
+    <div class="tab">
+<pre class="hl">// The writer writes by itself: when the buffer reaches FlushThreshold (0: when a half is full) and every FlushInterval (1 s) at the latest.
+
+(void)recorder.Flush(*nav);                 // the request "write now"; returns at once
+(void)recorder.FlushAll();
+RT_TRY(recorder.FlushAndWait(*nav, 2_s));   // waits until the writer has written: can be ErrKind::Timeout
+
+// Shutdown: what is left in the buffer is written, the headers are completed, the files are closed.
+recorder.RequestStop();                     // from any thread; from now on Record() refuses
+recorder.Join();                            // waits until the writer has ended
+
+// With a timeout: if it returns false, the writer is still running; Join() or TryJoinFor() must be called again.
+if (!recorder.TryJoinFor(5_s)) { /* ... */ }
+
+// A manager that was stopped is not started again. To interrupt recording: Pause() / Resume().
+// If a started manager is destroyed without a Join(): RT_ASSERT.</pre></div>
+    <div class="tab">
+<pre class="hl">// Pause: from now on the channel drops the records that come; those it accepted are written, the header of the file is updated.
+RT_TRY(recorder.Pause(*nav));       // Record() -&gt; RecordOutcome::Paused
+RT_TRY(recorder.Resume(*nav));      // goes on in the same file
+(void)recorder.PauseAll();
+(void)recorder.ResumeAll();
+
+ChannelSettings settings;
+settings.IsStartPaused = true;      // the channel begins to record with Resume()
+
+// Type filter: in a framed channel the types 0..255 are switched off and on one by one.
+RT_TRY(recorder.SetTypeEnabled(*nav, DebugType, false));   // Record() -&gt; RecordOutcome::Filtered
+// Err::NotAllowed          : the channel is raw or IsFilterable = false ("this data is always recorded")
+// ErrKind::InvalidArgument : type 256 and above (they always pass)
+
+// A record that is dropped never enters the buffer, takes no lock and uses no sequence number.</pre></div>
+    <div class="tab">
+<pre class="hl">// Events come in the writer thread; a callback must be short and must not call FlushAndWait() (Err::NotAllowed).
+void OnRecordEvent(const Event&amp; event, void* user)
+{
+    if (event.Type == EventType::DiskFull) { static_cast&lt;Alarm*&gt;(user)-&gt;Raise(); }
+}
+RecordManagerSettings settings{.Session = &amp;session, .Directory = "/data/rec",
+                               .OnEvent = &amp;OnRecordEvent, .User = &amp;alarm};
+// Even without a callback every event is written to the log (unit "RecordManager"):
+//   ERROR   RecordManager/Writer: record nav: no space, recording stopped; bytes available: 0
+//   INFO    RecordManager/Writer: record nav: ChunkRolled 3
+
+const rt::Result&lt;ChannelStats&gt; stats{recorder.GetStats(*nav)};      // a consistent copy; from any thread
+stats-&gt;RecordsAccepted;  stats-&gt;RecordsWritten;  stats-&gt;RecordsDroppedOverflow;  stats-&gt;RecordsLost;
+stats-&gt;FilesCreated;     stats-&gt;ChunkIndex;      stats-&gt;BufferHighWaterMark;     stats-&gt;MaxFlushDuration;
+
+const rt::Result&lt;ChannelStatus&gt; status{recorder.GetStatus(*nav)};
+status-&gt;State;       // Configured, Recording, Paused, Faulted, DiskFull, Closed
+status-&gt;LastError;   // the last error that hit the channel's file; Ok if there was none
+
+const ManagerStats total{recorder.GetStats()};          // the totals of all channels and the writer's counters
+const StorageInfo storage{recorder.GetStorageInfo()};   // the writer's last measurement: TotalBytes, AvailableBytes, UsagePercent, State
+(void)recorder.RequestStorageRefresh();                 // "measure again now"</pre></div>
+    <div class="tab">
+<pre class="hl">// For systems without threads and for tests: the application calls the writer's round.
+RecordManagerSettings settings{.Session = &amp;session, .Directory = "/data/rec",
+                               .Writer = WriterMode::Polled};
+RT_ASSERT(recorder.StartUp(settings).IsOk());
+// AddChannel() ..., Start(): no thread is created
+
+(void)recorder.Record(*nav, NavType, payload);
+RT_TRY(recorder.Poll());            // one writer round, in the calling thread: the file work is done here
+// FlushAndWait() runs the round itself. Join() closes the files in the calling thread.
+// Poll() while there is a writer thread: Err::NotAllowed.</pre></div>
+  </div>
+</section>
+
+<section id="channel">
+  <div class="eyebrow">03 · CHANNEL</div>
+  <h2>The settings of a channel</h2>
+  <p class="sub">A channel is a stream of records: it has its own buffer, its own series of files, its own policy. The settings are fixed in <code>AddChannel()</code>. The texts and tables to which the settings point (<code>Prefix</code>, <code>TypeFields</code>, <code>UserMetadata</code>, the caller's <code>Buffer</code>) must outlive the manager.</p>
+  <div class="grid g2">
+    <div class="card"><h3>Framed (default)</h3><p>Every record carries a header: length, type and flags (5 bytes); if wanted a sequence (4 bytes), a timestamp (8 bytes), a user header, and a CRC (4 bytes) at the end. Records can have different sizes; a reader tells them apart, knows a corrupt one from its CRC and sees a missing one from the sequence.</p>
+<pre class="hl">settings.RecordFraming = Framing::Framed;
+settings.Fields = RecordFields::Timestamp;      // default
+settings.HasSync = true;          // a sync marker before every record
+settings.HasLossRecords = true;   // losses are written to the file
+settings.MaxUserHeaderSize = 8;   // 0..255</pre></div>
+    <div class="card"><h3>Raw</h3><p>After the file header the file contains only the payloads: there is no record header. For samples of fixed size (e.g. an image line, an ADC block). The framed options (sync, type fields, loss record, user header) are rejected in a raw channel; there is no type filter and no <code>Cancel()</code>.</p>
+<pre class="hl">settings.RecordFraming = Framing::Raw;
+settings.FixedRecordSize = 64;    // every record exactly 64 bytes; 0: any size
+settings.MaxRecordSize = 64;
+// Record(channel, RecordType{0}, payload): the type is ignored</pre></div>
+  </div>
+  <h3 style="margin-top:22px">Fields per type</h3>
+<pre class="hl">// Position records are to carry sequence + timestamp + CRC; types that are not in the list use Fields.
+static constexpr std::array&lt;TypeFields, 1&gt; NavFields{
+    TypeFields{.Type = PositionType, .Fields = RecordFields::Sequence | RecordFields::Timestamp | RecordFields::Crc}};
+settings.TypeFields = NavFields;   // at most 64 rows (MaxTypeFields); a type cannot be there twice</pre>
+  <h3 style="margin-top:22px">Compression and encryption</h3>
+  <p class="sub">Both are per channel and optional; the writer thread does the work, the cost for the producing thread does not change. There are two modes: <code>TransformMode::Record</code> handles the records of the chosen types one by one; <code>TransformMode::Block</code> handles every piece of the buffer that is written as one block (it works in a raw channel too). With both, compression is applied first, then encryption.</p>
+  <div class="grid g2">
+    <div class="card"><h3>Compression (LZ4)</h3><p>In Record mode the payloads of <code>MinSize</code> bytes and above of the types that ask for <code>RecordFields::Compress</code> are compressed; a payload that does not get smaller is written as it is. In Block mode every block is compressed. The default compressor is the module's own LZ4; for an algorithm of your own implement <code>ICompressor</code>.</p>
+<pre class="hl">static constexpr std::array&lt;TypeFields, 1&gt; Packed{
+    TypeFields{.Type = PositionType, .Fields = RecordFields::Crc | RecordFields::Compress}};
+settings.TypeFields = Packed;
+settings.Compression.Mode = TransformMode::Record;   // or Block: everything, without choosing types
+settings.Compression.MinSize = 64;                   // default
+
+// To compress in the producing thread (to take the load off the writer), with the thread's own memory:
+static std::array&lt;std::byte, Lz4Compressor::GetBound(1024) + 4&gt; output;
+static std::array&lt;std::byte, Lz4Compressor::WorkspaceSize&gt; workspace;
+recorder.RecordCompressed(*nav, PositionType, payload, CompressScratch{output, workspace});</pre></div>
+    <div class="card"><h3>Encryption (Ascon-AEAD128)</h3><p>In Record mode the payloads of the types that ask for <code>RecordFields::Encrypt</code> are encrypted; the record header stays readable, but the tag authenticates it too (a changed header is noticed). In Block mode the whole block is encrypted. A record or block that cannot be encrypted is <b>never written in the clear</b>: it is dropped and counted as lost.</p>
+<pre class="hl">static const std::array&lt;std::byte, AsconCipher::KeySize&gt; key{/* 16 bytes, from a safe place */};
+static AsconCipher cipher{key};        // must outlive the manager
+static MySaltSource random;            // IRandom: Fill() gives a salt of 8 bytes for every file
+
+managerSettings.Random = &amp;random;      // required if there is a channel that encrypts
+settings.Fields = RecordFields::Timestamp | RecordFields::Encrypt;
+settings.Encryption = EncryptionSettings{
+    .Mode = TransformMode::Record, .Cipher = &amp;cipher, .KeyId = 7};   // KeyId is written to the header</pre></div>
+  </div>
+  <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+    <thead><tr><th>Topic</th><th>Rule</th></tr></thead>
+    <tbody>
+      <tr><td>Valid pairs of modes</td><td>Compression and encryption can each be <code>Off</code>, <code>Record</code> or <code>Block</code>; the only invalid pair is block compression + record encryption. The record modes are rejected in a raw channel (a raw record has no flags); a raw channel uses the block modes.</td></tr>
+      <tr><td>What does the program provide?</td><td>For encryption: an <code>ICipher</code> (the ready-made <code>AsconCipher</code>, with a key of 16 bytes), a <code>KeyId</code> by which the reader finds the key, and an <code>IRandom</code>. The module does not generate a key, does not store it, does not write it to the file, and contains no source of random numbers.</td></tr>
+      <tr><td>Salt and nonce</td><td>Nonce = the file's salt of 8 bytes + the channel's counter of 8 bytes. The counter is not reset during the session; the salt is taken from <code>IRandom::Fill()</code> for every file, in the writer thread. The salt does not have to be unpredictable, but under the same key it must <b>never repeat</b>: the random source of the operating system, a hardware RNG or a permanent counter will do. If <code>Fill()</code> fails, the file is not created, the channel becomes <code>Faulted</code> and the writer tries again later.</td></tr>
+      <tr><td>Memory</td><td>The compressor's workspace (LZ4: 16 KiB) and the transform buffer are allocated in <code>AddChannel()</code>; the caller can also give memory of their own (<code>Compression.Workspace</code>, <code>TransformBuffer</code>; the size needed: <code>GetTransformBufferSize(settings)</code>). A channel that only uses record encryption needs no transform buffer: the record is encrypted in place.</td></tr>
+      <tr><td>Sizes</td><td>A record of an encrypted type takes 24 bytes more in the buffer (<code>RecordEncryptionReserve</code>: nonce counter + tag). In Block mode every block carries a header of 40 bytes (and a tag, if there is one); it counts towards the size of the chunk. The counters (<code>PayloadBytesWritten</code>, the payload bytes in the header) always count the sizes before compression.</td></tr>
+      <tr><td>Error</td><td>If the compressor returns an error, the record / block is written uncompressed (<code>CompressionFailures</code>). If the cipher returns an error, the data is dropped: <code>EncryptionFailures</code>, <code>RecordsLost</code>, the reason <code>TransformFailed</code> (5) in the loss record and an <code>EventType::TransformFailed</code> (<code>Value</code>: the number of records dropped, <code>Error</code>: the error that the cipher returned).</td></tr>
+      <tr><td>Counters</td><td><code>ChannelStats</code>: <code>BytesBeforeCompression</code>, <code>BytesAfterCompression</code>, <code>RecordsStoredUncompressed</code> (because they did not get smaller), <code>CompressionFailures</code>, <code>EncryptionFailures</code>.</td></tr>
+    </tbody></table></div>
+  <div class="warn" style="margin-top:16px"><b>⚠</b><span><b>Key management is the program's job.</b> Writing two files with the same key and the same salt breaks the encryption; choose the source of the salt accordingly. <code>AsconCipher</code> keeps a copy of the key and erases it when it is destroyed; erasing the array you gave it is up to you.</span></div>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Setting</th><th>Default</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>Prefix</code>, <code>Extension</code></td><td>-, <code>"rec"</code></td><td>The start of the file name and its extension (without a dot). They cannot contain <code>/</code>, <code>\</code>, <code>:</code>. The two together must be different in every channel.</td></tr>
+      <tr><td><code>Magic</code>, <code>FileType</code>, <code>TypeName</code>, <code>UserMetadata</code></td><td><code>DefaultFileMagic</code>, 0, empty, empty</td><td>Written to the file header. A reader recognises the file by <code>Magic</code>; <code>TypeName</code> has at most 16 characters.</td></tr>
+      <tr><td><code>Model</code>, <code>IsModelEmbedded</code></td><td><code>nullptr</code>, false</td><td>The identity of the record model that the payloads follow (name, version, hash, list of types); if wanted, the text of the model is embedded in the header too.</td></tr>
+      <tr><td><code>PayloadByteOrder</code></td><td>host</td><td>The order of multi-byte values in the payload and the user header; written to the header. The library's own fields are always little-endian.</td></tr>
+      <tr><td><code>MaxRecordSize</code></td><td>4096</td><td>The largest payload that <code>Record()</code> accepts. The largest record (with its header and, if needed, a loss record) must fit into half of the buffer.</td></tr>
+      <tr><td><code>BufferSize</code> / <code>Buffer</code></td><td>0 / empty</td><td>Exactly one is given: the number of bytes the manager allocates, or the caller's memory. It is split into two halves.</td></tr>
+      <tr><td><code>FlushThreshold</code>, <code>FlushInterval</code></td><td>0, 1 s</td><td>The fill level that triggers writing (0: when a half is full) and the longest time that data stays in the buffer (0: no periodic writing).</td></tr>
+      <tr><td><code>SlotTimeout</code></td><td>100 ms</td><td>A slot that stays open for longer than this produces a <code>SlotStalled</code> event.</td></tr>
+      <tr><td><code>ChunkSize</code>, <code>MaxChunks</code></td><td>0, 0</td><td>The size at which a new chunk is opened (0: a single file per session) and the number of chunks kept on the disk (0: all).</td></tr>
+      <tr><td><code>Create</code></td><td><code>OnFirstRecord</code></td><td>When the file is created (see Files and disk).</td></tr>
+      <tr><td><code>Qos</code></td><td><code>Reliable()</code></td><td>Priority, overflow, sync, the policy for a full disk, quota, retries, preallocation.</td></tr>
+      <tr><td><code>Compression</code>, <code>Encryption</code>, <code>TransformBuffer</code></td><td><code>Off</code>, <code>Off</code>, empty</td><td>Mode, compressor (<code>nullptr</code>: LZ4), workspace, <code>MinSize</code>; mode, cipher, <code>KeyId</code>; the memory in which the writer puts the data it has transformed (empty: <code>AddChannel()</code> allocates it). See Compression and encryption.</td></tr>
+      <tr><td><code>IsFilterable</code>, <code>IsStartPaused</code></td><td>true, false</td><td>Whether the type filter is allowed; whether the channel starts paused.</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">QoS profiles</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Field</th><th><code>BestEffort()</code></th><th><code>Reliable()</code> (default)</th><th><code>Critical()</code></th></tr></thead>
+    <tbody>
+      <tr><td><code>Priority</code> (the order in which the writer serves; larger first)</td><td>64</td><td>128</td><td>192</td></tr>
+      <tr><td><code>Overflow</code></td><td><code>DropNewest</code></td><td><code>DropNewest</code></td><td><code>Block</code>, <code>BlockTimeout</code> 5 ms</td></tr>
+      <tr><td><code>Sync</code></td><td><code>None</code></td><td><code>OnInterval</code></td><td><code>EveryFlush</code></td></tr>
+      <tr><td><code>DiskFull</code></td><td><code>FollowSession</code></td><td><code>FollowSession</code></td><td><code>Overwrite</code> (needs chunks)</td></tr>
+      <tr><td><code>QuotaBytes</code> (all files of the channel in the directory, earlier sessions included), <code>IoRetries</code>, <code>IsPreallocated</code></td><td colspan="3">0 (unlimited), 3, false</td></tr>
+    </tbody></table></div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Overflow: if the buffer is full</h3><p><code>DropNewest</code>: the new record is refused with <code>Err::BufferFull</code> and counted; the producing thread never waits. <code>Block</code>: the producing thread waits at most <code>BlockTimeout</code> until the writer has emptied a half, then the record is dropped. The policy only comes into play when both halves are full: if the active half is full and the other is empty, the halves are swapped at once.</p></div>
+    <div class="card"><h3>Sync: against a power cut</h3><p><code>None</code>: the operating system knows when the data goes to the disk. <code>OnInterval</code>: a sync after the writes triggered by the flush interval. <code>EveryFlush</code>: after every write. A sync is expensive; the writer thread pays for it, not the producing thread.</p></div>
+  </div>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>A loss is not hidden.</b> In a framed channel with <code>HasLossRecords</code> on, records that were dropped or could not be written are counted by type and reason and written into the stream as a <b>loss record</b> (time of the first and last loss, number per type). A dropped record still uses its sequence number: a reader of the file sees the gap and explains it with the loss record.</span></div>
+</section>
+
+<section id="disk">
+  <div class="eyebrow">04 · FILES AND DISK</div>
+  <h2>Names, chunks and a disk that fills up</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Names and time</button><button>Chunks</button><button>The disk fills up</button><button>When the file is opened</button></div>
+    <div class="tab on">
+<pre class="hl">// The name comes from the session:  &lt;prefix&gt;_&lt;time&gt;[_unsynced][-N][_cNNNN].&lt;extension&gt;
+//   /data/rec/nav_20261116T142530Z_c0000.rec
+//   /data/rec/img_20261116T142530Z.rec              (ChunkSize = 0: no chunk part)
+// The log file of the same run:  /data/log/sys_20261116T142530Z_c0000.log
+
+// A device that waits for GPS: the session starts as "the time is not valid"; the files are opened with the name _unsynced.
+//   nav_ETI0004567890_unsynced_c0000.rec
+// When the time becomes known, it is only written to the session (nobody has to know the recorder):
+session.SetUtcTime(gpsTime);                       // "the time now is this"
+session.SetUtcTime(fix, fixTakenAt);               // the fix was taken earlier, at the moment fixTakenAt
+
+// The writer sees this in its next round: it corrects the headers of all files of this session
+// (session start, the flag "UTC valid") and renames all of them. One FileRenamed event per file.
+// If the target name is taken, the series gets -1, -2 ... The timestamps inside the records do not change:
+// they are the time that has passed since the start of the session.</pre></div>
+    <div class="tab">
+<pre class="hl">settings.ChunkSize = 8 * 1024 * 1024;   // the file is closed before it reaches this size, the next one is opened
+settings.MaxChunks = 16;                // at most 16 chunks of this session on the disk; the oldest is deleted (FileDeleted)
+
+// - A record is not split over two chunks; every chunk ends with a complete record and carries its own header
+//   (session id, chunk index, first sequence, number of records, the flag "clean close").
+// - A chunk must be large enough for the file header and one buffer half: if not, Err::ChunkTooSmall.
+// - Every new chunk is a ChunkRolled event.
+// - Qos.IsPreallocated: the full size is reserved on the disk when the chunk is created
+//   (in a channel with chunks that is framed and has HasSync; if File::Preallocate() is not supported, the file cannot be created).</pre></div>
+    <div class="tab">
+<pre class="hl">// "Full" is one of three things: the disk itself, RecordManagerSettings::MinFreeBytes, the channel's Qos.QuotaBytes.
+// The channel stops (state DiskFull, Record() -&gt; Err::DiskFull) and produces a DiskFull event. What follows depends on the policy:
+
+settings.Qos.DiskFull = DiskFullPolicy::FollowSession;   // default: the session decides
+//   Stops until session.SetOverwrite(true) is called and deletes nothing.
+//   When the operator says "overwrite", it deletes its own oldest files and goes on (RecordingResumed).
+
+settings.Qos.DiskFull = DiskFullPolicy::Overwrite;       // always deletes its own oldest files
+//   Needs ChunkSize (Err::OverwriteNeedsChunks).
+
+settings.Qos.DiskFull = DiskFullPolicy::Stop;            // never deletes, even if the session allows it
+
+// The order of deleting: first the channel's files left from earlier sessions (oldest first), then the closed
+// chunks of this session. The open file is never deleted; every deletion is a FileDeleted event.
+// In all three: if room appears by itself, the channel goes on by itself.
+// Early warning: a UsageWarning when the use of the disk reaches UsageWarningPercent (90%),
+// a QuotaWarning event when the channel reaches that share of its quota. It is measured every StoragePollInterval (5 s).</pre></div>
+    <div class="tab">
+<pre class="hl">settings.Create = CreateFile::OnFirstRecord;   // default
+//   The writer thread creates the file when the channel's first record is written.
+//   A channel that gets no record leaves no file. Record() does not wait for the file.
+
+settings.Create = CreateFile::AtStart;
+//   The file is created during Start(): every run has a file, even if it is empty.
+
+// In both cases a problem with the directory shows up early: StartUp() creates the directory and tests that it can
+// be written by creating and deleting a file in it. If that fails, StartUp() returns the error.
+// A channel whose file cannot be created does not make Start() fail: the channel becomes Faulted (or DiskFull),
+// GetStatus() and an event tell this; the writer tries again.</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">05 · HOW IT WORKS</div>
+  <h2>A buffer with two halves and a single writer</h2>
+  <p class="sub">The buffer of every channel has two halves. The producing threads write into the <b>active</b> half; the writer takes the full half, and while it writes that to the file, the producers go on in the other. So <code>Record()</code> does not wait while a file is being written. In the model below a half takes 4 records and <code>FlushThreshold</code> is 0 (write when a half is full); the overflow policy is <code>DropNewest</code>. The order is the same as in the channel's code.</p>
+  <div class="card">
+    <div class="controls"><button class="btn pri" id="bRecord">Record()</button><button class="btn" id="bBurst">Record() 5 times</button><button class="btn pri" id="bWriter">Writer round</button><button class="btn" id="bReset">Reset</button></div>
+    <div class="halves" id="bHalves"></div>
+    <div class="out" id="bOut"></div>
+    <div class="cap">Thick border: the active half. Green border: a full half that waits for the writer.</div>
+  </div>
+  <div class="steps" style="margin-top:16px">
+    <div class="step"><div><h3>1 · Record(): copy</h3><p class="sub" style="margin:0">The state of the channel, the pause and the filter are looked at without a lock. Then, under the channel's mutex, the record header is written and the payload is copied into the active half. The file is not touched, the heap is not used.</p></div></div>
+    <div class="step"><div><h3>2 · Request flags</h3><p class="sub" style="margin:0">If the buffer has reached the threshold, a half was swapped or the chunk is full, the channel sets a bit in an atomic word and wakes the writer. There is no command queue: if the same request comes twice, it is a single bit, and no queue can overflow.</p></div></div>
+    <div class="step"><div><h3>3 · Writer round</h3><p class="sub" style="margin:0">A single thread looks at all channels; it handles those that have work in the order of <code>Qos.Priority</code> (larger first). It takes the full half, calculates the CRCs, writes to the file, syncs if needed, changes the chunk. If writing fails, it tries again <code>IoRetries</code> times (<code>WriteError</code> event); if that does not help, it lets the half go, counts the records as lost and the channel becomes <code>Faulted</code>.</p></div></div>
+    <div class="step"><div><h3>4 · Maintenance</h3><p class="sub" style="margin:0">In the same round: flush intervals that are due, slots left open, the time of the session (rename), measuring the free space every <code>StoragePollInterval</code>, and trying stopped channels again. The pause and filter counters, which are counted without a lock, are added to the totals here too.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">Inside the file</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Part</th><th>Content</th></tr></thead>
+    <tbody>
+      <tr><td>Fixed header (136 bytes)</td><td>Magic, format version (1.0), flags (clean close, UTC valid, chunked, last chunk), file type and type name, framing, record options, payload byte order, session id, chunk index, session start, number of records, payload bytes, first sequence, CRC of the header.</td></tr>
+      <tr><td>Extension blocks</td><td>Source (system id, unit name, software version: <code>RecordManagerSettings::Source</code>), user metadata if there is any, the record model and the embedded text of the model; if compression or encryption is on, the transforms block (algorithm ids, modes, <code>KeyId</code>, nonce and tag sizes, the salt of the file). A reader skips a block it does not know.</td></tr>
+      <tr><td>Records</td><td>Raw: only the payloads. Framed: record header + payload + (if there is one) CRC; loss records in between. A compressed record carries the flag Z (payload: original size + LZ4 data), an encrypted record the flag E (payload: nonce counter + ciphertext + tag); the CRC covers the bytes in the file, so it can be checked without the key.</td></tr>
+      <tr><td>Blocks (block mode)</td><td>After the header come blocks instead of records: a block header of 40 bytes (sizes, number of records, flags, nonce counter, CRC of the data) + data (+ tag). A block does not run over into another chunk; if the power is cut, a last block that is incomplete is thrown away.</td></tr>
+    </tbody></table></div>
+  <div class="note" style="margin-top:16px"><b>ℹ</b><span>The format is 1.0 and does not change: the golden files under <code>Src/<wbr>RtExt/<wbr>RecordManager/<wbr>tests/<wbr>data/<wbr>v1.0/</code> are produced again in the tests. If the power is cut, the file has no "clean close" flag and its counter fields are zero; a reader scans the records from the start and throws away a last record that is incomplete. The byte-by-byte layout of the file header and the records: <a href="RecordManagerGuide.html#dosyabaslik">the user guide</a>.</span></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">06 · RULES</div>
+  <h2>Limits, rules and common mistakes</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>State</th><th>What happens?</th></tr></thead>
+    <tbody>
+      <tr><td>Order</td><td><code>StartUp()</code> → <code>AddChannel()</code> for every channel → <code>Start()</code> → <code>RequestStop()</code> + <code>Join()</code>. A call out of order is <code>ErrKind::InvalidState</code>. These calls (and <code>TryJoinFor()</code>) belong to the thread that owns the manager; everything else can be called from any thread. The only exception is <code>WriterMode::Polled</code>: the writer runs inside <code>Poll()</code>, <code>FlushAndWait()</code> and <code>Join()</code>, and these three must be called from a single thread. <code>Join()</code> / <code>TryJoinFor()</code> are not called from an event callback (<code>RT_ASSERT</code>). A <code>StartUp()</code> that failed can be called again when its cause has been removed.</td></tr>
+      <tr><td>Memory</td><td>All of it is allocated in <code>StartUp()</code> and <code>AddChannel()</code>; the heap is not used after that. The object itself is large: it is not put on the stack but made static or a member of an object.</td></tr>
+      <tr><td>An open slot</td><td>The buffer half it is in cannot be written. A slot that stays open for long blocks the channel when that half is full: do not wait between <code>Reserve()</code> and <code>Commit()</code>.</td></tr>
+      <tr><td>Several channels in the same session</td><td>Readers group the files of a series by session id, <code>FileType</code> and <code>TypeName</code>. Give the channels different <code>FileType</code> or <code>TypeName</code> values; otherwise the chunk 0 of two channels looks like two files of the same series.</td></tr>
+      <tr><td>A time that becomes known later</td><td><code>SetUtcTime()</code> does not wake the writer. While the time of the session is not valid yet, the writer itself looks at the session four times a second, so the first fix is seen after 250 ms at the latest. A better time given to a session whose time is already valid is seen after <code>StoragePollInterval</code> (5 s) at the latest. A <code>FollowSession</code> channel that waits because the disk is full sees <code>SetOverwrite(true)</code> in the same way within 250 ms.</td></tr>
+      <tr><td>Event callback</td><td>Runs in the writer thread; if it takes long, writing is delayed for all channels. <code>FlushAndWait()</code> cannot be called in it (<code>Err::NotAllowed</code>).</td></tr>
+      <tr><td>A file that already exists</td><td>Is never opened and never overwritten. If the name is taken, the series gets <code>-N</code>.</td></tr>
+      <tr><td>A Faulted channel</td><td><code>Record()</code> returns <code>Err::ChannelFaulted</code>. The writer tries again in a new file; if it succeeds, <code>ChannelRecovered</code>.</td></tr>
+      <tr><td>Open slots after <code>RequestStop()</code></td><td>Are closed: a framed record is withdrawn and counted as lost; a raw record is written as it is.</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">Rules for the settings: they can be checked at compile time</h3>
+<pre class="hl">constexpr RecordManagerSettings ManagerSettings{/* ... */};
+constexpr ChannelSettings NavSettings{/* ... */};
+static_assert(Validate(NavSettings, ManagerSettings).IsOk(), "the settings of the nav channel are not valid");
+// At run time StartUp() and AddChannel() do the same check and return the error of the first rule that is broken.
+// The whole configuration at once: Validate(ManagerSettings, rt::Span&lt;const ChannelSettings&gt;{Channels})
+// (this form checks the manager settings too, so it needs a Session; also DuplicateName and the number of channels).</pre>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Error (<code>Err::</code>, all of them <code>ErrKind::InvalidArgument</code>)</th><th>Rule</th></tr></thead>
+    <tbody>
+      <tr><td><code>SessionMissing</code>, <code>DirectoryInvalid</code>, <code>MaxChannelsInvalid</code></td><td>A session must be given; the directory must not be empty or too long; <code>MaxChannels</code> 1..254.</td></tr>
+      <tr><td><code>UsageWarningPercentInvalid</code>, <code>SourceTextTooLong</code>, <code>StoragePollIntervalInvalid</code></td><td>The percentage is at most 100; the source texts have at most 32 characters; the poll interval is greater than zero.</td></tr>
+      <tr><td><code>NameInvalid</code>, <code>TypeNameTooLong</code>, <code>PathTooLong</code></td><td>Prefix / extension cannot be empty and cannot contain <code>/</code> <code>\</code> <code>:</code>, the extension cannot start with a dot; the type name has at most 16; the longest name must fit into the path limit.</td></tr>
+      <tr><td><code>BufferInvalid</code>, <code>MaxRecordSizeZero</code>, <code>RecordExceedsBuffer</code>, <code>FlushThresholdExceedsBuffer</code></td><td>Exactly one of <code>BufferSize</code> and <code>Buffer</code>, at least 2 bytes; the largest record and the flush threshold must fit into half of the buffer.</td></tr>
+      <tr><td><code>CompressionInvalid</code>, <code>EncryptionInvalid</code></td><td>Record mode does not exist in a raw channel; an LZ4 workspace that is given cannot be smaller than 16 KiB, a transform buffer that is given not smaller than needed; encryption needs a cipher and <code>RecordManagerSettings::Random</code>; block compression + record encryption do not go together. <code>AddChannel()</code> also checks the workspace size of a compressor of your own and the nonce / tag sizes of the cipher (1..16).</td></tr>
+      <tr><td><code>ChunkTooSmall</code>, <code>MaxChunksNeedsChunks</code>, <code>OverwriteNeedsChunks</code>, <code>PreallocateNeedsSyncAndChunks</code></td><td>A chunk must take the file header + one half (in block mode with the block header and the tag); <code>MaxChunks</code> and <code>Overwrite</code> need chunks; preallocation needs chunks, framed and sync.</td></tr>
+      <tr><td><code>FixedSizeNeedsRaw</code>, <code>FramedOptionOnRaw</code>, <code>TypeFieldsInvalid</code></td><td>A fixed size only in a raw channel and not above <code>MaxRecordSize</code>; no framed options in raw; the type fields table has at most 64 rows, without repetition and without reserved types.</td></tr>
+      <tr><td><code>BlockNeedsTimeout</code>, <code>DurationInvalid</code></td><td>The <code>Block</code> policy needs a positive <code>BlockTimeout</code>; <code>FlushInterval</code> cannot be negative, <code>SlotTimeout</code> cannot be zero or negative.</td></tr>
+      <tr><td><code>ModelIncomplete</code>, <code>ModelFraming</code>, <code>ModelRecordExceedsMax</code>, <code>ModelByteOrder</code>, <code>EmbedNeedsModel</code></td><td>The model must have a name, a hash of 32 bytes and a list of types; in a raw channel a single type whose size is <code>FixedRecordSize</code>; the types must fit into <code>MaxRecordSize</code>; the byte order is that of the model; embedding needs the text of the model.</td></tr>
+      <tr><td><code>DuplicateName</code></td><td>Two channels cannot use the same prefix and extension. (More channels than <code>MaxChannels</code>: <code>AddChannel()</code> returns <code>Err::CapacityExceeded</code>, whose kind is <code>NoResources</code>.)</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">07 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Record</code>, <code>Reserve</code>, <code>Commit</code>, <code>Cancel</code> (<code>DropNewest</code>)</td><td class="yes">✓</td><td>Header + copy under the channel's mutex (<code>rt::os::Mutex</code>: with priority inheritance except on Windows); no heap, no file. The time is proportional to the size of the payload. A record that is dropped (pause / filter) does not even take a lock.</td></tr>
+      <tr><td><code>Record</code> (a channel with compression / encryption on)</td><td class="yes">✓</td><td>The same path: the record is copied into the buffer as it is (24 bytes more are reserved for a type that will be encrypted). Compression and encryption are done in the writer thread.</td></tr>
+      <tr><td><code>RecordCompressed</code></td><td class="yes">✓</td><td>LZ4 runs in the calling thread and outside the lock, in the caller's scratch memory; no heap. The time is proportional to the size of the payload and longer than that of <code>Record()</code>: it must be part of the budget.</td></tr>
+      <tr><td><code>Record</code>, <code>Reserve</code> (<code>OverflowPolicy::Block</code>)</td><td class="no">✗</td><td>If both halves are full, it can wait for <code>BlockTimeout</code>. The upper limit is known; if it is used in an RT thread, it must be part of the budget.</td></tr>
+      <tr><td><code>Flush</code>, <code>FlushAll</code>, <code>Pause</code>, <code>Resume</code>, <code>SetTypeEnabled</code>, <code>RequestStop</code>, <code>RequestStorageRefresh</code></td><td class="yes">✓</td><td>Atomic flags and waking the writer; the file work is in the writer.</td></tr>
+      <tr><td><code>GetStats</code>, <code>GetStatus</code>, <code>GetStorageInfo</code>, <code>IsRecording</code></td><td class="yes">✓</td><td>A copy under a short mutex, or an atomic read.</td></tr>
+      <tr><td><code>RecordSession::SetUtcTime</code>, <code>SetOverwrite</code></td><td class="yes">✓</td><td>Only writes to the session; renaming and deleting are done in the writer.</td></tr>
+      <tr><td><code>FlushAndWait</code>, <code>Join</code>, <code>TryJoinFor</code></td><td class="no">✗</td><td>Waits for the writer and so for the disk.</td></tr>
+      <tr><td><code>Poll</code> (<code>WriterMode::Polled</code>)</td><td class="no">✗</td><td>All of the file work is done in the calling thread.</td></tr>
+      <tr><td><code>StartUp</code>, <code>AddChannel</code>, <code>Start</code></td><td class="no">✗</td><td>Allocates memory, creates directories and files, starts a thread: start-up phase.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>By default the writer thread runs with <code>ThreadPriority::Background()</code> under the name <code>"rt-recorder"</code> (the settings <code>ThreadName</code>, <code>ThreadPriority</code>, <code>ThreadStackSize</code>): it must have a lower priority than every thread that records. If the disk gets slow, it is the one that waits; the producers lose records only if the buffer is full, and that is counted.</span></div>
+</section>
+
+<section id="tools">
+  <div class="eyebrow">08 · TOOLS</div>
+  <h2>Reading the files and generating record types</h2>
+  <p class="lead">The tools are under <code>Tools/RecordTools/</code> and run on the development machine, not on the target. They are Python 3 (standard library only) and a single HTML page; no package has to be installed. The file format is shown byte by byte in <a href="RecordManagerGuide.html#dosyabaslik">the user guide</a>; how a record model is written is in the part <a href="RecordManagerGuide.html#adimlar">Three steps to use it</a> of the same guide.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">recdump: read and verify</button><button>recview: browse</button><button>Record model and recgen</button><button>recsim: test data</button></div>
+    <div class="tab on">
+<pre class="hl"># The reference reader. If a directory is given, all files in it are read.
+python3 Tools/RecordTools/recdump/recdump.py FILE...                  # header, extension blocks, records
+python3 Tools/RecordTools/recdump/recdump.py --verify FILE...         # only check; the result is in the exit status
+python3 Tools/RecordTools/recdump/recdump.py --decode FILE            # decode the payloads with the model embedded in the file
+python3 Tools/RecordTools/recdump/recdump.py --decode --model M FILE  # ... with a model file
+python3 Tools/RecordTools/recdump/recdump.py --export DIR FILE...     # every payload to a file of its own
+python3 Tools/RecordTools/recdump/recdump.py --key-file K FILE...     # encrypted files: per line "&lt;key id&gt; &lt;hex key&gt;"
+
+# output of --verify (a golden file):
+#   note:    record 3: 1 lost, reported by loss records
+#   framed_all_fields.rec: ok, 4 records
+#   sequence check    gaps 1, explained 1, unexplained 0</pre>
+      <p>It checks the CRC of the header, the CRCs of the records, the sync markers, the integrity of the chunk series and the gaps in the sequence; it tells for every gap whether a loss record explains it. An incomplete last record of a file that was not closed properly is not counted as damage. In an encrypted file for which no key is given, the headers and CRCs are still read. If the channel uses a <code>Magic</code> value of its own, give <code>--magic HEX</code>.</p>
+    </div>
+    <div class="tab">
+      <p>The file <code>Tools/RecordTools/recview/index.html</code> is opened in a browser from the disk: no server, no network, the files do not leave the page. One file or a whole series of chunks is dropped on the page; the <code>.json</code> file of a record model can be dropped too.</p>
+      <ul>
+        <li>For every file the header fields, flags, session and chunk, the record model block and the findings that <code>recdump</code> reports (damage, warning, note).</li>
+        <li>All records of the series in the order of the chunks in a single table: index, type, sequence, time, size; gaps in the sequence are marked.</li>
+        <li>The payload of the chosen record in hex and with its values decoded by the record model.</li>
+        <li>LZ4 and Ascon-AEAD128 are decoded inside the page; the key file has the same format as for <code>recdump --key-file</code> and stays only in the memory of the page.</li>
+      </ul>
+      <p>In the tests the page's parser (<code>format.js</code>) has to give the same result as <code>recdump</code>.</p>
+    </div>
+    <div class="tab">
+<pre class="hl">// A record model: a JSON file that describes the payloads (channels, record types, fields, enums).
+// recgen generates C++ from it. In CMake:
+//   include(RtGenerateRecords)
+//   rt_generate_records(app MODEL models/flight_data.json)      # flight_data.hpp is generated during the build
+#include "flight_data.hpp"
+
+static std::array&lt;std::byte, 64 * 1024&gt; navBuffer;
+const rt::Result&lt;ChannelId&gt; id{recorder.AddChannel(flight_data::NavSettings(navBuffer))};   // the settings come from the model
+const flight_data::NavChannel nav{*id};
+
+flight_data::NavSample sample;                                 // a record type of the model; the field names are those of the model
+sample.latitude = 39.925;
+sample.longitude = 32.836;
+(void)flight_data::Record(recorder, nav, sample);              // Reserve(), serialise into the slot, Commit()
+// flight_data::Record(recorder, nav, flight_data::AdcBlock{}) does not compile: the model does not list AdcBlock in the nav channel.</pre>
+      <div class="card" style="overflow:auto; margin-top:16px"><table class="tbl">
+        <thead><tr><th>What is generated</th><th>Example (model <code>flight_data</code>)</th></tr></thead>
+        <tbody>
+          <tr><td>Identity of the model</td><td><code>ModelName</code>, <code>ModelVersionMajor</code> / <code>ModelVersionMinor</code>, <code>ModelHash</code> (SHA-256), <code>ModelText</code></td></tr>
+          <tr><td>Record types</td><td><code>struct NavSample</code>: <code>TypeId</code>, <code>SerializedSize</code>, <code>TypeName</code> and the fields of the model; array and text fields are <code>std::array</code></td></tr>
+          <tr><td>Serializer</td><td><code>Serialize&lt;ByteOrder::Little&gt;(sample, out)</code>: the fields in the order of the model, no padding</td></tr>
+          <tr><td>Channel</td><td><code>NavChannel</code> (<code>Id</code>, <code>PayloadByteOrder</code>, <code>Accepts&lt;T&gt;</code>), <code>NavChannelModel</code> (<code>RecordModelInfo</code>), <code>NavSettings(buffer)</code> (<code>ChannelSettings</code>)</td></tr>
+          <tr><td>Typed recording</td><td><code>Record(manager, channel, value)</code>: the payload is written only once, directly into the buffer</td></tr>
+          <tr><td>Test data</td><td><code>FillRandom(sample, seed)</code>: the same seed gives the same values on every target; no heap</td></tr>
+        </tbody></table></div>
+      <div class="note"><b>ℹ</b><span>The file header of a channel with a model carries the name, version, hash and record type table of the model; with <code>IsModelEmbedded</code> the text of the model goes into the file too, and <code>recdump --decode</code> needs no other file. A new minor version of a model must be a valid continuation of the old one: <code>recgen.py check MODEL --against OLD</code> (<code>AGAINST</code> in CMake) checks this, and if it is not, the build stops. A record field cannot be named <code>TypeId</code>, <code>SerializedSize</code> or <code>TypeName</code>.</span></div>
+    </div>
+    <div class="tab">
+<pre class="hl"># Synthetic records from a record model: to try readers and the steps after them without a target.
+python3 Tools/RecordTools/recsim/recsim.py generate --model M.json --out DIR --count 1000 --seed 7
+python3 Tools/RecordTools/recsim/recsim.py generate --model M.json --out DIR --chunk-size 65536 --compression record
+
+# Damaged files: to try how a reader reports the damage.
+python3 Tools/RecordTools/recsim/recsim.py corrupt FILE... --kind flip-payload,truncate --out DIR
+
+# With the recorded timing, one JSON line per record.
+python3 Tools/RecordTools/recsim/recsim.py replay FILE... --speed 10</pre>
+      <p>The same <code>--seed</code> gives the same files. The files it produces pass <code>recdump --verify</code> (the encrypted ones with <code>--key-file</code>).</p>
+    </div>
+  </div>
+  <div class="note"><b>ℹ</b><span>The tests of the tools run under ctest together with the C++ tests (<code>ctest --test-dir build -R RecordTools</code>): if the build machine has no Python 3, these tests are not registered; if it has no Node.js, only the test of the viewer is skipped. The script that produces the golden files (<code>tests/data/make_golden.py --check</code>) has to produce the same bytes in every run.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">09 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why a shared RecordSession?</h3><div class="why"><p>The log and the recordings of one run carry the same timestamp and session id; the GPS time is reported once, and both are renamed. That is why the recorder has no time settings and no <code>SetUtcTime()</code> of its own.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the decision about a full disk in the session?</h3><div class="why"><p>"Overwrite old recordings" is the operator's decision, and it is the same decision for the log files: a single switch (<code>SetOverwrite</code>). A channel only chooses how it follows it: follow the session, always delete, never delete.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the file opened at the first record?</h3><div class="why"><p>So that a channel that is always open but gets no data leaves no empty file. An error of the directory still shows up early: <code>StartUp()</code> tries once to write.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why can it not be started again?</h3><div class="why"><p>There is one session per run; stopping and starting again would mean a second series with the same name. For a break there are <code>Pause()</code> / <code>Resume()</code>, which go on in the same file.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why request flags and not a command queue?</h3><div class="why"><p>A flag does not overflow, keeps no order and needs no memory: if "flush was requested" comes twice, it is a single request. The producing thread only sets an atomic bit.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why the IStorage interface?</h3><div class="why"><p>The tests give it a storage that writes to memory and returns an error at a chosen moment: a full disk, a write error and a write cut short are tried without a real disk. An application gives nothing: the manager uses its own <code>FileStorage</code> on top of <code>rt::os::File</code> (<code>RecordManagerSettings::Storage</code>).</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are LZ4 and Ascon inside the module?</h3><div class="why"><p>Both are small, use no heap and need no external package (the target environment is offline). The LZ4 block format is fast and every tool reads it; Ascon-AEAD128 (NIST SP 800-232) is fast even on a processor without hardware support, and all of the official test vectors are checked in the tests. If another algorithm is needed, <code>ICompressor</code> / <code>ICipher</code> (ids 128..255) are enough.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no random source in the module?</h3><div class="why"><p>The targets have no common, reliable random source, and the only property that the salt needs is that it does not repeat. The program knows which source (OS, hardware RNG, permanent counter) provides that; the module only calls <code>IRandom</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why not a template?</h3><div class="why"><p>The number of channels and the buffer sizes come from the settings, and the memory is allocated once in <code>StartUp()</code> / <code>AddChannel()</code>: the same life cycle as the Logger. Giving it the caller's memory is still possible (<code>ChannelSettings::Buffer</code>).</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> records that refer to DMA memory.</span></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">10 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A device that gets its time from GPS records two channels: navigation (framed, chunked; position records carry sequence + timestamp + CRC) and image lines (raw, 64 bytes, produced in place with a slot). The chunk size was chosen small (1024 bytes) so that the example produces several files. The program creates the files below the directory in which it runs and deletes them at the end; because the output shows no time, it is the same in every run.</p>
+  <div class="codehead"><span>RecordManagerExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// RecordManager: records binary data to files, channel by channel. This example has a navigation channel (framed,
+// chunked) and an image channel (raw, fixed size); the device gets its time from GPS later.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/RecordSession.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/recordmanager/RecordManager.h&gt;
+#include &lt;rt/os/DirectoryReader.h&gt;
+#include &lt;rt/os/FileSystem.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/WallTime.h&gt;
+
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstring&gt;
+
+namespace
+{
+
+using namespace rt::literals;
+using namespace rt::ext::recordmanager;
+
+constexpr rt::StringView Klasor{"RecordManagerExample.tmp"};
+constexpr RecordType Konum{1};
+constexpr RecordType Durum{2};
+constexpr std::size_t GoruntuBoyu{64};
+
+// The payload of a navigation record. In a real project the fields are serialised one by one; this keeps the example short.
+struct KonumKaydi
+{
+    std::int32_t EnlemMikroDerece{0};
+    std::int32_t BoylamMikroDerece{0};
+    std::int32_t YukseklikSantimetre{0};
+    std::uint32_t Sayac{0};
+};
+
+// The device's counter, which keeps counting across boots (in reality read from NVRAM).
+class GecenSure final : public rt::core::IElapsedTime
+{
+public:
+    rt::Result&lt;std::uint64_t&gt; GetElapsedSeconds() override { return Saniye; }
+
+private:
+    static constexpr std::uint64_t Saniye{4'567'890};
+};
+
+using DosyaAdi = rt::FixedString&lt;63&gt;;
+constexpr std::size_t EnCokDosya{12};
+
+struct DosyaListesi
+{
+    std::array&lt;DosyaAdi, EnCokDosya&gt; Adlar{};
+    std::size_t Adet{0};
+};
+
+// Gives the names of the files in the directory in sorted order (the order of reading belongs to the file system).
+void Listele(DosyaListesi&amp; liste)
+{
+    liste.Adet = 0;
+    rt::os::DirectoryReader okuyucu;
+    RT_ASSERT(okuyucu.StartUp(Klasor).IsOk());
+    rt::os::DirectoryEntry girdi;
+    while (liste.Adet &lt; EnCokDosya &amp;&amp; okuyucu.ReadNext(girdi).GetValueOr(false)) // ends: the end of the directory, or EnCokDosya
+    {
+        liste.Adlar[liste.Adet] = DosyaAdi::FromTruncated(girdi.Name.GetView());
+        ++liste.Adet;
+    }
+    std::sort(liste.Adlar.begin(), liste.Adlar.begin() + static_cast&lt;std::ptrdiff_t&gt;(liste.Adet),
+              [](const DosyaAdi&amp; sol, const DosyaAdi&amp; sag) {
+                  return std::lexicographical_compare(sol.data(), sol.data() + sol.size(), sag.data(),
+                                                      sag.data() + sag.size());
+              });
+}
+
+void ListeleVeYazdir(const char* baslik, DosyaListesi&amp; liste)
+{
+    Listele(liste);
+    std::printf("%s\n", baslik);
+    for (std::size_t i = 0; i &lt; liste.Adet; ++i) // ends: Adet
+    {
+        std::printf("  %.*s\n", static_cast&lt;int&gt;(liste.Adlar[i].size()), liste.Adlar[i].data());
+    }
+}
+
+void Temizle(DosyaListesi&amp; liste)
+{
+    Listele(liste);
+    for (std::size_t i = 0; i &lt; liste.Adet; ++i) // ends: Adet
+    {
+        static rt::FixedString&lt;rt::os::FileSystem::MaxPathLength&gt; yol;
+        yol.Clear();
+        static_cast&lt;void&gt;(yol.Append(Klasor));
+        static_cast&lt;void&gt;(yol.Append("/"));
+        static_cast&lt;void&gt;(yol.Append(liste.Adlar[i].GetView()));
+        static_cast&lt;void&gt;(rt::os::FileSystem::Remove(yol.GetView()));
+    }
+    static_cast&lt;void&gt;(rt::os::FileSystem::RemoveEmptyDirectory(Klasor));
+}
+
+// One round of measurements: eight position records and one state record. Record() copies and returns; the writer thread writes to the file.
+void NavigasyonKaydet(RecordManager&amp; kaydedici, ChannelId nav, std::uint32_t tur, unsigned&amp; filtrelenen)
+{
+    constexpr std::uint32_t TurBasinaKonum{8};
+    for (std::uint32_t i = 0; i &lt; TurBasinaKonum; ++i) // ends: TurBasinaKonum
+    {
+        const KonumKaydi konum{.EnlemMikroDerece = 39'925'000,
+                               .BoylamMikroDerece = 32'836'000,
+                               .YukseklikSantimetre = 93'800,
+                               .Sayac = (tur * TurBasinaKonum) + i};
+        std::array&lt;std::byte, sizeof(KonumKaydi)&gt; payload{};
+        std::memcpy(payload.data(), &amp;konum, sizeof(konum));
+        RT_ASSERT(kaydedici.Record(nav, Konum, payload).IsOk());
+    }
+    const std::array&lt;std::byte, 4&gt; durum{std::byte{1}, std::byte{0}, std::byte{0}, std::byte{0}};
+    const rt::Result&lt;RecordOutcome&gt; sonuc{kaydedici.Record(nav, Durum, durum)};
+    RT_ASSERT(sonuc.IsOk());
+    filtrelenen += sonuc.GetValue() == RecordOutcome::Filtered ? 1U : 0U;
+}
+
+// An image line is produced in place: first room is reserved in the buffer, the data is written there, then Commit().
+void GoruntuKaydet(RecordManager&amp; kaydedici, ChannelId goruntu, std::uint8_t deger)
+{
+    const rt::Result&lt;RecordSlot&gt; yer{kaydedici.Reserve(goruntu, RecordType{0}, GoruntuBoyu)};
+    RT_ASSERT(yer.IsOk() &amp;&amp; !yer.GetValue().IsEmpty());
+    std::memset(yer.GetValue().Data.data(), deger, yer.GetValue().Data.size());
+    RT_ASSERT(kaydedici.Commit(yer.GetValue()).IsOk());
+}
+
+// Waits until the writer thread has renamed the files (for example so that the output is always the same).
+void YenidenAdlandirmayiBekle(RecordManager&amp; kaydedici, ChannelId nav, ChannelId goruntu, std::size_t dosyaAdedi)
+{
+    constexpr int EnCokTur{5000};
+    for (int tur = 0; tur &lt; EnCokTur; ++tur) // ends: the files were renamed, or EnCokTur
+    {
+        const std::uint64_t adet{kaydedici.GetStats(nav).GetValue().FilesRenamed +
+                                 kaydedici.GetStats(goruntu).GetValue().FilesRenamed};
+        if (adet &gt;= dosyaAdedi)
+        {
+            return;
+        }
+        rt::os::ThisThread::SleepFor(1_ms);
+    }
+}
+
+void SayaclariYazdir(const char* kanal, const ChannelStats&amp; sayac)
+{
+    const std::uint64_t kayip{sayac.RecordsLost + sayac.RecordsDroppedOverflow};
+    std::printf("%s: accepted %llu, written %llu, filtered %llu, lost %llu, payload %llu bytes\n", kanal,
+                static_cast&lt;unsigned long long&gt;(sayac.RecordsAccepted),
+                static_cast&lt;unsigned long long&gt;(sayac.RecordsWritten),
+                static_cast&lt;unsigned long long&gt;(sayac.RecordsFiltered), static_cast&lt;unsigned long long&gt;(kayip),
+                static_cast&lt;unsigned long long&gt;(sayac.PayloadBytesWritten));
+    std::printf("%s: files %llu, renamed %llu\n", kanal,
+                static_cast&lt;unsigned long long&gt;(sayac.FilesCreated),
+                static_cast&lt;unsigned long long&gt;(sayac.FilesRenamed));
+}
+
+// The working part of the program: records, the time comes, records again; shows the file names in between.
+void Calis(rt::core::RecordSession&amp; oturum,
+           RecordManager&amp; kaydedici,
+           ChannelId nav,
+           ChannelId goruntu,
+           DosyaListesi&amp; dosyalar)
+{
+    unsigned filtrelenen{0};
+
+    // 4) Three rounds of recording. FlushAndWait() waits until the writer has written that channel to the file: it is here so that
+    //    the output of the example is defined; real code does not wait, the writer writes by itself with the threshold and FlushInterval.
+    for (std::uint32_t tur = 0; tur &lt; 3; ++tur) // ends: three rounds
+    {
+        NavigasyonKaydet(kaydedici, nav, tur, filtrelenen);
+        GoruntuKaydet(kaydedici, goruntu, static_cast&lt;std::uint8_t&gt;(tur));
+        RT_ASSERT(kaydedici.FlushAndWait(nav, 5_s).IsOk());
+        RT_ASSERT(kaydedici.FlushAndWait(goruntu, 5_s).IsOk());
+    }
+    ListeleVeYazdir("before the clock is set:", dosyalar);
+
+    // 5) GPS told the time; the fix was taken at the moment the session started. It is only written to the session: in its
+    //    next round the writer corrects the headers of the files and renames all of them.
+    oturum.SetUtcTime(rt::WallTime::FromCalendar(rt::CalendarTime{
+                          .Year = 2026, .Month = 11, .Day = 16, .Hour = 14, .Minute = 25, .Second = 30}),
+                      oturum.GetStartTime());
+    RT_ASSERT(kaydedici.FlushAll().IsOk()); // wakes the writer
+    YenidenAdlandirmayiBekle(kaydedici, nav, goruntu, dosyalar.Adet);
+
+    // 6) State records are switched off (type filter): Record() returns no error, it drops the record and says so.
+    RT_ASSERT(kaydedici.SetTypeEnabled(nav, Durum, false).IsOk());
+    for (std::uint32_t tur = 3; tur &lt; 5; ++tur) // ends: two rounds
+    {
+        NavigasyonKaydet(kaydedici, nav, tur, filtrelenen);
+        RT_ASSERT(kaydedici.FlushAndWait(nav, 5_s).IsOk());
+    }
+
+    // 7) Shutdown: what is left in the buffer is written, the headers are completed, the files are closed.
+    kaydedici.RequestStop();
+    kaydedici.Join();
+
+    ListeleVeYazdir("after the clock is set:", dosyalar);
+    SayaclariYazdir("nav", kaydedici.GetStats(nav).GetValue());
+    SayaclariYazdir("img", kaydedici.GetStats(goruntu).GetValue());
+    std::printf("Record() said Filtered %u times\n", filtrelenen);
+}
+
+} // namespace
+
+int main()
+{
+    // 0) The Logger: the recorder writes its events (chunk opened, file renamed, disk full ...) to the log too.
+    //    No adapter is added in the example: the lines go nowhere, and the output stays the same in every run.
+    static rt::core::Logger logger;
+    RT_ASSERT(logger.StartUp(rt::core::LoggerSettings{}).IsOk());
+    RT_ASSERT(logger.Start().IsOk());
+
+    // 1) The session: the time is not valid yet, the names are to be built from the device's counter. The log files use the same
+    //    session too; so the log and the recordings of one run carry the same timestamp.
+    GecenSure sayac;
+    static rt::core::RecordSession oturum;
+    RT_ASSERT(oturum
+                  .StartUp(rt::core::RecordSessionSettings{.IsUtcValidAtStart = false,
+                                                           .Naming = rt::core::UnsyncedNaming::ElapsedTime,
+                                                           .ElapsedTime = &amp;sayac})
+                  .IsOk());
+
+    // 2) The recorder: creates the directory, tests that it can be written, allocates the channel table. It is a large object:
+    //    it is not on the stack but static (or a member of the object that carries it).
+    static RecordManager kaydedici;
+    RT_ASSERT(
+        kaydedici.StartUp(RecordManagerSettings{.Session = &amp;oturum, .Directory = Klasor, .MaxChannels = 2}).IsOk());
+
+    // 3) The channels. nav: framed; position records carry sequence, timestamp and CRC, the other types only
+    //    a timestamp. A small chunk: the example is to produce several files. img: raw, every record 64 bytes, without a header.
+    static constexpr std::array&lt;TypeFields, 1&gt; NavAlanlari{
+        TypeFields{.Type = Konum, .Fields = RecordFields::Sequence | RecordFields::Timestamp | RecordFields::Crc}};
+    constexpr std::size_t BufferBoyu{1024};
+    constexpr std::uint64_t ChunkBoyu{1024};
+    static ChannelSettings navAyar;
+    navAyar.Prefix = "nav";
+    navAyar.TypeName = "nav";
+    navAyar.TypeFields = NavAlanlari;
+    navAyar.MaxRecordSize = 64;
+    navAyar.ChunkSize = ChunkBoyu;
+    navAyar.BufferSize = BufferBoyu;
+    static ChannelSettings goruntuAyar;
+    goruntuAyar.Prefix = "img";
+    goruntuAyar.TypeName = "img";
+    goruntuAyar.RecordFraming = Framing::Raw;
+    goruntuAyar.FixedRecordSize = GoruntuBoyu;
+    goruntuAyar.MaxRecordSize = GoruntuBoyu;
+    goruntuAyar.BufferSize = BufferBoyu;
+    const rt::Result&lt;ChannelId&gt; nav{kaydedici.AddChannel(navAyar)};
+    const rt::Result&lt;ChannelId&gt; goruntu{kaydedici.AddChannel(goruntuAyar)};
+    RT_ASSERT(nav.IsOk() &amp;&amp; goruntu.IsOk());
+    RT_ASSERT(kaydedici.Start().IsOk());
+
+    static DosyaListesi dosyalar;
+    Calis(oturum, kaydedici, nav.GetValue(), goruntu.GetValue(), dosyalar);
+    Temizle(dosyalar);
+    logger.RequestStop();
+    logger.Join();
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>before the clock is set:
+  img_ETI0004567890_unsynced.rec
+  nav_ETI0004567890_unsynced_c0000.rec
+  nav_ETI0004567890_unsynced_c0001.rec
+after the clock is set:
+  img_20261116T142530Z.rec
+  nav_20261116T142530Z_c0000.rec
+  nav_20261116T142530Z_c0001.rec
+nav: accepted 43, written 43, filtered 2, lost 0, payload 652 bytes
+nav: files 2, renamed 2
+img: accepted 3, written 3, filtered 0, lost 0, payload 192 bytes
+img: files 1, renamed 1
+Record() said Filtered 2 times</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The code that records (<code>NavigasyonKaydet</code>, <code>GoruntuKaydet</code>) does not know the file; the call of <code>SetUtcTime()</code> does not know the recorder either, it only writes to the session. All three files opened before the time was known were renamed. nav accepted 43 records: 40 positions and 3 state records from before the filter was switched off; the 2 state records after that returned <code>Filtered</code> and took no room at all. The payload of 652 bytes was split over two chunks, because every record takes room together with its header and a chunk cannot exceed 1024 bytes. <code>FlushAndWait()</code> and <code>YenidenAdlandirmayiBekle()</code> are only there so that the output is the same every time: real code does not wait.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · RecordManager · code: <code>Src/<wbr>RtExt/<wbr>RecordManager/<wbr>include/<wbr>rt/<wbr>ext/<wbr>recordmanager/<wbr>RecordManager.h</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: a channel's buffer with two halves (the same order as in src/StagingBuffer and src/Channel):
+// a half takes 4 records, FlushThreshold 0, overflow DropNewest.
+(function () {
+  const HALF = 4;
+  let fill, active, pending, sequence, accepted, dropped, written, due, note;
+  function reset() { fill = [0, 0]; active = 0; pending = false; sequence = 0; accepted = 0; dropped = 0; written = 0; due = false; note = "ready"; }
+  function other() { return 1 - active; }
+  function record() {
+    if (fill[active] === HALF) {
+      if (!pending) {            // the other half is empty: the full one is left to the writer, go on in the empty one
+        pending = true; active = other(); due = true;
+      } else {                   // both halves are full
+        ++sequence; ++dropped;
+        note = "Record() → Err::BufferFull (both halves are full); the sequence was used all the same";
+        return;
+      }
+    }
+    ++fill[active]; ++sequence; ++accepted;
+    note = "Record() → Accepted";
+    if (fill[active] === HALF) { due = true; note += "; the half is full: the writer was woken"; }
+  }
+  function writer() {
+    if (pending) {               // the waiting half first
+      written += fill[other()]; note = "writer: wrote the waiting half (" + fill[other()] + " records)"; fill[other()] = 0; pending = false;
+    } else if (fill[active] > 0) {   // otherwise the active half is swapped and written
+      const count = fill[active]; active = other(); written += count; fill[other()] = 0;
+      note = "writer: took the active half and wrote it (" + count + " records)";
+    } else { note = "writer: nothing to write"; }
+    due = pending || fill[active] === HALF;
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const box = document.getElementById("bHalves");
+    box.innerHTML = "";
+    [0, 1].forEach(function (index) {
+      const half = document.createElement("div");
+      const isPending = pending && index !== active;
+      half.className = "half" + (index === active ? " active" : "") + (isPending ? " waiting" : "");
+      let html = " <h4>half " + index + (index === active ? " · active" : isPending ? " · waits for the writer" : " · empty") + "</h4><div class=\"cells\">";
+      for (let i = 0; i < HALF; ++i) { html += '<div class="cell' + (i < fill[index] ? " used" : "") + '">' + (i < fill[index] ? "record" : "empty") + "</div>"; }
+      half.innerHTML = html + "</div>";
+      box.appendChild(half);
+    });
+    document.getElementById("bOut").innerHTML =
+      row("last operation", note) +
+      row("accepted · dropped · written", accepted + " · " + dropped + " · " + written) +
+      row("next sequence", sequence) +
+      row("request for the writer (Due)", due ? "yes" : "no");
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("bRecord", record);
+  on("bBurst", function () { for (let i = 0; i < 5; ++i) { record(); } });
+  on("bWriter", writer);
+  on("bReset", reset);
+  reset(); record(); record(); note = "two records were accepted"; render();
+})();
+</script>
+</body>
+</html>

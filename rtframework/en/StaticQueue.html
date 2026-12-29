@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · StaticQueue</title>
+<link rel="alternate" hreflang="tr" href="../StaticQueue.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0; min-height: 46px }
+.node { border: 1px solid var(--ok-line); background: var(--ok-bg); border-radius: 10px; padding: 7px 10px; font: 500 12px var(--mono); color: var(--dim) }
+.node b { display: block; font: 600 15px var(--mono); color: var(--strong) }
+.arrow { font: 500 14px var(--mono); color: var(--dim) }
+.emptylist { font: 500 13px var(--mono); color: var(--dim) }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; background: var(--bg2); font: 500 11.5px var(--mono); color: var(--dim); min-width: 0 }
+.slot.used { border-color: var(--ok-line) }
+.slot.front { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.cap { font: 500 12px var(--mono); color: var(--dim); margin-top: 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>StaticQueue<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · STATICQUEUE</div>
+  <h1>Work that waits its turn,<br><span class="grad">a queue of fixed capacity</span></h1>
+  <p class="lead"><code>rt::StaticQueue&lt;T, N&gt;</code> is a first-in, first-out queue of fixed capacity. The elements are inside the object; the heap is never used. When the queue is full, a new element is refused, and that is reported with an <code>rt::Status</code>: none of the waiting ones is lost. Both ends are open: urgent work can be added at the front, and the last one added can be taken back.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>O(1): every add and every take</span></div>
+    <div class="stat"><b data-count="2">0</b><span>open ends: front and back</span></div>
+    <div class="stat"><b data-count="0">0</b><span>losses: a full queue refuses</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations (in the run phase)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/container/StaticQueue.hpp</code> (header only), tests: <code>Src/RtBase/tests/container/StaticQueueTest.cpp</code>. Two types close to it: <a href="RingBuffer.html"><code>rt::RingBuffer</code></a>, which overwrites the oldest, and the lock-free <a href="SpscQueue.html"><code>rt::SpscQueue</code></a> between two threads.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub"><code>std::queue</code> allocates memory from the heap as it grows: the time is unknown, and so is what happens when memory runs out. In real-time code the upper bound of a queue must be known from the start, and the caller must see what happens when it is full.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ std::queue</span><span>unbounded, heap</span></div>
+<pre class="hl">std::queue&lt;Command&gt; commands;
+
+commands.push(command);   // may allocate from the heap
+                          // no limit: if the producer is fast
+                          // it grows until memory runs out</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::StaticQueue</span><span>bounded, no heap</span></div>
+<pre class="hl">#include &lt;rt/container/StaticQueue.hpp&gt;
+
+rt::StaticQueue&lt;Command, 16&gt; commands;
+
+RT_TRY(commands.PushBack(command));
+// if 16 commands are waiting: NoResources.
+// The result is [[nodiscard]]: it cannot be ignored.</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Add and take</button><button>Take in one step</button><button>Two ends</button><button>Looking and iterating</button><button>Cancel a waiting one</button><button>Capacity at start-up</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/StaticQueue.hpp&gt;
+
+rt::StaticQueue&lt;Command, MaxCommands&gt; commands;
+
+RT_TRY(commands.PushBack(command));             // copies or moves
+RT_TRY(commands.EmplaceBack(id, argument));     // constructs in place
+
+// Look first, then remove: the element is not copied
+while (!commands.empty())
+{
+    Execute(commands.GetFront());
+    commands.PopFront();
+}
+
+// Full queue: NoResources; nothing changes, and the value that would be moved is not touched.</pre></div>
+    <div class="tab">
+<pre class="hl">// Moves the element out and removes it. An empty queue is not an error: it returns false and out is not touched.
+Command command;
+while (commands.TryPopFront(command))
+{
+    Execute(command);
+}</pre></div>
+    <div class="tab">
+<pre class="hl">RT_TRY(commands.PushFront(stop));      // urgent: goes before those that wait and becomes the next one
+
+commands.PopBack();                    // take back the last one added
+Command&amp; newest = commands.GetBack();
+
+// GetFront, GetBack, PopFront and PopBack are a programming error on an empty queue (RT_ASSERT).</pre></div>
+    <div class="tab">
+<pre class="hl">const Command&amp; third = commands[2];    // 0 = the front (the next one); size() and above: RT_ASSERT
+
+for (const Command&amp; command : commands) // from front to back
+{
+    Log(command);
+}
+
+commands.size();          // waiting
+commands.GetFreeCount();  // free places
+commands.IsFull();
+commands.GetCapacity();
+commands.Clear();         // destroys all of them</pre></div>
+    <div class="tab">
+<pre class="hl">// No element leaves from the middle of the queue. If you need to cancel: the elements are in an rt::SlotMap,
+// and only their handles are in the queue.
+#include &lt;rt/container/SlotMap.hpp&gt;
+#include &lt;rt/container/StaticQueue.hpp&gt;
+
+rt::SlotMap&lt;Request, MaxRequests&gt; requests;
+rt::StaticQueue&lt;rt::Handle&lt;Request&gt;, MaxRequests&gt; waiting;
+
+// Add
+RT_TRY_ASSIGN(const rt::Handle&lt;Request&gt; handle, requests.Insert(request));
+RT_TRY(waiting.PushBack(handle));
+
+// Cancel: O(1). The handle takes up a place in the queue until its turn comes.
+requests.Remove(handle);
+
+// Consume: a handle the map no longer knows is skipped
+rt::Handle&lt;Request&gt; next;
+while (waiting.TryPopFront(next))
+{
+    if (Request* const request = requests.Find(next); request != nullptr)
+    {
+        Process(*request);
+        requests.Remove(next);
+    }
+}</pre></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicQueue&lt;Command&gt; commands;
+
+rt::Status Controller::StartUp(const Config&amp; config)
+{
+    RT_TRY(commands.StartUp(config.CommandCount));   // the only allocation is here
+    return rt::Ok();
+}
+// After StartUp() the same as rt::StaticQueue; no allocation in the run phase.
+// Adding before StartUp() is a programming error (RT_ASSERT).</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>If you need a queue that is kept sorted, or from whose middle elements are removed, use <a href="StaticList.html"><code>rt::StaticList</code></a>. If you only add at the end and access by index, <a href="StaticVector.html"><code>rt::StaticVector</code></a> is enough.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The elements are in a ring: the element after the end of the memory goes back to the start. The queue holds two numbers: the place of the front and the number of elements. When an element is taken, the others are not shifted; only the front moves on. Below is an <code>rt::StaticQueue&lt;int, 6&gt;</code>. It behaves the same as the C++ code.</p>
+  <div class="card">
+    <div class="fields">
+      <label>Value <input id="qValue" type="number" step="1" value="4"></label>
+    </div>
+    <div class="controls"><button class="btn pri" id="qBack">PushBack</button><button class="btn" id="qFront">PushFront</button><button class="btn" id="qPopFront">PopFront</button><button class="btn" id="qPopBack">PopBack</button><button class="btn" id="qClear">Clear</button><button class="btn" id="qReset">Reset</button></div>
+    <div class="cap">Queue order (front on the left: the next to be taken)</div>
+    <div class="chain" id="qChain"></div>
+    <div class="cap">Places in memory (the framed one: the front)</div>
+    <div class="slots" id="qSlots"></div>
+    <div class="out" id="qOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Addresses are fixed</h3>
+      <p class="sub" style="margin:0">An element stays where it was constructed; its address does not change until it is removed. So a type constructed with <code>EmplaceBack</code> does not have to be copyable or movable. Only <code>TryPopFront</code> needs move assignment.</p></div>
+    <div class="card"><h3>Any capacity will do</h3>
+      <p class="sub" style="margin:0">The capacity does not have to be a power of two, and all <code>N</code> places are used: the ring tells full from empty by the number of elements.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Look at the result of adding</h3><p class="sub" style="margin:0">A full queue is a normal condition: it returns <code>NoResources</code>. The caller decides what to do (report it upwards, count it, drop an old one). The result is <code>[[nodiscard]]</code>; ignoring it is a compile error.</p></div></div>
+    <div class="step"><div><h3>Check for empty before touching the ends</h3><p class="sub" style="margin:0"><code>GetFront</code>, <code>GetBack</code>, <code>PopFront</code> and <code>PopBack</code> are a programming error on an empty queue (<code>RT_ASSERT</code>). Where empty is normal, use <code>TryPopFront</code>.</p></div></div>
+    <div class="step"><div><h3>No adding or taking while iterating</h3><p class="sub" style="margin:0">Do not add elements to the queue or take them from it while iterating. Changing the content of an element is allowed.</p></div></div>
+    <div class="step"><div><h3>The queue is neither copied nor moved</h3><p class="sub" style="margin:0">Pass it by reference. Make the queue a member of a class; that class stays in place too.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>The queue is for a single thread; it has no lock. If an interrupt or another thread will add to it, this is not the type; you need <a href="SpscQueue.html"><code>rt::SpscQueue</code></a>.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>PushBack</code>, <code>PushFront</code>, <code>EmplaceBack</code>, <code>EmplaceFront</code></td><td class="yes">✓</td><td>O(1) plus <code>T</code>'s constructor; no heap.</td></tr>
+      <tr><td><code>PopFront</code>, <code>PopBack</code>, <code>TryPopFront</code></td><td class="yes">✓</td><td>O(1) plus <code>T</code>'s destructor (in <code>TryPopFront</code> also a move assignment).</td></tr>
+      <tr><td><code>GetFront</code>, <code>GetBack</code>, <code>operator[]</code>, counters</td><td class="yes">✓</td><td>A few integer operations; no division.</td></tr>
+      <tr><td>Iteration, <code>Clear</code></td><td class="mid">~</td><td>O(n): at most as many steps as the capacity.</td></tr>
+      <tr><td><code>DynamicQueue::StartUp</code></td><td class="no">✗</td><td>Allocates memory; only in the start-up phase.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why three separate types and not a parameter?</h3><div class="why"><p>Refusing when full and overwriting the oldest need different interfaces: in one, adding can fail, in the other it cannot. When the behaviour is in the name of the type, a reader of the code sees which one it is.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>PopFront</code> not return the element?</h3><div class="why"><p>Returning it needs a move at every take and leaves out types that cannot be moved. You look at it in place with <code>GetFront</code> and remove it with <code>PopFront</code>. For those who want one step there is <code>TryPopFront</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are both ends open?</h3><div class="why"><p>"Put this job first" and "take back the last one added" are common wishes, and in a ring they cost nothing. Instead of a separate double-ended type, the queue does both.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no ready-made queue with cancellation?</h3><div class="why"><p><a href="SlotMap.html">SlotMap</a> and a queue of handles do the same job with two ready-made parts (Usage, "Cancel a waiting one"). If the pattern becomes common, a separate type is added then.</p></div></div>
+  </div>
+  <div class="note"><b>ℹ</b><span>A queue with several producers: <a href="MpscQueue.html"><code>rt::MpscQueue</code></a>. Taking with a wait: <a href="MessageQueue.html"><code>rt::os::MessageQueue</code></a>.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">There is a queue for four commands. Three commands are added in order, an urgent <code>STOP</code> goes to the front, the fifth command is refused; then they are handled until the queue is empty.</p>
+  <div class="codehead"><span>StaticQueueExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A command queue: commands are handled in order of arrival, an urgent one goes to the front, and when it is full they are refused.
+#include &lt;rt/container/StaticQueue.hpp&gt;
+
+#include &lt;cstdio&gt;
+
+struct Command
+{
+    const char* Name;
+    int Argument;
+};
+
+rt::StaticQueue&lt;Command, 4&gt; commands;
+
+void Submit(const Command&amp; command)
+{
+    if (commands.PushBack(command).HasFailed()) // full: the queue does not change, the caller knows
+    {
+        std::printf("  REFUSED (queue full): %s\n", command.Name);
+    }
+}
+
+int main()
+{
+    Submit({"move", 10});
+    Submit({"rotate", 90});
+    Submit({"move", 25});
+
+    // The urgent command goes to the front of the queue.
+    static_cast&lt;void&gt;(commands.PushFront(Command{"STOP", 0}));
+
+    Submit({"rotate", 45}); // fifth command: no room
+    std::printf("waiting: %zu / %zu\n", commands.size(), commands.GetCapacity());
+
+    Command command{};
+    while (commands.TryPopFront(command)) // returns false when it is empty
+    {
+        std::printf("handling: %s %d\n", command.Name, command.Argument);
+    }
+    std::printf("is the queue empty: %s\n", commands.empty() ? "yes" : "no");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>  REFUSED (queue full): rotate
+waiting: 4 / 4
+handling: STOP 0
+handling: move 10
+handling: rotate 90
+handling: move 25
+is the queue empty: yes</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The full queue did not overwrite an old command, it refused the new one, and the caller learned that from the <code>Status</code>. <code>PushFront</code> put the urgent command at the head of the queue. If you want to overwrite old data, the type you are looking for is <code>rt::RingBuffer</code>.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · StaticQueue · code: <code>Src/RtBase/include/rt/container/StaticQueue.hpp</code> · <a href="index.html">All components</a></footer>
+
+<script>
+"use strict";
+// Model: rt::StaticQueue<int, 6>. The same behaviour as detail/Ring.hpp: a front and a count.
+(function () {
+  const CAPACITY = 6;
+  let cells, front, count, lastNote;
+  function reset() { cells = new Array(CAPACITY).fill(null); front = 0; count = 0; lastNote = "ready"; }
+  function place(index) { const untilEnd = CAPACITY - front; return index < untilEnd ? front + index : index - untilEnd; }
+  function readValue() {
+    const value = Math.trunc(Number(document.getElementById("qValue").value));
+    return Number.isFinite(value) ? value : 0;
+  }
+  function bump() { document.getElementById("qValue").value = readValue() + 1; }
+  function pushBack() {
+    const value = readValue();
+    if (count === CAPACITY) { lastNote = "PushBack(" + value + ") → NoResources (queue full)"; return; }
+    cells[place(count)] = value; ++count; bump();
+    lastNote = "PushBack(" + value + ") → Ok";
+  }
+  function pushFront() {
+    const value = readValue();
+    if (count === CAPACITY) { lastNote = "PushFront(" + value + ") → NoResources (queue full)"; return; }
+    front = front === 0 ? CAPACITY - 1 : front - 1;
+    cells[front] = value; ++count; bump();
+    lastNote = "PushFront(" + value + ") → Ok";
+  }
+  function popFront() {
+    if (count === 0) { lastNote = "PopFront: empty queue, programming error (RT_ASSERT)"; return; }
+    lastNote = "PopFront: " + cells[front] + " came out";
+    cells[front] = null; front = front + 1 === CAPACITY ? 0 : front + 1; --count;
+  }
+  function popBack() {
+    if (count === 0) { lastNote = "PopBack: empty queue, programming error (RT_ASSERT)"; return; }
+    const last = place(count - 1);
+    lastNote = "PopBack: " + cells[last] + " came out";
+    cells[last] = null; --count;
+  }
+  function clear() { while (count > 0) { popFront(); } front = 0; lastNote = "Clear: queue empty"; }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const chain = document.getElementById("qChain");
+    chain.innerHTML = "";
+    if (count === 0) { chain.innerHTML = '<span class="emptylist">empty queue</span>'; }
+    for (let index = 0; index < count; ++index) {
+      if (index > 0) { const arrow = document.createElement("span"); arrow.className = "arrow"; arrow.textContent = "←"; chain.appendChild(arrow); }
+      const node = document.createElement("div");
+      node.className = "node";
+      node.innerHTML = "<b></b>";
+      node.querySelector("b").textContent = cells[place(index)];
+      node.appendChild(document.createTextNode("[" + index + "]" + (index === 0 ? " front" : "") + (index === count - 1 ? " back" : "")));
+      chain.appendChild(node);
+    }
+    const box = document.getElementById("qSlots");
+    box.innerHTML = "";
+    cells.forEach(function (value, index) {
+      const cell = document.createElement("div");
+      cell.className = "slot" + (value !== null ? " used" : "") + (index === front ? " front" : "");
+      cell.textContent = "place " + index + " · " + (value !== null ? value : "empty");
+      box.appendChild(cell);
+    });
+    document.getElementById("qOut").innerHTML =
+      row("last operation", lastNote) +
+      row("size() · GetFreeCount() · IsFull()", count + " · " + (CAPACITY - count) + " · " + (count === CAPACITY)) +
+      row("GetFront() · GetBack()", count ? cells[front] + " · " + cells[place(count - 1)] : "empty queue: RT_ASSERT") +
+      row("place of the front", front);
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("qBack", pushBack); on("qFront", pushFront); on("qPopFront", popFront); on("qPopBack", popBack); on("qClear", clear); on("qReset", function () { reset(); document.getElementById("qValue").value = 1; });
+  reset();
+  [1, 2, 3].forEach(function (value) { document.getElementById("qValue").value = value; pushBack(); });
+  lastNote = "three elements added"; render();
+})();
+</script>
+</body>
+</html>

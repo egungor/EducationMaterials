@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RtFramework · Duration and TimePoint</title>
+<link rel="alternate" hreflang="tr" href="../Duration.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.fields input, .fields select { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.result { font: 600 15px var(--mono); color: var(--strong); white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; background: var(--bg2); margin: 8px 0 }
+.ticks { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0 4px }
+.tick { width: 26px; height: 18px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg2) }
+.tick.full { border-color: var(--ok-line); background: var(--ok-bg) }
+.tick.part { border-color: var(--busy-line); background: var(--ok-bg) }
+.tickmore { font: 500 12px var(--mono); color: var(--dim); align-self: center }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>Duration<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · DURATION / TIMEPOINT</div>
+  <h1>A duration and a point in time,<br><span class="grad">with the unit in the type</span></h1>
+  <p class="lead"><code>rt::Duration</code> is a span of time (a timeout, a period, the difference between two points). <code>rt::TimePoint</code> is a point on the monotonic clock (a deadline, a start time). Both hold a single 64-bit number of nanoseconds. A bare number does not pass for a duration: <code>Receive(5)</code> does not compile, <code>Receive(5_ms)</code> does. The arithmetic does not overflow, it stays at the extreme value.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="8">0</b><span>bytes: both types</span></div>
+    <div class="stat"><b data-count="1">0</b><span>ns resolution</span></div>
+    <div class="stat"><b data-count="292">0</b><span>years: range in both directions</span></div>
+    <div class="stat"><b data-count="0">0</b><span>overflows: the result stays at the end of the range</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/time/Duration.h</code>, <code>TimePoint.h</code>, <code>Chrono.hpp</code> (header only), tests: <code>Src/RtBase/tests/time/</code>. These are value types only: the clock that gives "now" is <a href="MonotonicClock.html"><code>rt::os::MonotonicClock</code></a>, calendar time is <a href="WallTime.html"><code>rt::WallTime</code></a>. A fake clock for tests is at the <span class="soon">DESIGN</span> stage.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">A duration passed as an integer loses its unit. <code>std::chrono</code> keeps the unit, but every unit is a separate template type, its arithmetic overflows silently, and its clock has not been verified on all targets.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ integer</span><span>unit in the name, error at run time</span></div>
+<pre class="hl">bool Receive(std::uint32_t timeoutMsec);
+
+Receive(5000);          // 5 s or 5000 us?
+Receive(periodUsec);    // compiles; waits 1000 times too long
+
+std::uint32_t left = deadlineMsec - nowMsec;
+// if the time has passed: waits 4 billion ms</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::Duration</span><span>unit in the type, error at compile time</span></div>
+<pre class="hl">#include &lt;rt/time/Duration.h&gt;
+using namespace rt::literals;
+
+bool Receive(rt::Duration timeout);
+
+Receive(5_s);
+Receive(period);        // carries its own unit
+// Receive(5000);       // does not compile
+
+const rt::Duration left{deadline - now};
+// negative if the time has passed: "do not wait, try once"</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <p class="sub"><code>5_ms</code> for a constant, a named function to build it from a variable.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Building</button><button>Reading and rounding</button><button>Deadline</button><button>Infinite</button><button>Text</button><button>std::chrono</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/time/Duration.h&gt;
+
+using namespace rt::literals;    // only in a .cpp file
+
+const rt::Duration timeout{5_ms};                   // _ns _us _ms _s _min _h
+const rt::Duration period{rt::Duration::FromMicroseconds(config.periodUsec)};
+const rt::Duration travel{rt::Duration::FromSeconds(distanceM / speedMps)};  // double: seconds only
+
+const rt::Duration total{timeout + 500_us};         // 5.5 ms
+const rt::Duration window{period * 4};
+const std::int64_t cycleCount{1_s / period};        // how many periods in one second
+
+// rt::Duration wrong{5};        // does not compile: no unit
+// const auto age = 3'000'000_h; // does not compile: outside the range (292 years)</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Duration elapsed{1900_us};
+
+elapsed.GetNanoseconds();     // 1'900'000: lossless
+elapsed.GetMilliseconds();    // 1: truncates towards zero
+elapsed.GetSecondsAsDouble(); // 0.0019: for physical calculations
+
+// Rounding is written explicitly. A timeout is rounded up to the tick: the wait does not end early.
+const rt::Duration tick{500_us};
+const rt::Duration wait{(700_us).RoundUp(tick)};    // 1 ms
+const std::int64_t tickCount{wait / tick};          // 2
+
+(700_us).RoundDown(tick);     // 500 us
+(-700_us).RoundDown(tick);    // -1 ms</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/time/TimePoint.h&gt;
+
+// now: the point given by the clock (rt::os::MonotonicClock::Now())
+const rt::TimePoint deadline{now + 20_ms};
+
+// ... later, with a new "now"
+const rt::Duration remaining{deadline - now};  // TimePoint - TimePoint = Duration
+if (remaining &lt;= rt::Duration::Zero())
+{
+    return Err::Timeout;   // time is up: the module's own error code (of the kind rt::ErrKind::Timeout)
+}
+
+if (now &gt;= deadline) { /* another way to write the same question */ }
+
+// deadline + now;                    // does not compile: two points have no sum
+// rt::TimePoint point{20_ms};        // does not compile: a duration is not a point</pre></div>
+    <div class="tab">
+<pre class="hl">// "Wait without a limit" is a value: the largest duration.
+queue.Receive(rt::Duration::Infinite());
+
+// No special case is needed: the sum saturates.
+const rt::TimePoint deadline{now + timeout};   // if the timeout is infinite: TimePoint::Max()
+if (deadline.IsNever()) { /* never expires */ }
+
+timeout.IsInfinite();                          // true only for Infinite()
+(rt::Duration::Infinite() - 5_ms).IsInfinite(); // false: but still 292 years</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+
+rt::FixedString&lt;63&gt; line;
+rt::TextBuilder text{line};
+text &lt;&lt; "t=" &lt;&lt; now &lt;&lt; " cycle=" &lt;&lt; elapsed &lt;&lt; " left=" &lt;&lt; remaining;
+// "t=12.345678s cycle=1.9ms left=-250us"
+
+// Duration: lossless, in the largest unit that fits  ->  0s  250us  1.5ms  2.004s  7200s  inf
+// TimePoint: seconds, six digits (truncated)         ->  12.345678s  never
+
+// Your own format: write the number yourself
+text &lt;&lt; rt::Dec(elapsed.GetMicroseconds(), 8) &lt;&lt; "us";</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/time/Chrono.hpp&gt;
+
+// Only at the border with code that speaks nothing but std::chrono; inside the framework a duration is an rt::Duration.
+const rt::Duration timeout{rt::FromChrono(std::chrono::milliseconds(5))};
+
+const auto native = rt::ToChrono&lt;std::chrono::microseconds&gt;(timeout);  // 5000 us
+
+// Both directions saturate; Infinite() always becomes the target type's max() value.
+rt::ToChrono&lt;std::chrono::milliseconds&gt;(rt::Duration::Infinite());      // milliseconds::max()</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>An integer field that comes from the configuration keeps the unit in its name (<code>periodUsec</code>); it becomes an <code>rt::Duration</code> in the first line where it enters the code, and never goes back to an integer.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">Both types hold a single <code>std::int64_t</code> number of nanoseconds. Choose a timeout below: see what the number is, how it is written, how it is rounded to the tick and where the deadline falls. The results are the same as those of the C++ code.</p>
+  <div class="card">
+<pre class="hl">const rt::Duration timeout{/* the value below */};
+const rt::Duration wait{timeout.RoundUp(tick)};
+const rt::TimePoint deadline{now + timeout};</pre>
+    <div class="fields">
+      <label>timeout <input id="dValue" type="number" step="1" value="700"></label>
+      <label>unit <select id="dUnit"><option value="1">_ns</option><option value="1000" selected>_us</option><option value="1000000">_ms</option><option value="1000000000">_s</option><option value="60000000000">_min</option><option value="3600000000000">_h</option><option value="inf">Infinite()</option></select></label>
+      <label>tick (us) <input id="dTick" type="number" min="1" step="1" value="500"></label>
+      <label>now (ms, since the clock's zero) <input id="dNow" type="number" min="0" step="1" value="12345"></label>
+    </div>
+    <div class="result" id="dResult"></div>
+    <div class="ticks" id="dTicks"></div>
+    <div class="out" id="dOut"></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Saturating arithmetic</h3>
+      <p class="sub" style="margin:0">Every addition, subtraction and multiplication first checks whether the result fits. If it does not, the result is <code>Max()</code> or <code>Min()</code>. Signed overflow is undefined behaviour in C++; here it never occurs. Set the unit above to <code>_h</code> and try a large number.</p></div>
+    <div class="card"><h3>Typed operations</h3>
+      <p class="sub" style="margin:0"><code>TimePoint − TimePoint = Duration</code>, <code>TimePoint ± Duration = TimePoint</code>, <code>Duration ± Duration</code>, <code>Duration × number</code>, <code>Duration / number</code>, <code>Duration / Duration = number</code>, <code>Duration % Duration</code>. Every other combination is a compile error.</p></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>A duration or a point does not travel as an integer</h3><p class="sub" style="margin:0">A function parameter, a member and a message field are an <code>rt::Duration</code> or an <code>rt::TimePoint</code>. <code>std::chrono</code> is used only when a value goes to a standard function.</p></div></div>
+    <div class="step"><div><h3>Zero or negative timeout: try once</h3><p class="sub" style="margin:0">Every function that takes a timeout reads zero and below as "do not wait, try now". You do not have to correct the result of <code>deadline - now</code> with <code>max(…, 0)</code>.</p></div></div>
+    <div class="step"><div><h3>A wait is rounded up to the tick</h3><p class="sub" style="margin:0">The operating system counts in ticks (500 µs on the custom OS). A wait does not end earlier than asked: <code>RoundUp(tick)</code>. This rounding is done in RtOs, just before the system call; the value itself stays in nanoseconds.</p></div></div>
+    <div class="step"><div><h3>TimePoint is the monotonic clock only</h3><p class="sub" style="margin:0">Its zero is unspecified (in practice, system boot). Only differences and comparisons have a meaning. Do not keep it across a restart, send it to another process or read it as a date.</p></div></div>
+    <div class="step"><div><h3>A saturated value looks valid</h3><p class="sub" style="margin:0">A calculation that overflows gives no error, it stays at the end of the range. Where that matters, ask: <code>IsInfinite()</code>, <code>IsNever()</code>.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Three cases that are programming errors stop in <code>RT_ASSERT</code>: division by zero (<code>/</code>, <code>%</code>), rounding to a zero or negative unit, <code>FromSeconds(NaN)</code>.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Constants (<code>5_ms</code>)</td><td class="yes">✓</td><td>Computed at compile time; no cost at run time.</td></tr>
+      <tr><td>Addition, subtraction, comparison</td><td class="yes">✓</td><td>A few instructions; no heap, no system call.</td></tr>
+      <tr><td>Multiplication, division, <code>From…</code>, <code>Get…</code>, <code>RoundUp</code></td><td class="yes">✓</td><td>O(1); contains one 64-bit division.</td></tr>
+      <tr><td>The same, on a 32-bit target</td><td class="mid">~</td><td>64-bit division is done in software: constant but slow. Move the unit conversion out of a tight loop.</td></tr>
+      <tr><td><code>text &lt;&lt; duration</code>, <code>text &lt;&lt; point</code></td><td class="yes">✓</td><td>At most 22 characters and about 30 divisions; no heap and no locale.</td></tr>
+      <tr><td><code>FromChrono</code>, <code>ToChrono</code></td><td class="yes">✓</td><td>The same saturating arithmetic; does not read a clock.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">The reasons in short: why it is like this and not some other way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why not <code>std::chrono</code>?</h3><div class="why"><p>Every interface needs one concrete type: a template cannot be used in a virtual function or a message field. <code>std::chrono</code> arithmetic overflows silently. <code>steady_clock</code> has not been verified on every target toolchain. The conversion exists in both directions (<code>Chrono.hpp</code>), as between <code>rt::Span</code> and <code>std::span</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why signed nanoseconds?</h3><div class="why"><p>A negative duration is a real value: the time left to a deadline that has passed, the delay of a periodic task. Nanoseconds match <code>clock_gettime</code> without loss. Counting in the platform's ticks was rejected: the same number would mean something else on every platform.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why saturate and not <code>RT_ASSERT</code>?</h3><div class="why"><p>In practice an overflow comes from two places: a calculation with "infinite" and a very large number from outside. Neither deserves to stop the system. Thanks to saturation, <code>now + Infinite()</code> becomes "never" by itself.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is "infinite" not a type of its own?</h3><div class="why"><p>A separate <code>Timeout</code> type would put a second type into every interface; separate functions (<code>Receive()</code> / <code>ReceiveFor()</code>) would force code that passes a timeout on to write an <code>if</code> everywhere. One value, one signature.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why only a monotonic point?</h3><div class="why"><p>The wall clock moves forwards and backwards; a timeout measured with it may never expire. Separate types turn mixing them up into a compile error. Calendar time is a type of its own: <a href="WallTime.html"><code>rt::WallTime</code></a>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why both <code>5_ms</code> and a named function?</h3><div class="why"><p>The suffix is readable for a constant, a named function is needed to build from a variable. The suffixes are in the namespace <code>rt::literals</code> and are computed at compile time; a constant outside the range does not compile.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> a fake clock for tests.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">A task with a 20 ms period finishes at 23.4 ms. The program computes the deadline, the delay, the wait rounded to the clock tick and what the "infinite" value does.</p>
+  <div class="codehead"><span>DurationExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Compute the deadlines and the delay of a task with a 20 ms period.
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;cstdio&gt;
+
+using namespace rt::literals; // to be able to write 20_ms, 1_s (only in a .cpp file)
+
+void Print(const char* label, rt::Duration value)
+{
+    rt::FixedString&lt;32&gt; text;
+    rt::TextBuilder builder{text};
+    builder &lt;&lt; value;
+    std::printf("%s %s\n", label, text.GetCString());
+}
+
+int main()
+{
+    const rt::Duration period = 20_ms;
+    const rt::Duration tick = 1_ms; // the operating system's clock tick
+
+    // In reality rt::os::MonotonicClock::Now(); we build it by hand so that the output is always the same.
+    const rt::TimePoint start = rt::TimePoint::FromSinceEpoch(5_s);
+    const rt::TimePoint deadline = start + period; // point + duration = point
+    const rt::TimePoint finished = start + 23_ms + 400_us;
+
+    const rt::Duration lateness = finished - deadline; // point - point = duration
+    Print("period               :", period);
+    Print("delay                :", lateness);
+    Print("had it ended early   :", (start + 15_ms) - deadline); // a negative duration is a real value
+
+    // Round the wait up to the clock tick: never wake up early.
+    Print("2.3 ms, to the tick  :", (2_ms + 300_us).RoundUp(tick));
+
+    std::printf("periods in 1 second  : %lld\n", static_cast&lt;long long&gt;(1_s / period));
+    std::printf("10 periods           : %lld ms\n", static_cast&lt;long long&gt;((period * 10).GetMilliseconds()));
+
+    // "Wait forever" is a special value; the arithmetic does not overflow, it saturates.
+    const rt::Duration forever = rt::Duration::Infinite();
+    Print("infinite + 1 hour    :", forever + 1_h);
+    std::printf("is it infinite       : %s\n", (forever + 1_h).IsInfinite() ? "yes" : "no");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>period               : 20ms
+delay                : 3.4ms
+had it ended early   : -5ms
+2.3 ms, to the tick  : 3ms
+periods in 1 second  : 50
+10 periods           : 200 ms
+infinite + 1 hour    : inf
+is it infinite       : yes</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The units are in the type: <code>point + duration = point</code>, <code>point - point = duration</code>; adding two points does not compile. Finishing early is a negative duration, not an error. <code>RoundUp</code> rounds the wait up to the tick: the task never wakes up early.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Duration / TimePoint · code: <code>Src/RtBase/include/rt/time/</code> · <a href="index.html">All components</a></footer>
+
+<script>
+"use strict";
+// Model: rt::Duration and rt::TimePoint, 64-bit signed nanoseconds. The same results as Duration.h / TimePoint.h.
+(function () {
+  const MAX = 9223372036854775807n, MIN = -9223372036854775808n;
+  function saturate(value) { return value > MAX ? MAX : (value < MIN ? MIN : value); }
+  function readInt(id, fallback) {
+    const text = document.getElementById(id).value.trim();
+    return /^-?\d{1,30}$/.test(text) ? BigInt(text) : fallback;
+  }
+  function durationText(ns) {             // Duration::FormatTo
+    if (ns === MAX) { return "inf"; }
+    if (ns === MIN) { return "-inf"; }
+    const magnitude = ns < 0n ? -ns : ns;
+    let unit = 1000000000n, digits = 9, suffix = "s";
+    if (magnitude !== 0n && magnitude < 1000n) { unit = 1n; digits = 0; suffix = "ns"; }
+    else if (magnitude !== 0n && magnitude < 1000000n) { unit = 1000n; digits = 3; suffix = "us"; }
+    else if (magnitude !== 0n && magnitude < 1000000000n) { unit = 1000000n; digits = 6; suffix = "ms"; }
+    let text = (ns < 0n ? "-" : "") + (magnitude / unit).toString();
+    const fraction = magnitude % unit;
+    if (fraction !== 0n) { text += "." + fraction.toString().padStart(digits, "0").replace(/0+$/, ""); }
+    return text + suffix;
+  }
+  function pointText(ns) {                // TimePoint::FormatTo
+    if (ns === MAX) { return "never"; }
+    const magnitude = ns < 0n ? -ns : ns;
+    return (ns < 0n ? "-" : "") + (magnitude / 1000000000n).toString() + "." +
+      ((magnitude % 1000000000n) / 1000n).toString().padStart(6, "0") + "s";
+  }
+  function roundUp(ns, unit) {            // Duration::RoundUp
+    const remainder = ns % unit;          // BigInt: the sign is the dividend's, as in C++
+    return remainder > 0n ? saturate(ns - remainder + unit) : ns - remainder;
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const unitText = document.getElementById("dUnit").value;
+    const isInfinite = unitText === "inf";
+    document.getElementById("dValue").disabled = isInfinite;
+    const timeout = isInfinite ? MAX : saturate(readInt("dValue", 0n) * BigInt(unitText));
+    let tickUs = readInt("dTick", 500n);
+    if (tickUs < 1n) { tickUs = 1n; }
+    const tick = saturate(tickUs * 1000n);
+    let nowMs = readInt("dNow", 0n);
+    if (nowMs < 0n) { nowMs = 0n; }
+    const now = saturate(nowMs * 1000000n);
+
+    const wait = roundUp(timeout, tick);
+    const tickCount = wait / tick;
+    const deadline = saturate(now + timeout);
+    const tries = timeout <= 0n;
+
+    document.getElementById("dResult").textContent =
+      "text << timeout   ->  " + durationText(timeout) + "\n" +
+      "text << deadline  ->  " + pointText(deadline);
+
+    let ticks = "";
+    if (!tries && wait !== MAX) {
+      const shown = tickCount > 24n ? 24 : Number(tickCount);
+      const exact = timeout % tick === 0n;
+      for (let i = 0; i < shown; ++i) {
+        const last = BigInt(i) === tickCount - 1n;
+        ticks += '<span class="tick ' + (last && !exact ? "part" : "full") + '"></span>';
+      }
+      if (tickCount > 24n) { ticks += '<span class="tickmore">… ' + tickCount.toString() + " ticks in total</span>"; }
+    }
+    document.getElementById("dTicks").innerHTML = ticks;
+
+    document.getElementById("dOut").innerHTML =
+      row("GetNanoseconds()", timeout.toString()) +
+      row("GetMilliseconds() · GetSeconds()", (timeout / 1000000n).toString() + " · " + (timeout / 1000000000n).toString()) +
+      row("IsInfinite() · IsNegative()", (timeout === MAX) + " · " + (timeout < 0n)) +
+      row("as a timeout", tries ? "do not wait, try once" : (timeout === MAX ? "wait without a limit" : "wait")) +
+      row("RoundUp(tick)", durationText(wait)) +
+      row("RoundUp(tick) / tick", wait === MAX ? "—" : tickCount.toString() + " ticks") +
+      row("deadline.IsNever()", String(deadline === MAX)) +
+      row("deadline - now", durationText(saturate(deadline - now)));
+  }
+  ["dValue", "dUnit", "dTick", "dNow"].forEach(function (id) { document.getElementById(id).oninput = render; });
+  render();
+})();
+</script>
+</body>
+</html>
