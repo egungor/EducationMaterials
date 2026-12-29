@@ -4,10 +4,11 @@ Oyunlar, etkileşimli eğitim sayfaları ve yazılım dokümanları. Hepsi stati
 
 | Yol | İçerik |
 |---|---|
-| `index.html` | Ana sayfa: Oyun, Eğitim ve Dokümantasyon düğmeleri |
+| `index.html` | Ana sayfa: Oyun, Eğitim, Dokümantasyon ve Çizgi Film düğmeleri |
 | `oyun/` | Oyun sayfası; `poyraz/` (Poyraz Mahjong), `nerd-meltdown/` ve `puf/` (Püf!) oyunları, hepsi telefona kurulabilen PWA |
 | `egitim/` | Eğitim sayfası: `ew-lab-pwa/` içindeki sayfalara bağlantı verir |
 | `dokuman/` | Dokümantasyon sayfası: `rtframework/` ve `supervisor/` bağlantılarını verir |
+| `cizgi-film/` | Can Çizdi, Canlandı: filmlerin bağlantıları ve konuşan karakterler (tek sayfa, kendi biçimi var; `stil.css` ya da `site.js` değişince `index.html` içindeki `?v=` sayısını artırın) |
 | `ortak/` | Bu sayfaların ortak biçimi (`site.css`) ve açık / koyu tema düğmesi (`tema.js`) |
 | `ew-lab-pwa/` | EW Lab: Elektronik Harp Akademisi (telefona kurulabilen PWA) ve `PDW.html` eğitim sayfası |
 | `rtframework/` | RtFramework C++ bileşen dokümanları (`index.html` hepsini listeler) |
