@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<meta name="doc-version" content="1.1" data-date="2026-12-29">
 <title>RtFramework · Logger</title>
 <link rel="alternate" hreflang="tr" href="../Logger.html">
 <link rel="stylesheet" href="../Assets/RtDoc.css">
@@ -35,9 +35,9 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
 <section id="why">
   <div class="eyebrow">01 · PROBLEM</div>
   <h2>What problem does it solve?</h2>
-  <p class="sub">Writing a log must not slow down the thread that logs. In the old design the text was built in the calling thread and every line woke the Logger's thread: about 8 µs per call when measured. Besides, every class carried its unit and object ID by hand. In the new design the calling thread only copies the raw bytes of the arguments into a lock-free queue (about 0.1 µs); the Logger's own thread builds the text. The names come from the build and from the file name.</p>
+  <p class="sub">Writing a log must not slow down the thread that logs. In the usual design the text is built in the calling thread and every line wakes the log thread: about 8 µs per call when measured. Besides, every class carries its unit and object ID by hand. With <code>rt::core::Logger</code> the calling thread only copies the raw bytes of the arguments into a lock-free queue (about 0.1 µs); the Logger's own thread builds the text. The names come from the build and from the file name.</p>
   <div class="grid g2">
-    <div class="bad"><div class="codehead"><span>✗ The old design</span><span>about 8 µs per call</span></div>
+    <div class="bad"><div class="codehead"><span>✗ the usual design</span><span>about 8 µs per call</span></div>
 <pre class="hl">// Every class carries its IDs; it is easy to write a wrong one.
 LOG_INFO(UNIT_COMM_MANAGER, OBJ_TCP_SERVER,
          "client connected: %s port %d",
@@ -277,7 +277,7 @@ void OnFault(const rt::FaultInfo&amp; fault)
     <div class="card dec"><span class="plus">+</span><h3>Why are calls dropped when the queue is full?</h3><div class="why"><p>Making an RT thread wait because of a log is worse than losing a line. The loss is not hidden: it is counted, and the Logger reports it with a line of its own. There is room reserved for Warning and Error.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why a single Logger thread?</h3><div class="why"><p>A thread per adapter would complicate the order of the lines between the adapters and the memory. With a single thread every adapter sees the same lines in the same order; the price is that a slow adapter keeps the others waiting.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why is the time read as monotonic in the calling thread?</h3><div class="why"><p>Reading the monotonic clock is cheap, and it does not go back. The conversion to calendar time (and the UTC offset) is done in the Logger's thread; the lines are written in the order of the calls and with the time of the call.</p></div></div>
-    <div class="card dec"><span class="plus">+</span><h3>Why are there no Test and Fatal levels?</h3><div class="why"><p>What the Test level was for in the old design is not known. A program that has to stop does so through <code>RT_ASSERT</code> and the fault handler; from there <code>Logger::WriteNow</code> is called.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no Fatal level?</h3><div class="why"><p>A program that has to stop does so through <code>RT_ASSERT</code> and the fault handler; from there <code>Logger::WriteNow</code> is called.</p></div></div>
   </div>
   <div class="pending"><b>⚠</b><span><b>Not there yet:</b> reading the configuration and decoding a network command (they stay in the application). Not measured yet on the POSIX-based custom OS and on Windows.</span></div>
 </section>

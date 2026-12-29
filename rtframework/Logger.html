@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<meta name="doc-version" content="1.1" data-date="2026-12-29">
 <title>RtFramework · Logger</title>
 <link rel="alternate" hreflang="en" href="en/Logger.html">
 <link rel="stylesheet" href="Assets/RtDoc.css">
@@ -35,9 +35,9 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
 <section id="why">
   <div class="eyebrow">01 · PROBLEM</div>
   <h2>Hangi sorunu çözüyor?</h2>
-  <p class="sub">Log yazmak, log'layan thread'i yavaşlatmamalı. Eski yapıda metin çağıran thread'de kuruluyor ve her satır Logger'ın thread'ini uyandırıyordu: ölçümde çağrı başına yaklaşık 8 µs. Ayrıca her sınıf kendi unit ve object ID'sini elle taşıyordu. Yeni yapıda çağıran thread yalnızca argümanların ham byte'larını lock-free bir queue'ya kopyalar (yaklaşık 0,1 µs); metni Logger'ın kendi thread'i kurar. Adlar build'den ve dosya adından gelir.</p>
+  <p class="sub">Log yazmak, log'layan thread'i yavaşlatmamalı. Alışılmış yapıda metin çağıran thread'de kurulur ve her satır log thread'ini uyandırır: ölçümde çağrı başına yaklaşık 8 µs. Ayrıca her sınıf kendi unit ve object ID'sini elle taşır. <code>rt::core::Logger</code>'da çağıran thread yalnızca argümanların ham byte'larını lock-free bir queue'ya kopyalar (yaklaşık 0,1 µs); metni Logger'ın kendi thread'i kurar. Adlar build'den ve dosya adından gelir.</p>
   <div class="grid g2">
-    <div class="bad"><div class="codehead"><span>✗ Eski yapı</span><span>çağrı başına ~8 µs</span></div>
+    <div class="bad"><div class="codehead"><span>✗ alışılmış yapı</span><span>çağrı başına ~8 µs</span></div>
 <pre class="hl">// Her sınıf ID'lerini taşır; yanlış yazmak kolay.
 LOG_INFO(UNIT_COMM_MANAGER, OBJ_TCP_SERVER,
          "client connected: %s port %d",
@@ -277,7 +277,7 @@ void OnFault(const rt::FaultInfo&amp; fault)
     <div class="card dec"><span class="plus">+</span><h3>Neden dolu queue'da çağrı atılıyor?</h3><div class="why"><p>Log yüzünden bir RT thread'i bekletmek, bir satırı kaybetmekten kötüdür. Kayıp gizlenmez: sayılır ve Logger kendi satırıyla bildirir. Warning ve Error için yer ayrılır.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden tek Logger thread'i?</h3><div class="why"><p>Adapter başına thread, adapter'lar arasında satır sırasını ve belleği karmaşıklaştırır. Tek thread'de her adapter aynı satırları aynı sırayla görür; bedeli, yavaş bir adapter'ın diğerlerini bekletmesidir.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden zaman çağıran thread'de monotonic okunuyor?</h3><div class="why"><p>Monotonic clock okumak ucuzdur ve geri gitmez. Takvim zamanına çevirme (ve UTC farkı) Logger'ın thread'inde yapılır; satırlar çağrı sırasıyla ve çağrı anının zamanıyla yazılır.</p></div></div>
-    <div class="card dec"><span class="plus">+</span><h3>Neden Test ve Fatal level yok?</h3><div class="why"><p>Test level'ının eski yapıdaki amacı bilinmiyor. Durması gereken program <code>RT_ASSERT</code> ve fault handler üzerinden durur; oradan <code>Logger::WriteNow</code> çağrılır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden Fatal level yok?</h3><div class="why"><p>Durması gereken program <code>RT_ASSERT</code> ve fault handler üzerinden durur; oradan <code>Logger::WriteNow</code> çağrılır.</p></div></div>
   </div>
   <div class="pending"><b>⚠</b><span><b>Henüz yok:</b> konfigürasyon okuma ve network komutu çözme (uygulamada kalır). POSIX tabanlı custom OS'ta ve Windows'ta henüz ölçülmedi.</span></div>
 </section>

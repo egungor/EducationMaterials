@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<meta name="doc-version" content="1.1" data-date="2026-12-29">
 <title>RtFramework · MessageQueue</title>
 <link rel="alternate" hreflang="tr" href="../MessageQueue.html">
 <link rel="stylesheet" href="../Assets/RtDoc.css">
@@ -41,7 +41,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
     <div class="stat"><b data-count="0">0</b><span>heap allocations in the run phase</span></div>
     <div class="stat"><b data-count="0">0</b><span>lines of platform-specific code</span></div>
   </div>
-  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/MessageQueue.hpp</code> (header only), tests: <code>Src/RtOs/tests/MessageQueueTest.cpp</code> (with real threads). Building blocks: <a href="StaticQueue.html"><code>rt::StaticQueue</code></a>, <a href="Mutex.html"><code>rt::os::Mutex</code></a>, <a href="Semaphore.html"><code>rt::os::Semaphore</code></a>. Communication between processes is not the job of this type; it will be treated as a design of its own.</span></div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/MessageQueue.hpp</code> (header only), tests: <code>Src/RtOs/tests/MessageQueueTest.cpp</code> (with real threads). Building blocks: <a href="StaticQueue.html"><code>rt::StaticQueue</code></a>, <a href="Mutex.html"><code>rt::os::Mutex</code></a>, <a href="Semaphore.html"><code>rt::os::Semaphore</code></a>. Communication between processes is not the job of this type: <a href="IpcQueue.html"><code>rt::os::IpcQueue</code></a>.</span></div>
 </section>
 
 <section id="why">
@@ -246,7 +246,7 @@ void Controller::ShutDown()
   <h2>Why is it like this?</h2>
   <p class="sub">The reasons in short: why it is like this and not some other way.</p>
   <div class="grid g2">
-    <div class="card dec"><span class="plus">+</span><h3>Why not the POSIX message queue?</h3><div class="why"><p>The operating system's queue only copies bytes: it cannot carry ownership (<code>rt::Owned&lt;T&gt;</code>). It needs a name and system limits, its timed wait follows the wall clock, and Windows does not have it. Inside a process a typed queue is simpler and the same on every platform. Communication between processes will be designed as a separate type.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why not the POSIX message queue?</h3><div class="why"><p>The operating system's queue only copies bytes: it cannot carry ownership (<code>rt::Owned&lt;T&gt;</code>). It needs a name and system limits, its timed wait follows the wall clock, and Windows does not have it. Inside a process a typed queue is simpler and the same on every platform. Between processes the operating system's queue is used: <a href="IpcQueue.html"><code>rt::os::IpcQueue</code></a>.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why does a full queue refuse?</h3><div class="why"><p>Overwriting the oldest can silently delete a "stop" command. A refused message stays with the sender, and the decision is visible in its code. The old "drop when full" queue is not a separate type: the caller ignores the <code>false</code> result, and the counter tells the loss.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why with a lock and not lock-free?</h3><div class="why"><p>The lock is held only while one message is moved and has priority inheritance: the waiting time is bounded. A lock-free queue with several producers is faster, but racing producers force each other to try again, its correctness is harder to test, and it still needs a semaphore to wake the waiter. If measurements call for it, the inside changes and the interface stays.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why is the message received into an output parameter?</h3><div class="why"><p>An empty queue is not an error, and a timeout can be normal in every cycle; building and opening a result object each time is unnecessary. The form is the same as <code>SpscQueue::TryPop(out)</code>. The price: the receiving side builds the object for the message in advance.</p></div></div>
