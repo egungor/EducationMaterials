@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<meta name="doc-version" content="1.1" data-date="2026-12-29">
 <title>RtFramework · NetSender · NetReceiver</title>
 <link rel="alternate" hreflang="tr" href="../NetSender.html">
 <link rel="stylesheet" href="../Assets/RtDoc.css">
@@ -67,7 +67,7 @@ toMotor.Send(SpeedCommand{.Rpm = 1200});
   <div class="eyebrow">02 · USAGE</div>
   <h2>The most common jobs</h2>
   <div class="tabs">
-    <div class="seg"><button class="on">TCP</button><button>UDP</button><button>Send</button><button>Ask and answer</button></div>
+    <div class="seg"><button class="on">TCP</button><button>UDP</button><button>Send</button><button>Watch the connection</button><button>Ask and answer</button></div>
     <div class="tab on">
 <pre class="hl">#include &lt;rt/core/NetSender.hpp&gt;                  // the panel program
 
@@ -116,6 +116,22 @@ if (sent.HasFailedWith(rt::ErrKind::InvalidState))
 
 // Send each publication to the network too (startup phase):
 motor.SpeedChangedTopic.Subscribe(status);</pre></div>
+    <div class="tab">
+<pre class="hl">// Optional, TCP only (startup phase, between StartUp() and Start()):
+toMotor.ReportConnection(panel);
+
+// In Panel, whose Handles&lt;...&gt; list also has rt::core::NetConnectionChanged:
+void OnMessage(const rt::core::NetConnectionChanged&amp; message) override
+{
+    if (message.IsConnected)
+    {
+        static_cast&lt;void&gt;(toMotor.Send(SpeedCommand{.Rpm = wantedRpm}));    // send the present state again
+    }
+    else
+    {
+        ShowOffline();
+    }
+}</pre></div>
     <div class="tab">
 <pre class="hl">// The asking side: as for local use, only given to the NetSender. TCP only.
 toMotor.Send(SpeedRequest{.ReplyTo = MakeReplyTo&lt;SpeedReply&gt;(200_ms)});
@@ -166,6 +182,7 @@ void OnMessage(const SpeedRequest&amp; request) override
     <tbody>
       <tr><td>What for?</td><td>commands, settings, request / reply</td><td>state that is sent again and again: speed, position, temperature</td></tr>
       <tr><td>When a message gets lost</td><td>TCP sends it again while the connection stands; the ones after it wait.</td><td>It is lost and counted; the next one does not wait.</td></tr>
+      <tr><td>News of the connection: <code>ReportConnection()</code></td><td>✓</td><td>✗ (there is no connection)</td></tr>
       <tr><td>How many receivers?</td><td>one <code>NetReceiver</code></td><td>one program, a multicast group or a broadcast</td></tr>
       <tr><td>Request / reply</td><td>✓</td><td>✗ (<code>NotSupported</code>)</td></tr>
       <tr><td>Largest message</td><td>4096 bytes</td><td>1400 bytes</td></tr>
@@ -193,7 +210,7 @@ void OnMessage(const SpeedRequest&amp; request) override
     <div class="step"><div><h3>Use types of a fixed size in the struct</h3><p class="sub" style="margin:0"><code>std::int32_t</code>, <code>float</code>, <code>bool</code>, an <code>enum</code> with a given type. No <code>long</code>, <code>wchar_t</code>, bit field, pointer or reference: the struct crosses the network as it lies in memory. The compiler cannot catch these.</p></div></div>
     <div class="step"><div><h3>Raise the version when a struct changes</h3><p class="sub" style="margin:0">Only <code>ProtocolVersion</code> catches a change that keeps the size. Keep it in the catalog header; an <code>Id</code> number is never used again.</p></div></div>
     <div class="step"><div><h3><code>Ok</code> means "on its way"</h3><p class="sub" style="margin:0">When you need to know that it was done, send a request, not a command: either the reply comes or a <code>ReplyTimeout</code>.</p></div></div>
-    <div class="step"><div><h3>Send the present state after a break</h3><p class="sub" style="margin:0">A message that was refused without a connection is not sent later. Publishing the state periodically is the simplest answer; <code>IsConnected()</code> tells about the connection.</p></div></div>
+    <div class="step"><div><h3>Send the present state after a break</h3><p class="sub" style="margin:0">A message that was refused without a connection is not sent later. Publish the state periodically, or be told by <code>ReportConnection()</code> and send it when the connection stands; <code>IsConnected()</code> tells how it is now.</p></div></div>
     <div class="step"><div><h3>Cut up large data</h3><p class="sub" style="margin:0">Data above 4096 bytes goes in pieces, or over a <a href="TcpClient.html">TcpClient</a> connection of its own, so that commands do not wait behind it.</p></div></div>
     <div class="step"><div><h3>Use it on a closed network only</h3><p class="sub" style="margin:0">It neither checks who the other side is nor encrypts the data.</p></div></div>
     <div class="step"><div><h3><code>Route()</code> before <code>Start()</code></h3><p class="sub" style="margin:0">Each <code>Id</code> once; after that the list does not change. <code>RequestStop()</code> and <code>Join()</code> before destroying. A violation is caught by <code>RT_ASSERT</code>.</p></div></div>
@@ -223,6 +240,7 @@ void OnMessage(const SpeedRequest&amp; request) override
     <div class="card dec"><span class="plus">+</span><h3>Why are there no requests over UDP?</h3><div class="why"><p>A question that may get lost and an answer that may get lost: at each timeout it would be open whether the thing was done. Work that needs an answer belongs on TCP.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why is a late datagram dropped?</h3><div class="why"><p>UDP is for present values. An old position delivered after a newer one would take the component back.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why are receiving and sending two objects?</h3><div class="why"><p>The code shows who connects and who listens. A program that sends and receives has one of each.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is news of the connection optional?</h3><div class="why"><p>A component that publishes its state periodically does not need it. One that asks gets the news as a message on its own thread, so it needs no lock.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why is the number of open requests limited?</h3><div class="why"><p>A component may never answer a question. A list without a limit would fill the memory in time; here the oldest question gives its place to the new one.</p></div></div>
   </div>
 </section>
