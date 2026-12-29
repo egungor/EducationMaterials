@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<title>RtFramework · TcpClient · TcpServer</title>
+<link rel="alternate" hreflang="tr" href="../TcpClient.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>core<span>::</span>TcpClient<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTCORE</div>
+  <h1>Messages come and go,<br><span class="grad">it keeps the connection up</span></h1>
+  <p class="lead"><code>rt::core::TcpClient</code> connects to a server, connects again when the connection is lost, cuts the arriving bytes into messages and sends what any thread gives it. <code>rt::core::TcpServer</code> does the same for many clients. The other side can be any program or device: it does not have to use RtFramework.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="5">0</b><span>rules for message borders</span></div>
+    <div class="stat"><b data-count="31">0</b><span>most clients of one server</span></div>
+    <div class="stat"><b data-count="1">0</b><span>thread per object</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use after <code>StartUp()</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtCore/</code>, tests: <code>Src/RtCore/tests/</code>, CMake: <code>Rt::Core</code>. Tested on Linux; not yet run on Windows. To handle a single connection byte by byte in a thread of your own: <a href="TcpStream.html">TcpStream</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">TCP carries a row of bytes; it does not know where a message ends. A cable is pulled, the other program restarts, a slow receiver makes the sender wait. This is the part that each project writes again, and that mostly breaks only in the field.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ by hand</span><span>works on the desk</span></div>
+<pre class="hl">int n = recv(fd, buffer, sizeof buffer, 0);
+handle(buffer, n);
+// half a message? three of them?
+// n == 0: who connects again now?
+send(fd, reply, size, 0);
+// stays here when the other side does not read</pre></div>
+    <div class="good"><div class="codehead"><span>✓ TcpClient</span><span>whole messages arrive</span></div>
+<pre class="hl">void OnMessage(
+    rt::Span&lt;const std::byte&gt; message) override;
+
+const rt::Status sent{link.Send(message)};
+// never waits: Ok, Busy or InvalidState</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Client</button><button>Server</button><button>Send</button><button>A rule of your own</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/core/TcpClient.h&gt;
+
+class RadarLink final : public rt::core::ITcpClientListener
+{
+public:
+    void OnConnected() override { /* the place for a first message */ }
+    void OnMessage(rt::Span&lt;const std::byte&gt; message) override
+    {
+        // one whole message with header and data; valid during this call only
+        // read it with rt::ByteReader, Post() it to a component, return
+    }
+    void OnDisconnected(const rt::Status&amp; reason) override { /* the client connects again by itself */ }
+};
+
+RT_TRY(client.StartUp({.Thread = {.Name = "radar-link", .Priority = rt::os::ThreadPriority::Normal()},
+                       .RemoteEndpoint = {rt::os::Ipv4Address{192, 168, 1, 10}, 5000},
+                       .Framing = rt::core::LengthFraming{.HeaderSize = 8, .Offset = 4, .Size = 2, .Order = std::endian::big}},
+                      listener));
+RT_TRY(client.Start());                       // no error when the server is not there yet
+// ...
+client.RequestStop();
+client.Join();</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/core/TcpServer.h&gt;
+
+class PanelLinks final : public rt::core::ITcpServerListener
+{
+public:
+    void OnConnected(rt::core::TcpClientId client, const rt::os::Ipv4Endpoint&amp; remote) override;
+    void OnMessage(rt::core::TcpClientId client, rt::Span&lt;const std::byte&gt; message) override
+    {
+        const rt::Status sent{server.Send(client, reply)};     // only to the one that asked
+    }
+    void OnDisconnected(rt::core::TcpClientId client, const rt::Status&amp; reason) override;
+};
+
+RT_TRY(server.StartUp({.Thread = {.Name = "panel-server", .Priority = rt::os::ThreadPriority::Normal()},
+                       .LocalEndpoint = {rt::os::Ipv4Address::Any(), 5000},
+                       .Framing = rt::core::DelimiterFraming{"\n"},
+                       .MaxClientCount = 4},
+                      listener));             // a port that is taken fails here
+RT_TRY(server.Start());
+
+const std::size_t count{server.SendToAll(state)};             // from any thread: how many clients took it?</pre></div>
+    <div class="tab">
+<pre class="hl">// Any thread. Copies the message and returns; never waits for the network.
+const rt::Status sent{client.Send(message)};
+if (sent.HasFailedWith(rt::ErrKind::InvalidState))
+{
+    // no connection: the message was not kept
+}
+else if (sent.HasFailedWith(rt::ErrKind::Busy))
+{
+    // the send buffer is full: no byte of the message was taken
+}
+
+// When header and data are in different places:
+RT_TRY(client.Send(header, body));</pre></div>
+    <div class="tab">
+<pre class="hl">// When no ready rule fits: the size of the first message. 0: not known yet. Error: this is no message.
+rt::Result&lt;std::size_t&gt; FindSize(rt::Span&lt;const std::byte&gt; received, const void*)
+{
+    if (received[0] != std::byte{0xA5})
+    {
+        return rt::ErrKind::ProtocolError;    // the connection is closed for this reason
+    }
+    if (received.size() &lt; 2)
+    {
+        return std::size_t{0};
+    }
+    return std::size_t{2} + std::to_integer&lt;std::size_t&gt;(received[1]) * 4;
+}
+
+settings.Framing = rt::core::CustomFraming{.FindSize = &amp;FindSize};</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>From bytes to messages</h2>
+  <p class="sub">One <code>receive</code> may bring half a message or three. What arrives gathers in a buffer; the rule you chose tells the size of the first message, and each one that is complete goes to <code>OnMessage()</code>.</p>
+  <div class="card try">
+    <p class="cap"><b>TRY IT</b> <span>A header of 3 bytes: a type and 2 bytes of big-endian length. MaxMessageSize = 16. Separate the pieces with | : each piece is one receive.</span></p>
+    <div class="fields"><label>bytes that arrive (hex)<input id="mBytes" spellcheck="false"></label></div>
+    <div class="controls" id="mCases"></div>
+    <div id="mOut"></div>
+  </div>
+  <h3 style="margin-top:22px">Five rules</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Rule</th><th>Where does a message end?</th><th>Example</th></tr></thead>
+    <tbody>
+      <tr><td><code>LengthFraming</code></td><td>A field in the header says it: its place, size (1, 2, 4 bytes) and byte order; whether it counts the header too.</td><td>most binary protocols</td></tr>
+      <tr><td><code>FixedFraming</code></td><td>All have the same size.</td><td>a status record of 32 bytes</td></tr>
+      <tr><td><code>DelimiterFraming</code></td><td>They end with certain bytes (1 to 4), which must not occur inside.</td><td>text, line by line</td></tr>
+      <tr><td><code>RawFraming</code></td><td>No borders: each piece is given as it arrives.</td><td>a stream passed on to something else</td></tr>
+      <tr><td><code>CustomFraming</code></td><td>A function of the project says it.</td><td>a length that depends on the type</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">The life of a connection</h3>
+  <div class="steps">
+    <div class="step"><div><h3>Connect</h3><p class="sub" style="margin:0">The client never gives up; between the beginnings of two tries there is at least <code>RetryInterval</code> (2 s). A connection that stood for long and is lost is tried again at once. The first try that fails is logged, the others are only counted.</p></div></div>
+    <div class="step"><div><h3>Exchange messages</h3><p class="sub" style="margin:0"><code>Send()</code> copies the message into the ring buffer of the connection and wakes the thread. Only that thread writes to the socket: messages never mix.</p></div></div>
+    <div class="step"><div><h3>Notice the end</h3><p class="sub" style="margin:0">A connection that is closed is seen at once. A pulled cable or a dead machine is found by keep-alive: it probes after 5 s of silence and gives up after about 10. When bytes that were sent get no answer for 10 s, the connection ends too; that includes a living receiver that reads nothing for 10 s.</p></div></div>
+    <div class="step"><div><h3>Begin clean</h3><p class="sub" style="margin:0">Bytes that were not sent are dropped and counted, half a message is thrown away, <code>OnDisconnected()</code> is called. No old command is sent on the new connection.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">Why it ended: <code>OnDisconnected(reason)</code></h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Reason</th><th>What happened?</th></tr></thead>
+    <tbody>
+      <tr><td><code>ConnectionClosed</code></td><td>The other side closed it or is gone.</td></tr>
+      <tr><td><code>Cancelled</code></td><td>You asked for it: <code>Disconnect()</code> or <code>RequestStop()</code>.</td></tr>
+      <tr><td><code>OutOfRange</code></td><td>A message longer than <code>MaxMessageSize</code> arrived.</td></tr>
+      <tr><td><code>ProtocolError</code></td><td>What arrived is no message. A <code>CustomFraming</code> may give an error of its own.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Do not wait in the listener</h3><p class="sub" style="margin:0">The functions run in the thread of the connection; while one runs, nothing is sent or received on any connection of that object. Give the message to a component and return.</p></div></div>
+    <div class="step"><div><h3><code>message</code> is not valid after the call</h3><p class="sub" style="margin:0">Copy it or read it with <code>rt::ByteReader</code>. Do not cast it to a struct: its address may not be aligned and its byte order may differ.</p></div></div>
+    <div class="step"><div><h3>Look at the result of <code>Send()</code></h3><p class="sub" style="margin:0"><code>Ok</code> means "on its way", not "arrived". If you need to know that it arrived, your protocol needs a message that confirms it.</p></div></div>
+    <div class="step"><div><h3>Send the present state on connecting</h3><p class="sub" style="margin:0">Nothing is kept while there is no connection. <code>OnConnected()</code> is the place for subscriptions, settings and the present state.</p></div></div>
+    <div class="step"><div><h3>Use it on a closed network only</h3><p class="sub" style="margin:0">It neither checks who the other side is nor encrypts the data.</p></div></div>
+    <div class="step"><div><h3>Stop before destroying</h3><p class="sub" style="margin:0"><code>RequestStop()</code>, then <code>Join()</code>; do not call <code>Join()</code> from the listener. Both are caught by <code>RT_ASSERT</code>.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe in an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>IsConnected()</code>, <code>GetStatistics()</code></td><td class="yes">✓</td><td>Only reads atomics.</td></tr>
+      <tr><td><code>Send()</code>, <code>Disconnect()</code></td><td class="mid">~</td><td>Does not wait for the network and uses no heap; but it takes a lock for the time of a copy and wakes a sleeping thread with a system call. In a loop with a hard limit, give the message to a component.</td></tr>
+      <tr><td><code>SendToAll()</code></td><td class="mid">~</td><td>The same, once for each connected client.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Start()</code>, <code>Join()</code></td><td class="no">✗</td><td>Startup and shutdown: heap, thread, waiting.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">Short reasons: why like this, and why not another way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why has each object a thread of its own?</h3><div class="why"><p>A slow listener holds up only its own connection, and each connection can have a priority of its own.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are all clients of a server in one thread?</h3><div class="why"><p>The functions of the listener never run at the same time, so it needs no lock. More clients do not mean more threads.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does a damaged message close the connection?</h3><div class="why"><p>TCP has no message borders. When one length is wrong, the place where the next message begins is unknown too; going on would take random bytes for commands.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is nothing kept without a connection?</h3><div class="why"><p>A command from a minute ago would be carried out like a new one when the connection is back. The program knows the present state and decides what to send.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the memory taken at the beginning?</h3><div class="why"><p>A server takes <code>MaxMessageSize + SendBufferSize</code> bytes per client, whether it comes or not. In return, memory never runs out while the program works.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does a surplus client not wait?</h3><div class="why"><p>When it is closed at once, the other side sees that there is no place. Left waiting, it would believe that it is connected and wait for answers.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to end</h2>
+  <p class="sub">A device with a binary protocol and a component connected to it. The device closes the first connection; the client connects again by itself.</p>
+  <div class="codehead"><span>TcpClientExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A scale sends measurements over the network. Its protocol is binary: a header of 4 bytes (0xA5, type, 2 bytes
+// of big-endian length), then the data. The program connects to it with a TcpClient; the measurements go to a
+// component as messages. A TcpServer in the same program stands for the scale.
+#include &lt;rt/bytes/ByteReader.h&gt;
+#include &lt;rt/bytes/ByteWriter.h&gt;
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/ITcpClientListener.h&gt;
+#include &lt;rt/core/ITcpServerListener.h&gt;
+#include &lt;rt/core/LogLevel.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/StreamFraming.h&gt;
+#include &lt;rt/core/TcpClient.h&gt;
+#include &lt;rt/core/TcpServer.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Ipv4Endpoint.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;bit&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+// ---- The protocol: both sides know this. ----
+struct Protocol
+{
+    static constexpr std::uint8_t Mark{0xA5};
+    static constexpr std::uint8_t StartType{1};  // send us measurements
+    static constexpr std::uint8_t WeightType{2}; // data: grams, 4 bytes
+    static constexpr std::size_t HeaderSize{4};
+    static constexpr std::size_t MaxSize{HeaderSize + 4};
+
+    // The size of a message is in its header: 2 bytes from byte 2 on say how many bytes follow the header.
+    static constexpr rt::core::LengthFraming Framing{.HeaderSize = HeaderSize,
+                                                     .Offset = 2,
+                                                     .Size = 2,
+                                                     .Order = std::endian::big};
+};
+
+// ---- The component: knows nothing of the network, only gets messages. ----
+struct WeightMeasured
+{
+    std::uint32_t Grams{0};
+};
+struct LinkChanged
+{
+    bool IsConnected{false};
+};
+
+class Packer final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;WeightMeasured, LinkChanged&gt;&gt;
+{
+public:
+    Packer() { static_cast&lt;void&gt;(done.StartUp(0, 1)); }
+
+    rt::Status OnWeight(std::uint32_t grams) { return Post(WeightMeasured{.Grams = grams}); }
+    rt::Status OnLink(bool isConnected) { return Post(LinkChanged{.IsConnected = isConnected}); }
+    bool WaitUntilDone() { return done.TryTakeFor(10_s); } // only for the example: main waits
+
+private:
+    static constexpr int WantedCount{4};
+
+    virtual void OnMessage(const WeightMeasured&amp; message) override
+    {
+        std::printf("[packer] weight: %u g\n", message.Grams);
+        ++count;
+        if (count == WantedCount)
+        {
+            done.Give();
+        }
+    }
+
+    virtual void OnMessage(const LinkChanged&amp; message) override
+    {
+        std::printf("[packer] scale %s\n", message.IsConnected ? "connected" : "disconnected");
+    }
+
+    int count{0};
+    rt::os::Semaphore done;
+};
+
+// ---- Our side: turns bytes into messages. All functions run in the thread of the client. ----
+class ScaleLink final : public rt::core::ITcpClientListener
+{
+public:
+    explicit ScaleLink(Packer&amp; packer) :
+        packer(packer)
+    { }
+
+    rt::Status StartUp(const rt::os::Ipv4Endpoint&amp; scale)
+    {
+        rt::core::TcpClientSettings settings{
+            .Thread = {.Name = "scale-link", .Priority = rt::os::ThreadPriority::Normal()},
+            .RemoteEndpoint = scale,
+            .Framing = Protocol::Framing};
+        settings.MaxMessageSize = Protocol::MaxSize;
+        settings.RetryInterval = 100_ms;
+        return client.StartUp(settings, *this);
+    }
+    rt::Status Start() { return client.Start(); }
+    void Stop()
+    {
+        client.RequestStop();
+        client.Join();
+    }
+
+private:
+    virtual void OnConnected() override
+    {
+        static_cast&lt;void&gt;(packer.OnLink(true)); // a full mailbox: only one line is missing
+        std::array&lt;std::byte, Protocol::HeaderSize&gt; buffer{};
+        rt::ByteWriter writer{buffer};
+        writer.Put&lt;std::uint8_t&gt;(Protocol::Mark);
+        writer.Put&lt;std::uint8_t&gt;(Protocol::StartType);
+        writer.PutBe&lt;std::uint16_t&gt;(0);
+        if (!client.Send(writer.GetWritten()).IsOk()) // asked again on each connection
+        {
+            static_cast&lt;void&gt;(client.Disconnect());
+        }
+    }
+
+    virtual void OnMessage(rt::Span&lt;const std::byte&gt; message) override // always one whole message
+    {
+        rt::ByteReader reader{message};
+        const auto mark = reader.Get&lt;std::uint8_t&gt;();
+        const auto type = reader.Get&lt;std::uint8_t&gt;();
+        reader.Skip(2); // the length: TcpClient has used it already
+        const auto grams = reader.GetBe&lt;std::uint32_t&gt;();
+        if (!reader.GetStatus().IsOk() || mark != Protocol::Mark || type != Protocol::WeightType)
+        {
+            static_cast&lt;void&gt;(client.Disconnect()); // this is not our scale
+            return;
+        }
+        static_cast&lt;void&gt;(packer.OnWeight(grams)); // a full mailbox: this one is skipped, a new one comes
+    }
+
+    virtual void OnDisconnected(const rt::Status&amp; reason) override
+    {
+        if (!reason.HasFailedWith(rt::ErrKind::Cancelled)) // no news when we closed it ourselves
+        {
+            static_cast&lt;void&gt;(packer.OnLink(false));
+        }
+    }
+
+    Packer&amp; packer;
+    rt::core::TcpClient client;
+};
+
+// ---- The scale: sends measurements when asked. It closes the first connection itself after a while. ----
+class Scale final : public rt::core::ITcpServerListener
+{
+public:
+    rt::Status StartUp()
+    {
+        rt::core::TcpServerSettings settings{.Thread = {.Name = "scale", .Priority = rt::os::ThreadPriority::Normal()},
+                                             .LocalEndpoint = {rt::os::Ipv4Address::Loopback(), 0}, // a free port
+                                             .Framing = Protocol::Framing};
+        settings.MaxClientCount = 1;
+        return server.StartUp(settings, *this);
+    }
+    rt::Status Start() { return server.Start(); }
+    rt::os::Ipv4Endpoint GetEndpoint() const { return server.GetLocalEndpoint(); }
+    void Stop()
+    {
+        server.RequestStop();
+        server.Join();
+    }
+
+private:
+    virtual void OnConnected(rt::core::TcpClientId /*client*/, const rt::os::Ipv4Endpoint&amp; /*remote*/) override
+    {
+        ++connectionCount;
+    }
+
+    virtual void OnMessage(rt::core::TcpClientId client, rt::Span&lt;const std::byte&gt; /*message*/) override
+    {
+        if (connectionCount == 1)
+        {
+            SendWeight(client, 1250);
+            SendWeight(client, 1248);
+            SendWeight(client, 730);
+            static_cast&lt;void&gt;(server.Disconnect(client)); // the bytes that wait go first
+            return;
+        }
+        SendWeight(client, 731);
+    }
+
+    virtual void OnDisconnected(rt::core::TcpClientId /*client*/, const rt::Status&amp; /*reason*/) override { }
+
+    void SendWeight(rt::core::TcpClientId client, std::uint32_t grams)
+    {
+        std::array&lt;std::byte, Protocol::MaxSize&gt; buffer{};
+        rt::ByteWriter writer{buffer};
+        writer.Put&lt;std::uint8_t&gt;(Protocol::Mark);
+        writer.Put&lt;std::uint8_t&gt;(Protocol::WeightType);
+        writer.PutBe&lt;std::uint16_t&gt;(sizeof(grams));
+        writer.PutBe&lt;std::uint32_t&gt;(grams);
+        static_cast&lt;void&gt;(server.Send(client, writer.GetWritten())); // not sent to a client that left
+    }
+
+    int connectionCount{0};
+    rt::core::TcpServer server;
+};
+
+int main()
+{
+    // static: the pool, the components and the connections are large objects, not for the stack.
+    static rt::core::Logger logger; // keeps the connection log out of the example: only Error
+    static rt::core::MessagePool pool;
+    static Packer packer;
+    static Scale scale;
+    static ScaleLink link{packer};
+    if (!logger.StartUp({.Level = rt::core::LogLevel::Error}).IsOk() || !pool.StartUp({16, 0, 0, 0}).IsOk() ||
+        !packer
+             .StartUp({.Thread = {.Name = "packer", .Priority = rt::os::ThreadPriority::Normal()},
+                       .MailboxCapacity = 16,
+                       .UrgentMailboxCapacity = 1,
+                       .TimerCapacity = 0,
+                       .PendingRequestCapacity = 0},
+                      pool)
+             .IsOk() ||
+        !scale.StartUp().IsOk() || !link.StartUp(scale.GetEndpoint()).IsOk())
+    {
+        return 1;
+    }
+    if (!packer.Start().IsOk() || !scale.Start().IsOk() || !link.Start().IsOk())
+    {
+        return 1;
+    }
+    const bool isDone{packer.WaitUntilDone()};
+
+    link.Stop(); // first the one that brings data stops, then the one that takes it
+    scale.Stop();
+    packer.RequestStop();
+    packer.Join();
+    return isDone ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>[packer] scale connected
+[packer] weight: 1250 g
+[packer] weight: 1248 g
+[packer] weight: 730 g
+[packer] scale disconnected
+[packer] scale connected
+[packer] weight: 731 g</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> There is no line about the network in <code>Packer</code>; <code>ScaleLink</code> turns bytes into messages. On the second connection measurements come again because the request is sent in <code>OnConnected()</code>.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · TcpClient · TcpServer · code: <code>Src/RtCore/include/rt/core/TcpClient.h</code>, <code>TcpServer.h</code>, <code>StreamFraming.h</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: cutting with LengthFraming{HeaderSize 3, Offset 1, Size 2, big}; the same rules as in StreamFraming.cpp and TcpLink.cpp.
+(function () {
+  const HEADER = 3, MAX = 16, el = function (id) { return document.getElementById(id); };
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function hex(bytes) { return bytes.map(function (value) { return value.toString(16).toUpperCase().padStart(2, "0"); }).join(" "); }
+  function render() {
+    let kept = [], html = "", isClosed = false;
+    el("mBytes").value.split("|").forEach(function (piece, index) {
+      if (isClosed) { return; }
+      const bytes = (piece.match(/[0-9a-fA-F]{1,2}/g) || []).map(function (text) { return parseInt(text, 16); });
+      if (!bytes.length) { return; }
+      kept = kept.concat(bytes);
+      const results = [];
+      while (kept.length >= HEADER) {
+        const size = HEADER + kept[1] * 256 + kept[2];
+        if (size > MAX) { results.push("OutOfRange: a message of " + size + " bytes, the connection is closed"); isClosed = true; break; }
+        if (kept.length < size) { break; }
+        results.push("OnMessage(" + hex(kept.slice(0, size)) + ")");
+        kept = kept.slice(size);
+      }
+      if (!isClosed && kept.length) { results.push("waiting: " + hex(kept)); }
+      html += row("receive " + (index + 1), results.join("<br>"));
+    });
+    el("mOut").innerHTML = html || row("receive", "nothing has arrived yet");
+  }
+  [["one message", "01 00 02 AA BB"],
+   ["cut in two", "01 00 | 02 AA BB"],
+   ["three at once, one of them half", "01 00 01 AA 02 00 00 01 00 03 11 | 22 33"],
+   ["too long", "01 00 01 AA | 01 FF FF 00 | 01 00 00"]].forEach(function (item, index) {
+    const button = document.createElement("button");
+    button.className = "btn"; button.textContent = item[0];
+    button.onclick = function () { el("mBytes").value = item[1]; render(); };
+    el("mCases").appendChild(button);
+    if (index === 2) { button.onclick(); }
+  });
+  el("mBytes").oninput = render;
+})();
+</script>
+</body>
+</html>

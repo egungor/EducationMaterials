@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<title>RtFramework · TcpClient · TcpServer</title>
+<link rel="alternate" hreflang="en" href="en/TcpClient.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>core<span>::</span>TcpClient<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTCORE</div>
+  <h1>Mesajlar gider gelir,<br><span class="grad">bağlantıyı o ayakta tutar</span></h1>
+  <p class="lead"><code>rt::core::TcpClient</code> bir server'a bağlanır, kopunca yeniden bağlanır, gelen byte'ları mesajlara böler ve herhangi bir thread'in verdiği mesajı gönderir. <code>rt::core::TcpServer</code> aynı işi birçok client için yapar. Karşı taraf herhangi bir yazılım ya da cihaz olabilir: RtFramework kullanması gerekmez.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="5">0</b><span>mesaj ayırma kuralı</span></div>
+    <div class="stat"><b data-count="31">0</b><span>bir server'da en çok client</span></div>
+    <div class="stat"><b data-count="1">0</b><span>nesne başına thread</span></div>
+    <div class="stat"><b data-count="0">0</b><span><code>StartUp()</code>'tan sonra heap kullanımı</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtCore/</code>, testler: <code>Src/RtCore/tests/</code>, CMake: <code>Rt::Core</code>. Linux'ta test edildi; Windows'ta henüz çalıştırılmadı. Tek bir bağlantıyı kendi thread'inde byte byte yönetmek istersen: <a href="TcpStream.html">TcpStream</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">TCP bir byte dizisi taşır; mesajın nerede bittiğini bilmez. Kablo çekilir, karşı program yeniden başlar, yavaş bir alıcı göndereni bekletir. Her projede yeniden yazılan ve çoğu zaman ancak sahada bozulan kısım budur.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ elle</span><span>masada çalışır</span></div>
+<pre class="hl">int n = recv(fd, buffer, sizeof buffer, 0);
+handle(buffer, n);
+// yarım mesaj mı? üç mesaj mı?
+// n == 0: şimdi kim yeniden bağlanacak?
+send(fd, reply, size, 0);
+// karşı taraf okumuyorsa burada kalır</pre></div>
+    <div class="good"><div class="codehead"><span>✓ TcpClient</span><span>tam mesaj gelir</span></div>
+<pre class="hl">void OnMessage(
+    rt::Span&lt;const std::byte&gt; message) override;
+
+const rt::Status sent{link.Send(message)};
+// hiç beklemez: Ok, Busy ya da InvalidState</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Client</button><button>Server</button><button>Gönder</button><button>Kendi kuralın</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/core/TcpClient.h&gt;
+
+class RadarLink final : public rt::core::ITcpClientListener
+{
+public:
+    void OnConnected() override { /* ilk mesajın yeri */ }
+    void OnMessage(rt::Span&lt;const std::byte&gt; message) override
+    {
+        // header'ı ve verisiyle tam bir mesaj; yalnızca bu çağrı boyunca geçerli
+        // rt::ByteReader ile oku, bir component'e Post() et, dön
+    }
+    void OnDisconnected(const rt::Status&amp; reason) override { /* client kendisi yeniden bağlanır */ }
+};
+
+RT_TRY(client.StartUp({.Thread = {.Name = "radar-link", .Priority = rt::os::ThreadPriority::Normal()},
+                       .RemoteEndpoint = {rt::os::Ipv4Address{192, 168, 1, 10}, 5000},
+                       .Framing = rt::core::LengthFraming{.HeaderSize = 8, .Offset = 4, .Size = 2, .Order = std::endian::big}},
+                      listener));
+RT_TRY(client.Start());                       // server henüz yoksa hata değildir
+// ...
+client.RequestStop();
+client.Join();</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/core/TcpServer.h&gt;
+
+class PanelLinks final : public rt::core::ITcpServerListener
+{
+public:
+    void OnConnected(rt::core::TcpClientId client, const rt::os::Ipv4Endpoint&amp; remote) override;
+    void OnMessage(rt::core::TcpClientId client, rt::Span&lt;const std::byte&gt; message) override
+    {
+        const rt::Status sent{server.Send(client, reply)};     // yalnızca sorana
+    }
+    void OnDisconnected(rt::core::TcpClientId client, const rt::Status&amp; reason) override;
+};
+
+RT_TRY(server.StartUp({.Thread = {.Name = "panel-server", .Priority = rt::os::ThreadPriority::Normal()},
+                       .LocalEndpoint = {rt::os::Ipv4Address::Any(), 5000},
+                       .Framing = rt::core::DelimiterFraming{"\n"},
+                       .MaxClientCount = 4},
+                      listener));             // port kullanımdaysa hata burada gelir
+RT_TRY(server.Start());
+
+const std::size_t count{server.SendToAll(state)};             // herhangi bir thread'den: kaç client aldı?</pre></div>
+    <div class="tab">
+<pre class="hl">// Herhangi bir thread. Mesajı kopyalar ve döner; ağı hiç beklemez.
+const rt::Status sent{client.Send(message)};
+if (sent.HasFailedWith(rt::ErrKind::InvalidState))
+{
+    // bağlantı yok: mesaj saklanmadı
+}
+else if (sent.HasFailedWith(rt::ErrKind::Busy))
+{
+    // send buffer dolu: mesajın hiçbir byte'ı alınmadı
+}
+
+// Header ile veri ayrı yerlerdeyse:
+RT_TRY(client.Send(header, body));</pre></div>
+    <div class="tab">
+<pre class="hl">// Hazır kurallar uymuyorsa: baştaki mesajın boyu. 0: henüz belli değil. Hata: bu bir mesaj değil.
+rt::Result&lt;std::size_t&gt; FindSize(rt::Span&lt;const std::byte&gt; received, const void*)
+{
+    if (received[0] != std::byte{0xA5})
+    {
+        return rt::ErrKind::ProtocolError;    // bağlantı bu nedenle kapanır
+    }
+    if (received.size() &lt; 2)
+    {
+        return std::size_t{0};
+    }
+    return std::size_t{2} + std::to_integer&lt;std::size_t&gt;(received[1]) * 4;
+}
+
+settings.Framing = rt::core::CustomFraming{.FindSize = &amp;FindSize};</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Byte'lardan mesaja</h2>
+  <p class="sub">Bir <code>receive</code> yarım mesaj da getirebilir, üç mesaj da. Gelenler bir buffer'da birikir; seçtiğin kural baştaki mesajın boyunu söyler, tamamlanan her mesaj <code>OnMessage()</code>'a gider.</p>
+  <div class="card try">
+    <p class="cap"><b>DENE</b> <span>Header 3 byte: tür ve 2 byte big-endian uzunluk. MaxMessageSize = 16. Parçaları | ile ayır: her parça bir receive.</span></p>
+    <div class="fields"><label>gelen byte'lar (hex)<input id="mBytes" spellcheck="false"></label></div>
+    <div class="controls" id="mCases"></div>
+    <div id="mOut"></div>
+  </div>
+  <h3 style="margin-top:22px">Beş kural</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Kural</th><th>Mesaj nerede biter?</th><th>Örnek</th></tr></thead>
+    <tbody>
+      <tr><td><code>LengthFraming</code></td><td>Header'daki bir alan söyler: yeri, boyu (1, 2, 4 byte), byte sırası; header'ın kendisi sayılıyor mu.</td><td>çoğu binary protokol</td></tr>
+      <tr><td><code>FixedFraming</code></td><td>Hepsi aynı boydadır.</td><td>32 byte'lık durum kaydı</td></tr>
+      <tr><td><code>DelimiterFraming</code></td><td>Belli byte'larla biter (1-4 byte); mesajın içinde geçmemelidir.</td><td>satır satır metin</td></tr>
+      <tr><td><code>RawFraming</code></td><td>Sınır yok: her parça geldiği gibi verilir.</td><td>başka bir yere aktarılan akış</td></tr>
+      <tr><td><code>CustomFraming</code></td><td>Projenin yazdığı bir fonksiyon söyler.</td><td>uzunluğu türe bağlı mesajlar</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">Bağlantının hayatı</h3>
+  <div class="steps">
+    <div class="step"><div><h3>Bağlan</h3><p class="sub" style="margin:0">Client denemeyi bırakmaz; iki denemenin başı arasında en az <code>RetryInterval</code> (2 s) vardır. Uzun süredir ayakta olan bir bağlantı koparsa hemen denenir. İlk başarısız deneme log'lanır, sonrakiler yalnızca sayılır.</p></div></div>
+    <div class="step"><div><h3>Mesajlaş</h3><p class="sub" style="margin:0"><code>Send()</code> mesajı bağlantının ring buffer'ına kopyalar ve thread'i uyandırır. Socket'e yalnızca o thread yazar: mesajlar birbirine karışmaz.</p></div></div>
+    <div class="step"><div><h3>Kopuşu fark et</h3><p class="sub" style="margin:0">Kapanan bağlantı hemen görülür. Çekilen kabloyu ya da ölen makineyi keep-alive bulur: 5 s sessizlikten sonra yoklar, yaklaşık 10 s sonra bırakır. Gönderilen byte'lar 10 s cevapsız kalırsa bağlantı yine biter; bu, 10 s boyunca hiç okumayan canlı bir alıcıyı da kapsar.</p></div></div>
+    <div class="step"><div><h3>Temiz başla</h3><p class="sub" style="margin:0">Gönderilmemiş byte'lar atılır ve sayılır, yarım kalan mesaj silinir, <code>OnDisconnected()</code> çağrılır. Eski bir komut yeni bağlantıda gönderilmez.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">Kopuşun nedeni: <code>OnDisconnected(reason)</code></h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Neden</th><th>Ne oldu?</th></tr></thead>
+    <tbody>
+      <tr><td><code>ConnectionClosed</code></td><td>Karşı taraf kapattı ya da artık yok.</td></tr>
+      <tr><td><code>Cancelled</code></td><td>Sen istedin: <code>Disconnect()</code> ya da <code>RequestStop()</code>.</td></tr>
+      <tr><td><code>OutOfRange</code></td><td><code>MaxMessageSize</code>'dan uzun bir mesaj geldi.</td></tr>
+      <tr><td><code>ProtocolError</code></td><td>Gelenler mesaj değil. <code>CustomFraming</code> kendi hatasını da verebilir.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Listener'da bekleme</h3><p class="sub" style="margin:0">Fonksiyonlar bağlantının thread'inde çalışır; biri sürerken o nesnenin hiçbir bağlantısında alışveriş olmaz. Mesajı bir component'e ver ve dön.</p></div></div>
+    <div class="step"><div><h3><code>message</code> çağrıdan sonra geçersizdir</h3><p class="sub" style="margin:0">Kopyala ya da <code>rt::ByteReader</code> ile oku. Struct pointer'ına çevirme: adresi hizalı olmayabilir, byte sırası da farklı olabilir.</p></div></div>
+    <div class="step"><div><h3><code>Send()</code>'in sonucuna bak</h3><p class="sub" style="margin:0"><code>Ok</code> "yola çıktı" demektir, "ulaştı" değil. Ulaştığını bilmen gerekiyorsa protokolünde bir onay mesajı olmalıdır.</p></div></div>
+    <div class="step"><div><h3>Bağlanınca güncel durumu gönder</h3><p class="sub" style="margin:0">Kopukken hiçbir şey saklanmaz. <code>OnConnected()</code> aboneliklerin, ayarların ve güncel durumun yeridir.</p></div></div>
+    <div class="step"><div><h3>Yalnızca kapalı ağda kullan</h3><p class="sub" style="margin:0">Karşı tarafın kim olduğu doğrulanmaz ve veri şifrelenmez.</p></div></div>
+    <div class="step"><div><h3>Yok etmeden önce durdur</h3><p class="sub" style="margin:0"><code>RequestStop()</code>, sonra <code>Join()</code>; listener'dan <code>Join()</code> çağrılmaz. İkisi de <code>RT_ASSERT</code> ile yakalanır.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>IsConnected()</code>, <code>GetStatistics()</code></td><td class="yes">✓</td><td>Yalnızca atomic okur.</td></tr>
+      <tr><td><code>Send()</code>, <code>Disconnect()</code></td><td class="mid">~</td><td>Ağı beklemez, heap kullanmaz; ama kısa bir kopyalama süresince lock alır ve uyuyan thread'i bir system call ile uyandırır. Sert sınırlı bir loop'ta mesajı bir component'e ver.</td></tr>
+      <tr><td><code>SendToAll()</code></td><td class="mid">~</td><td>Aynısı, bağlı her client için bir kez.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Start()</code>, <code>Join()</code></td><td class="no">✗</td><td>Startup ve kapanış: heap, thread, bekleme.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Her nesnenin neden kendi thread'i var?</h3><div class="why"><p>Yavaş bir listener yalnızca kendi bağlantısını geciktirir ve her bağlantının önceliği ayrı seçilebilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Bir server'ın bütün client'ları neden tek thread'de?</h3><div class="why"><p>Listener fonksiyonları hiçbir zaman aynı anda çalışmaz; listener'da lock gerekmez. Client sayısı arttıkça thread sayısı artmaz.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Bozuk mesaj neden bağlantıyı kapatıyor?</h3><div class="why"><p>TCP'de mesaj sınırı yoktur. Bir uzunluk yanlışsa sonraki mesajın nerede başladığı da bilinmez; atlayıp devam etmek rastgele byte'ları komut sanmak olur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Bağlantı yokken neden saklanmıyor?</h3><div class="why"><p>Bir dakika önceki komut, bağlantı gelince yeni bir komut gibi uygulanırdı. Ne gönderileceğine o anki durumu bilen program karar verir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Bellek neden baştan ayrılıyor?</h3><div class="why"><p>Bir server client başına <code>MaxMessageSize + SendBufferSize</code> byte ayırır, client gelse de gelmese de. Karşılığında çalışırken bellek hiç tükenmez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Fazla client neden bekletilmiyor?</h3><div class="why"><p>Hemen kapatılırsa karşı taraf yer olmadığını görür. Bekletilseydi bağlandığını sanır ve cevap beklerdi.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Binary protokollü bir cihaz ve ona bağlanan bir component. Cihaz ilk bağlantıyı kapatır; client kendiliğinden yeniden bağlanır.</p>
+  <div class="codehead"><span>TcpClientExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir terazi ağdan ölçüm gönderir. Protokolü binary: 4 byte header (0xA5, tür, 2 byte big-endian uzunluk),
+// arkasından veri. Program ona TcpClient ile bağlanır; ölçümler bir component'e message olarak gider.
+// Terazinin yerini aynı programdaki bir TcpServer tutar.
+#include &lt;rt/bytes/ByteReader.h&gt;
+#include &lt;rt/bytes/ByteWriter.h&gt;
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/ITcpClientListener.h&gt;
+#include &lt;rt/core/ITcpServerListener.h&gt;
+#include &lt;rt/core/LogLevel.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/StreamFraming.h&gt;
+#include &lt;rt/core/TcpClient.h&gt;
+#include &lt;rt/core/TcpServer.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Ipv4Endpoint.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;bit&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+// ---- Protokol: iki taraf da bunu bilir. ----
+struct Protocol
+{
+    static constexpr std::uint8_t Mark{0xA5};
+    static constexpr std::uint8_t StartType{1};  // bize ölçüm gönder
+    static constexpr std::uint8_t WeightType{2}; // veri: gram, 4 byte
+    static constexpr std::size_t HeaderSize{4};
+    static constexpr std::size_t MaxSize{HeaderSize + 4};
+
+    // Mesajın boyu header'dadır: 2. byte'tan başlayan 2 byte, header'dan sonra kaç byte geldiğini söyler.
+    static constexpr rt::core::LengthFraming Framing{.HeaderSize = HeaderSize,
+                                                     .Offset = 2,
+                                                     .Size = 2,
+                                                     .Order = std::endian::big};
+};
+
+// ---- Component: ağdan haberi yoktur, yalnızca message alır. ----
+struct WeightMeasured
+{
+    std::uint32_t Grams{0};
+};
+struct LinkChanged
+{
+    bool IsConnected{false};
+};
+
+class Packer final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;WeightMeasured, LinkChanged&gt;&gt;
+{
+public:
+    Packer() { static_cast&lt;void&gt;(done.StartUp(0, 1)); }
+
+    rt::Status OnWeight(std::uint32_t grams) { return Post(WeightMeasured{.Grams = grams}); }
+    rt::Status OnLink(bool isConnected) { return Post(LinkChanged{.IsConnected = isConnected}); }
+    bool WaitUntilDone() { return done.TryTakeFor(10_s); } // yalnızca örnek için: main bekler
+
+private:
+    static constexpr int WantedCount{4};
+
+    virtual void OnMessage(const WeightMeasured&amp; message) override
+    {
+        std::printf("[packer] ağırlık: %u g\n", message.Grams);
+        ++count;
+        if (count == WantedCount)
+        {
+            done.Give();
+        }
+    }
+
+    virtual void OnMessage(const LinkChanged&amp; message) override
+    {
+        std::printf("[packer] terazi %s\n", message.IsConnected ? "bağlandı" : "koptu");
+    }
+
+    int count{0};
+    rt::os::Semaphore done;
+};
+
+// ---- Bizim taraf: byte'ları message'a çevirir. Bütün fonksiyonlar client'ın thread'inde çalışır. ----
+class ScaleLink final : public rt::core::ITcpClientListener
+{
+public:
+    explicit ScaleLink(Packer&amp; packer) :
+        packer(packer)
+    { }
+
+    rt::Status StartUp(const rt::os::Ipv4Endpoint&amp; scale)
+    {
+        rt::core::TcpClientSettings settings{
+            .Thread = {.Name = "scale-link", .Priority = rt::os::ThreadPriority::Normal()},
+            .RemoteEndpoint = scale,
+            .Framing = Protocol::Framing};
+        settings.MaxMessageSize = Protocol::MaxSize;
+        settings.RetryInterval = 100_ms;
+        return client.StartUp(settings, *this);
+    }
+    rt::Status Start() { return client.Start(); }
+    void Stop()
+    {
+        client.RequestStop();
+        client.Join();
+    }
+
+private:
+    virtual void OnConnected() override
+    {
+        static_cast&lt;void&gt;(packer.OnLink(true)); // dolu mailbox: yalnızca bir satır eksik kalır
+        std::array&lt;std::byte, Protocol::HeaderSize&gt; buffer{};
+        rt::ByteWriter writer{buffer};
+        writer.Put&lt;std::uint8_t&gt;(Protocol::Mark);
+        writer.Put&lt;std::uint8_t&gt;(Protocol::StartType);
+        writer.PutBe&lt;std::uint16_t&gt;(0);
+        if (!client.Send(writer.GetWritten()).IsOk()) // her bağlantıda yeniden istenir
+        {
+            static_cast&lt;void&gt;(client.Disconnect());
+        }
+    }
+
+    virtual void OnMessage(rt::Span&lt;const std::byte&gt; message) override // her zaman tam bir mesaj
+    {
+        rt::ByteReader reader{message};
+        const auto mark = reader.Get&lt;std::uint8_t&gt;();
+        const auto type = reader.Get&lt;std::uint8_t&gt;();
+        reader.Skip(2); // uzunluk: TcpClient kullandı bile
+        const auto grams = reader.GetBe&lt;std::uint32_t&gt;();
+        if (!reader.GetStatus().IsOk() || mark != Protocol::Mark || type != Protocol::WeightType)
+        {
+            static_cast&lt;void&gt;(client.Disconnect()); // bu bizim terazimiz değil
+            return;
+        }
+        static_cast&lt;void&gt;(packer.OnWeight(grams)); // dolu mailbox: bu ölçüm atlanır, yenisi gelir
+    }
+
+    virtual void OnDisconnected(const rt::Status&amp; reason) override
+    {
+        if (!reason.HasFailedWith(rt::ErrKind::Cancelled)) // kendimiz kapattıysak haber değil
+        {
+            static_cast&lt;void&gt;(packer.OnLink(false));
+        }
+    }
+
+    Packer&amp; packer;
+    rt::core::TcpClient client;
+};
+
+// ---- Terazi: istenince ölçüm gönderir. İlk bağlantıyı bir süre sonra kendisi kapatır. ----
+class Scale final : public rt::core::ITcpServerListener
+{
+public:
+    rt::Status StartUp()
+    {
+        rt::core::TcpServerSettings settings{.Thread = {.Name = "scale", .Priority = rt::os::ThreadPriority::Normal()},
+                                             .LocalEndpoint = {rt::os::Ipv4Address::Loopback(), 0}, // boş bir port
+                                             .Framing = Protocol::Framing};
+        settings.MaxClientCount = 1;
+        return server.StartUp(settings, *this);
+    }
+    rt::Status Start() { return server.Start(); }
+    rt::os::Ipv4Endpoint GetEndpoint() const { return server.GetLocalEndpoint(); }
+    void Stop()
+    {
+        server.RequestStop();
+        server.Join();
+    }
+
+private:
+    virtual void OnConnected(rt::core::TcpClientId /*client*/, const rt::os::Ipv4Endpoint&amp; /*remote*/) override
+    {
+        ++connectionCount;
+    }
+
+    virtual void OnMessage(rt::core::TcpClientId client, rt::Span&lt;const std::byte&gt; /*message*/) override
+    {
+        if (connectionCount == 1)
+        {
+            SendWeight(client, 1250);
+            SendWeight(client, 1248);
+            SendWeight(client, 730);
+            static_cast&lt;void&gt;(server.Disconnect(client)); // bekleyen byte'lar önce gider
+            return;
+        }
+        SendWeight(client, 731);
+    }
+
+    virtual void OnDisconnected(rt::core::TcpClientId /*client*/, const rt::Status&amp; /*reason*/) override { }
+
+    void SendWeight(rt::core::TcpClientId client, std::uint32_t grams)
+    {
+        std::array&lt;std::byte, Protocol::MaxSize&gt; buffer{};
+        rt::ByteWriter writer{buffer};
+        writer.Put&lt;std::uint8_t&gt;(Protocol::Mark);
+        writer.Put&lt;std::uint8_t&gt;(Protocol::WeightType);
+        writer.PutBe&lt;std::uint16_t&gt;(sizeof(grams));
+        writer.PutBe&lt;std::uint32_t&gt;(grams);
+        static_cast&lt;void&gt;(server.Send(client, writer.GetWritten())); // giden client'a gönderilmez
+    }
+
+    int connectionCount{0};
+    rt::core::TcpServer server;
+};
+
+int main()
+{
+    // static: pool, component ve bağlantılar büyük nesnelerdir, stack'te durmazlar.
+    static rt::core::Logger logger; // örnekte bağlantı log'ları görünmesin: yalnızca Error
+    static rt::core::MessagePool pool;
+    static Packer packer;
+    static Scale scale;
+    static ScaleLink link{packer};
+    if (!logger.StartUp({.Level = rt::core::LogLevel::Error}).IsOk() || !pool.StartUp({16, 0, 0, 0}).IsOk() ||
+        !packer
+             .StartUp({.Thread = {.Name = "packer", .Priority = rt::os::ThreadPriority::Normal()},
+                       .MailboxCapacity = 16,
+                       .UrgentMailboxCapacity = 1,
+                       .TimerCapacity = 0,
+                       .PendingRequestCapacity = 0},
+                      pool)
+             .IsOk() ||
+        !scale.StartUp().IsOk() || !link.StartUp(scale.GetEndpoint()).IsOk())
+    {
+        return 1;
+    }
+    if (!packer.Start().IsOk() || !scale.Start().IsOk() || !link.Start().IsOk())
+    {
+        return 1;
+    }
+    const bool isDone{packer.WaitUntilDone()};
+
+    link.Stop(); // önce veriyi getiren durur, sonra alan
+    scale.Stop();
+    packer.RequestStop();
+    packer.Join();
+    return isDone ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>[packer] terazi bağlandı
+[packer] ağırlık: 1250 g
+[packer] ağırlık: 1248 g
+[packer] ağırlık: 730 g
+[packer] terazi koptu
+[packer] terazi bağlandı
+[packer] ağırlık: 731 g</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>Packer</code>'da ağla ilgili tek satır yok; <code>ScaleLink</code> byte'ları message'a çevirir. İkinci bağlantıda ölçümler yeniden gelir, çünkü istek <code>OnConnected()</code>'da gönderilir.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · TcpClient · TcpServer · kod: <code>Src/RtCore/include/rt/core/TcpClient.h</code>, <code>TcpServer.h</code>, <code>StreamFraming.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: LengthFraming{HeaderSize 3, Offset 1, Size 2, big} ile bölme; StreamFraming.cpp ve TcpLink.cpp ile aynı kurallar.
+(function () {
+  const HEADER = 3, MAX = 16, el = function (id) { return document.getElementById(id); };
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function hex(bytes) { return bytes.map(function (value) { return value.toString(16).toUpperCase().padStart(2, "0"); }).join(" "); }
+  function render() {
+    let kept = [], html = "", isClosed = false;
+    el("mBytes").value.split("|").forEach(function (piece, index) {
+      if (isClosed) { return; }
+      const bytes = (piece.match(/[0-9a-fA-F]{1,2}/g) || []).map(function (text) { return parseInt(text, 16); });
+      if (!bytes.length) { return; }
+      kept = kept.concat(bytes);
+      const results = [];
+      while (kept.length >= HEADER) {
+        const size = HEADER + kept[1] * 256 + kept[2];
+        if (size > MAX) { results.push("OutOfRange: mesaj " + size + " byte, bağlantı kapatıldı"); isClosed = true; break; }
+        if (kept.length < size) { break; }
+        results.push("OnMessage(" + hex(kept.slice(0, size)) + ")");
+        kept = kept.slice(size);
+      }
+      if (!isClosed && kept.length) { results.push("bekleyen: " + hex(kept)); }
+      html += row("receive " + (index + 1), results.join("<br>"));
+    });
+    el("mOut").innerHTML = html || row("receive", "henüz bir şey gelmedi");
+  }
+  [["bir mesaj", "01 00 02 AA BB"],
+   ["ikiye bölünmüş", "01 00 | 02 AA BB"],
+   ["üç mesaj birden, biri yarım", "01 00 01 AA 02 00 00 01 00 03 11 | 22 33"],
+   ["çok uzun", "01 00 01 AA | 01 FF FF 00 | 01 00 00"]].forEach(function (item, index) {
+    const button = document.createElement("button");
+    button.className = "btn"; button.textContent = item[0];
+    button.onclick = function () { el("mBytes").value = item[1]; render(); };
+    el("mCases").appendChild(button);
+    if (index === 2) { button.onclick(); }
+  });
+  el("mBytes").oninput = render;
+})();
+</script>
+</body>
+</html>

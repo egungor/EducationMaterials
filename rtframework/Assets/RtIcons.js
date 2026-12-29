@@ -26,6 +26,7 @@
     Configuration: ["dom", '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h7M15 17h5"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="13" cy="17" r="2"/>'],
     Sanitizer: ["err", '<path d="M8.5 3.5h7l4.5 4.5v5M4 13V8l4.5-4.5M4 13h16"/><path d="M6 16v2.5M10 16v4.5M14 16v2.5M18 16v4.5"/>'],
     SysMode: ["dom", '<rect x="2.5" y="4" width="7" height="6" rx="2"/><rect x="14.5" y="4" width="7" height="6" rx="2"/><rect x="8.5" y="15" width="7" height="6" rx="2"/><path d="M9.5 7h5M13 5.5L14.5 7 13 8.5M18 10v2.5l-3.5 2.5M9.5 15L6 12.5V10M4.7 11.3L6 10l1.3 1.3"/>'],
+    TcpClient: ["dom", '<rect x="2" y="7" width="6" height="10" rx="2"/><rect x="16" y="3" width="6" height="18" rx="2"/><path d="M8 10h8M14 8l2 2-2 2M16 15H8M10 13l-2 2 2 2"/>'],
     IpcReceiver: ["dom", '<rect x="2" y="6" width="7" height="12" rx="2"/><rect x="15" y="6" width="7" height="12" rx="2"/><path d="M9 10h6M13 8l2 2-2 2M15 14H9M11 12l-2 2 2 2"/>'],
     // Errors and checks
     ErrorSystem: ["err", '<path d="M12 3L2.5 20h19L12 3zM12 10v4.5M12 17.4v.2"/>'],
@@ -80,6 +81,7 @@
     // Network
     Ipv4Address: ["info", '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.5 3 3.5 15 0 18M12 3c-3.5 3-3.5 15 0 18"/>'],
     UdpSocket: ["info", '<path d="M21 3L3 10.5l7 2.5 2.5 7L21 3zM10 13L21 3"/>'],
+    SocketWaiter: ["info", '<circle cx="4" cy="5" r="2"/><circle cx="4" cy="12" r="2"/><circle cx="4" cy="19" r="2"/><path d="M6 5h4l4 5M6 12h8M6 19h4l4-5"/><circle cx="18" cy="12" r="3.5"/>'],
     TcpStream: ["info", '<circle cx="4" cy="12" r="2"/><circle cx="20" cy="12" r="2"/><path d="M7.5 10h9M14.5 8l2 2M16.5 14h-9M9.5 16l-2-2"/>'],
     SerialPort: ["info", '<path d="M4 6h16l-2.5 9h-11zM12 15v6"/><path d="M8 9.2h.01M12 9.2h.01M16 9.2h.01M10 12h.01M14 12h.01" stroke-width="2.4"/>'],
     ModbusRtuMaster: ["info", '<rect x="8" y="3" width="8" height="5" rx="1"/><path d="M12 8v5M3 13h18M5 13v3M12 13v3M19 13v3"/><rect x="3" y="16" width="4" height="5" rx="1"/><rect x="10" y="16" width="4" height="5" rx="1"/><rect x="17" y="16" width="4" height="5" rx="1"/>'],
