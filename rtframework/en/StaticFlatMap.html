@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<title>RtFramework · StaticFlatMap</title>
+<link rel="alternate" hreflang="tr" href="../StaticFlatMap.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: var(--bg2); font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.slot b { display: block; font: 600 15px var(--mono); color: var(--strong) }
+.slot.used { border-color: var(--ok-line) }
+.slot.seen { outline: 2px dashed var(--busy-line); outline-offset: 1px }
+.slot.hit { outline: 2px solid var(--ok-line); outline-offset: 1px; background: var(--ok-bg) }
+.fields { margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); max-width: 220px }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>StaticFlatMap<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · STATICFLATMAP</div>
+  <h1>Find by key,<br><span class="grad">without the heap</span></h1>
+  <p class="lead"><code>rt::StaticFlatMap&lt;K, V, N&gt;</code> finds a value by its key: a device from its id, a command from its name. At most <code>N</code> entries sit inside the object, sorted by key. It is for tables that are filled at start-up and searched while running.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="11">0</b><span>comparisons at most for 1000 entries</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use</span></div>
+    <div class="stat"><b data-count="0">0</b><span>keys added without a word</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/container/StaticFlatMap.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/container/StaticFlatMap.hpp</code>, tests: <code>Src/RtBase/tests/container/StaticFlatMapTest.cpp</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub"><code>std::map</code> takes heap memory for every entry. Besides, writing <code>map[id]</code> adds an id that is not there with an empty value, and nobody notices. Search loops by hand are written again for every table.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ std::map</span><span>heap</span></div>
+<pre class="hl">std::map&lt;DeviceId, Device&gt; devices;   // one allocation per entry
+
+devices[id].Update();                 // not there: adds an empty device</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::StaticFlatMap</span><span>inside the object</span></div>
+<pre class="hl">rt::StaticFlatMap&lt;DeviceId, Device, 32&gt; devices;
+
+if (Device* const device{devices.Find(id)})   // nullptr: not there
+{
+    device-&gt;Update();
+}</pre></div>
+  </div>
+  <h3 style="margin-top:22px">Which one to use?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Need</th><th>Use</th></tr></thead>
+    <tbody>
+      <tr><td>You have the key: an id, a name, an address</td><td><code>rt::StaticFlatMap&lt;K, V, N&gt;</code></td></tr>
+      <tr><td>The container gives out the key; adding and removing in O(1)</td><td><a href="SlotMap.html"><code>rt::SlotMap</code></a></td></tr>
+      <tr><td>The keys run 0, 1, 2, ...</td><td><code>std::array</code>, with the key as the index</td></tr>
+      <tr><td>Only walked through in order</td><td><a href="StaticVector.html"><code>rt::StaticVector</code></a></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Fill and find</button><button>Add or replace</button><button>Text keys</button><button>Walk and remove</button><button>Your own order</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/StaticFlatMap.hpp&gt;
+
+rt::StaticFlatMap&lt;DeviceId, Device, 32&gt; devices;
+
+RT_TRY(devices.Insert(DeviceId::Pump, pump));   // StartUp: full, or the id twice → an error
+
+if (Device* const device{devices.Find(id)})     // while running: nullptr when not there
+{
+    device-&gt;Update();
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Insert: ErrKind::AlreadyExists when the key is there, the old value stays.
+RT_TRY(limits.Insert(id, 80));
+
+// InsertOrAssign: replaces the value when the key is there.
+RT_TRY(limits.InsertOrAssign(id, 90));
+
+// Full: a new key is ErrKind::NoResources in both; the map does not change.</pre></div>
+    <div class="tab">
+<pre class="hl">rt::StaticFlatMap&lt;rt::FixedString&lt;16&gt;, CommandId, 20&gt; commands;
+RT_TRY(commands.Insert("start", CommandId::Start));
+
+// Searched with a StringView; no key is built, no text is copied.
+const CommandId* const command{commands.Find(receivedText)};</pre></div>
+    <div class="tab">
+<pre class="hl">for (const auto&amp; [id, device] : devices)        // in the order of the keys, the same every time
+{
+    device.Reset();                             // the value may change, the key may not
+}
+
+const bool wasThere{devices.Remove(id)};        // false: it was not there</pre></div>
+    <div class="tab">
+<pre class="hl">// If the key has no operator<, or you want another order.
+struct ByBusThenAddress
+{
+    bool operator()(const Address&amp; left, const Address&amp; right) const
+    {
+        return left.Bus != right.Bus ? left.Bus &lt; right.Bus : left.Number &lt; right.Number;
+    }
+};
+rt::StaticFlatMap&lt;Address, Device, 32, ByBusThenAddress&gt; devices;</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The entries sit in one array, sorted by key. A search looks at the entry in the middle and rules out half of the rest at each step. Adding and removing in between moves the entries behind by one place.</p>
+  <div class="card try">
+    <p class="cap"><b>TRY IT</b><span>Dashed line: the entries that the search looked at.</span></p>
+    <div class="slots" id="mSlots"></div>
+    <div class="fields"><label>key<input id="mKey" type="number" value="40"></label></div>
+    <div class="controls"><button class="btn pri" id="mFind">Find</button><button class="btn" id="mInsert">Insert</button><button class="btn" id="mRemove">Remove</button><button class="btn" id="mReset">Reset</button></div>
+    <div id="mOut"></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Do not use a pointer after adding or removing</h3><p class="sub" style="margin:0"><code>Insert()</code> and <code>Remove()</code> move entries: a pointer from <code>Find()</code> may then refer to another entry. Call <code>Find()</code> again.</p></div></div>
+    <div class="step"><div><h3>Do not add or remove in a loop over the map</h3><p class="sub" style="margin:0">Do not call <code>Insert()</code> or <code>Remove()</code> inside the loop; collect the keys to remove and do it after the loop.</p></div></div>
+    <div class="step"><div><h3>One thread</h3><p class="sub" style="margin:0">When shared it needs the lock of its owner. A map that is filled at start-up and only read afterwards may be read by many threads at once.</p></div></div>
+    <div class="step"><div><h3>NaN cannot be a key</h3><p class="sub" style="margin:0">NaN is neither less nor greater than any number; it breaks the order.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe in an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Find()</code>, <code>Contains()</code></td><td class="yes">✓</td><td>O(log n); the worst case is known from the capacity.</td></tr>
+      <tr><td><code>InsertOrAssign()</code> of a key that is there</td><td class="yes">✓</td><td>One search and one assignment.</td></tr>
+      <tr><td><code>Insert()</code>, <code>Remove()</code></td><td class="mid">~</td><td>O(n): in the worst case every entry moves. No heap and no lock; fine for small maps, measure the time for a large one.</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span>Inserting in ascending order of the keys moves nothing. Fill a large table in this order at start-up.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">Short reasons: why like this, and why not another way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why not a hash map?</h3><div class="why"><p>A hash map is fast on average, but may walk the whole table when keys collide. The worst case of a sorted array is known, it needs no hash function, and it is always walked in the same order.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no <code>map[key]</code>?</h3><div class="why"><p>What it should give for a missing key is unclear: <code>std::map</code> adds it without a word. <code>Find()</code> shows the <code>nullptr</code> case to the caller.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are there two functions to add?</h3><div class="why"><p>In most tables an id defined twice is a mistake; <code>Insert()</code> catches it at start-up. When you do want to replace, <code>InsertOrAssign()</code> says so.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are numbers converted to the key type first?</h3><div class="why"><p>Comparing an unsigned key directly with a negative <code>int</code> gives a wrong answer. Types such as text are compared without a conversion; no copy is needed.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to end</h2>
+  <p class="sub">The name of a command leads to a device id in one table, and the id to the device in a second one.</p>
+  <div class="codehead"><span>StaticFlatMapExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Devices are found by id, commands by name; both tables are filled at start-up.
+#include &lt;rt/container/StaticFlatMap.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+enum class DeviceId : std::uint8_t
+{
+    Valve = 1,
+    Pump = 3,
+    Motor = 7,
+};
+
+struct Device
+{
+    const char* Name{""};
+    int RunCount{0};
+};
+
+using DeviceMap = rt::StaticFlatMap&lt;DeviceId, Device, 8&gt;;
+using CommandMap = rt::StaticFlatMap&lt;rt::FixedString&lt;16&gt;, DeviceId, 8&gt;;
+
+rt::Status StartUp(DeviceMap&amp; devices, CommandMap&amp; commands)
+{
+    RT_TRY(devices.Insert(DeviceId::Motor, {.Name = "motor"})); // any order: the table is kept sorted by key
+    RT_TRY(devices.Insert(DeviceId::Valve, {.Name = "valve"}));
+    RT_TRY(devices.Insert(DeviceId::Pump, {.Name = "pump"}));
+
+    RT_TRY(commands.Insert("fill", DeviceId::Pump));
+    return commands.Insert("turn", DeviceId::Motor);
+}
+
+void Run(rt::StringView command, DeviceMap&amp; devices, const CommandMap&amp; commands)
+{
+    const DeviceId* const id{commands.Find(command)}; // searched with a StringView, no copy of the text
+    Device* const device{id != nullptr ? devices.Find(*id) : nullptr};
+    if (device == nullptr)
+    {
+        std::printf("%.*s: unknown command\n", static_cast&lt;int&gt;(command.size()), command.data());
+        return;
+    }
+    ++device-&gt;RunCount; // the value changes in place
+    std::printf("%.*s: %s ran\n", static_cast&lt;int&gt;(command.size()), command.data(), device-&gt;Name);
+}
+
+int main()
+{
+    DeviceMap devices;
+    CommandMap commands;
+    if (const rt::Status status{StartUp(devices, commands)}; !status.IsOk())
+    {
+        return 1;
+    }
+    // The same id twice: an error, the first device stays.
+    const rt::Status twice{devices.Insert(DeviceId::Pump, {.Name = "spare pump"})};
+    std::printf("was id 3 added twice: %s\n", twice.IsOk() ? "yes" : "no");
+
+    for (const rt::StringView command : {rt::StringView{"fill"}, rt::StringView{"stop"}, rt::StringView{"fill"}})
+    {
+        Run(command, devices, commands);
+    }
+    for (const auto&amp; [id, device] : devices) // in the order of the keys
+    {
+        std::printf("ID %d %s: %d times\n", static_cast&lt;int&gt;(id), device.Name, device.RunCount);
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>was id 3 added twice: no
+fill: pump ran
+stop: unknown command
+fill: pump ran
+ID 1 valve: 0 times
+ID 3 pump: 2 times
+ID 7 motor: 0 times</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> The devices were added in a mixed order, but the loop gives them in the order of their ids. Id 3 could not be added twice and the first pump stayed. The unknown command showed as a <code>nullptr</code>; nothing was added to the table.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · StaticFlatMap · code: <code>Src/RtBase/include/rt/container/StaticFlatMap.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: rt::StaticFlatMap<int, V, 8>. The same behaviour as StaticFlatMap.hpp: a sorted array, the search of std::lower_bound.
+(function () {
+  const CAPACITY = 8;
+  let keys, seen, hit, note;
+  function reset() { keys = [10, 20, 30, 40, 50, 60]; seen = []; hit = -1; note = "ready"; }
+  function findPlace(key) {
+    let first = 0, length = keys.length; seen = []; hit = -1;
+    while (length > 0) {
+      const half = Math.floor(length / 2);
+      seen.push(first + half);
+      if (keys[first + half] < key) { first += half + 1; length -= half + 1; } else { length = half; }
+    }
+    if (first < keys.length && keys[first] === key) { hit = first; }
+    return first;
+  }
+  function readKey() { return Math.trunc(Number(document.getElementById("mKey").value)) || 0; }
+  function find() {
+    const key = readKey(); findPlace(key);
+    note = "Find(" + key + ") → " + (hit >= 0 ? "found" : "nullptr") + ", entries looked at: " + seen.length;
+  }
+  function insert() {
+    const key = readKey(), place = findPlace(key); seen = [];
+    if (hit >= 0) { note = "Insert(" + key + ") → AlreadyExists"; return; }
+    if (keys.length === CAPACITY) { note = "Insert(" + key + ") → NoResources"; return; }
+    note = "Insert(" + key + ") → Ok, entries moved: " + (keys.length - place);
+    keys.splice(place, 0, key); hit = place;
+  }
+  function remove() {
+    const key = readKey(), place = findPlace(key); seen = [];
+    if (hit < 0) { note = "Remove(" + key + ") → false"; return; }
+    keys.splice(place, 1); hit = -1;
+    note = "Remove(" + key + ") → true, entries moved: " + (keys.length - place);
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const box = document.getElementById("mSlots");
+    box.innerHTML = "";
+    for (let index = 0; index < CAPACITY; ++index) {
+      const isUsed = index < keys.length, cell = document.createElement("div");
+      cell.className = "slot" + (isUsed ? " used" : "") + (index === hit ? " hit" : seen.includes(index) ? " seen" : "");
+      cell.innerHTML = index + "<b>" + (isUsed ? keys[index] : "–") + "</b>";
+      box.appendChild(cell);
+    }
+    document.getElementById("mOut").innerHTML = row("last step", note) + row("entries · capacity", keys.length + " · " + CAPACITY);
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("mFind", find); on("mInsert", insert); on("mRemove", remove); on("mReset", reset);
+  reset(); render();
+})();
+</script>
+</body>
+</html>
