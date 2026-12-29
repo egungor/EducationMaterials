@@ -29,7 +29,7 @@ const Ucur = (() => {
   }
   function kalkti(t) { S.havada = true; S.bas = t; S.sure = 0; if (S.evre === 'mola' && S.an > S.mola) yeniTur(); if (S.evre === 'hazir') S.evre = 'tur'; if (S.evre === 'tur') { mesaj(''); S.soylendi = 0; Ses.tin(330, .16); } }
   function indi(t) {
-    const sn = S.sure; S.havada = false; S.sonHava = S.t; if (S.evre !== 'tur') return;
+    const sn = S.sure; S.havada = false; if (S.evre !== 'tur' || S.sayi >= UFLEME) return; S.sonHava = S.t; // dört üflemeden sonrası sayılmaz
     if (sn < .35) { S.sicra = 1; if (++S.ufak % 3) { mesaj(['Hop!', 'Oldu bile!', 'Püf!'][S.ufak % 3], 900); return; } }
     S.uf.push(+sn.toFixed(1)); const n = S.sayi++; S.dolu[S.tur * UFLEME + n] = Math.max(.35, sik(sn / S.cicekSn)); S.cek[n] = 1;
     mesaj(sn > S.cicekSn ? 'Harika!' : ['Güzel!', 'Bir daha!', 'Uçuyor!', 'Çok iyi!'][n % 4], 1300); Ses.arp(sn > 1 ? 4 : 2);
@@ -53,12 +53,12 @@ const Ucur = (() => {
     setTimeout(() => { if (S && S.evre === 'son' && !Kamera.parmak) Kamera.kapat(); }, 90000); // unutulursa kamera açık kalmasın
   }
   function ilerle(dt) {
-    S.t += dt; S.an += dt; const h = S.havada && S.evre === 'tur';
+    S.t += dt; S.an += dt; const h = S.havada && S.evre === 'tur' && S.sayi < UFLEME;
     if (S.kayip && S.evre !== 'son' && S.evre !== 'varis' && !S.uyari && performance.now() / 1000 - S.kayip > 2.2) { S.uyari = true; if (S.havada) indi(S.kayip); mesaj('Top nerede? Sepete koyunca devam!', 0); }
     if (S.evre === 'tur') {
       if (h) { S.p += dt / S.hedef * (.8 + .4 * sik(S.sure / 2)); S.taban = Math.max(S.taban, S.p - .05); S.cek[S.sayi] = sik(S.sure / S.cicekSn); if (S.sure > 1.8 && !S.soylendi) { S.soylendi = 1; Ses.soyle(['gungun', 'dusmedim', 'vaycanina'][S.uf.length % 3]); } }
       else { S.p = Math.max(S.taban, S.p - dt * .05); if (S.cek[S.sayi] && S.sayi < UFLEME) S.cek[S.sayi] = Math.max(0, S.cek[S.sayi] - dt * 1.5); }
-      if (S.p >= 1 && !h || S.p >= 1.12) varis(); else if (S.sayi >= UFLEME && !h && S.t - S.sonHava > .9) varis();
+      if (S.p >= 1 && !h || S.p >= 1.12) varis(); else if (S.sayi >= UFLEME && S.t - S.sonHava > .9) varis();
     } else if (S.evre === 'varis') { // yol dört üflemeden önce bittiyse kalan çiçekleri rüzgâr sırayla açtırır
       const n = S.cek.findIndex(q => q < 1); if (n >= 0 && S.an > .3) { S.cek[n] = Math.min(1, S.cek[n] + dt * 2.4); if (S.cek[n] === 1) { S.dolu[S.tur * UFLEME + n] = S.dolu[S.tur * UFLEME + n] || 1; Ses.tin(523 * 2 ** ([0, 4, 7, 12][n] / 12), .13); } }
       if (S.an > 2.6) mola();

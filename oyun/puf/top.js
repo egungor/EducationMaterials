@@ -26,11 +26,11 @@ const CanliTop = (() => {
     const h = d.havada && !S.uyari; if (h && !S.havada) kalkti(t); else if (!h && S.havada) indi(t); if (S.havada) S.sure = t - S.bas;
   }
   function kalkti(t) {
-    S.havada = true; S.bas = t; S.sure = 0; if (S.evre === 'mola' && S.an > S.mola) yeniTur(); if (S.evre === 'hazir') S.evre = 'tur'; if (S.evre !== 'tur') return;
+    S.havada = true; S.bas = t; S.sure = 0; if (S.evre === 'mola' && S.an > S.mola) yeniTur(); if (S.evre === 'hazir') S.evre = 'tur'; if (S.evre !== 'tur' || S.sayi >= UFLEME) return;
     mesaj(''); S.oldu = false; S.kelime = null; const n = S.sayi; if (!S.kus) S.kus = { tur: (S.tur * UFLEME + n) % 6, yan: n % 2 ? 1 : -1, x: n % 2 ? W + R * 2 : -R * 2, y: Y0 - R * 4, n }; Ses.mmm(.97 + (n % 3) * .04);
   }
   function indi(t) {
-    const sn = S.sure; S.havada = false; S.sonHava = S.t; Ses.mmmDur(); if (S.evre !== 'tur') return;
+    const sn = S.sure; S.havada = false; Ses.mmmDur(); if (S.evre !== 'tur' || S.sayi >= UFLEME) return; S.sonHava = S.t; // dört üflemeden sonrası sayılmaz
     if (sn < .35 && !S.oldu && ++S.ufak % 3) { mesaj(['Hop!', 'Oldu bile!', 'Püf!'][S.ufak % 3], 900); return; }
     S.uf.push(+sn.toFixed(1)); if (!S.oldu) tamamla(); S.sayi++;
     if (S.kus) { S.konan.push({ ...S.kus, kon: 0 }); S.kus = null; }
@@ -65,9 +65,9 @@ const CanliTop = (() => {
   function gecitYer(i) { const n = 4, N = S.gecit.length, k = i % n, s = i / n | 0, son = Math.min(n, N - s * n), r = gecitR(); return [(yatay ? W * .74 : W / 2) + (k - (son - 1) / 2) * r * (yatay ? 3.3 : 2.98), yatay ? H * .2 + s * r * 4.1 : guv + H * .2 + s * r * 4.5]; }
 
   function ilerle(dt) {
-    S.t += dt; S.an += dt; const h = S.havada && S.evre === 'tur';
+    S.t += dt; S.an += dt; const h = S.havada && S.evre === 'tur' && S.sayi < UFLEME;
     if (S.kayip && S.evre !== 'son' && S.evre !== 'varis' && !S.uyari && performance.now() / 1000 - S.kayip > 2.2) { S.uyari = true; if (S.havada) indi(S.kayip); mesaj('Top nerede? Sepete koyunca devam!', 0); }
-    if (S.evre === 'tur') { if (h && !S.oldu && S.sure > S.tamSn) tamamla(); if (S.sayi >= UFLEME && !h && S.t - S.sonHava > 1.9) varis(); }
+    if (S.evre === 'tur') { if (h && !S.oldu && S.sure > S.tamSn) tamamla(); if (S.sayi >= UFLEME && S.t - S.sonHava > 1.9) varis(); }
     else if (S.evre === 'varis') { if (S.an > 2.6) mola(); }
     else if (S.evre === 'mola' && S.an > S.mola && !S.hazirDe) { S.hazirDe = true; panel(''); if (S.havada) kalkti(performance.now() / 1000); else mesaj(Kamera.parmak ? 'Hazırsan dokun!' : 'Hazırsan üfle!', 0); }
     S.renk += ((S.evre === 'varis' && S.an > .6 ? S.tur + 1 : S.tur) - S.renk) * (1 - Math.exp(-dt * 2.2));
@@ -105,7 +105,7 @@ const CanliTop = (() => {
     ip(t);
     // oyuncak: borusu sola uzanır
     const g = 'boru-', bx = () => { c.save(); c.translate(X0, Y0 - G * .075); c.scale(-1, 1); }, en = RES['boru-on'].height / RES['boru-on'].width * G; bx(); c.drawImage(RES[g + 'arka'], -G * .213, 0, G, en); c.restore();
-    const [x, y] = yeri(), h = S.havada && S.evre === 'tur', yeniK = S.kelime ? S.kelime.t : 9;
+    const [x, y] = yeri(), h = S.havada && S.evre === 'tur' && S.sayi < UFLEME, yeniK = S.kelime ? S.kelime.t : 9;
     const kirp = t % 3.7 < .13, yuz = S.evre === 'mola' ? 'uyku' : S.evre === 'varis' ? (S.an % 1 < .5 ? 'gidik' : 'mutlu') : h && !S.oldu ? (S.sure < .22 ? 'acik' : 'mmm') : h ? (S.t % 1.6 < .8 ? 'gidik' : 'vay') : yeniK < 2 ? yuzu(S.kilik) : S.t - S.sonHava < .7 ? 'gidik' : kirp ? 'uyku' : S.evre === 'hazir' && t % 5 > 3.4 ? 'acik' : S.kilik ? yuzu(S.kilik) : 'bak';
     const es = sik(S.hiz * .012, -.1, .12), nefes = S.evre === 'mola' ? Math.sin(t * 1.7) * .025 : 0, tit = h && !S.oldu ? Math.sin(t * 42) * sik(S.sure / S.tamSn) * .035 : 0, buy = S.duman ? 1 + Math.sin(sik(S.duman.t / .5) * Math.PI) * .16 : 1;
     top(S.kilik, yuz, x + tit * R, y, R * (1 + (h && !S.oldu ? .1 * sik(S.sure / S.tamSn) : 0)) * buy, Math.sin(t * 2.6) * .05 * (S.y > R * .3 ? 2 : 1) + Math.sin(S.don * 6) * .22, 1 - es + nefes, 1 + es - nefes);

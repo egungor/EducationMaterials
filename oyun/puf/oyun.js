@@ -3,7 +3,8 @@ const Oyun = (() => {
   const kap = document.getElementById('oyun'); let o = null, no = 0, calis = false;
   const kagit = (h, sinif = '') => `<div class="panel ${sinif}">${h}</div>`;
   function sec() {
-    kap.className = 'kur'; kap.innerHTML = kagit(`<h2>Nasıl oynayalım?</h2><div class="secim"><button type="button" class="topla"><span class="res"><img src="img/boru-arka.webp" alt=""><img src="img/top-mutlu.webp" class="t" alt=""><img src="img/boru-on.webp" alt=""></span>Topla</button><button type="button" class="parmakla"><span class="res"><img src="img/parmak.webp" class="p" alt=""></span>Parmakla</button></div><p class="kucuk">Topla oynarken ön kamera topu izler. Görüntü telefonda kalır.</p>`, 'genis') + '<button type="button" class="geri" aria-label="Ana ekrana dön"></button>';
+    kap.className = 'kur'; kap.innerHTML = kagit(`<h2>Nasıl oynayalım?</h2><div class="secim"><button type="button" class="topla"><span class="res"><img src="img/boru-arka.webp" alt=""><img src="img/top-mutlu.webp" class="t" alt=""><img src="img/boru-on.webp" alt=""></span>Topla</button><button type="button" class="parmakla"><span class="res"><img src="img/parmak.webp" class="p" alt=""></span>Parmakla</button></div><p class="kucuk">Topla oynarken ön kamera topu izler. Görüntü telefonda kalır.</p>${o.gez && o.gez() ? '<div class="dugmeler"><button type="button" class="gezin">Bahçemi gez</button></div>' : ''}`, 'genis') + '<button type="button" class="geri" aria-label="Ana ekrana dön"></button>';
+    const g = kap.querySelector('.gezin'); if (g) g.onclick = () => { Ses.uyan(); Ses.tik(); no++; basla(true); };
     kap.querySelector('.geri').onclick = kapat; kap.querySelector('.topla').onclick = () => { Ses.uyan(); Ses.tik(); ac(o, 'top'); }; kap.querySelector('.parmakla').onclick = () => { Ses.uyan(); Ses.tik(); parmakla(); };
   }
   function parmakla() { no++; Kamera.parmakla(); basla(); }
@@ -34,7 +35,7 @@ const Oyun = (() => {
       requestAnimationFrame(kare);
     }; requestAnimationFrame(kare);
   }
-  async function basla() { const bu = no; kap.className = 'oynaniyor'; try { await o.ac(kap); } catch (e) { if (bu === no) kap.innerHTML = kagit('<h2>Oyun açılamadı</h2><p>İnternetini kontrol edip yeniden dene.</p>') + '<button type="button" class="geri"></button>', kap.querySelector('.geri').onclick = kapat; } }
+  async function basla(gez) { const bu = no; kap.className = 'oynaniyor'; try { await o.ac(kap, gez); } catch (e) { if (bu === no) kap.innerHTML = kagit('<h2>Oyun açılamadı</h2><p>İnternetini kontrol edip yeniden dene.</p>') + '<button type="button" class="geri"></button>', kap.querySelector('.geri').onclick = kapat; } }
   function kapat() { no++; calis = false; if (o) o.kapat(); Kamera.koptu = null; Kamera.kapat(); kap.hidden = true; kap.innerHTML = ''; Ana.don(); }
   return { ac, kapat };
 })();

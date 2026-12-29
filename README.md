@@ -30,7 +30,7 @@ Her oyun kendi klasöründe, kendi `sw.js` dosyasıyla çevrimdışı çalışı
 baştaki lisans metni yerinde kalmalıdır. Yazı tipleri ve taş yazıları SIL OFL 1.1 lisanslıdır.
 
 `puf/` top üfleme oyuncağını ön kamerayla izler. Görüntü yalnızca telefonda işlenir, kaydedilmez ve gönderilmez. `goz.js` topu
-bulur, `kamera.js` kamerayı açar, `oyun.js` kurulum ekranıdır, `ucur.js` Günebakan'ı Uçur, `top.js` Canlı Top oyunudur; oyun listesi `ana.js` içindedir.
+bulur, `kamera.js` kamerayı açar, `oyun.js` kurulum ekranıdır, `ucur.js` Günebakan'ı Uçur, `top.js` Canlı Top, `bahce.js` Nefes Bahçesi oyunudur; oyun listesi `ana.js` içindedir.
 
 ## rtframework/ klasörü
 

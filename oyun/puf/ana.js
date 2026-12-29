@@ -5,7 +5,7 @@ const OYUNLAR = [
     im('bulut0' + c, 'b-a') + im('bulut1' + c, 'b-b') + `<div class="ucan">${im('demet' + c, 'demet')}${im('amca' + c, 'amca')}</div>` },
   { id: 'top', ad: 'Canlı Top', zemin: 'z2', hazir: true, ac: () => Oyun.ac(CanliTop), ses: 'kus', sahne: c =>
     `<div class="oyuncak">${im('boru-arka' + c, 'boru')}${im('top-acik' + c, 'topu t1')}${im('top-mutlu' + c, 'topu t2')}${im('boru-on' + c, 'boru')}</div>` },
-  { id: 'bahce', ad: 'Nefes Bahçesi', zemin: 'z3', hazir: false, ses: 'gunaydin', sahne: c =>
+  { id: 'bahce', ad: 'Nefes Bahçesi', zemin: 'z3', hazir: true, ac: () => Oyun.ac(NefesBahce), ses: 'gunaydin', sahne: c =>
     [[0, 4, 78], [3, 19, 96], [1, 35, 64], [4, 49, 88], [2, 66, 52], [0, 83, 70]].map(([i, x, h], n) =>
       im('cicek' + i + c, 'cicek', `left:${x}%;--h:${h};animation-delay:${-n * .7}s,${n * .11}s`)).join('') }
 ];
@@ -108,6 +108,6 @@ function kare(ms) {
 }
 requestAnimationFrame(kare);
 // Kayıtlar ilk dokunuşa hazır olsun.
-addEventListener('load', () => setTimeout(() => ['mmm', 'gunebakan', 'gunaydin', 'vaycanina', 'cancan', 'yasasin', 'tutun', 'gungun', 'gunaydin1', 'dahahizli', 'dusmedim', 'beklerim', 'buradayim', ...KUS_SOZ.map(s => 'm-' + s), ...new Set(Object.values(REPLIK).flat().flatMap(s => s.split('+')).filter(s => s !== 'kus'))].forEach(Ses.indir), 300));
+addEventListener('load', () => setTimeout(() => ['mmm', 'b-gun1', 'b-gun2', 'b-gun3', 'b-gun4', 'b-gun5', 'b-gunler', 'b-selam', 'b-gozlerim', 'b-mutlu', 'gunebakan', 'gunaydin', 'vaycanina', 'cancan', 'yasasin', 'tutun', 'gungun', 'gunaydin1', 'dahahizli', 'dusmedim', 'beklerim', 'buradayim', ...KUS_SOZ.map(s => 'm-' + s), ...new Set(Object.values(REPLIK).flat().flatMap(s => s.split('+')).filter(s => s !== 'kus'))].forEach(Ses.indir), 300));
 // Oyun açılınca ana ekranın döngüsü durur, dönünce sürer.
 const Ana = { dur() { anaAcik = false; sohbet++; Ses.sus(); document.body.classList.add('oyunda'); }, don() { document.body.classList.remove('oyunda'); if (!anaAcik) { anaAcik = true; requestAnimationFrame(kare); } } };

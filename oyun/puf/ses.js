@@ -63,7 +63,7 @@ const Ses = (() => {
   }
   // oyun müziği: kalimba gibi kısa notalar
   function tin(f, g = .14, ne = 0) {
-    if (!acik || !ac) return; const t = ac.currentTime + ne;
+    if (!acik || !ac || !isFinite(f)) return; const t = ac.currentTime + ne;
     for (const [k, v, s] of [[1, 1, .55], [3.01, .22, .16], [2, .3, .3]]) { const o = ac.createOscillator(), a = ac.createGain(); o.frequency.value = f * k; a.gain.setValueAtTime(.0001, t); a.gain.linearRampToValueAtTime(g * v, t + .006); a.gain.exponentialRampToValueAtTime(.0001, t + s); o.connect(a); a.connect(cikis); o.start(t); o.stop(t + s + .02); }
   }
   const arp = n => { for (let i = 0; i < n; i++) tin(523 * 2 ** ([0, 4, 7, 12, 16][i % 5] / 12), .13, i * .09); };
