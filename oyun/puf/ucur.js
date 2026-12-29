@@ -16,7 +16,7 @@ const Ucur = (() => {
   try { kayit = JSON.parse(localStorage.getItem('puf-ucur')) || {}; } catch (e) {}
 
   function basla() {
-    S = { evre: 'hazir', tur: 0, p: 0, taban: 0, A: 0, hiz: 0, kam: -.02, t: 0, havada: false, sure: 0, sayi: 0, ufak: 0, uf: [], dolu: [], hedef: sik(kayit.hedef || 5, 2.5, 14), cicekSn: sik((kayit.uzun || 2) * .8, 1.2, 6), an: 0, soz: 0, yaprak: [], cizgi: [], nota: 0, notaT: 0, kusSoz: {}, balon: null, ifade: 'dur', sicra: 0, cek: [0, 0, 0, 0], sonHava: -9 };
+    S = { evre: 'hazir', tur: 0, p: 0, taban: 0, A: 0, hiz: 0, kam: -.02, t: 0, havada: false, sure: 0, sayi: 0, ufak: 0, uf: [], dolu: [], hedef: sik(kayit.hedef || 5, 2.5, 14), cicekSn: sik((kayit.uzun || 2) * .8, 1.2, 6), an: 0, soz: 0, yaprak: [], cizgi: [], nota: 0, notaT: 0, kusSoz: {}, balon: null, ifade: 'dur', sicra: 0, cek: [0, 0, 0, 0], cicekTur: 0, sonHava: -9 };
     S.mola = Kamera.parmak ? 5 : MOLA; mesaj(Kamera.parmak ? 'Parmağını basılı tut!' : 'Üfle, topu havada tut!', 0); Ses.soyle('tutun');
   }
   // ---- oyunun kuralları ----
@@ -35,14 +35,16 @@ const Ucur = (() => {
     mesaj(sn > S.cicekSn ? 'Harika!' : ['Güzel!', 'Bir daha!', 'Uçuyor!', 'Çok iyi!'][n % 4], 1300); Ses.arp(sn > 1 ? 4 : 2);
     if (sn >= S.cicekSn) Ses.soyle('gunaydin1');
   }
-  function varis() { S.evre = 'varis'; S.an = 0; S.vA = S.A; S.havada = false; mesaj(''); Ses.ruzgar(.5); if (S.p >= 1) Ses.soyle('gungun'); }
+  function varis() {
+    if (S.havada && S.sayi < UFLEME) { S.uf.push(+S.sure.toFixed(1)); S.dolu[S.tur * UFLEME + S.sayi] = 1; S.cek[S.sayi++] = 1; } // yol havadayken bittiyse o üfleme de sayılır
+    S.evre = 'varis'; S.an = 0; S.vA = S.A; S.havada = false; mesaj(''); Ses.ruzgar(.5); if (S.p >= 1) Ses.soyle('gungun'); }
   function mola() {
-    S.evre = 'mola'; S.an = 0; S.sayi = 0; S.cek = [0, 0, 0, 0]; S.p = S.taban = 0; S.tur++; S.A = DURAK[S.tur]; S.hiz = 0; Ses.ruzgar(0); Ses.arp(5);
+    S.evre = 'mola'; S.an = 0; S.sayi = 0; S.p = S.taban = 0; S.tur++; S.A = DURAK[S.tur]; S.hiz = 0; Ses.ruzgar(0); Ses.arp(5);
     if (S.tur >= TUR) { bitir(); return; }
     panel(`<h2>Mola!</h2><p>${Kamera.parmak ? 'Parmağını çek, biraz dinlen.' : 'Boruyu indir, normal nefes al.'}</p><div class="sayac"><i></i></div>`); el.querySelector('.sayac i').style.animationDuration = S.mola + 's';
     setTimeout(() => S && S.evre === 'mola' && Ses.soyle(S.tur === 1 ? 'dahahizli' : 'beklerim'), 1300);
   }
-  function yeniTur() { S.evre = 'tur'; S.hazirDe = false; panel(''); S.kam0 = S.kam; Ses.soyle('tutun'); }
+  function yeniTur() { S.evre = 'tur'; S.hazirDe = false; S.cek = [0, 0, 0, 0]; S.cicekTur = S.tur; panel(''); S.kam0 = S.kam; Ses.soyle('tutun'); }
   function bitir() {
     S.evre = 'son'; S.an = 0; ayna.hidden = true; mesaj('Aya ulaştınız!', 3400); const top = S.uf.reduce((a, b) => a + b, 0), uzun = Math.max(0, ...S.uf);
     if (!Kamera.parmak) { kayit = { hedef: +sik(kar(S.hedef, top / TUR * .95, .6), 2.5, 14).toFixed(2), uzun: +kar(kayit.uzun || uzun, uzun, .5).toFixed(2), kez: (kayit.kez || 0) + 1, son: new Date().toLocaleDateString('sv') }; try { localStorage.setItem('puf-ucur', JSON.stringify(kayit)); } catch (e) {} } // parmakla oynanan, nefes kaydına karışmaz
@@ -57,7 +59,10 @@ const Ucur = (() => {
       if (h) { S.p += dt / S.hedef * (.8 + .4 * sik(S.sure / 2)); S.taban = Math.max(S.taban, S.p - .05); S.cek[S.sayi] = sik(S.sure / S.cicekSn); if (S.sure > 1.8 && !S.soylendi) { S.soylendi = 1; Ses.soyle(['gungun', 'dusmedim', 'vaycanina'][S.uf.length % 3]); } }
       else { S.p = Math.max(S.taban, S.p - dt * .05); if (S.cek[S.sayi] && S.sayi < UFLEME) S.cek[S.sayi] = Math.max(0, S.cek[S.sayi] - dt * 1.5); }
       if (S.p >= 1 && !h || S.p >= 1.12) varis(); else if (S.sayi >= UFLEME && !h && S.t - S.sonHava > .9) varis();
-    } else if (S.evre === 'varis') { if (S.an > 2.6) mola(); }
+    } else if (S.evre === 'varis') { // yol dört üflemeden önce bittiyse kalan çiçekleri rüzgâr sırayla açtırır
+      const n = S.cek.findIndex(q => q < 1); if (n >= 0 && S.an > .3) { S.cek[n] = Math.min(1, S.cek[n] + dt * 2.4); if (S.cek[n] === 1) { S.dolu[S.tur * UFLEME + n] = S.dolu[S.tur * UFLEME + n] || 1; Ses.tin(523 * 2 ** ([0, 4, 7, 12][n] / 12), .13); } }
+      if (S.an > 2.6) mola();
+    }
     else if (S.evre === 'mola' && S.an > S.mola && !S.hazirDe) { S.hazirDe = true; panel(''); if (S.havada) kalkti(performance.now() / 1000); else mesaj(Kamera.parmak ? 'Hazırsan dokun!' : 'Hazırsan üfle!', 0); }
     const hed = S.evre === 'varis' ? kar(S.vA, DURAK[S.tur + 1], yum(sik(S.an / 2.4))) : DURAK[S.tur] + S.p * BOY * .8; const eski = S.A; S.A += (hed - S.A) * (1 - Math.exp(-dt * (S.evre === 'varis' ? 14 : 4))); S.hiz += ((S.A - eski) / dt - S.hiz) * Math.min(1, dt * 8);
     S.kam += (S.A - S.kam) * (1 - Math.exp(-dt * 3.2)); S.sicra = Math.max(0, S.sicra - dt * 1.6);
@@ -105,7 +110,7 @@ const Ucur = (() => {
   // üstteki dört çiçek: üfledikçe aşağıdan yukarı boyanır
   function cicekler(t) {
     if (S.evre === 'son') return; const n = UFLEME, b = Math.min(kis * .115, 64), ara = b * 1.18, x0 = W / 2 - ara * (n - 1) / 2, y0 = ust() + 12;
-    for (let i = 0; i < n; i++) { const ad = 'cicek' + (i + S.tur) % 5, q = S.cek[i], im = RES[ad], ih = b * 1.9, iw = ih * im.width / im.height, akt = i === S.sayi && S.havada, z = akt ? 1.08 + Math.sin(t * 9) * .04 : 1; c.save(); c.translate(x0 + i * ara, y0 + ih); c.scale(z, z); c.rotate(Math.sin(t * 1.5 + i) * .05); c.drawImage(RES[ad + '-c'], -iw / 2, -ih, iw, ih); if (q > 0) { c.beginPath(); c.rect(-iw, -ih * q, iw * 2, ih * q + 2); c.clip(); c.drawImage(im, -iw / 2, -ih, iw, ih); } c.restore(); }
+    for (let i = 0; i < n; i++) { const ad = 'cicek' + (i + S.cicekTur) % 5, q = S.cek[i], im = RES[ad], ih = b * 1.9, iw = ih * im.width / im.height, akt = i === S.sayi && S.havada, z = akt ? 1.08 + Math.sin(t * 9) * .04 : 1; c.save(); c.translate(x0 + i * ara, y0 + ih); c.scale(z, z); c.rotate(Math.sin(t * 1.5 + i) * .05); c.drawImage(RES[ad + '-c'], -iw / 2, -ih, iw, ih); if (q > 0) { c.beginPath(); c.rect(-iw, -ih * q, iw * 2, ih * q + 2); c.clip(); c.drawImage(im, -iw / 2, -ih, iw, ih); } c.restore(); }
   }
   let guv = 0; const ust = () => guv;
   function mesaj(m, ms = 0) { const q = el.querySelector('.mesaj'); clearTimeout(mesaj.z); q.textContent = m; q.classList.remove('gel'); if (m) { void q.offsetWidth; q.classList.add('gel'); if (ms) mesaj.z = setTimeout(() => q.textContent = '', ms); } }

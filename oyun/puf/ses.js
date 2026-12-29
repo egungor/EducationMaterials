@@ -33,13 +33,21 @@ const Ses = (() => {
     return hazir[ad] || (hazir[ad] = await new Promise(r => ac.decodeAudioData(b.slice(0), r, () => r(null))));
   }
   // Bir replik çalar, süresini saniye olarak verir (ses yoksa 0). Aynı anda tek replik.
-  async function soyle(ad, hiz = 1) {
+  async function soyle(ad, hiz = 1, bas = 0) {
     if (!acik || !ac) return 0;
     const b = await coz(ad); if (!b || !acik) return 0;
     if (konusan) try { konusan.stop(); } catch (e) {}
-    const s = konusan = ac.createBufferSource(); s.buffer = b; s.playbackRate.value = hiz; s.connect(cikis); s.start(); s.onended = () => { if (konusan === s) konusan = null; };
-    return b.duration / hiz;
+    const s = konusan = ac.createBufferSource(); s.buffer = b; s.playbackRate.value = hiz; s.connect(cikis); s.start(0, bas); s.onended = () => { if (konusan === s) konusan = null; };
+    return (b.duration - bas) / hiz;
   }
+  // Kuşun uzayan "Mmm"si: üfleme sürdükçe döner, sözün geri kalanı soyle(ad, hiz, bas) ile eklenir.
+  let mm = null, mmNo = 0;
+  async function mmm(hiz = 1) {
+    const no = ++mmNo; if (!acik || !ac) return; const b = await coz('mmm'); if (!b || no !== mmNo || !acik) return;
+    const s = ac.createBufferSource(), g = ac.createGain(), t = ac.currentTime; s.buffer = b; s.loop = true; s.loopStart = .22; s.loopEnd = 2.1; s.playbackRate.setValueAtTime(hiz * .94, t); s.playbackRate.linearRampToValueAtTime(hiz * 1.1, t + 4);
+    g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(.8, t + .07); s.connect(g); g.connect(cikis); s.start(0, .22); mm = { s, g };
+  }
+  function mmmDur() { mmNo++; if (!mm) return; const t = ac.currentTime; mm.g.gain.setTargetAtTime(0, t, .025); mm.s.stop(t + .15); mm = null; }
   const sustur = () => { if (konusan) try { konusan.stop(); } catch (e) {} };
   function hisirti(t, sure, siddet, frekans) {
     const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
@@ -71,5 +79,5 @@ const Ses = (() => {
     return acik;
   }
   document.addEventListener('visibilitychange', () => { if (!ac) return; if (document.hidden) { if (sus) sus.pause(); ac.suspend().catch(() => {}); } });
-  return { uyan, soyle, sus: sustur, indir, boya, tik, tin, arp, ruzgar, konusuyor: () => !!konusan, degistir, get acik() { return acik; } };
+  return { uyan, mmm, mmmDur, soyle, sus: sustur, indir, boya, tik, tin, arp, ruzgar, konusuyor: () => !!konusan, degistir, get acik() { return acik; } };
 })();
