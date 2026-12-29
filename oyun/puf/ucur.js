@@ -17,7 +17,7 @@ const Ucur = (() => {
 
   function basla() {
     S = { evre: 'hazir', tur: 0, p: 0, taban: 0, A: 0, hiz: 0, kam: -.02, t: 0, havada: false, sure: 0, sayi: 0, ufak: 0, uf: [], dolu: [], hedef: sik(kayit.hedef || 5, 2.5, 14), cicekSn: sik((kayit.uzun || 2) * .8, 1.2, 6), an: 0, soz: 0, yaprak: [], cizgi: [], nota: 0, notaT: 0, kusSoz: {}, balon: null, ifade: 'dur', sicra: 0, cek: [0, 0, 0, 0], sonHava: -9 };
-    mesaj('Üfle, topu havada tut!', 0); Ses.soyle('tutun');
+    S.mola = Kamera.parmak ? 5 : MOLA; mesaj(Kamera.parmak ? 'Parmağını basılı tut!' : 'Üfle, topu havada tut!', 0); Ses.soyle('tutun');
   }
   // ---- oyunun kuralları ----
   function top_(d, t) {
@@ -27,7 +27,7 @@ const Ucur = (() => {
     if (h && !S.havada) kalkti(t); else if (!h && S.havada) indi(t);
     if (S.havada) S.sure = t - S.bas;
   }
-  function kalkti(t) { S.havada = true; S.bas = t; S.sure = 0; if (S.evre === 'mola' && S.an > MOLA) yeniTur(); if (S.evre === 'hazir') S.evre = 'tur'; if (S.evre === 'tur') { mesaj(''); S.soylendi = 0; Ses.tin(330, .16); } }
+  function kalkti(t) { S.havada = true; S.bas = t; S.sure = 0; if (S.evre === 'mola' && S.an > S.mola) yeniTur(); if (S.evre === 'hazir') S.evre = 'tur'; if (S.evre === 'tur') { mesaj(''); S.soylendi = 0; Ses.tin(330, .16); } }
   function indi(t) {
     const sn = S.sure; S.havada = false; S.sonHava = S.t; if (S.evre !== 'tur') return;
     if (sn < .35) { S.sicra = 1; if (++S.ufak % 3) { mesaj(['Hop!', 'Oldu bile!', 'Püf!'][S.ufak % 3], 900); return; } }
@@ -39,15 +39,15 @@ const Ucur = (() => {
   function mola() {
     S.evre = 'mola'; S.an = 0; S.sayi = 0; S.cek = [0, 0, 0, 0]; S.p = S.taban = 0; S.tur++; S.A = DURAK[S.tur]; S.hiz = 0; Ses.ruzgar(0); Ses.arp(5);
     if (S.tur >= TUR) { bitir(); return; }
-    panel(`<h2>Mola!</h2><p>Boruyu indir, normal nefes al.</p><div class="sayac"><i></i></div>`); el.querySelector('.sayac i').style.animationDuration = MOLA + 's';
+    panel(`<h2>Mola!</h2><p>${Kamera.parmak ? 'Parmağını çek, biraz dinlen.' : 'Boruyu indir, normal nefes al.'}</p><div class="sayac"><i></i></div>`); el.querySelector('.sayac i').style.animationDuration = S.mola + 's';
     setTimeout(() => S && S.evre === 'mola' && Ses.soyle(S.tur === 1 ? 'dahahizli' : 'beklerim'), 1300);
   }
   function yeniTur() { S.evre = 'tur'; S.hazirDe = false; panel(''); S.kam0 = S.kam; Ses.soyle('tutun'); }
   function bitir() {
     S.evre = 'son'; S.an = 0; ayna.hidden = true; mesaj('Aya ulaştınız!', 3400); const top = S.uf.reduce((a, b) => a + b, 0), uzun = Math.max(0, ...S.uf);
-    kayit = { hedef: +sik(kar(S.hedef, top / TUR * .95, .6), 2.5, 14).toFixed(2), uzun: +kar(kayit.uzun || uzun, uzun, .5).toFixed(2), kez: (kayit.kez || 0) + 1, son: new Date().toLocaleDateString('sv') }; try { localStorage.setItem('puf-ucur', JSON.stringify(kayit)); } catch (e) {}
+    if (!Kamera.parmak) { kayit = { hedef: +sik(kar(S.hedef, top / TUR * .95, .6), 2.5, 14).toFixed(2), uzun: +kar(kayit.uzun || uzun, uzun, .5).toFixed(2), kez: (kayit.kez || 0) + 1, son: new Date().toLocaleDateString('sv') }; try { localStorage.setItem('puf-ucur', JSON.stringify(kayit)); } catch (e) {} } // parmakla oynanan, nefes kaydına karışmaz
     setTimeout(() => S && S.evre === 'son' && Ses.soyle('buradayim'), 900);
-    setTimeout(() => { if (!S || S.evre !== 'son') return; panel(`<h2>Aferin size!</h2><p>Bugünlük bu kadar yeter.</p><p class="kucuk">${S.uf.length} üfleme, en uzunu ${uzun.toFixed(1).replace('.', ',')} saniye</p><div class="dugmeler"><button type="button" class="ana">Ana ekran</button><button type="button" class="tekrar">Bir daha</button></div>`, 'alt'); el.querySelector('.ana').onclick = cik; el.querySelector('.tekrar').onclick = () => { if (!Kamera.acik) { kapat(); Oyun.ac(Ucur); return; } ayna.hidden = Kamera.parmak; panel(''); basla(); }; }, 3600);
+    setTimeout(() => { if (!S || S.evre !== 'son') return; panel(`<h2>Aferin size!</h2><p>${Kamera.parmak ? 'Çok güzel uçurdun!' : 'Bugünlük bu kadar yeter.'}</p><p class="kucuk">${S.uf.length} ${Kamera.parmak ? 'uçuş' : 'üfleme'}, en uzunu ${uzun.toFixed(1).replace('.', ',')} saniye</p><div class="dugmeler"><button type="button" class="ana">Ana ekran</button><button type="button" class="tekrar">Bir daha</button></div>`, 'alt'); el.querySelector('.ana').onclick = cik; el.querySelector('.tekrar').onclick = () => { if (!Kamera.acik) { kapat(); Oyun.ac(Ucur, 'top'); return; } ayna.hidden = false; panel(''); basla(); }; }, 3600);
     setTimeout(() => { if (S && S.evre === 'son' && !Kamera.parmak) Kamera.kapat(); }, 90000); // unutulursa kamera açık kalmasın
   }
   function ilerle(dt) {
@@ -58,7 +58,7 @@ const Ucur = (() => {
       else { S.p = Math.max(S.taban, S.p - dt * .05); if (S.cek[S.sayi] && S.sayi < UFLEME) S.cek[S.sayi] = Math.max(0, S.cek[S.sayi] - dt * 1.5); }
       if (S.p >= 1 && !h || S.p >= 1.12) varis(); else if (S.sayi >= UFLEME && !h && S.t - S.sonHava > .9) varis();
     } else if (S.evre === 'varis') { if (S.an > 2.6) mola(); }
-    else if (S.evre === 'mola' && S.an > MOLA && !S.hazirDe) { S.hazirDe = true; panel(''); if (S.havada) kalkti(performance.now() / 1000); else mesaj('Hazırsan üfle!', 0); }
+    else if (S.evre === 'mola' && S.an > S.mola && !S.hazirDe) { S.hazirDe = true; panel(''); if (S.havada) kalkti(performance.now() / 1000); else mesaj(Kamera.parmak ? 'Hazırsan dokun!' : 'Hazırsan üfle!', 0); }
     const hed = S.evre === 'varis' ? kar(S.vA, DURAK[S.tur + 1], yum(sik(S.an / 2.4))) : DURAK[S.tur] + S.p * BOY * .8; const eski = S.A; S.A += (hed - S.A) * (1 - Math.exp(-dt * (S.evre === 'varis' ? 14 : 4))); S.hiz += ((S.A - eski) / dt - S.hiz) * Math.min(1, dt * 8);
     S.kam += (S.A - S.kam) * (1 - Math.exp(-dt * 3.2)); S.sicra = Math.max(0, S.sicra - dt * 1.6);
     S.ifade = S.evre === 'mola' ? (S.an % 5 < 2.6 ? 'uyu' : 'dur') : S.evre === 'son' ? (S.an % 4 < 2.8 ? 'uc' : 'vay') : S.evre === 'varis' ? 'uc' : h ? (S.sure > 1.7 ? 'vay' : 'uc') : S.t - S.sonHava < 1.4 ? 'in' : 'dur';
@@ -117,7 +117,7 @@ const Ucur = (() => {
   }
   async function ac(kap) {
     el = kap; el.innerHTML = '<canvas class="sahne-t"></canvas><canvas class="ayna"></canvas><p class="mesaj" role="status"></p><div class="panel" hidden></div><button type="button" class="geri" aria-label="Ana ekrana dön"></button>';
-    tuval = el.querySelector('.sahne-t'); c = tuval.getContext('2d'); ayna = el.querySelector('.ayna'); ac_ = ayna.getContext('2d'); el.querySelector('.geri').onclick = cik; ayna.hidden = Kamera.parmak;
+    tuval = el.querySelector('.sahne-t'); c = tuval.getContext('2d'); ayna = el.querySelector('.ayna'); ac_ = ayna.getContext('2d'); el.querySelector('.geri').onclick = cik; ayna.style.pointerEvents = Kamera.parmak ? 'none' : '';
     ayna.onclick = e => { if (Kamera.goz && !['izle'].includes(Kamera.d.evre)) Kamera.goz.sifirla(); };
     if (Kamera.parmak) { tuval.onpointerdown = e => { Ses.uyan(); Kamera.basim(true); }; for (const o of ['pointerup', 'pointercancel', 'pointerleave']) tuval.addEventListener(o, () => Kamera.basim(false)); }
     await yukle(); boyutla(); addEventListener('resize', boyutla); calis = true; basla(); Kamera.dinle = top_; once = performance.now() / 1000; requestAnimationFrame(kare);

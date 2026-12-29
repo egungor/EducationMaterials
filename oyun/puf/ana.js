@@ -54,7 +54,7 @@ async function dokun(k) {
 const kuslar = [0, 2, 4].map((tur, n) => {
   const el = document.createElement('button'); el.type = 'button'; el.className = 'kus'; el.setAttribute('aria-label', 'Kuşa dokun'); el.innerHTML = '<i></i>';
   $('#kuslar').append(el); const k = { el, i: el.firstChild, tur, n, konus: 0, x: 0, y: 0, hop: 0 };
-  el.addEventListener('click', () => { Ses.uyan(); kusSoyle(k); }); return k;
+  el.addEventListener('click', () => { Ses.uyan(); sohbet++; for (const o of Object.values(DOST)) o.el.classList.remove('saskin'); kusSoyle(k); }); return k;
 });
 async function kusSoyle(k) {
   const s = sozSec(); k.hop = performance.now(); k.konus = performance.now() + 1100;
@@ -73,11 +73,24 @@ function kusUcur(k, t) {
   k.i.style.backgroundPosition = `${k.tur * 20}% ${(kanat + agiz) * 100 / 3}%`;
 }
 
-// ---- çayırın arkasındakiler ----
-for (const [id, ses] of [['acaba', 'vaycanina'], ['cancan', 'cancan']]) {
-  const el = $('#' + id); let say = 0, z = 0;
-  el.addEventListener('click', () => { Ses.uyan(); el.classList.add('saskin'); Ses.soyle(id === 'cancan' && say++ % 2 ? 'yasasin' : ses); clearTimeout(z); z = setTimeout(() => el.classList.remove('saskin'), 1500); });
+// ---- çayırın arkasındakiler: üç filmden replikler; bazılarına arkadaşı ya da kuşlar karşılık verir ----
+const DOST = { acaba: { el: $('#acaba'), torba: [], ilk: 'a-adim' }, cancan: { el: $('#cancan'), torba: [], ilk: 'cancan' } };
+const REPLIK = {
+  acaba: ['vaycanina', 'a-adim', 'a-yagmur+a-aslinda', 'a-sehir', 'a-takim', 'a-yuzyedi', 'a-neredeydi', 'a-nevar', 'a-kapali+c-hep', 'a-arkamda+c-biri', 'a-garip', 'a-acaba', 'a-dava', 'a-hava'],
+  cancan: ['cancan', 'yasasin', 'c-yanak', 'c-adim', 'c-kuslar+kus+kus+c-acikmis', 'c-gulme', 'c-biri', 'c-gulumse', 'c-gidik', 'c-gidik', 'c-hep', 'c-piyano', 'c-ucurtma', 'c-resim', 'c-gunes']
+};
+const kimin = ad => ad[0] === 'a' || ad === 'vaycanina' ? 'acaba' : 'cancan', bekle = sn => new Promise(r => setTimeout(r, sn * 1000));
+let sohbet = 0;
+async function replik(k) {
+  const d = DOST[k], bu = ++sohbet; for (const o of Object.values(DOST)) o.el.classList.remove('saskin'); d.el.classList.add('saskin'); // dokununca hemen kıpırdasın
+  if (!d.torba.length) { d.torba = [...new Set(REPLIK[k])].sort(() => Math.random() - .5); if (d.torba.at(-1) === d.son) d.torba.reverse(); }
+  let s = d.torba.pop(); if (d.ilk) { if (s !== d.ilk) { d.torba = d.torba.filter(x => x !== d.ilk); d.torba.unshift(s); } s = d.ilk; d.ilk = ''; } d.son = s;
+  for (const ad of s.split('+')) {
+    if (ad === 'kus') { kusSoyle(kuslar[Math.random() * kuslar.length | 0]); await bekle(1.05); if (bu !== sohbet) return; continue; }
+    const el = DOST[kimin(ad)].el; el.classList.add('saskin'); const sn = await Ses.soyle(ad); if (bu !== sohbet) return; await bekle(sn || 1.3); if (bu !== sohbet) return; el.classList.remove('saskin'); await bekle(.12); if (bu !== sohbet) return;
+  }
 }
+for (const k in DOST) DOST[k].el.addEventListener('click', () => { Ses.uyan(); replik(k); });
 const sesDugme = $('#ses'), sesYaz = () => sesDugme.setAttribute('aria-pressed', Ses.acik);
 sesDugme.addEventListener('click', () => { Ses.degistir(); sesYaz(); Ses.tik(); }); sesYaz();
 
@@ -95,6 +108,6 @@ function kare(ms) {
 }
 requestAnimationFrame(kare);
 // Kayıtlar ilk dokunuşa hazır olsun.
-addEventListener('load', () => setTimeout(() => ['gunebakan', 'gunaydin', 'vaycanina', 'cancan', 'yasasin', 'tutun', 'gungun', 'gunaydin1', 'dahahizli', 'dusmedim', 'beklerim', 'buradayim', ...KUS_SOZ.map(s => 'm-' + s)].forEach(Ses.indir), 300));
+addEventListener('load', () => setTimeout(() => ['gunebakan', 'gunaydin', 'vaycanina', 'cancan', 'yasasin', 'tutun', 'gungun', 'gunaydin1', 'dahahizli', 'dusmedim', 'beklerim', 'buradayim', ...KUS_SOZ.map(s => 'm-' + s), ...new Set(Object.values(REPLIK).flat().flatMap(s => s.split('+')).filter(s => s !== 'kus'))].forEach(Ses.indir), 300));
 // Oyun açılınca ana ekranın döngüsü durur, dönünce sürer.
-const Ana = { dur() { anaAcik = false; document.body.classList.add('oyunda'); }, don() { document.body.classList.remove('oyunda'); if (!anaAcik) { anaAcik = true; requestAnimationFrame(kare); } } };
+const Ana = { dur() { anaAcik = false; sohbet++; Ses.sus(); document.body.classList.add('oyunda'); }, don() { document.body.classList.remove('oyunda'); if (!anaAcik) { anaAcik = true; requestAnimationFrame(kare); } } };

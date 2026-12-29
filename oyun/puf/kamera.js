@@ -23,7 +23,7 @@ const Kamera = (() => {
     dokun(tuval, cx, cy) { if (!goz) return false; const b = tuval.getBoundingClientRect(), k = kirp(b.width, b.height), u = 1 - (cx - b.left) / b.width, w = (cy - b.top) / b.height; return goz.dokun((k.x + u * k.w) / v.videoWidth * goz.W, (k.y + w * k.h) / v.videoHeight * goz.H); },
     // aynalı görüntü + topun yüzü. yuz: 0 yok, 1 var
     ciz(c, w, h, t, sec = {}) {
-      if (parmak || !v.videoWidth) return; const k = sec.odak ? odakKirp(w, h) : kirp(w, h);
+      if (parmak) { oyuncak(c, w, h, t); return; } if (!v.videoWidth) return; const k = sec.odak ? odakKirp(w, h) : kirp(w, h);
       c.save(); c.translate(w, 0); c.scale(-1, 1); c.drawImage(v, k.x, k.y, k.w, k.h, 0, 0, w, h); c.restore();
       const d = K.d; if (d.evre === 'ara' || !d.r || (d.evre === 'kayip' && !d.gorunur)) return;
       const s = w / k.w, X = w - (d.x / goz.W * v.videoWidth - k.x) * s, Y = (d.y / goz.H * v.videoHeight - k.y) * s, R = d.r / goz.W * v.videoWidth * s * 1.06;
@@ -31,6 +31,14 @@ const Kamera = (() => {
       if (d.gorunur) topYuzu(c, X, Y, R, d.havada ? (d.sure > 1.6 ? 'vay' : 'mutlu') : 'acik', t);
     }
   };
+  // parmakla oynarken köşede çizilmiş oyuncak durur, topu parmakla kalkar
+  const cizim = {}; let kalk = 0;
+  function oyuncak(c, w, h, t) {
+    for (const a of ['boru-arka', 'boru-on', 'top-acik', 'top-mutlu']) if (!cizim[a]) { cizim[a] = new Image(); cizim[a].src = 'img/' + a + '.webp'; }
+    kalk += ((basili ? 1 : 0) - kalk) * .16; c.fillStyle = '#ffb27a'; c.fillRect(0, 0, w, h); const g = w * 1.3, x = w * .5 - g * .213, y = h * .97 - g * .59, r = g * .29, z = c.globalAlpha;
+    const ciz = (a, X, Y, W) => { const i = cizim[a]; if (i.complete && i.naturalWidth) c.drawImage(i, X, Y, W, W * i.naturalHeight / i.naturalWidth); };
+    ciz('boru-arka', x, y, g); ciz(basili ? 'top-mutlu' : 'top-acik', w * .5 - r / 2, y - r * .42 - kalk * h * (.24 + .035 * Math.sin(t * 7)), r); ciz('boru-on', x, y, g); c.globalAlpha = z;
+  }
   function parmakD() { const s = basili ? (performance.now() - basAn) / 1000 : 0; return { ...bos, evre: 'izle', gorunur: true, havada: basili && s > .06, yukseklik: basili ? 2 : 0, sure: s }; }
   function kirp(w, h) { const V = v.videoWidth, H = v.videoHeight, k = Math.max(w / V, h / H); return { w: w / k, h: h / k, x: (V - w / k) / 2, y: (H - h / k) / 2 }; }
   let od = null; // küçük ayna oyuncağı yakından izler

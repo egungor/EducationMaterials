@@ -40,6 +40,7 @@ const Ses = (() => {
     const s = konusan = ac.createBufferSource(); s.buffer = b; s.playbackRate.value = hiz; s.connect(cikis); s.start(); s.onended = () => { if (konusan === s) konusan = null; };
     return b.duration / hiz;
   }
+  const sustur = () => { if (konusan) try { konusan.stop(); } catch (e) {} };
   function hisirti(t, sure, siddet, frekans) {
     const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
     s.buffer = gurultu; s.loop = true; f.type = 'bandpass'; f.frequency.value = frekans; f.Q.value = .8;
@@ -70,5 +71,5 @@ const Ses = (() => {
     return acik;
   }
   document.addEventListener('visibilitychange', () => { if (!ac) return; if (document.hidden) { if (sus) sus.pause(); ac.suspend().catch(() => {}); } });
-  return { uyan, soyle, indir, boya, tik, tin, arp, ruzgar, konusuyor: () => !!konusan, degistir, get acik() { return acik; } };
+  return { uyan, soyle, sus: sustur, indir, boya, tik, tin, arp, ruzgar, konusuyor: () => !!konusan, degistir, get acik() { return acik; } };
 })();
