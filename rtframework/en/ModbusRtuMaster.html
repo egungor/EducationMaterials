@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<title>RtFramework · Modbus RtuMaster</title>
+<link rel="alternate" hreflang="tr" href="../ModbusRtuMaster.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.bytes { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 12px }
+.byte { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: var(--bg2); font: 500 11px var(--mono); color: var(--dim); text-align: center }
+.byte b { display: block; font: 600 17px var(--mono); color: var(--strong) }
+.byte.frame { border-style: dashed }
+.fields { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); max-width: 230px }
+.fields input, .fields select { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">modbus<span>::</span>RtuMaster<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · MODBUS</div>
+  <h1>Ask the device,<br><span class="grad">get the answer or the reason</span></h1>
+  <p class="lead"><code>rt::ext::modbus::RtuMaster</code> reads and writes the registers and coils of the devices on a serial line with Modbus RTU. Every call sends one question and waits a limited time for the answer. No answer, a damaged one, or a refusal by the device: these are three different errors.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="8">0</b><span>functions: 01-06, 15, 16</span></div>
+    <div class="stat"><b data-count="247">0</b><span>devices on one line</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/ext/modbus/RtuMaster.h&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtExt/Modbus/</code>, tests: <code>Src/RtExt/Modbus/tests/</code>, CMake: <code>Rt::Ext::Modbus</code>. The tests run over a pseudo-terminal with the example messages of the Modbus specification. It has not been tried with a real device or on Windows yet. On a platform without serial ports the port does not open, and the calls return <code>ErrKind::InvalidState</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">A Modbus RTU message is short and simple, but the line is not: an answer comes in pieces, sometimes not at all, and sometimes the answer to the question before comes late. Code written by hand mostly covers the good case only.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ by hand</span><span>the good case only</span></div>
+<pre class="hl">write(port, frame, 8);
+usleep(100000);               // is that enough?
+int n = read(port, buffer, 256);
+// half of it? whose answer? CRC? refused?
+value = buffer[3] &lt;&lt; 8 | buffer[4];</pre></div>
+    <div class="good"><div class="codehead"><span>✓ RtuMaster</span><span>every outcome told</span></div>
+<pre class="hl">std::array&lt;std::uint16_t, 4&gt; values{};
+const rt::Status status{
+    master.ReadHoldingRegisters(17, 0x006B, values)};
+// Ok: complete, CRC right, fits the question</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Set up</button><button>Read</button><button>Write</button><button>Tell errors apart</button><button>32-bit value</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/modbus/RtuMaster.h&gt;
+
+rt::os::SerialPort port;
+RT_TRY(port.StartUp({.Name = "/dev/ttyUSB0",
+                     .BaudRate = 19200,
+                     .Parity = rt::os::SerialParity::Even}));   // as the device's manual says
+
+rt::ext::modbus::RtuMaster master{port, {.ResponseTimeout = 200_ms}};   // the port outlives the master</pre></div>
+    <div class="tab">
+<pre class="hl">std::array&lt;std::uint16_t, 4&gt; registers{};                          // its size: how many to read
+RT_TRY(master.ReadHoldingRegisters(17, 0x006B, registers));        // function 03
+RT_TRY(master.ReadInputRegisters(17, 0x0000, registers));          // function 04
+
+std::array&lt;bool, 10&gt; bits{};
+RT_TRY(master.ReadCoils(17, 0x0013, bits));                        // function 01
+RT_TRY(master.ReadDiscreteInputs(17, 0x0000, bits));               // function 02</pre></div>
+    <div class="tab">
+<pre class="hl">RT_TRY(master.WriteSingleCoil(17, 0x00AC, true));                  // function 05
+RT_TRY(master.WriteSingleRegister(17, 0x0010, 1500));              // function 06
+RT_TRY(master.WriteMultipleCoils(17, 0x0013, bits));               // function 15
+RT_TRY(master.WriteMultipleRegisters(17, 0x0010, registers));      // function 16
+
+// Broadcast: every device does it, none answers.
+RT_TRY(master.WriteSingleCoil(rt::ext::modbus::Limits::Broadcast, 0x0000, false));</pre></div>
+    <div class="tab">
+<pre class="hl">namespace modbus = rt::ext::modbus;
+
+const rt::Status status{master.ReadHoldingRegisters(17, 0x006B, registers)};
+if (status.HasFailedWith(rt::ErrKind::Timeout))            { /* device off, other address or line settings */ }
+else if (status.HasFailedWith(rt::ErrKind::ProtocolError)) { /* damaged answer: ask again */ }
+else if (status.HasFailed() &amp;&amp; status.GetError() == modbus::Err::IllegalAddress)
+{
+    /* the device has no such register: asking again does not help */
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Which half comes first differs between devices: see the manual.
+std::array&lt;std::uint16_t, 2&gt; halves{};
+RT_TRY(master.ReadInputRegisters(17, 0x0100, halves));
+const std::uint32_t energy{(std::uint32_t{halves[0]} &lt;&lt; 16U) | halves[1]};
+const float power{std::bit_cast&lt;float&gt;(energy)};   // if the registers hold a float</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>Question and answer on the line</h2>
+  <p class="sub">A message starts with the address of the device and ends with a CRC-16. It has no length field; but the master knows what it asked, and so how many bytes the answer has. An answer that refuses always has 5 bytes, and the top bit of its function is 1.</p>
+  <div class="card try">
+    <p class="cap"><b>TRY IT</b> <span>Build a question that reads; its bytes and times are worked out.</span></p>
+    <div class="fields"><label>function<select id="mFunction"><option value="1">01 ReadCoils</option><option value="2">02 ReadDiscreteInputs</option><option value="3" selected>03 ReadHoldingRegisters</option><option value="4">04 ReadInputRegisters</option></select></label><label>device<input id="mSlave" type="number" min="1" max="247" value="17"></label><label>address<input id="mAddress" type="number" min="0" max="65535" value="107"></label><label>how many<input id="mCount" type="number" min="1" value="3"></label><label>baud<input id="mBaud" type="number" min="1" value="19200"></label></div>
+    <div class="bytes" id="mBytes"></div>
+    <div id="mOut"></div>
+  </div>
+  <h3 style="margin-top:22px">What does a call do?</h3>
+  <div class="steps">
+    <div class="step"><div><h3>Silence</h3><p class="sub" style="margin:0">Waits until the time of 3.5 bytes (1.75 ms above 19200 baud) has passed since the last message. The devices see from this silence that a new message starts.</p></div></div>
+    <div class="step"><div><h3>Throw old bytes away, send the question</h3><p class="sub" style="margin:0">A late answer that has arrived by then does not mix with the new one.</p></div></div>
+    <div class="step"><div><h3>Collect the answer by its length</h3><p class="sub" style="margin:0">There is one deadline for all of it: <code>ResponseTimeout</code> and the time of the bytes on the line. A pause in between does not split the answer.</p></div></div>
+    <div class="step"><div><h3>Check it</h3><p class="sub" style="margin:0">Address, function, CRC, byte count; for a write also the address and value that the device repeats. After an answer that fails, everything is thrown away until the line has been quiet for 20 ms.</p></div></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Addresses start at 0</h3><p class="sub" style="margin:0">Manuals often count from 1 and put the kind in front: "40108" is address 107 of the holding registers. If you always read the value of the register next door, this is why.</p></div></div>
+    <div class="step"><div><h3>Think before repeating a write</h3><p class="sub" style="margin:0"><code>Timeout</code> or <code>ProtocolError</code> does not say that the write did not happen; perhaps only the answer was lost. A write that sets a value can be repeated without harm, one that counts up or starts a motion cannot.</p></div></div>
+    <div class="step"><div><h3>Do not make the time too short</h3><p class="sub" style="margin:0">An answer does not name the address that was asked for. The answer to a read that comes too late, after the next question went out, can be taken for the new one when it is equally long. Choose a time above the longest one in the device's manual.</p></div></div>
+    <div class="step"><div><h3>The line belongs to the master</h3><p class="sub" style="margin:0">No other code uses the port, and there is no second master on the line. One thread at a time uses an <code>RtuMaster</code>.</p></div></div>
+    <div class="step"><div><h3>When the adapter goes, open the port again</h3><p class="sub" style="margin:0">On <code>ErrKind::ConnectionClosed</code> call <code>port.Close()</code>, then <code>port.StartUp()</code> until it succeeds. The master stays.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe in an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Read…()</code>, <code>Write…()</code></td><td class="no">✗</td><td>Wait for the line; with a silent device for <code>ResponseTimeout</code> and the time of the messages. Call them in an I/O thread and hand the values to the RT thread, for instance through <code>rt::LatestValue</code>.</td></tr>
+      <tr><td><code>GetCounters()</code></td><td class="yes">✓</td><td>Only reads; but from the thread that asks.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">Short reasons: why like this, and why not another way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why is the end of an answer not found by the silence?</h3><div class="why"><p>USB adapters collect what arrives and hand it over at intervals. A program sees silences that were not on the line and would cut a good answer in two. The length follows from the question.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does it not ask again by itself?</h3><div class="why"><p>Only the caller knows whether repeating a write is harmless. Hidden repeats would also multiply the time of a call and hide a line that is getting worse.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a refusal an error of its own?</h3><div class="why"><p>The line is good and the question is wrong. Checking the cable or asking again does not help; <code>modbus::Err</code> tells the reason the device gave.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the port passed in?</h3><div class="why"><p>Speed, parity and when to open it again are the application's decision. The port may be opened later, or closed and opened again; the master sees it at the next question.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are 32-bit values not joined?</h3><div class="why"><p>Modbus knows 16-bit registers only. Which half comes first differs between devices; a wrong guess would silently give a wrong value.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are the counters not per device?</h3><div class="why"><p>The totals are enough to show the state of the line and take no room. Which device is silent, the result of the call says already.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to end</h2>
+  <p class="sub">Three registers of a motor drive are read and one is written; then an address and a device that do not exist are tried.</p>
+  <div class="codehead"><span>RtuMasterExample.cpp</span><span>complete program: compiles and runs on Linux</span></div>
+<pre class="hl">// A motor drive is read over Modbus RTU and its speed is set. Here a second thread plays the drive: the
+// other end of the line is a pseudo-terminal, and its answers are written down beforehand.
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/modbus/RtuMaster.h&gt;
+#include &lt;rt/os/SerialPort.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;fcntl.h&gt;
+#include &lt;unistd.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+#include &lt;thread&gt;
+
+using namespace rt::literals;
+namespace modbus = rt::ext::modbus;
+
+constexpr std::uint8_t Drive{17};              // the drive's address on the line
+constexpr std::uint16_t SpeedRegister{0x006B}; // the manual says "40108": 40001 is address 0
+constexpr std::uint16_t TargetRegister{0x0001};
+
+// The drive's program: gives the next answer to every question of eight bytes.
+void RunDrive(int line)
+{
+    constexpr std::array&lt;std::uint8_t, 11&gt; Speeds{0x11, 0x03, 0x06, 0xAE, 0x41, 0x56, 0x52, 0x43, 0x40, 0x49, 0xAD};
+    constexpr std::array&lt;std::uint8_t, 8&gt; Written{0x11, 0x06, 0x00, 0x01, 0x00, 0x03, 0x9A, 0x9B};
+    constexpr std::array&lt;std::uint8_t, 5&gt; NoSuchAddress{0x11, 0x83, 0x02, 0xC1, 0x34};
+
+    std::array&lt;std::byte, 8&gt; question{};
+    const auto isAsked{[&amp;] { return read(line, question.data(), question.size()) == 8; }};
+    const bool isDone{isAsked() &amp;&amp; write(line, Speeds.data(), Speeds.size()) == 11 &amp;&amp;  //
+                      isAsked() &amp;&amp; write(line, Written.data(), Written.size()) == 8 &amp;&amp; //
+                      isAsked() &amp;&amp; write(line, NoSuchAddress.data(), NoSuchAddress.size()) == 5};
+    if (!isDone)
+    {
+        std::printf("the drive could not answer\n");
+    }
+}
+
+int main()
+{
+    const int line{posix_openpt(O_RDWR | O_NOCTTY)};
+    std::array&lt;char, 64&gt; name{};
+    if (grantpt(line) != 0 || unlockpt(line) != 0 || ptsname_r(line, name.data(), name.size()) != 0)
+    {
+        return 1;
+    }
+
+    // On a real line the name is "/dev/ttyUSB0" or "COM3", and most devices use parity Even.
+    rt::os::SerialPort port;
+    if (port.StartUp({.Name = name.data(), .BaudRate = 19'200}).HasFailed())
+    {
+        return 2;
+    }
+    modbus::RtuMaster master{port, {.ResponseTimeout = 200_ms}};
+    std::thread drive{RunDrive, line};
+
+    // The size of the array says how many registers are read.
+    std::array&lt;std::uint16_t, 3&gt; speeds{};
+    if (master.ReadHoldingRegisters(Drive, SpeedRegister, speeds).IsOk())
+    {
+        std::printf("speeds: %u %u %u\n", unsigned{speeds[0]}, unsigned{speeds[1]}, unsigned{speeds[2]});
+    }
+
+    const rt::Status written{master.WriteSingleRegister(Drive, TargetRegister, 3)};
+    std::printf("target written: %d\n", written.IsOk() ? 1 : 0);
+
+    // The device got the question and refused it: the line is good, the address is wrong.
+    const rt::Status refused{master.ReadHoldingRegisters(Drive, 0x7000, speeds)};
+    std::printf("no such address: %s\n",
+                refused.HasFailed() &amp;&amp; refused.GetError() == modbus::Err::IllegalAddress ? "IllegalAddress" : "?");
+    drive.join();
+
+    // A device that is not on the line: no answer, the call returns when its time is over.
+    const rt::Status silent{master.ReadHoldingRegisters(18, SpeedRegister, speeds)};
+    std::printf("device 18: %s\n", silent.HasFailedWith(rt::ErrKind::Timeout) ? "Timeout" : "?");
+
+    const modbus::RtuMasterCounters&amp; counters{master.GetCounters()};
+    std::printf("questions %u, timeouts %u, refused %u, damaged %u\n", counters.Questions, counters.Timeouts, counters.Exceptions,
+                counters.DamagedAnswers);
+    port.Close();
+    close(line);
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>speeds: 44609 22098 17216
+target written: 1
+no such address: IllegalAddress
+device 18: Timeout
+questions 4, timeouts 1, refused 1, damaged 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> The address that does not exist was answered at once: the device is there and says <code>IllegalAddress</code>. The device that does not exist used up the 200 ms and gave <code>Timeout</code>. Both reads failed, but you look for the first fault in the program and for the second on the line.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Modbus RtuMaster · code: <code>Src/RtExt/Modbus/include/rt/ext/modbus/RtuMaster.h</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: the bytes of a question that reads, the size of its answer and the times on the line; the same rules as in Pdu.cpp and RtuFrame.cpp.
+(function () {
+  const el = function (id) { return document.getElementById(id); };
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function crc16(bytes) {
+    let crc = 0xFFFF;
+    bytes.forEach(function (value) {
+      crc ^= value;
+      for (let bit = 0; bit < 8; ++bit) { crc = crc & 1 ? (crc >> 1) ^ 0xA001 : crc >> 1; }
+    });
+    return crc;
+  }
+  function render() {
+    const code = Number(el("mFunction").value), slave = Number(el("mSlave").value), address = Number(el("mAddress").value);
+    const count = Number(el("mCount").value), baud = Number(el("mBaud").value), most = code < 3 ? 2000 : 125;
+    const whole = [slave, address, count, baud].every(Number.isInteger);
+    if (!whole || slave < 1 || slave > 247 || address < 0 || count < 1 || count > most || address + count > 65536 || baud < 1) {
+      el("mBytes").innerHTML = "";
+      el("mOut").innerHTML = row("result", "ErrKind::InvalidArgument: nothing is sent");
+      return;
+    }
+    const bytes = [slave, code, address >> 8, address & 255, count >> 8, count & 255], crc = crc16(bytes);
+    bytes.push(crc & 255, crc >> 8);
+    const names = ["device", "function", "address", "address", "count", "count", "CRC", "CRC"];
+    el("mBytes").innerHTML = bytes.map(function (value, index) {
+      return '<div class="byte' + (index === 0 || index > 5 ? " frame" : "") + '"><b>' + value.toString(16).toUpperCase().padStart(2, "0") + "</b>" + names[index] + "</div>";
+    }).join("");
+    const answer = 5 + (code < 3 ? Math.ceil(count / 8) : 2 * count), ms = function (n) { return n * 11 / baud * 1000; };
+    el("mOut").innerHTML = row("expected answer", answer + " byte")
+      + row("if it refuses", "5 byte · function " + (code | 128).toString(16).toUpperCase())
+      + row("time of the question on the line", ms(8).toFixed(2) + " ms")
+      + row("time of the answer on the line", ms(answer).toFixed(2) + " ms")
+      + row("silence before a question", (baud > 19200 ? 1.75 : ms(3.5)).toFixed(2) + " ms");
+  }
+  ["mFunction", "mSlave", "mAddress", "mCount", "mBaud"].forEach(function (id) { el(id).oninput = render; });
+  render();
+})();
+</script>
+</body>
+</html>
