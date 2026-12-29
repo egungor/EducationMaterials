@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<meta name="doc-version" content="1.1" data-date="2026-12-29">
 <title>RtFramework · Error System (rt::ErrCode, rt::Result)</title>
 <link rel="alternate" hreflang="tr" href="../ErrorSystem.html">
 <link rel="stylesheet" href="../Assets/RtDoc.css">
@@ -218,11 +218,11 @@
 <main>
 <!-- ================================================================ HERO -->
 <section class="hero" id="top">
-  <div class="eyebrow">RTFRAMEWORK · RTBASE + RTOS · ERROR SYSTEM v0.2 · C++23</div>
+  <div class="eyebrow">RTFRAMEWORK · RTBASE + RTOS · ERROR SYSTEM · C++23</div>
   <h1>A type system for errors that is<br><span class="grad">extensible</span> and fit for real time</h1>
   <p class="lead">Every module's own <b>error domain</b>; a <b>common kind</b> (<code>rt::ErrKind</code>) and a <b>recovery hint</b> (<code>rt::Recovery</code>) across modules; <code>Result&lt;T&gt;</code> / <code>Status</code>, which carry a value or an error; a <b>bitmask domain</b> for hardware registers; and a binary log stream with <b>file + line</b> that can be decoded on another platform on its own.</p>
   <div class="stats">
-    <div class="stat"><b data-count="16">0</b><span>bytes — <code>Status</code> and a small <code>Result&lt;T&gt;</code>, the same in v0.2</span></div>
+    <div class="stat"><b data-count="16">0</b><span>bytes — <code>Status</code> and a small <code>Result&lt;T&gt;</code></span></div>
     <div class="stat"><b data-count="0">0</b><span>heap allocation, exceptions or RTTI</span></div>
     <div class="stat"><b data-count="3">0</b><span>kinds of domain: table, bitmask, open</span></div>
     <div class="stat"><b data-count="35">0</b><span>bytes — an error event with file + line in the log stream</span></div>
@@ -234,19 +234,19 @@
     <div class="chg"><b>File + line in the log <span class="soon">DESIGN</span></b><code>ErrorReporter</code>, <code>source_location</code>, wire v2 (v1 can be read)</div>
   </div>
 
-  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> The core is ready: <code>ErrKind</code>, <code>Recovery</code>, <code>ErrorDomain</code>, <code>ErrCode</code>, <code>Result&lt;T&gt;</code> / <code>Status</code>, <code>RT_TRY</code> (<code>Src/RtBase/include/rt/error/</code>, macros in <code>rt/Macros.h</code>) and the errno / Win32 domains (<code>Src/RtOs/include/rt/os/</code>). One include: <code>&lt;rt/error/Result.hpp&gt;</code>. The <b>log layer</b> (<code>ErrorReporter</code>, <code>ErrorEvent</code>, the wire format; sections 06–08) is at the <span class="soon">DESIGN</span> stage: it is not in the repository. <a href="Logger.html"><code>rt::core::Logger</code></a> was written without this layer; today an error is logged with <code>RT_LOG_ERROR("send failed: ", status.GetError())</code>.</span></div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> The core is ready: <code>ErrKind</code>, <code>Recovery</code>, <code>ErrorDomain</code>, <code>ErrCode</code>, <code>Result&lt;T&gt;</code> / <code>Status</code>, <code>RT_TRY</code> (<code>Src/RtBase/include/rt/error/</code>, macros in <code>rt/Macros.h</code>) and the errno / Win32 domains (<code>Src/RtOs/include/rt/os/</code>). One include: <code>&lt;rt/error/Result.hpp&gt;</code>. The <b>log layer</b> (<code>ErrorReporter</code>, <code>ErrorEvent</code>, the wire format; sections 06–08) is at the <span class="soon">DESIGN</span> stage: it is not in the repository. <a href="Logger.html"><code>rt::core::Logger</code></a> does not need this layer; an error is logged with <code>RT_LOG_ERROR("send failed: ", status.GetError())</code>.</span></div>
 </section>
 
 <!-- ================================================================ THREE PLACES -->
 <section id="places">
   <div class="eyebrow">01 · THE MAIN IDEA</div>
   <h2>Three places: packet, catalogue, report</h2>
-  <p class="sub">The 16 bytes and the return in registers depend only on the <b>packet</b>. None of the additions of v0.2 goes into the packet: they all go either into the <b>catalogue</b> (static data) or into the <b>report</b> (the log event that exists only when an error is reported). Press the button and see where the additions go.</p>
-  <div class="controls"><button class="btn pri" id="showAdds">Place the v0.2 additions</button><button class="btn" id="resetAdds">Reset</button></div>
+  <p class="sub">The 16 bytes and the return in registers depend only on the <b>packet</b>. None of the other information about an error goes into the packet: it all goes either into the <b>catalogue</b> (static data) or into the <b>report</b> (the log event that exists only when an error is reported). Press the button and see what goes where.</p>
+  <div class="controls"><button class="btn pri" id="showAdds">Place the other information</button><button class="btn" id="resetAdds">Reset</button></div>
   <div class="places">
     <div class="place p1"><div class="tag">PACKET</div><h3><code>ErrCode</code> · <code>Status</code> · <code>Result&lt;T&gt;</code></h3><div class="where">Carried in registers at every function return</div><div class="cost">cost: AT EVERY CALL</div>
       <div class="slotlist"><div class="chip"><span>const ErrorDomain* domain</span><small>8 B</small></div><div class="chip"><span>int32_t code / T value</span><small>8 B</small></div></div>
-      <div class="lock" id="lock"><b>🔒</b><span>16 B — unchanged. No new field is added;<br><code>RtBase/tests/ResultTest.cpp</code> guards this at compile time.</span></div>
+      <div class="lock" id="lock"><b>🔒</b><span>16 B — fixed. No new field is added;<br><code>RtBase/tests/error/ResultTest.cpp</code> guards this at compile time.</span></div>
     </div>
     <div class="place p2"><div class="tag">CATALOGUE</div><h3><code>ErrorDomain</code> + tables</h3><div class="where">In the program's constant data (.rodata), once</div><div class="cost">cost: NONE (read-only)</div>
       <div class="slotlist" id="catSlots"><div class="chip"><span>name, id (FNV-1a)</span><small>domain</small></div><div class="chip"><span>ErrorEntry: code, name, message, ErrKind</span><small>48 B/row</small></div></div>
@@ -257,7 +257,7 @@
     </div>
   </div>
   <div class="asm">
-    <div><div class="codehead"><span>A function that returns Status — v0.1</span><span>GCC -O2, x86-64</span></div>
+    <div><div class="codehead"><span>A function that returns Status — without <code>Recovery</code> and the bitmask</span><span>GCC -O2, x86-64</span></div>
 <pre>probeStatus:  mov   edx, edi
               mov   ecx, 0
               lea   rax, kD[rip]      ; domain*
@@ -266,7 +266,7 @@
               cmovns rax, rcx         ; success -> rax = nullptr
               and   edx, 1            ; code -> edx
               ret</pre></div>
-    <div><div class="codehead"><span>the same function — v0.2 (after Recovery + bitmask were added)</span><span class="mono" style="color:var(--ok)">exactly the same</span></div>
+    <div><div class="codehead"><span>the same function — with <code>Recovery</code> and the bitmask</span><span class="mono" style="color:var(--ok)">exactly the same</span></div>
 <pre>probeStatus:  mov   edx, edi
               mov   ecx, 0
               lea   rax, kD[rip]      ; domain*
