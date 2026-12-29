@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<title>RtFramework · NetSender · NetReceiver</title>
+<link rel="alternate" hreflang="tr" href="../NetSender.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>core<span>::</span>NetSender<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTCORE</div>
+  <h1>A message to another machine,<br><span class="grad">the component never knows</span></h1>
+  <p class="lead"><code>rt::core::NetSender</code> sends a catalog message to another program in the network; <code>rt::core::NetReceiver</code> there puts it into the mailbox of the right component. Both programs use RtFramework. Commands, request / reply and publications work with the same code as inside a process.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="2">0</b><span>transports: TCP and UDP</span></div>
+    <div class="stat"><b data-count="4096">0</b><span>bytes: the largest message (UDP: 1400)</span></div>
+    <div class="stat"><b data-count="28">0</b><span>bytes: the header of each message</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use after <code>StartUp()</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtCore/</code>, tests: <code>Src/RtCore/tests/NetTest.cpp</code>, CMake: <code>Rt::Core</code>. Tested on Linux over loopback; not yet run on Windows. When the other side does not use RtFramework: <a href="TcpClient.html">TcpClient</a>. Between processes of one machine: <a href="IpcReceiver.html">IpcSender</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">When two programs on two computers talk, one has to turn a struct into bytes, and the other has to find out its type, hand it to the right place and take the answer back to whoever asked. That code is written again for each message; and when the two programs have different versions, it quietly reads wrong values.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ by hand</span><span>again for each message</span></div>
+<pre class="hl">void OnMessage(rt::Span&lt;const std::byte&gt; bytes) override
+{
+    switch (ReadType(bytes))
+    {
+    case 0x0101: /* check the size, copy, Post */ break;
+    case 0x0102: /* who asked? where does the reply go? */ break;
+    }
+    // and if the other side is an old version?
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ NetSender · NetReceiver</span><span>one line per type</span></div>
+<pre class="hl">inbox.Route&lt;SpeedCommand&gt;(motor);
+inbox.Route&lt;SpeedRequest&gt;(motor);
+
+// on the other machine
+toMotor.Send(SpeedCommand{.Rpm = 1200});
+// with another version there is no connection</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">TCP</button><button>UDP</button><button>Send</button><button>Ask and answer</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/core/NetSender.hpp&gt;                  // the panel program
+
+rt::core::NetSender toMotor;
+RT_TRY(toMotor.StartUp(rt::core::NetSenderTcpSettings{
+    .Thread = {.Name = "to-motor", .Priority = rt::os::ThreadPriority::Normal()},
+    .RemoteEndpoint = {rt::os::Ipv4Address{192, 168, 1, 10}, 5000},
+    .ProtocolVersion = CatalogVersion}));
+toMotor.Route&lt;SpeedReply&gt;(panel);                 // the replies to our own requests
+RT_TRY(toMotor.Start());                          // no error when the motor is not there yet
+
+#include &lt;rt/core/NetReceiver.hpp&gt;                // the motor program
+
+rt::core::NetReceiver inbox;
+RT_TRY(inbox.StartUp(rt::core::NetReceiverTcpSettings{
+    .Thread = {.Name = "motor-inbox", .Priority = rt::os::ThreadPriority::Normal()},
+    .LocalEndpoint = {rt::os::Ipv4Address::Any(), 5000},
+    .ProtocolVersion = CatalogVersion,
+    .RouteCapacity = 4}));
+inbox.Route&lt;SpeedCommand&gt;(motor);                 // does not compile when Motor does not handle it
+inbox.Route&lt;SpeedRequest&gt;(motor);
+RT_TRY(inbox.Start());</pre></div>
+    <div class="tab">
+<pre class="hl">rt::core::NetSender status;                       // the sender: one receiver or a multicast group
+RT_TRY(status.StartUp(rt::core::NetSenderUdpSettings{
+    .RemoteEndpoint = {rt::os::Ipv4Address{239, 1, 2, 3}, 5001},
+    .ProtocolVersion = CatalogVersion}));
+RT_TRY(status.Start());                           // creates no thread
+
+rt::core::NetReceiver inbox;                      // the receiver
+RT_TRY(inbox.StartUp(rt::core::NetReceiverUdpSettings{
+    .Thread = {.Name = "status-inbox", .Priority = rt::os::ThreadPriority::Normal()},
+    .Socket = {.LocalEndpoint = {rt::os::Ipv4Address::Any(), 5001}},
+    .ProtocolVersion = CatalogVersion,
+    .RouteCapacity = 4,
+    .MulticastGroup = rt::os::Ipv4Address{239, 1, 2, 3}}));
+inbox.Route&lt;SpeedChanged&gt;(panel);                 // the rest is as with TCP
+RT_TRY(inbox.Start());</pre></div>
+    <div class="tab">
+<pre class="hl">// Any thread; never waits for the network.
+const rt::Status sent{toMotor.Send(SpeedCommand{.Rpm = 1200})};
+if (sent.HasFailedWith(rt::ErrKind::InvalidState))
+{
+    // no connection: the message was not kept
+}
+
+// Send each publication to the network too (startup phase):
+motor.SpeedChangedTopic.Subscribe(status);</pre></div>
+    <div class="tab">
+<pre class="hl">// The asking side: as for local use, only given to the NetSender. TCP only.
+toMotor.Send(SpeedRequest{.ReplyTo = MakeReplyTo&lt;SpeedReply&gt;(200_ms)});
+
+void OnMessage(const SpeedReply&amp; reply) override;                      // either this comes
+void OnMessage(const rt::core::ReplyTimeout&lt;SpeedReply&gt;&amp;) override;    // or this
+
+// The answering side: does not know who asked.
+void OnMessage(const SpeedRequest&amp; request) override
+{
+    static_cast&lt;void&gt;(request.ReplyTo.Send(SpeedReply{.Rpm = rpm}));
+}</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>The way of a message</h2>
+  <div class="steps">
+    <div class="step"><div><h3>The sending component</h3><p class="sub" style="margin:0"><code>Send()</code> puts a header of 28 bytes before the bytes of the struct. Over TCP both are copied into the send buffer of the connection, whose thread sends them; over UDP they leave at once as one datagram.</p></div></div>
+    <div class="step"><div><h3>The thread of the NetReceiver</h3><p class="sub" style="margin:0">Checks the header, finds the route by the <code>Id</code>, builds the message right in a pool block and puts it into the mailbox of the component.</p></div></div>
+    <div class="step"><div><h3>The receiving component</h3><p class="sub" style="margin:0"><code>OnMessage(const T&amp;)</code> runs in its own thread, as if the message had come by a local <code>Post()</code>.</p></div></div>
+    <div class="step"><div><h3>The reply</h3><p class="sub" style="margin:0"><code>ReplyTo.Send()</code> takes the answer to the program that asked, over the connection the question came on. When that is closed it returns <code>InvalidState</code>; the answer never goes to another program.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">The header: 28 bytes, little-endian</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Byte</th><th>Field</th><th>What is it for?</th></tr></thead>
+    <tbody>
+      <tr><td>0-3</td><td>Mark and version of the format</td><td><code>R T N 1</code>: the bytes of some other program are not taken for a message.</td></tr>
+      <tr><td>4-7</td><td>Protocol version</td><td>The number the project gives its catalog (<code>ProtocolVersion</code>).</td></tr>
+      <tr><td>8-11</td><td><code>Id</code></td><td>The catalog number of the message. 0: the first frame, which both sides send on connecting.</td></tr>
+      <tr><td>12-15</td><td>Size</td><td>The size of the struct; when it differs from the routed type, the message is not delivered.</td></tr>
+      <tr><td>16-19</td><td>Request number</td><td>Ties the reply to its request (TCP).</td></tr>
+      <tr><td>20-23</td><td>Session</td><td>Changes when the sender starts again (UDP).</td></tr>
+      <tr><td>24-27</td><td>Sequence number</td><td>Tells lost and late messages apart (UDP).</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">Sequence numbers over UDP</h3>
+  <p class="sub">The network may lose a datagram, delay it or bring it twice. The receiver knows the last number of each sender: only a newer one goes to the component.</p>
+  <div class="card try">
+    <p class="cap"><b>TRY IT</b> <span>The datagrams of one sender in the order they arrive: their numbers. A restart: R.</span></p>
+    <div class="fields"><label>numbers that arrive<input id="mBytes" spellcheck="false"></label></div>
+    <div class="controls" id="mCases"></div>
+    <div id="mOut"></div>
+  </div>
+  <h3 style="margin-top:22px">TCP or UDP?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>TCP</th><th>UDP</th></tr></thead>
+    <tbody>
+      <tr><td>What for?</td><td>commands, settings, request / reply</td><td>state that is sent again and again: speed, position, temperature</td></tr>
+      <tr><td>When a message gets lost</td><td>TCP sends it again while the connection stands; the ones after it wait.</td><td>It is lost and counted; the next one does not wait.</td></tr>
+      <tr><td>How many receivers?</td><td>one <code>NetReceiver</code></td><td>one program, a multicast group or a broadcast</td></tr>
+      <tr><td>Request / reply</td><td>✓</td><td>✗ (<code>NotSupported</code>)</td></tr>
+      <tr><td>Largest message</td><td>4096 bytes</td><td>1400 bytes</td></tr>
+      <tr><td>Thread of the sender</td><td>one</td><td>none</td></tr>
+      <tr><td><code>Send()</code> with nobody there</td><td><code>InvalidState</code></td><td><code>Ok</code>: nobody knows</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">A message that cannot be delivered</h3>
+  <p class="sub">The sender does not learn of it; <code>GetStatistics()</code> on the receiving side counts it by its cause.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Counter</th><th>What happened?</th></tr></thead>
+    <tbody>
+      <tr><td><code>UnknownCount</code></td><td>No route for this <code>Id</code>, or the struct has another size.</td></tr>
+      <tr><td><code>DroppedCount</code></td><td>The component did not take it: mailbox full, pool empty, or not running.</td></tr>
+      <tr><td><code>LostCount</code>, <code>LateCount</code></td><td>UDP: it never came; it came after a newer one, or twice.</td></tr>
+      <tr><td><code>VersionCount</code></td><td>The other side has another protocol version. Over TCP the connection is closed, and both sides log why.</td></tr>
+      <tr><td><code>DamagedCount</code></td><td>What arrived is no message of a <code>NetSender</code>.</td></tr>
+      <tr><td><code>UnansweredCount</code></td><td>More requests waited for an answer than <code>PendingRequestCapacity</code>; the oldest can no longer be answered.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Use types of a fixed size in the struct</h3><p class="sub" style="margin:0"><code>std::int32_t</code>, <code>float</code>, <code>bool</code>, an <code>enum</code> with a given type. No <code>long</code>, <code>wchar_t</code>, bit field, pointer or reference: the struct crosses the network as it lies in memory. The compiler cannot catch these.</p></div></div>
+    <div class="step"><div><h3>Raise the version when a struct changes</h3><p class="sub" style="margin:0">Only <code>ProtocolVersion</code> catches a change that keeps the size. Keep it in the catalog header; an <code>Id</code> number is never used again.</p></div></div>
+    <div class="step"><div><h3><code>Ok</code> means "on its way"</h3><p class="sub" style="margin:0">When you need to know that it was done, send a request, not a command: either the reply comes or a <code>ReplyTimeout</code>.</p></div></div>
+    <div class="step"><div><h3>Send the present state after a break</h3><p class="sub" style="margin:0">A message that was refused without a connection is not sent later. Publishing the state periodically is the simplest answer; <code>IsConnected()</code> tells about the connection.</p></div></div>
+    <div class="step"><div><h3>Cut up large data</h3><p class="sub" style="margin:0">Data above 4096 bytes goes in pieces, or over a <a href="TcpClient.html">TcpClient</a> connection of its own, so that commands do not wait behind it.</p></div></div>
+    <div class="step"><div><h3>Use it on a closed network only</h3><p class="sub" style="margin:0">It neither checks who the other side is nor encrypts the data.</p></div></div>
+    <div class="step"><div><h3><code>Route()</code> before <code>Start()</code></h3><p class="sub" style="margin:0">Each <code>Id</code> once; after that the list does not change. <code>RequestStop()</code> and <code>Join()</code> before destroying. A violation is caught by <code>RT_ASSERT</code>.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe in an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>IsConnected()</code>, <code>GetStatistics()</code></td><td class="yes">✓</td><td>Only reads atomics.</td></tr>
+      <tr><td>TCP: <code>Send()</code>, <code>ReplyTo.Send()</code></td><td class="mid">~</td><td>Does not wait for the network and uses no heap; but it takes a lock for the time of a copy and wakes a sleeping thread with a system call.</td></tr>
+      <tr><td>UDP: <code>Send()</code></td><td class="mid">~</td><td>A system call that does not wait: bounded, not constant. Threads that share a sender wait for each other that long.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Start()</code>, <code>Join()</code></td><td class="no">✗</td><td>Startup and shutdown: heap, thread, waiting.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">Short reasons: why like this, and why not another way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why are the bytes of the struct sent?</h3><div class="why"><p>No message needs a function for writing and one for reading. In return both machines must use the same memory layout; the protocol version checks that when the connection is made.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the version compared in the first frame?</h3><div class="why"><p>A mismatch shows when the connection is made, not at the first command that is read wrongly. The sender sends no message before it has seen the version of the other side.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are there no requests over UDP?</h3><div class="why"><p>A question that may get lost and an answer that may get lost: at each timeout it would be open whether the thing was done. Work that needs an answer belongs on TCP.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a late datagram dropped?</h3><div class="why"><p>UDP is for present values. An old position delivered after a newer one would take the component back.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are receiving and sending two objects?</h3><div class="why"><p>The code shows who connects and who listens. A program that sends and receives has one of each.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the number of open requests limited?</h3><div class="why"><p>A component may never answer a question. A list without a limit would fill the memory in time; here the oldest question gives its place to the new one.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to end</h2>
+  <p class="sub">The panel sends the motor a command and a question over TCP; the motor publishes its state over UDP. Then the motor program ends.</p>
+  <div class="codehead"><span>NetSenderExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Two programs, "motor" and "panel", normally on two computers. The panel sends the motor a command over TCP and
+// asks for its speed; the motor publishes each change of speed over UDP. All they share is the message catalog.
+// In the example both stand in one process and talk over loopback; to the components it makes no difference.
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/IpcMessage.hpp&gt;
+#include &lt;rt/core/LogLevel.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/NetReceiver.hpp&gt;
+#include &lt;rt/core/NetSender.hpp&gt;
+#include &lt;rt/core/ReplyTo.hpp&gt;
+#include &lt;rt/core/Topic.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Ipv4Endpoint.h&gt;
+#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/os/Thread.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+// ---- The catalog: messages that cross the network. Both programs are built with these definitions. ----
+constexpr std::uint32_t CatalogVersion{1}; // goes up when a struct below changes
+
+struct SpeedCommand
+{
+    static constexpr rt::core::MessageId Id{0x0101};
+    std::int32_t Rpm{0}; // not int: it must have the same size on both machines
+};
+struct SpeedReply
+{
+    static constexpr rt::core::MessageId Id{0x0103};
+    std::int32_t Rpm{0};
+};
+struct SpeedRequest
+{
+    static constexpr rt::core::MessageId Id{0x0102};
+    rt::core::ReplyTo&lt;SpeedReply&gt; ReplyTo; // the framework makes it anew on the way
+};
+struct SpeedChanged
+{
+    static constexpr rt::core::MessageId Id{0x0104};
+    std::int32_t Rpm{0};
+};
+
+rt::os::ThreadSettings MakeThread(rt::StringView name)
+{
+    return rt::os::ThreadSettings{.Name = name, .Priority = rt::os::ThreadPriority::Normal()};
+}
+
+rt::core::ActiveObjectSettings MakeSettings(rt::StringView name, std::size_t requestCapacity)
+{
+    return rt::core::ActiveObjectSettings{.Thread = MakeThread(name),
+                                          .MailboxCapacity = 8,
+                                          .UrgentMailboxCapacity = 1,
+                                          .TimerCapacity = 0,
+                                          .PendingRequestCapacity = requestCapacity};
+}
+
+// ---- The motor program ----
+// The Motor component does not know that a message came over the network: its code is the same as for local use.
+class Motor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SpeedCommand, SpeedRequest&gt;&gt;
+{
+public:
+    rt::core::Topic&lt;SpeedChanged, 2&gt; SpeedChangedTopic; // NOLINT(*-non-private-member-variables-in-classes)
+
+private:
+    virtual void OnMessage(const SpeedCommand&amp; message) override
+    {
+        rpm = message.Rpm;
+        std::printf("[motor] SpeedCommand received: %d\n", rpm);
+        static_cast&lt;void&gt;(SpeedChangedTopic.Publish(SpeedChanged{.Rpm = rpm})); // the next value makes up for a lost one
+    }
+
+    virtual void OnMessage(const SpeedRequest&amp; message) override
+    {
+        static_cast&lt;void&gt;(message.ReplyTo.Send(SpeedReply{.Rpm = rpm})); // goes to the program that asked, over its connection
+    }
+
+    std::int32_t rpm{0};
+};
+
+class MotorProgram
+{
+public:
+    // Commands come in over TCP. Port 0: a free port, for the example.
+    rt::Status StartUp()
+    {
+        RT_TRY(pool.StartUp({16, 0, 0, 0}));
+        RT_TRY(motor.StartUp(MakeSettings("motor", 0), pool));
+        RT_TRY(inbox.StartUp(rt::core::NetReceiverTcpSettings{.Thread = MakeThread("motor-inbox"),
+                                                              .LocalEndpoint = {rt::os::Ipv4Address::Loopback(), 0},
+                                                              .ProtocolVersion = CatalogVersion,
+                                                              .RouteCapacity = 2}));
+        inbox.Route&lt;SpeedCommand&gt;(motor);
+        inbox.Route&lt;SpeedRequest&gt;(motor); // a request takes the same line: the reply finds its own way
+        return rt::Ok();
+    }
+
+    // The state goes out over UDP: when the panel is off, the motor does not even notice.
+    rt::Status Start(const rt::os::Ipv4Endpoint&amp; panel)
+    {
+        RT_TRY(
+            status.StartUp(rt::core::NetSenderUdpSettings{.RemoteEndpoint = panel, .ProtocolVersion = CatalogVersion}));
+        motor.SpeedChangedTopic.StartUp(pool);
+        motor.SpeedChangedTopic.Subscribe(status); // each publication goes to the network too
+        RT_TRY(status.Start());
+        RT_TRY(motor.Start());
+        return inbox.Start();
+    }
+
+    void Stop()
+    {
+        inbox.RequestStop(); // the one that brings messages stops first
+        inbox.Join();
+        motor.RequestStop();
+        motor.Join();
+        status.RequestStop();
+        status.Join();
+        std::printf("[motor] shut down\n");
+    }
+
+    [[nodiscard]] rt::os::Ipv4Endpoint GetEndpoint() const { return inbox.GetLocalEndpoint(); }
+
+private:
+    rt::core::MessagePool pool;
+    rt::core::NetSender status;
+    rt::core::NetReceiver inbox;
+    Motor motor;
+};
+
+// ---- The panel program ----
+struct AskCommand
+{
+    rt::Duration Timeout{rt::Duration::Zero()};
+};
+
+class Panel final : public rt::core::ActiveObject&lt;
+                        rt::core::Handles&lt;AskCommand, SpeedReply, rt::core::ReplyTimeout&lt;SpeedReply&gt;, SpeedChanged&gt;&gt;
+{
+public:
+    explicit Panel(rt::core::NetSender&amp; toMotorToUse) :
+        toMotor{toMotorToUse}
+    {
+        static_cast&lt;void&gt;(done.StartUp(0, 1));
+    }
+
+    rt::Status Ask(rt::Duration timeout) { return Post(AskCommand{.Timeout = timeout}); }
+    bool WaitUntilDone() { return done.TryTakeFor(10_s); } // only for the example: main waits
+
+private:
+    virtual void OnMessage(const AskCommand&amp; message) override
+    {
+        // The same code as for a local request / reply. Without a connection Send refuses; the timeout comes all the same.
+        static_cast&lt;void&gt;(toMotor.Send(SpeedRequest{.ReplyTo = MakeReplyTo&lt;SpeedReply&gt;(message.Timeout)}));
+    }
+
+    virtual void OnMessage(const SpeedReply&amp; message) override
+    {
+        std::printf("[panel] the motor's reply: %d\n", message.Rpm);
+        done.Give();
+    }
+
+    virtual void OnMessage(const rt::core::ReplyTimeout&lt;SpeedReply&gt;&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        std::printf("[panel] timeout: the motor did not reply\n");
+        done.Give();
+    }
+
+    virtual void OnMessage(const SpeedChanged&amp; message) override
+    {
+        std::printf("[panel] published by the motor: %d\n", message.Rpm);
+        done.Give();
+    }
+
+    rt::core::NetSender&amp; toMotor;
+    rt::os::Semaphore done;
+};
+
+class PanelProgram
+{
+public:
+    rt::Status StartUp(const rt::os::Ipv4Endpoint&amp; motor)
+    {
+        RT_TRY(pool.StartUp({16, 0, 0, 0}));
+        RT_TRY(panel.StartUp(MakeSettings("panel", 2), pool));
+        RT_TRY(toMotor.StartUp(rt::core::NetSenderTcpSettings{
+            .Thread = MakeThread("to-motor"), .RemoteEndpoint = motor, .ProtocolVersion = CatalogVersion}));
+        toMotor.Route&lt;SpeedReply&gt;(panel); // the replies to our own requests come over the same connection
+        RT_TRY(status.StartUp(
+            rt::core::NetReceiverUdpSettings{.Thread = MakeThread("panel-status"),
+                                             .Socket = {.LocalEndpoint = {rt::os::Ipv4Address::Loopback(), 0}},
+                                             .ProtocolVersion = CatalogVersion,
+                                             .RouteCapacity = 1}));
+        status.Route&lt;SpeedChanged&gt;(panel);
+        return rt::Ok();
+    }
+
+    rt::Status Start()
+    {
+        RT_TRY(panel.Start());
+        RT_TRY(status.Start());
+        return toMotor.Start();
+    }
+
+    void Stop()
+    {
+        toMotor.RequestStop();
+        toMotor.Join();
+        status.RequestStop();
+        status.Join();
+        panel.RequestStop();
+        panel.Join();
+    }
+
+    bool WaitForLink(bool isWanted) const // only for the example
+    {
+        const rt::TimePoint giveUp{rt::os::MonotonicClock::Now() + 10_s};
+        while (toMotor.IsConnected() != isWanted) // ends: the link is as wanted, or after 10 seconds
+        {
+            if (rt::os::MonotonicClock::Now() &gt; giveUp)
+            {
+                return false;
+            }
+            rt::os::ThisThread::SleepFor(1_ms);
+        }
+        return true;
+    }
+
+    rt::Status SetSpeed(std::int32_t rpm) { return toMotor.Send(SpeedCommand{.Rpm = rpm}); }
+    bool AskAndWait(rt::Duration timeout) { return panel.Ask(timeout).IsOk() &amp;&amp; panel.WaitUntilDone(); }
+    bool WaitForStatus() { return panel.WaitUntilDone(); }
+    [[nodiscard]] rt::os::Ipv4Endpoint GetEndpoint() const { return status.GetLocalEndpoint(); }
+
+private:
+    rt::core::MessagePool pool;
+    rt::core::NetSender toMotor;
+    rt::core::NetReceiver status;
+    Panel panel{toMotor};
+};
+
+int main()
+{
+    // static: the pools, the components and the buffers are large objects, not for the stack.
+    static rt::core::Logger logger; // keeps the connection log out of the example: only Error
+    static MotorProgram motor;
+    static PanelProgram panel;
+    if (!logger.StartUp({.Level = rt::core::LogLevel::Error}).IsOk() || !motor.StartUp().IsOk() ||
+        !panel.StartUp(motor.GetEndpoint()).IsOk() || !panel.Start().IsOk() || !motor.Start(panel.GetEndpoint()).IsOk())
+    {
+        return 1;
+    }
+
+    // 1) A command, then a question. Sent before the connection stands, it would be refused.
+    if (!panel.WaitForLink(true) || !panel.SetSpeed(1200).IsOk() || !panel.WaitForStatus() || !panel.AskAndWait(5_s))
+    {
+        return 1;
+    }
+
+    // 2) The motor program ends: the connection goes, the command is refused, the question ends in a timeout.
+    motor.Stop();
+    if (!panel.WaitForLink(false))
+    {
+        return 1;
+    }
+    std::printf("[panel] SpeedCommand %s\n", panel.SetSpeed(1500).IsOk() ? "sent" : "refused: no connection");
+    const bool isDone{panel.AskAndWait(50_ms)};
+    panel.Stop();
+    return isDone ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>[motor] SpeedCommand received: 1200
+[panel] published by the motor: 1200
+[panel] the motor's reply: 1200
+[motor] shut down
+[panel] SpeedCommand refused: no connection
+[panel] timeout: the motor did not reply</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> In the components <code>Motor</code> and <code>Panel</code> the only line about the network is <code>toMotor.Send()</code>. When the motor is gone, the command is refused at once; the question has an end in every case: here the <code>ReplyTimeout</code>.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · NetSender · NetReceiver · code: <code>Src/RtCore/include/rt/core/NetSender.hpp</code>, <code>NetReceiver.hpp</code>, <code>NetMessage.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: the same rules as NetReceiver::IsNewest() (NetReceiver.cpp), for one sender.
+(function () {
+  const el = function (id) { return document.getElementById(id); };
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const items = el("mBytes").value.trim().split(/[\s,]+/).filter(Boolean).slice(0, 16);
+    let last = null, lost = 0, late = 0, html = "";
+    for (const item of items) {
+      if (item.toUpperCase() === "R") { last = null; html += row("R", "the sender started again: a new session"); continue; }
+      if (!/^\d{1,6}$/.test(item)) { html += row("?", "only numbers or R"); break; }
+      const number = Number(item);
+      if (last === null) { html += row(number, "✓ delivered; what was before is not known"); last = number; continue; }
+      const ahead = number - last;
+      if (ahead <= 0) { late += 1; html += row(number, "✗ late or twice: not delivered"); continue; }
+      lost += ahead - 1; last = number;
+      html += row(number, ahead === 1 ? "✓ delivered" : "✓ delivered; missing: " + (ahead - 1));
+    }
+    el("mOut").innerHTML = html + row("LostCount · LateCount", lost + " · " + late);
+  }
+  const cases = [["in order", "1 2 3 4"], ["lost", "1 2 5 6"], ["late", "1 2 4 3 5"], ["twice", "1 2 2 3"], ["restart", "41 42 R 1 2"]];
+  for (const item of cases) {
+    const button = document.createElement("button");
+    button.type = "button"; button.className = "btn"; button.textContent = item[0];
+    button.addEventListener("click", function () { el("mBytes").value = item[1]; render(); });
+    el("mCases").appendChild(button);
+  }
+  el("mBytes").value = cases[2][1];
+  el("mBytes").addEventListener("input", render);
+  render();
+})();
+</script>
+</body>
+</html>
