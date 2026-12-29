@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<title>RtFramework · SerialPort</title>
+<link rel="alternate" hreflang="tr" href="../SerialPort.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.bits { display: grid; grid-template-columns: repeat(auto-fit, minmax(58px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.bit { border: 1px solid var(--line); border-radius: 9px; padding: 8px 6px; background: var(--bg2); font: 500 11px var(--mono); color: var(--dim); min-width: 0; cursor: pointer; text-align: center }
+.bit b { display: block; font: 600 17px var(--mono); color: var(--strong) }
+.bit.frame { border-style: dashed }
+.bit.flipped { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.fields { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); max-width: 180px }
+.fields input, .fields select { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>SerialPort<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · SERIALPORT</div>
+  <h1>From the serial port<br><span class="grad">no damaged bytes</span></h1>
+  <p class="lead"><code>rt::os::SerialPort</code> opens a serial port (RS-232, RS-422, RS-485), sends bytes and receives them. Every wait can have a time limit. Bytes seen to have arrived damaged are thrown away and counted; a USB adapter that was pulled out shows as a clear error.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="2">0</b><span>platforms: Linux and Windows</span></div>
+    <div class="stat"><b data-count="4">0</b><span>forms of waiting</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/os/SerialPort.h&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/SerialPort.h</code>, tests: <code>Src/RtOs/tests/SerialPortTest.cpp</code>. The tests use a pseudo-terminal. The Windows side and a real line (speed, parity, RS-485) have not been tried on hardware yet. On other platforms <code>IsSupported</code> is false and <code>StartUp()</code> returns <code>ErrKind::NotSupported</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">The operating system opens a serial port like a text terminal. Unless its settings are switched off one by one, some bytes change or disappear: <code>0x0D</code> becomes a line end, <code>0x03</code> stops the program. A trial with text does not show it; the first binary message does.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ open + read</span><span>hidden settings</span></div>
+<pre class="hl">int port = open("/dev/ttyUSB0", O_RDWR);
+// speed? parity? line mode? old bytes?
+
+read(port, buffer, 64);   // waits for ever for a silent device</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::SerialPort</span><span>everything said</span></div>
+<pre class="hl">rt::os::SerialPort port;
+RT_TRY(port.StartUp({.Name = "/dev/ttyUSB0",
+                     .BaudRate = 19200}));
+
+port.TryReceiveFor(buffer, 100_ms);   // 100 ms at most</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>A driver often changes a setting that it cannot do without a word. <code>StartUp()</code> asks the driver afterwards what it did, and returns <code>ErrKind::NotSupported</code> when the speed or the parity is another one.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Open</button><button>Ask and get the answer</button><button>Read without waiting</button><button>When the adapter goes</button><button>RS-485</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/SerialPort.h&gt;
+
+rt::os::SerialPort port;
+RT_TRY(port.StartUp({.Name = "/dev/ttyUSB0",               // Windows: "COM3"
+                     .BaudRate = 19200,                    // has no default
+                     .Parity = rt::os::SerialParity::Even}));
+// Left out: 8 data bits, no parity, 1 stop bit.</pre></div>
+    <div class="tab">
+<pre class="hl">port.DiscardInput();                          // old bytes must not look like the answer
+RT_TRY(port.TrySendFor(request, 100_ms));
+
+// The answer comes in pieces: read until the message is complete, with one deadline.
+const rt::TimePoint deadline{rt::os::MonotonicClock::Now() + 500_ms};
+while (!parser.IsComplete())
+{
+    RT_TRY_ASSIGN(const std::size_t count, port.TryReceiveUntil(buffer, deadline));
+    parser.Add(rt::Span&lt;const std::byte&gt;{buffer.data(), count});
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// In a periodic loop: take what is there, never wait.
+const rt::Result&lt;std::size_t&gt; received{port.TryReceive(buffer)};
+if (received.IsOk())
+{
+    parser.Add(rt::Span&lt;const std::byte&gt;{buffer.data(), received.GetValue()});
+}
+// ErrKind::WouldBlock: nothing now, not a fault.</pre></div>
+    <div class="tab">
+<pre class="hl">if (received.HasFailedWith(rt::ErrKind::ConnectionClosed))
+{
+    port.Close();
+}
+
+// Later, for instance once a second: opens when the name is back.
+if (!port.IsStarted())
+{
+    const rt::Status status{port.StartUp(settings)};   // NotFound: still not there
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// The adapter switches the direction itself: nothing to set. Most USB adapters are like this.
+RT_TRY(port.StartUp({.Name = "/dev/ttyUSB0", .BaudRate = 9600}));
+
+// The transmitter hangs on the port's RTS signal: the driver switches the direction.
+RT_TRY(port.StartUp({.Name = "/dev/ttyS1", .BaudRate = 9600,
+                     .IsRs485DirectionByDriver = true}));   // NotSupported when the driver cannot</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>A byte on the line</h2>
+  <p class="sub">An idle line is at 1. Every byte starts with a start bit (0), its data bits follow from the lowest to the highest, then the parity bit if there is one, and it ends with a stop bit (1). The receiver notices damage only when the parity is wrong or the stop bit is 0.</p>
+  <div class="card try">
+    <p class="cap"><b>TRY IT</b> <span>Click a data, parity or stop bit to disturb the line.</span></p>
+    <div class="fields"><label>byte (hex)<input id="mByte" value="55" maxlength="2"></label><label>baud<input id="mBaud" type="number" min="1" value="19200"></label><label>parity<select id="mParity"><option>None</option><option selected>Even</option><option>Odd</option></select></label></div>
+    <div class="bits" id="mBits"></div>
+    <div class="controls"><button class="btn" id="mReset">Remove the disturbance</button></div>
+    <div id="mOut"></div>
+  </div>
+  <h3 style="margin-top:22px">How is a damaged byte taken out?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Platform</th><th>What the operating system says</th><th>What is thrown away</th></tr></thead>
+    <tbody>
+      <tr><td>Linux</td><td>Marks the damaged byte inside the stream: <code>FF 00 xx</code>. A real <code>FF</code> comes twice.</td><td>That byte alone. The marks are taken out; you do not see them.</td></tr>
+      <tr><td>Windows</td><td>Says that there is a damaged one among the waiting bytes, not which.</td><td>All that are waiting at that moment; the count goes up by one.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>One read is not one message</h3><p class="sub" style="margin:0"><code>Receive()</code> gives what has arrived: half a message, or two. The protocol says where one starts and ends (a start byte, a length, a line end, a silence on the line).</p></div></div>
+    <div class="step"><div><h3>The protocol needs a checksum</h3><p class="sub" style="margin:0">Parity misses two wrong bits in one byte, and a line without parity misses nearly everything. A CRC shows that the message is whole.</p></div></div>
+    <div class="step"><div><h3><code>DiscardInput()</code> before a question</h3><p class="sub" style="margin:0">A late answer must not be taken for the answer to a new question. Bytes that are still inside a USB adapter may come afterwards; the protocol should also say whose answer it is.</p></div></div>
+    <div class="step"><div><h3>Choose the time from the speed of the line</h3><p class="sub" style="margin:0">At 9600 baud 100 bytes take about 105 ms. Some USB adapters also hold back what arrives for up to 16 ms and hand it over together.</p></div></div>
+    <div class="step"><div><h3>One thread sends, one receives</h3><p class="sub" style="margin:0">Two threads must not send, or receive, at once. Do not call <code>Close()</code> while another thread is in a call; stop the receiving thread with a timed form and a stop flag.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe in an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>TryReceive()</code>, <code>TrySend()</code>, <code>TrySendSome()</code>, <code>DiscardInput()</code></td><td class="yes">✓</td><td>Do not wait for the line; a few short system calls.</td></tr>
+      <tr><td><code>Try…For()</code>, <code>Try…Until()</code></td><td class="mid">~</td><td>Wait at most the time you give: pass the end of the cycle as the deadline.</td></tr>
+      <tr><td><code>Send()</code>, <code>Receive()</code>, <code>ReceiveExactly()</code></td><td class="no">✗</td><td>Wait without a limit. A single byte lost on the line keeps <code>ReceiveExactly()</code> waiting for ever.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Close()</code></td><td class="no">✗</td><td>Setting up the driver may take long; <code>Close()</code> waits until the bytes given to it are out.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">Short reasons: why like this, and why not another way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why has the baud rate no default?</h3><div class="why"><p>Every device has its own, and a wrong speed is no error, it only gives meaningless bytes. When you forget it, <code>StartUp()</code> returns <code>ErrKind::InvalidArgument</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a damaged byte not given out?</h3><div class="why"><p>Its value is wrong anyway. A message with a missing byte fails its length or CRC check; a wrong byte in a protocol without a checksum would pass as data.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no <code>IsIntact()</code> as in TcpStream?</h3><div class="why"><p>In TCP a send that stopped half way is only healed by a new connection. On a serial line bytes get lost anyway; the protocol finds its place again at the next message, and the port need not be closed.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why can the program not switch the RS-485 direction?</h3><div class="why"><p>A program does not know when the last bit has left. Too early, and it cuts its own message; too late, and it spoils the answer. Only the driver or the adapter does it in time.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why has a port one owner?</h3><div class="why"><p>When two programs read one port, the bytes are split between them at random. The second one to open it gets <code>ErrKind::Busy</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no flow control?</h3><div class="why"><p>The port does not follow "stop" signals of the other side (RTS/CTS, XON/XOFF): in a binary protocol the XON/XOFF bytes are data. Devices that work by question and answer do not need it.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to end</h2>
+  <p class="sub">A temperature sensor is asked. Its answer comes in two pieces; at the end the adapter is pulled out.</p>
+  <div class="codehead"><span>SerialPortExample.cpp</span><span>complete program: compiles and runs on Linux</span></div>
+<pre class="hl">// A temperature sensor is asked over a serial port; its answer ends with '\n' and comes in pieces.
+// Here a second thread plays the sensor: the other end of the line is a pseudo-terminal.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/os/SerialPort.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;fcntl.h&gt;
+#include &lt;unistd.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+#include &lt;thread&gt;
+
+using namespace rt::literals;
+
+// The sensor's program: waits for the question of three bytes and sends the answer in two pieces.
+void RunSensor(int line)
+{
+    std::array&lt;char, 3&gt; question{};
+    if (read(line, question.data(), question.size()) != 3 || write(line, "T=2", 3) != 3)
+    {
+        return;
+    }
+    usleep(5'000);
+    if (write(line, "3.5\n", 4) != 4)
+    {
+        std::printf("the sensor could not write\n");
+    }
+}
+
+// Reads until '\n'. There is one deadline for the whole answer, not a time for each piece.
+rt::Result&lt;std::size_t&gt; ReadLine(rt::os::SerialPort&amp; port, rt::Span&lt;std::byte&gt; line, rt::Duration timeout)
+{
+    const rt::TimePoint deadline{rt::os::MonotonicClock::Now() + timeout};
+    std::size_t length{0};
+    while (length &lt; line.size())
+    {
+        RT_TRY_ASSIGN(const std::size_t count, port.TryReceiveUntil(line.GetSubspan(length), deadline));
+        length += count;
+        if (line[length - 1] == std::byte{'\n'})
+        {
+            return length - 1;
+        }
+    }
+    return rt::ErrKind::ProtocolError; // the line did not fit into the buffer
+}
+
+int main()
+{
+    const int line{posix_openpt(O_RDWR | O_NOCTTY)};
+    std::array&lt;char, 64&gt; name{};
+    if (grantpt(line) != 0 || unlockpt(line) != 0 || ptsname_r(line, name.data(), name.size()) != 0)
+    {
+        return 1;
+    }
+
+    // On a real line the name is "/dev/ttyUSB0" or "COM3"; speed and parity are in the device's manual.
+    rt::os::SerialPort port;
+    const rt::Status started{port.StartUp({.Name = name.data(), .BaudRate = 19'200})};
+    std::printf("opened: %d\n", started.IsOk() ? 1 : 0);
+    if (!started.IsOk())
+    {
+        return 2;
+    }
+
+    std::thread sensor{RunSensor, line};
+    constexpr std::array&lt;std::byte, 3&gt; Question{std::byte{'T'}, std::byte{'?'}, std::byte{'\n'}};
+    std::array&lt;std::byte, 16&gt; answer{};
+
+    port.DiscardInput(); // old bytes must not be taken for the answer
+    const rt::Status sent{port.TrySendFor(Question, 100_ms)};
+    const rt::Result&lt;std::size_t&gt; length{sent.IsOk() ? ReadLine(port, answer, 1_s) : sent.GetError()};
+    if (length.IsOk())
+    {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the bytes are printed as text
+        std::printf("answer: %.*s\n", static_cast&lt;int&gt;(length.GetValue()), reinterpret_cast&lt;const char*&gt;(answer.data()));
+    }
+    sensor.join();
+
+    // When nobody answers, the call returns at its time.
+    const rt::Result&lt;std::size_t&gt; silence{port.TryReceiveFor(answer, 20_ms)};
+    std::printf("silence: %s\n", silence.HasFailedWith(rt::ErrKind::Timeout) ? "Timeout" : "?");
+
+    // Closing the pseudo-terminal stands for pulling out the USB adapter.
+    close(line);
+    const rt::Result&lt;std::size_t&gt; gone{port.TryReceiveFor(answer, 1_s)};
+    std::printf("adapter pulled out: %s\n", gone.HasFailedWith(rt::ErrKind::ConnectionClosed) ? "ConnectionClosed" : "?");
+    std::printf("damaged bytes: %u\n", static_cast&lt;unsigned&gt;(port.GetLineErrorCount()));
+    port.Close();
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>opened: 1
+answer: T=23.5
+silence: Timeout
+adapter pulled out: ConnectionClosed
+damaged bytes: 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> <code>T=2</code> and <code>3.5</code> came apart, and <code>ReadLine()</code> waited for the line end. The silent device gave <code>Timeout</code>, the pulled adapter <code>ConnectionClosed</code>: the first happens often and you ask again, the second needs the port to be opened again.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · SerialPort · code: <code>Src/RtOs/include/rt/os/SerialPort.h</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: one byte on the line and what the receiver makes of it; the same rules as in SerialPort.h.
+(function () {
+  const flipped = new Set();
+  const el = function (id) { return document.getElementById(id); };
+  function hex(value) { return "0x" + value.toString(16).toUpperCase().padStart(2, "0"); }
+  function ones(value) { let count = 0; for (; value; value >>= 1) { count += value & 1; } return count; }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const sent = parseInt(el("mByte").value, 16) & 255 || 0, parity = el("mParity").value;
+    const baud = Math.max(1, Number(el("mBaud").value) || 1);
+    const bits = [{ name: "start", value: 0 }];
+    for (let index = 0; index < 8; ++index) { bits.push({ name: "D" + index, value: (sent >> index) & 1 }); }
+    if (parity !== "None") { bits.push({ name: "parity", value: (ones(sent) + (parity === "Odd" ? 1 : 0)) % 2 }); }
+    bits.push({ name: "stop", value: 1 });
+    let received = 0, isParityOk = true, isStopOk = true, sum = 0;
+    el("mBits").innerHTML = "";
+    bits.forEach(function (bit, index) {
+      const isFlipped = flipped.has(bit.name), value = isFlipped ? 1 - bit.value : bit.value;
+      if (bit.name[0] === "D") { received |= value << (index - 1); sum += value; }
+      if (bit.name === "parity") { isParityOk = (sum + value) % 2 === (parity === "Odd" ? 1 : 0); }
+      if (bit.name === "stop") { isStopOk = value === 1; }
+      const cell = document.createElement("div");
+      cell.className = "bit" + (bit.name[0] === "D" ? "" : " frame") + (isFlipped ? " flipped" : "");
+      cell.innerHTML = "<b>" + value + "</b>" + bit.name;
+      if (bit.name !== "start") {
+        cell.onclick = function () { if (isFlipped) { flipped.delete(bit.name); } else { flipped.add(bit.name); } render(); };
+      }
+      el("mBits").appendChild(cell);
+    });
+    let verdict;
+    if (!isStopOk) { verdict = "stop bit 0: thrown away, count +1"; }
+    else if (!isParityOk) { verdict = "wrong parity: thrown away, count +1"; }
+    else if (received !== sent) { verdict = "not noticed: the program gets a wrong byte: " + hex(received); }
+    else { verdict = "good: " + hex(received); }
+    const time = bits.length / baud * 1e6;
+    el("mOut").innerHTML = row("receiver", verdict) + row("time of one byte", bits.length + " bit · " + time.toFixed(0) + " µs")
+      + row("time of 100 bytes", (time / 10).toFixed(1) + " ms");
+  }
+  ["mByte", "mBaud", "mParity"].forEach(function (id) { el(id).oninput = render; });
+  el("mReset").onclick = function () { flipped.clear(); render(); };
+  render();
+})();
+</script>
+</body>
+</html>

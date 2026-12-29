@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<title>RtFramework · SerialPort</title>
+<link rel="alternate" hreflang="en" href="en/SerialPort.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.bits { display: grid; grid-template-columns: repeat(auto-fit, minmax(58px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.bit { border: 1px solid var(--line); border-radius: 9px; padding: 8px 6px; background: var(--bg2); font: 500 11px var(--mono); color: var(--dim); min-width: 0; cursor: pointer; text-align: center }
+.bit b { display: block; font: 600 17px var(--mono); color: var(--strong) }
+.bit.frame { border-style: dashed }
+.bit.flipped { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.fields { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); max-width: 180px }
+.fields input, .fields select { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>SerialPort<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS · SERIALPORT</div>
+  <h1>Seri porttan<br><span class="grad">bozuk byte gelmez</span></h1>
+  <p class="lead"><code>rt::os::SerialPort</code> bir seri portu (RS-232, RS-422, RS-485) açar, byte gönderir ve alır. Her bekleme süreyle sınırlanabilir. Bozuk geldiği anlaşılan byte'lar atılır ve sayılır; çekilen USB adaptör açık bir hata olarak görünür.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="2">0</b><span>platform: Linux ve Windows</span></div>
+    <div class="stat"><b data-count="4">0</b><span>bekleme formu</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap kullanımı</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/os/SerialPort.h&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/SerialPort.h</code>, testler: <code>Src/RtOs/tests/SerialPortTest.cpp</code>. Testler bir pseudo-terminal kullanır. Windows tarafı ile gerçek hat (hız, parity, RS-485) henüz donanımda denenmedi. Diğer platformlarda <code>IsSupported</code> false'tur ve <code>StartUp()</code> <code>ErrKind::NotSupported</code> döner.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">İşletim sistemi seri portu bir metin terminali gibi açar. Ayarlar tek tek kapatılmazsa bazı byte'lar değişir ya da kaybolur: <code>0x0D</code> satır sonuna döner, <code>0x03</code> programı durdurur. Bunlar metinle yapılan denemede görünmez, ilk binary mesajda ortaya çıkar.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ open + read</span><span>gizli ayarlar</span></div>
+<pre class="hl">int port = open("/dev/ttyUSB0", O_RDWR);
+// hız? parity? satır modu? eski byte'lar?
+
+read(port, buffer, 64);   // cihaz susarsa hep bekler</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::SerialPort</span><span>her şey açıkça</span></div>
+<pre class="hl">rt::os::SerialPort port;
+RT_TRY(port.StartUp({.Name = "/dev/ttyUSB0",
+                     .BaudRate = 19200}));
+
+port.TryReceiveFor(buffer, 100_ms);   // en çok 100 ms</pre></div>
+  </div>
+  <div class="tip"><b>✓</b><span>Driver yapamadığı bir ayarı çoğu zaman sessizce değiştirir. <code>StartUp()</code> ayardan sonra driver'a ne yaptığını sorar; hız ya da parity farklıysa <code>ErrKind::NotSupported</code> döner.</span></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Aç</button><button>Sor ve cevabı al</button><button>Beklemeden oku</button><button>Adaptör çekilirse</button><button>RS-485</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/SerialPort.h&gt;
+
+rt::os::SerialPort port;
+RT_TRY(port.StartUp({.Name = "/dev/ttyUSB0",               // Windows: "COM3"
+                     .BaudRate = 19200,                    // varsayılanı yok
+                     .Parity = rt::os::SerialParity::Even}));
+// Yazılmayanlar: 8 data bit, parity yok, 1 stop bit.</pre></div>
+    <div class="tab">
+<pre class="hl">port.DiscardInput();                          // eski byte'lar cevap sanılmasın
+RT_TRY(port.TrySendFor(request, 100_ms));
+
+// Cevap parça parça gelir: tek deadline ile, mesaj bitene kadar oku.
+const rt::TimePoint deadline{rt::os::MonotonicClock::Now() + 500_ms};
+while (!parser.IsComplete())
+{
+    RT_TRY_ASSIGN(const std::size_t count, port.TryReceiveUntil(buffer, deadline));
+    parser.Add(rt::Span&lt;const std::byte&gt;{buffer.data(), count});
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Periyodik bir loop içinde: gelen ne varsa al, hiç bekleme.
+const rt::Result&lt;std::size_t&gt; received{port.TryReceive(buffer)};
+if (received.IsOk())
+{
+    parser.Add(rt::Span&lt;const std::byte&gt;{buffer.data(), received.GetValue()});
+}
+// ErrKind::WouldBlock: şimdi bir şey yok, hata değil.</pre></div>
+    <div class="tab">
+<pre class="hl">if (received.HasFailedWith(rt::ErrKind::ConnectionClosed))
+{
+    port.Close();
+}
+
+// Sonra, örneğin saniyede bir: aynı ad geri gelince açılır.
+if (!port.IsStarted())
+{
+    const rt::Status status{port.StartUp(settings)};   // NotFound: hâlâ yok
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Yönü adaptör kendisi çevirir: ayar gerekmez. Çoğu USB adaptör böyledir.
+RT_TRY(port.StartUp({.Name = "/dev/ttyUSB0", .BaudRate = 9600}));
+
+// Verici, portun RTS çıkışına bağlı: yönü driver çevirir.
+RT_TRY(port.StartUp({.Name = "/dev/ttyS1", .BaudRate = 9600,
+                     .IsRs485DirectionByDriver = true}));   // driver bilmiyorsa NotSupported</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Hattaki bir byte</h2>
+  <p class="sub">Hat boştayken 1'dedir. Her byte bir start bit (0) ile başlar, data bit'leri en küçükten büyüğe gider, varsa parity bit'i gelir ve stop bit (1) ile biter. Alıcı bozulmayı yalnızca parity tutmazsa ya da stop bit 0 çıkarsa fark eder.</p>
+  <div class="card try">
+    <p class="cap"><b>DENE</b> <span>Hattı bozmak için data, parity ya da stop bit'ine tıkla.</span></p>
+    <div class="fields"><label>byte (hex)<input id="mByte" value="55" maxlength="2"></label><label>baud<input id="mBaud" type="number" min="1" value="19200"></label><label>parity<select id="mParity"><option>None</option><option selected>Even</option><option>Odd</option></select></label></div>
+    <div class="bits" id="mBits"></div>
+    <div class="controls"><button class="btn" id="mReset">Bozulmaları kaldır</button></div>
+    <div id="mOut"></div>
+  </div>
+  <h3 style="margin-top:22px">Bozuk byte nasıl ayıklanır?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Platform</th><th>İşletim sistemi ne söyler?</th><th>Ne atılır?</th></tr></thead>
+    <tbody>
+      <tr><td>Linux</td><td>Bozuk byte'ı stream'in içinde işaretler: <code>FF 00 xx</code>. Gerçek bir <code>FF</code> iki kez gelir.</td><td>Yalnızca o byte. İşaretler ayıklanır, sen görmezsin.</td></tr>
+      <tr><td>Windows</td><td>Bekleyen byte'lar arasında bozuk olduğunu söyler, hangisi olduğunu söylemez.</td><td>O anda bekleyenlerin hepsi; sayaç bir artar.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Bir okuma bir mesaj değildir</h3><p class="sub" style="margin:0"><code>Receive()</code> gelmiş olanı verir: yarım mesaj ya da iki mesaj olabilir. Başı ve sonu protokol belirler (start byte, uzunluk, satır sonu, hattaki sessizlik).</p></div></div>
+    <div class="step"><div><h3>Protokolde checksum olsun</h3><p class="sub" style="margin:0">Parity iki bit birden bozulunca, parity'siz hat ise neredeyse hiç fark etmez. Mesajın sağlam olduğunu CRC gösterir.</p></div></div>
+    <div class="step"><div><h3>Soru sormadan önce <code>DiscardInput()</code></h3><p class="sub" style="margin:0">Geç gelmiş bir cevap yeni sorunun cevabı sanılmasın. USB adaptörün içinde kalan byte'lar yine de sonradan gelebilir; protokol cevabın kime ait olduğunu da söylemelidir.</p></div></div>
+    <div class="step"><div><h3>Süreyi hattın hızına göre seç</h3><p class="sub" style="margin:0">9600 baud'da 100 byte yaklaşık 105 ms sürer. Bazı USB adaptörler gelen byte'ları ayrıca 16 ms kadar bekletip toplu verir.</p></div></div>
+    <div class="step"><div><h3>Bir thread gönderir, bir thread alır</h3><p class="sub" style="margin:0">Aynı anda iki thread gönderemez ya da alamaz. Başka bir thread çağrının içindeyken <code>Close()</code> çağırma; alan thread'i süreli bir form ve bir stop flag ile bitir.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>TryReceive()</code>, <code>TrySend()</code>, <code>TrySendSome()</code>, <code>DiscardInput()</code></td><td class="yes">✓</td><td>Hattı beklemez; birkaç kısa system call.</td></tr>
+      <tr><td><code>Try…For()</code>, <code>Try…Until()</code></td><td class="mid">~</td><td>En çok verdiğin süre kadar bekler: cycle'ın sonunu deadline olarak ver.</td></tr>
+      <tr><td><code>Send()</code>, <code>Receive()</code>, <code>ReceiveExactly()</code></td><td class="no">✗</td><td>Sınırsız bekler. Hatta kaybolan tek bir byte <code>ReceiveExactly()</code>'yi hep bekletir.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Close()</code></td><td class="no">✗</td><td>Driver ayarı uzun sürebilir; <code>Close()</code> verilmiş byte'ların hattan çıkmasını bekler.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden baud rate'in varsayılanı yok?</h3><div class="why"><p>Her cihazın hızı başkadır ve yanlış hız hata vermez, yalnızca anlamsız byte üretir. Yazmayı unutursan <code>StartUp()</code> <code>ErrKind::InvalidArgument</code> döner.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Bozuk byte neden verilmiyor?</h3><div class="why"><p>Değeri zaten yanlıştır. Eksik byte'lı bir mesaj uzunluk ya da CRC kontrolünde takılır; yanlış byte ise checksum'ı olmayan bir protokolde veri sanılır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden TcpStream'deki <code>IsIntact()</code> yok?</h3><div class="why"><p>Yarım kalan bir gönderme TCP'de yalnızca yeni connection ile düzelir. Seri hatta byte zaten kaybolabilir; protokol kendini bir sonraki mesajda toplar, portu kapatmak gerekmez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>RS-485 yönü neden programdan çevrilemiyor?</h3><div class="why"><p>Program son bit'in hattan ne zaman çıktığını bilmez. Erken çevirirse kendi mesajını keser, geç çevirirse karşı tarafın cevabını bozar. Bunu ancak driver ya da adaptör zamanında yapar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Port neden tek sahipli?</h3><div class="why"><p>İki program aynı portu okursa byte'lar aralarında rastgele bölünür. İkinci açan <code>ErrKind::Busy</code> alır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Flow control neden yok?</h3><div class="why"><p>Port, karşı tarafın "dur" sinyallerine (RTS/CTS, XON/XOFF) bakmaz: binary bir protokolde XON/XOFF byte'ları veridir. Soru cevapla çalışan cihazlar buna gerek duymaz.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir sıcaklık sensörüne soru sorulur. Cevap iki parça hâlinde gelir; sonunda adaptör çekilir.</p>
+  <div class="codehead"><span>SerialPortExample.cpp</span><span>tam program: Linux'ta derlenir ve çalışır</span></div>
+<pre class="hl">// Bir sıcaklık sensörüne seri porttan soru sorulur; cevap '\n' ile biter ve parça parça gelir.
+// Sensörün yerini burada ikinci bir thread tutar: hattın öbür ucu bir pseudo-terminal'dir.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/os/SerialPort.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;fcntl.h&gt;
+#include &lt;unistd.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+#include &lt;thread&gt;
+
+using namespace rt::literals;
+
+// Sensörün programı: üç byte'lık soruyu bekler, cevabı iki parça hâlinde yollar.
+void RunSensor(int line)
+{
+    std::array&lt;char, 3&gt; question{};
+    if (read(line, question.data(), question.size()) != 3 || write(line, "T=2", 3) != 3)
+    {
+        return;
+    }
+    usleep(5'000);
+    if (write(line, "3.5\n", 4) != 4)
+    {
+        std::printf("sensör yazamadı\n");
+    }
+}
+
+// '\n' gelene kadar okur. Bütün cevap için tek bir deadline vardır, her parça için ayrı süre yoktur.
+rt::Result&lt;std::size_t&gt; ReadLine(rt::os::SerialPort&amp; port, rt::Span&lt;std::byte&gt; line, rt::Duration timeout)
+{
+    const rt::TimePoint deadline{rt::os::MonotonicClock::Now() + timeout};
+    std::size_t length{0};
+    while (length &lt; line.size())
+    {
+        RT_TRY_ASSIGN(const std::size_t count, port.TryReceiveUntil(line.GetSubspan(length), deadline));
+        length += count;
+        if (line[length - 1] == std::byte{'\n'})
+        {
+            return length - 1;
+        }
+    }
+    return rt::ErrKind::ProtocolError; // satır buffer'a sığmadı
+}
+
+int main()
+{
+    const int line{posix_openpt(O_RDWR | O_NOCTTY)};
+    std::array&lt;char, 64&gt; name{};
+    if (grantpt(line) != 0 || unlockpt(line) != 0 || ptsname_r(line, name.data(), name.size()) != 0)
+    {
+        return 1;
+    }
+
+    // Gerçek bir hatta ad "/dev/ttyUSB0" ya da "COM3" olur; hız ve parity cihazın kitapçığında yazar.
+    rt::os::SerialPort port;
+    const rt::Status started{port.StartUp({.Name = name.data(), .BaudRate = 19'200})};
+    std::printf("açıldı: %d\n", started.IsOk() ? 1 : 0);
+    if (!started.IsOk())
+    {
+        return 2;
+    }
+
+    std::thread sensor{RunSensor, line};
+    constexpr std::array&lt;std::byte, 3&gt; Question{std::byte{'T'}, std::byte{'?'}, std::byte{'\n'}};
+    std::array&lt;std::byte, 16&gt; answer{};
+
+    port.DiscardInput(); // eskiden kalmış byte'lar cevap sanılmasın
+    const rt::Status sent{port.TrySendFor(Question, 100_ms)};
+    const rt::Result&lt;std::size_t&gt; length{sent.IsOk() ? ReadLine(port, answer, 1_s) : sent.GetError()};
+    if (length.IsOk())
+    {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): byte'lar metin olarak yazdırılıyor
+        std::printf("cevap: %.*s\n", static_cast&lt;int&gt;(length.GetValue()), reinterpret_cast&lt;const char*&gt;(answer.data()));
+    }
+    sensor.join();
+
+    // Kimse cevap vermezse çağrı kendi süresinde döner.
+    const rt::Result&lt;std::size_t&gt; silence{port.TryReceiveFor(answer, 20_ms)};
+    std::printf("sessizlik: %s\n", silence.HasFailedWith(rt::ErrKind::Timeout) ? "Timeout" : "?");
+
+    // Pseudo-terminal'in kapanması, USB adaptörün çekilmesinin yerini tutar.
+    close(line);
+    const rt::Result&lt;std::size_t&gt; gone{port.TryReceiveFor(answer, 1_s)};
+    std::printf("adaptör çekildi: %s\n", gone.HasFailedWith(rt::ErrKind::ConnectionClosed) ? "ConnectionClosed" : "?");
+    std::printf("bozuk byte: %u\n", static_cast&lt;unsigned&gt;(port.GetLineErrorCount()));
+    port.Close();
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>açıldı: 1
+cevap: T=23.5
+sessizlik: Timeout
+adaptör çekildi: ConnectionClosed
+bozuk byte: 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>T=2</code> ile <code>3.5</code> ayrı ayrı geldi, <code>ReadLine()</code> satır sonunu bekledi. Susan cihaz <code>Timeout</code>, çekilen adaptör <code>ConnectionClosed</code> verdi: ilki sık olur ve yeniden sorulur, ikincisi portu yeniden açmayı gerektirir.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · SerialPort · kod: <code>Src/RtOs/include/rt/os/SerialPort.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: hattaki tek bir byte ve alıcının ona verdiği karar; SerialPort.h'deki kurallarla aynıdır.
+(function () {
+  const flipped = new Set();
+  const el = function (id) { return document.getElementById(id); };
+  function hex(value) { return "0x" + value.toString(16).toUpperCase().padStart(2, "0"); }
+  function ones(value) { let count = 0; for (; value; value >>= 1) { count += value & 1; } return count; }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const sent = parseInt(el("mByte").value, 16) & 255 || 0, parity = el("mParity").value;
+    const baud = Math.max(1, Number(el("mBaud").value) || 1);
+    const bits = [{ name: "start", value: 0 }];
+    for (let index = 0; index < 8; ++index) { bits.push({ name: "D" + index, value: (sent >> index) & 1 }); }
+    if (parity !== "None") { bits.push({ name: "parity", value: (ones(sent) + (parity === "Odd" ? 1 : 0)) % 2 }); }
+    bits.push({ name: "stop", value: 1 });
+    let received = 0, isParityOk = true, isStopOk = true, sum = 0;
+    el("mBits").innerHTML = "";
+    bits.forEach(function (bit, index) {
+      const isFlipped = flipped.has(bit.name), value = isFlipped ? 1 - bit.value : bit.value;
+      if (bit.name[0] === "D") { received |= value << (index - 1); sum += value; }
+      if (bit.name === "parity") { isParityOk = (sum + value) % 2 === (parity === "Odd" ? 1 : 0); }
+      if (bit.name === "stop") { isStopOk = value === 1; }
+      const cell = document.createElement("div");
+      cell.className = "bit" + (bit.name[0] === "D" ? "" : " frame") + (isFlipped ? " flipped" : "");
+      cell.innerHTML = "<b>" + value + "</b>" + bit.name;
+      if (bit.name !== "start") {
+        cell.onclick = function () { if (isFlipped) { flipped.delete(bit.name); } else { flipped.add(bit.name); } render(); };
+      }
+      el("mBits").appendChild(cell);
+    });
+    let verdict;
+    if (!isStopOk) { verdict = "stop bit 0: atıldı, sayaç +1"; }
+    else if (!isParityOk) { verdict = "parity tutmuyor: atıldı, sayaç +1"; }
+    else if (received !== sent) { verdict = "fark edilmedi: program yanlış byte alır: " + hex(received); }
+    else { verdict = "sağlam: " + hex(received); }
+    const time = bits.length / baud * 1e6;
+    el("mOut").innerHTML = row("alıcı", verdict) + row("bir byte'ın süresi", bits.length + " bit · " + time.toFixed(0) + " µs")
+      + row("100 byte'ın süresi", (time / 10).toFixed(1) + " ms");
+  }
+  ["mByte", "mBaud", "mParity"].forEach(function (id) { el(id).oninput = render; });
+  el("mReset").onclick = function () { flipped.clear(); render(); };
+  render();
+})();
+</script>
+</body>
+</html>
