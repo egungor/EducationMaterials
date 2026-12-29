@@ -1,0 +1,35 @@
+/* Oyun kabuğu: kamerayı açar, topu bulana kadar kılavuzu gösterir, sonra oyunu başlatır. */
+const Oyun = (() => {
+  const kap = document.getElementById('oyun'); let o = null, no = 0, calis = false;
+  const kagit = (h, sinif = '') => `<div class="panel ${sinif}">${h}</div>`;
+  async function ac(oyun) {
+    o = oyun; const bu = ++no; Ana.dur(); kap.hidden = false; kap.className = 'kur';
+    kap.innerHTML = '<canvas class="buyuk-ayna"></canvas><p class="mesaj gel" role="status">Kamera açılıyor…</p><p class="ipucu"></p><button type="button" class="geri" aria-label="Ana ekrana dön"></button>'; kap.querySelector('.geri').onclick = kapat;
+    o.yukle().catch(() => {});
+    try { await Kamera.ac(); } catch (e) { if (bu === no) hata(e); return; }
+    if (bu !== no) { Kamera.kapat(); return; }
+    Kamera.koptu = () => hata({ name: 'Koptu' }); kur(bu);
+  }
+  function hata(e) {
+    const ic = !!window.claude, izin = e.name === 'NotAllowedError' || e.name === 'SecurityError'; if (o) o.kapat();
+    const [b, m] = izin && ic ? ['Kamera burada açılmadı', 'Claude uygulamasının içinde kamera çalışmıyor. Bu sayfayı Safari’de aç, kamera sorulunca izin ver.'] : izin ? ['Kamera izni gerekiyor', 'Topu görebilmem için kameraya izin ver. Görüntü telefonda kalır, kaydedilmez.'] : e.name === 'NotFoundError' || e.name === 'KameraYok' ? ['Kamera bulunamadı', 'Bu cihazda ya da bu tarayıcıda kamera açılamıyor.'] : ['Kamera kapandı', 'Başka bir uygulama kullanıyor olabilir.'];
+    calis = false; kap.className = 'kur'; kap.innerHTML = kagit(`<h2>${b}</h2><p>${m}</p><div class="dugmeler"><button type="button" class="yine">Yeniden dene</button><button type="button" class="parmak">Parmakla dene</button></div>`) + '<button type="button" class="geri" aria-label="Ana ekrana dön"></button>';
+    kap.querySelector('.geri').onclick = kapat; kap.querySelector('.yine').onclick = () => { Ses.uyan(); ac(o); }; kap.querySelector('.parmak').onclick = () => { Ses.uyan(); no++; Kamera.parmakla(); basla(); };
+  }
+  function kur(bu) {
+    const t = kap.querySelector('.buyuk-ayna'), c = t.getContext('2d'), m = kap.querySelector('.mesaj'), ip = kap.querySelector('.ipucu'); let bas = 0, buldu = 0, son = ''; calis = true;
+    const yaz = s => { if (s !== son) { son = s; m.textContent = s; m.classList.remove('gel'); void m.offsetWidth; m.classList.add('gel'); } };
+    t.onclick = e => { Ses.uyan(); if (Kamera.dokun(t, e.clientX, e.clientY)) Ses.tik(); else yaz('Tam topun üstüne dokun'); };
+    const kare = ms => {
+      if (!calis || bu !== no) return; const s = ms / 1000; if (!bas) bas = s; const q = Math.min(2, devicePixelRatio || 1), w = Math.round(t.clientWidth * q), h = Math.round(t.clientHeight * q); if (t.width !== w || t.height !== h) { t.width = w; t.height = h; }
+      const d = Kamera.d; Kamera.ciz(c, w, h, s);
+      if (d.evre === 'ara' || d.evre === 'kayip') { const x = w * .5, y = h * .58, a = Math.min(w * .3, h * .24); c.save(); c.setLineDash([a * .16, a * .12]); c.lineDashOffset = -s * a * .15; c.lineCap = 'round'; for (const [z, r] of [[a * .1, '#faf7f0'], [a * .05, '#d43a33']]) { c.lineWidth = z; c.strokeStyle = r; c.beginPath(); c.ellipse(x, y, a, a * 1.05, 0, 0, 7); c.stroke(); } c.restore(); }
+      if (d.evre === 'izle') { if (!buldu) { buldu = s; Ses.arp(3); } yaz('Buldum!'); ip.textContent = ''; if (s - buldu > 1.3) { calis = false; basla(); return; } }
+      else { buldu = 0; if (d.evre === 'aday') yaz('Sakin dur…'); else yaz('Topu sepete koy, halkaya getir'); if (s - bas > 9) ip.textContent = 'Bulamıyorsam ekranda topun üstüne dokun.'; else ip.textContent = 'Telefonu karşına dik koy.'; }
+      requestAnimationFrame(kare);
+    }; requestAnimationFrame(kare);
+  }
+  async function basla() { const bu = no; kap.className = 'oynaniyor'; try { await o.ac(kap); } catch (e) { if (bu === no) kap.innerHTML = kagit('<h2>Oyun açılamadı</h2><p>İnternetini kontrol edip yeniden dene.</p>') + '<button type="button" class="geri"></button>', kap.querySelector('.geri').onclick = kapat; } }
+  function kapat() { no++; calis = false; if (o) o.kapat(); Kamera.koptu = null; Kamera.kapat(); kap.hidden = true; kap.innerHTML = ''; Ana.don(); }
+  return { ac, kapat };
+})();

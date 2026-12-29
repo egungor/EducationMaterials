@@ -5,7 +5,7 @@ Oyunlar, etkileşimli eğitim sayfaları ve yazılım dokümanları. Hepsi stati
 | Yol | İçerik |
 |---|---|
 | `index.html` | Ana sayfa: Oyun, Eğitim ve Dokümantasyon düğmeleri |
-| `oyun/` | Oyun sayfası; `poyraz/` (Poyraz Mahjong) ve `nerd-meltdown/` oyunları, ikisi de telefona kurulabilen PWA |
+| `oyun/` | Oyun sayfası; `poyraz/` (Poyraz Mahjong), `nerd-meltdown/` ve `puf/` (Püf!) oyunları, hepsi telefona kurulabilen PWA |
 | `egitim/` | Eğitim sayfası: `ew-lab-pwa/` içindeki sayfalara bağlantı verir |
 | `dokuman/` | Dokümantasyon sayfası: `rtframework/` ve `supervisor/` bağlantılarını verir |
 | `ortak/` | Bu sayfaların ortak biçimi (`site.css`) ve açık / koyu tema düğmesi (`tema.js`) |
@@ -28,6 +28,9 @@ Oyunlar, etkileşimli eğitim sayfaları ve yazılım dokümanları. Hepsi stati
 Her oyun kendi klasöründe, kendi `sw.js` dosyasıyla çevrimdışı çalışır. Bir oyunun dosyası değişince o klasördeki
 `sw.js` içinde sürümü (`v1`) artır; yoksa telefonlar eski sürümü açmaya devam eder. `planck.min.js` MIT lisanslıdır,
 baştaki lisans metni yerinde kalmalıdır. Yazı tipleri ve taş yazıları SIL OFL 1.1 lisanslıdır.
+
+`puf/` top üfleme oyuncağını ön kamerayla izler. Görüntü yalnızca telefonda işlenir, kaydedilmez ve gönderilmez. `goz.js` topu
+bulur, `kamera.js` kamerayı açar, `oyun.js` kurulum ekranıdır, `ucur.js` Günebakan'ı Uçur oyunudur; oyun listesi `ana.js` içindedir.
 
 ## rtframework/ klasörü
 
