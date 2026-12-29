@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<title>RtFramework · ByteReader</title>
+<link rel="alternate" hreflang="tr" href="../ByteReader.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ByteReader<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · BYTEREADER</div>
+  <h1>Read and write bytes<br><span class="grad">field by field</span></h1>
+  <p class="lead"><code>rt::ByteReader</code> reads numbers one after the other from bytes that came from outside (a frame, a datagram, a file), <code>rt::ByteWriter</code> writes them in order. There are no offsets to compute, every line names its byte order, and missing data is checked in one place.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="2">0</b><span>byte orders: <code>Be</code> and <code>Le</code></span></div>
+    <div class="stat"><b data-count="1">0</b><span>check for the whole message: <code>GetStatus()</code></span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap, locks and OS calls</span></div>
+    <div class="stat"><b data-count="512">0</b><span>bytes of table: <code>rt::Crc16Modbus</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/bytes/</code> (<code>ByteReader.h</code>, <code>ByteWriter.h</code>, <code>Crc16Modbus.h</code>, <code>Endian.h</code>), tests: <code>Src/RtBase/tests/bytes/</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">When a message is read by hand, every field gets an offset, the length is checked separately and the bytes are put together by hand. If a field is added in between, all later offsets change; a forgotten length check reads past the buffer.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ by hand</span><span>offsets and shifts</span></div>
+<pre class="hl">if (frame.size() &lt; 7) { return Err::TooShort; }
+const auto address = frame[0];
+const auto speed = static_cast&lt;std::int16_t&gt;(
+    (std::to_integer&lt;int&gt;(frame[3]) &lt;&lt; 8) |
+     std::to_integer&lt;int&gt;(frame[4]));
+const auto mode = std::to_integer&lt;int&gt;(frame[7]);
+// the 8th byte: the check still says 7</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::ByteReader</span><span>in order, one check</span></div>
+<pre class="hl">rt::ByteReader reader{frame};
+const auto address{reader.Get&lt;std::uint8_t&gt;()};
+reader.Skip(2);
+const auto speed{reader.GetBe&lt;std::int16_t&gt;()};
+reader.Skip(2);
+const auto mode{reader.Get&lt;std::uint8_t&gt;()};
+RT_TRY(reader.GetStatus());</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Read</button><button>Write</button><button>Variable length</button><button>Fill in later</button><button>What does not compile</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/bytes/ByteReader.h&gt;
+
+rt::ByteReader reader{frame};                       // rt::Span&lt;const std::byte&gt;
+const auto kind{reader.Get&lt;std::uint8_t&gt;()};         // one byte: it has no order
+const auto speed{reader.GetBe&lt;std::int16_t&gt;()};      // big-endian: highest byte first
+const auto voltage{reader.GetLe&lt;float&gt;()};           // little-endian: lowest byte first
+RT_TRY(reader.GetStatus());                          // were there enough bytes for all of them?
+
+if (reader.GetRemainingCount() != 0)                 // are extra bytes an error? you decide
+{
+    return rt::ErrKind::ProtocolError;
+}</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/bytes/ByteWriter.h&gt;
+#include &lt;rt/bytes/Crc16Modbus.h&gt;
+
+std::array&lt;std::byte, 8&gt; buffer{};
+rt::ByteWriter writer{buffer};
+writer.Put&lt;std::uint8_t&gt;(17);
+writer.Put&lt;std::uint8_t&gt;(3);
+writer.PutBe&lt;std::uint16_t&gt;(firstRegister);
+writer.PutBe&lt;std::uint16_t&gt;(registerCount);
+writer.PutLe&lt;std::uint16_t&gt;(rt::Crc16Modbus(writer.GetWritten()));   // the CRC of what is there so far
+RT_TRY(writer.GetStatus());                                          // did all of it fit?
+Send(writer.GetWritten());</pre></div>
+    <div class="tab">
+<pre class="hl">// A block whose length is in the message: not copied, it refers to the frame.
+const auto length{reader.GetBe&lt;std::uint16_t&gt;()};
+const rt::Span&lt;const std::byte&gt; payload{reader.GetBytes(length)};
+RT_TRY(reader.GetStatus());   // safe however large length is
+
+// Records of the same shape up to the end. If the last one is cut off, the loop still ends.
+while (reader.GetRemainingCount() &gt; 0)
+{
+    const auto id{reader.GetLe&lt;std::uint16_t&gt;()};
+    const auto value{reader.GetLe&lt;std::int32_t&gt;()};
+    RT_TRY(reader.GetStatus());
+    Store(id, value);
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// The length stands at the start but is known last: make room for it, then write it there.
+rt::ByteWriter writer{buffer};
+writer.PutZeros(2);
+writer.Put&lt;std::uint8_t&gt;(kind);
+writer.PutBytes(payload);
+RT_TRY(writer.GetStatus());
+
+const std::size_t length{writer.GetWritten().size()};
+rt::PutBe16(buffer, 0, static_cast&lt;std::uint16_t&gt;(length));   // &lt;rt/bytes/Endian.h&gt;</pre></div>
+    <div class="tab">
+<pre class="hl">reader.Get&lt;std::uint16_t&gt;();      // DOES NOT COMPILE: two bytes, the order is not known
+reader.GetBe&lt;std::uint8_t&gt;();     // DOES NOT COMPILE: one byte has no order
+reader.Get&lt;bool&gt;();               // DOES NOT COMPILE: the byte need not be 0 or 1
+reader.Get&lt;Mode&gt;();               // DOES NOT COMPILE: the number need not be in the enum
+writer.PutBe(speed);              // DOES NOT COMPILE: the size of the field must be written
+
+// Enum: first the number, then the check, then the conversion.
+const auto number{reader.Get&lt;std::uint8_t&gt;()};
+RT_TRY(reader.GetStatus());
+if (number &gt; static_cast&lt;std::uint8_t&gt;(Mode::Last)) { return rt::ErrKind::ProtocolError; }
+const auto mode{static_cast&lt;Mode&gt;(number)};</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">Both are a <code>Span</code>, a position and a failure flag. Numbers are put together byte by byte; the result does not depend on the processor's byte order or alignment rules.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Case</th><th>ByteReader</th><th>ByteWriter</th></tr></thead>
+    <tbody>
+      <tr><td>Not enough room</td><td>gives 0 or an empty block; the position stays</td><td>no byte is written</td></tr>
+      <tr><td>The calls after it</td><td>0, even if it would fit</td><td>not written, even if it would fit</td></tr>
+      <tr><td><code>GetRemainingCount()</code></td><td>0</td><td>0</td></tr>
+      <tr><td><code>GetStatus()</code></td><td><code>ErrKind::ProtocolError</code></td><td><code>ErrKind::NoResources</code></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Use no value before the check</h3><p class="sub" style="margin:0">The 0 read from missing data cannot be told from a real 0. Read the fields, look at <code>GetStatus()</code>, then use them.</p></div></div>
+    <div class="step"><div><h3>Enough is not the same as right</h3><p class="sub" style="margin:0"><code>GetStatus()</code> looks only at the number of bytes. You check the CRC, the kind and the limits; bytes that are left over are no failure either.</p></div></div>
+    <div class="step"><div><h3>The buffer must live longer</h3><p class="sub" style="margin:0">The reader, the writer and the block <code>GetBytes()</code> gives only refer to the bytes, they do not own them. Copy a block you want to keep.</p></div></div>
+    <div class="step"><div><h3>Check the range before writing</h3><p class="sub" style="margin:0"><code>Put&lt;std::uint8_t&gt;(count)</code> converts like an ordinary assignment: 300 becomes 44.</p></div></div>
+    <div class="step"><div><h3>Convert the byte order at the border</h3><p class="sub" style="margin:0">The conversion stays in the code that talks to the device; inside the system the numbers are ordinary variables.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe in an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Get()</code>, <code>GetBe()</code>, <code>GetLe()</code>, <code>Put()</code>, <code>PutBe()</code>, <code>PutLe()</code></td><td class="yes">✓</td><td>8 bytes at most; no heap, lock or OS call.</td></tr>
+      <tr><td><code>GetBytes()</code>, <code>Skip()</code></td><td class="yes">✓</td><td>Does not copy; the time does not depend on the count.</td></tr>
+      <tr><td><code>PutBytes()</code>, <code>PutZeros()</code>, <code>Crc16Modbus()</code></td><td class="yes">✓</td><td>The time is proportional to the number of bytes.</td></tr>
+      <tr><td>The same object in two threads</td><td class="no">✗</td><td>There is no synchronisation; each thread makes a reader of its own.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">Short reasons: why like this, and why not another way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why is the byte order in the name, not in the type?</h3><div class="why"><p>One frame can use both: in Modbus RTU the data is big-endian and the CRC little-endian. In the name, each line can be read by itself.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does a read not return a <code>Result</code>?</h3><div class="why"><p>A message of ten fields would need ten checks. The failure stays in the reader, so one check at the end is enough; <code>TextBuilder</code> works the same way.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a short message no <code>RT_ASSERT</code>?</h3><div class="why"><p>A short frame is no error of the program: the line may have broken, the sender may be wrong. The program must not stop, it must refuse the message.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why <code>Crc16Modbus</code> and not <code>Crc16</code>?</h3><div class="why"><p>There are many CRC-16s of the same size with different results. A wrong choice shows only when the device does not answer; the name says it from the start.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to end</h2>
+  <p class="sub">Speed and current are requested from a motor drive over Modbus RTU. The program writes the request and reads the response; it refuses a short one and a damaged one.</p>
+  <div class="codehead"><span>ByteReaderExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Modbus RTU: three registers are requested from a motor drive, and its response is read.
+#include &lt;rt/bytes/ByteReader.h&gt;
+#include &lt;rt/bytes/ByteWriter.h&gt;
+#include &lt;rt/bytes/Crc16Modbus.h&gt;
+#include &lt;rt/bytes/Endian.h&gt;
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+namespace
+{
+
+constexpr std::uint8_t DriveAddress{17};
+constexpr std::uint8_t ReadRegisters{3};
+constexpr std::size_t CrcSize{2};
+
+struct DriveState
+{
+    std::int16_t Speed{0}; // register 0: rpm, signed
+    float Current{0.0F};   // registers 1 and 2: amperes
+};
+
+void Print(const char* title, rt::Span&lt;const std::byte&gt; bytes)
+{
+    std::printf("%s", title);
+    for (const std::byte value : bytes) // ends: every byte once
+    {
+        std::printf(" %02X", std::to_integer&lt;unsigned&gt;(value));
+    }
+    std::printf("\n");
+}
+
+// Request: address, function, first register, number of registers, CRC. The data is big-endian, the CRC little-endian.
+rt::Result&lt;rt::Span&lt;const std::byte&gt;&gt; MakeRequest(rt::Span&lt;std::byte&gt; buffer)
+{
+    rt::ByteWriter writer{buffer};
+    writer.Put&lt;std::uint8_t&gt;(DriveAddress);
+    writer.Put&lt;std::uint8_t&gt;(ReadRegisters);
+    writer.PutBe&lt;std::uint16_t&gt;(0);
+    writer.PutBe&lt;std::uint16_t&gt;(3);
+    writer.PutLe&lt;std::uint16_t&gt;(rt::Crc16Modbus(writer.GetWritten()));
+    RT_TRY(writer.GetStatus()); // did all of it fit?
+    return writer.GetWritten();
+}
+
+rt::Result&lt;DriveState&gt; ReadResponse(rt::Span&lt;const std::byte&gt; frame)
+{
+    if (frame.size() &lt; CrcSize)
+    {
+        return rt::ErrKind::ProtocolError;
+    }
+    const std::size_t crcOffset{frame.size() - CrcSize};
+    if (rt::GetLe16(frame, crcOffset) != rt::Crc16Modbus(frame.GetFirst(crcOffset)))
+    {
+        return rt::ErrKind::ProtocolError;
+    }
+
+    rt::ByteReader reader{frame.GetFirst(crcOffset)};
+    const auto address{reader.Get&lt;std::uint8_t&gt;()};
+    const auto function{reader.Get&lt;std::uint8_t&gt;()};
+    const auto byteCount{reader.Get&lt;std::uint8_t&gt;()};
+    const auto speed{reader.GetBe&lt;std::int16_t&gt;()};
+    const auto current{reader.GetBe&lt;float&gt;()};
+    RT_TRY(reader.GetStatus()); // one check: were there enough bytes for all of them?
+
+    if (address != DriveAddress || function != ReadRegisters || byteCount != sizeof(speed) + sizeof(current) ||
+        reader.GetRemainingCount() != 0)
+    {
+        return rt::ErrKind::ProtocolError;
+    }
+    return DriveState{.Speed = speed, .Current = current};
+}
+
+void Show(const char* title, rt::Span&lt;const std::byte&gt; frame)
+{
+    const rt::Result&lt;DriveState&gt; state{ReadResponse(frame)};
+    if (state.IsOk())
+    {
+        std::printf("%s: speed %d rpm, current %.2f A\n", title, static_cast&lt;int&gt;(state.GetValue().Speed),
+                    static_cast&lt;double&gt;(state.GetValue().Current));
+    }
+    else
+    {
+        std::printf("%s: refused\n", title);
+    }
+}
+
+} // namespace
+
+int main()
+{
+    std::array&lt;std::byte, 8&gt; request{};
+    const auto sent{MakeRequest(request)};
+    if (!sent.IsOk())
+    {
+        return 1;
+    }
+    Print("request:", sent.GetValue());
+
+    // The response of the drive; in a real program it comes from the serial port.
+    std::array&lt;std::byte, 16&gt; buffer{};
+    rt::ByteWriter drive{buffer};
+    drive.Put&lt;std::uint8_t&gt;(DriveAddress);
+    drive.Put&lt;std::uint8_t&gt;(ReadRegisters);
+    drive.Put&lt;std::uint8_t&gt;(6);
+    drive.PutBe&lt;std::int16_t&gt;(-1450);
+    drive.PutBe&lt;float&gt;(2.75F);
+    drive.PutLe&lt;std::uint16_t&gt;(rt::Crc16Modbus(drive.GetWritten()));
+    const rt::Span&lt;const std::byte&gt; response{drive.GetWritten()};
+    Print("response:", response);
+    Show("whole response", response);
+
+    // Its CRC is right but it is short: the speed is there, the current is not.
+    std::array&lt;std::byte, 16&gt; shortBuffer{};
+    rt::ByteWriter cut{shortBuffer};
+    cut.PutBytes(response.GetFirst(5));
+    cut.PutLe&lt;std::uint16_t&gt;(rt::Crc16Modbus(cut.GetWritten()));
+    Show("short response", cut.GetWritten());
+
+    buffer[4] ^= std::byte{0x01}; // one bit was damaged on the line
+    Show("damaged response", response);
+
+    std::array&lt;std::byte, 6&gt; small{};
+    std::printf("small buffer: %s\n", MakeRequest(small).IsOk() ? "written" : "did not fit");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>request: 11 03 00 00 00 03 07 5B
+response: 11 03 06 FA 56 40 30 00 00 A5 2C
+whole response: speed -1450 rpm, current 2.75 A
+short response: refused
+damaged response: refused
+small buffer: did not fit</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> The CRC is checked before the reader and at its fixed place (<code>GetLe16</code>): the fields of a damaged frame are never looked at. The CRC of the short response is right; what refuses it is <code>GetStatus()</code>, which saw the bytes end while reading the current.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · ByteReader · code: <code>Src/RtBase/include/rt/bytes/</code> · <a href="index.html">All components</a></footer>
+</body>
+</html>
