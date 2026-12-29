@@ -83,6 +83,7 @@
     TcpStream: ["info", '<circle cx="4" cy="12" r="2"/><circle cx="20" cy="12" r="2"/><path d="M7.5 10h9M14.5 8l2 2M16.5 14h-9M9.5 16l-2-2"/>'],
     SerialPort: ["info", '<path d="M4 6h16l-2.5 9h-11zM12 15v6"/><path d="M8 9.2h.01M12 9.2h.01M16 9.2h.01M10 12h.01M14 12h.01" stroke-width="2.4"/>'],
     ModbusRtuMaster: ["info", '<rect x="8" y="3" width="8" height="5" rx="1"/><path d="M12 8v5M3 13h18M5 13v3M12 13v3M19 13v3"/><rect x="3" y="16" width="4" height="5" rx="1"/><rect x="10" y="16" width="4" height="5" rx="1"/><rect x="17" y="16" width="4" height="5" rx="1"/>'],
+    ModbusRtuSlave: ["info", '<path d="M3 7h18M12 7v4"/><rect x="6" y="11" width="12" height="10" rx="2"/><path d="M9 15h6M9 18h3"/>'],
     // Guide and example applications
     RecordManagerGuide: ["file", '<path d="M4 4h6c1.2 0 2 .8 2 2v14c0-1.2-.8-2-2-2H4zM20 4h-6c-1.2 0-2 .8-2 2v14c0-1.2.8-2 2-2h6z"/>'],
     AppThermostat: ["wire", '<path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0zM12 9v8M17 6h3M17 10h3"/>'],

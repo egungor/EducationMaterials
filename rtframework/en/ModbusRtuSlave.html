@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<title>RtFramework · Modbus RtuSlave</title>
+<link rel="alternate" hreflang="tr" href="../ModbusRtuSlave.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">modbus<span>::</span>RtuSlave<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · MODBUS</div>
+  <h1>Your program becomes<br><span class="grad">a Modbus device</span></h1>
+  <p class="lead"><code>rt::ext::modbus::RtuSlave</code> answers the Modbus RTU questions of a master on a serial line: a PLC, a panel, another computer. You write the data behind the registers; finding the question on the line, checking it and answering it is its job.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="8">0</b><span>functions: 01-06, 15, 16</span></div>
+    <div class="stat"><b data-count="6">0</b><span>data functions to override</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/ext/modbus/RtuSlave.h&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtExt/Modbus/</code>, tests: <code>Src/RtExt/Modbus/tests/</code>, CMake: <code>Rt::Ext::Modbus</code>. The tests run over a pseudo-terminal. It has not been tried with a real PLC, on an RS-485 line or on Windows yet. For the side that asks: <a href="ModbusRtuMaster.html">RtuMaster</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Being a slave is harder than being the master: a question can come at any time, messages of other devices pass on the same line, and there is a time limit for the answer. A right answer sent too late can be taken for the answer to the master's next question.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ by hand</span><span>counting bytes</span></div>
+<pre class="hl">int n = read(port, buffer, 8);
+// 8 bytes, one message? for us?
+if (buffer[0] == 17 &amp;&amp; crcOk(buffer, 8))
+    answer(buffer);
+// never recovers after one stray byte</pre></div>
+    <div class="good"><div class="codehead"><span>✓ RtuSlave</span><span>only the data is yours</span></div>
+<pre class="hl">rt::Status ReadHoldingRegisters(
+    std::uint16_t address,
+    rt::Span&lt;std::uint16_t&gt; values) override;
+
+slave.TryServeFor(100_ms);</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Write the data</button><button>Set up and run</button><button>Check a write</button><button>When the adapter goes</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/modbus/RtuSlave.h&gt;
+
+class DriveData final : public rt::ext::modbus::ISlaveData
+{
+public:
+    // The master reads holding registers. values: as many as it wants, all 0.
+    rt::Status ReadHoldingRegisters(std::uint16_t address, rt::Span&lt;std::uint16_t&gt; values) override
+    {
+        if (address + values.size() &gt; registers.size())
+        {
+            return rt::ext::modbus::Err::IllegalAddress;   // the master sees this reason
+        }
+        for (std::size_t index{0}; index &lt; values.size(); ++index)
+        {
+            values[index] = registers[address + index];
+        }
+        return {};
+    }
+    // Functions that are not written tell the master IllegalFunction.
+
+private:
+    std::array&lt;std::uint16_t, 32&gt; registers{};
+};</pre></div>
+    <div class="tab">
+<pre class="hl">// Members or static: the object has about 3.3 KiB.
+rt::os::SerialPort port;
+DriveData data;
+rt::ext::modbus::RtuSlave slave{port, 17, data};                 // our address on the line: 17
+
+RT_TRY(port.StartUp({.Name = "/dev/ttyUSB0", .BaudRate = 19200, .Parity = rt::os::SerialParity::Even}));
+
+// In an I/O thread:
+while (!stop.IsSet())
+{
+    const rt::Status status{slave.TryServeFor(100_ms)};          // one question at most
+    if (status.HasFailed() &amp;&amp; !status.HasFailedWith(rt::ErrKind::Timeout))
+    {
+        return status;                                            // an error of the port
+    }
+}</pre></div>
+    <div class="tab">
+<pre class="hl">rt::Status WriteRegisters(std::uint16_t address, rt::Span&lt;const std::uint16_t&gt; values) override
+{
+    if (address != TargetSpeed || values.size() != 1)
+    {
+        return rt::ext::modbus::Err::IllegalAddress;
+    }
+    if (values[0] &gt; MaxSpeed)
+    {
+        return rt::ext::modbus::Err::IllegalValue;                // a write that is refused changes nothing
+    }
+    target.Store(values[0]);                                      // to the control thread: for instance rt::LatestValue
+    return {};
+}</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Status status{slave.TryServeFor(100_ms)};
+if (status.HasFailedWith(rt::ErrKind::ConnectionClosed))
+{
+    port.Close();                                                 // the slave stays
+}
+if (!port.IsStarted())                                            // for instance once a second
+{
+    const rt::Status opened{port.StartUp(settings)};
+}</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>From the bytes on the line to the question</h2>
+  <p class="sub">The slave looks at every place that starts with its address. The size of a question follows from its own bytes; when the CRC is right, the question is found, and when not, it moves on by one byte. So the messages of other devices and damaged bytes are passed over.</p>
+  <div class="card try">
+    <p class="cap"><b>TRY IT</b> <span>Bytes that have arrived together (hex). The address of the slave is 0x11.</span></p>
+    <div class="fields"><label>bytes that arrived<input id="mBytes" spellcheck="false"></label></div>
+    <div class="controls" id="mCases"></div>
+    <div id="mOut"></div>
+  </div>
+  <h3 style="margin-top:22px">Once a question is found</h3>
+  <div class="steps">
+    <div class="step"><div><h3>Wait for the silence</h3><p class="sub" style="margin:0">The time of 3.5 bytes that the protocol asks for (1.75 ms above 19200 baud). When a new message arrives meanwhile, the master is no longer waiting: the old question is neither done nor answered.</p></div></div>
+    <div class="step"><div><h3>Check the limits of the protocol</h3><p class="sub" style="margin:0">Is the count zero or too large, does the range pass 65535, is the value of a coil valid? These are refused before they reach you.</p></div></div>
+    <div class="step"><div><h3>Ask the <code>ISlaveData</code></h3><p class="sub" style="margin:0">The <code>modbus::Err</code> you return goes to the master; every other error becomes <code>DeviceFailure</code>.</p></div></div>
+    <div class="step"><div><h3>Answer</h3><p class="sub" style="margin:0">When the master has asked something else in the meantime, the answer is not sent. A broadcast is never answered.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">What do the counters say?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Counter</th><th>When does it go up?</th><th>If it grows</th></tr></thead>
+    <tbody>
+      <tr><td><code>Refusals</code></td><td>A question was refused.</td><td>Does the master's list of registers match yours?</td></tr>
+      <tr><td><code>MissedQuestions</code></td><td>The master went on without the answer.</td><td><code>TryServeFor()</code> is called too seldom, or the data functions are slow; perhaps the timeout of the master is short.</td></tr>
+      <tr><td><code>DamagedQuestions</code></td><td>A question that began for us was cut off or has a wrong CRC.</td><td>The cable, the terminating resistor or the line settings.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Keep calling it</h3><p class="sub" style="margin:0">The master waits for the answer, mostly between 100 ms and 1 s. Do no other long work between two calls of <code>TryServeFor()</code>.</p></div></div>
+    <div class="step"><div><h3>Keep the data functions short</h3><p class="sub" style="margin:0">Copy the value and return; do not write to a disk or ask another device. Start a long job and show its state in another register.</p></div></div>
+    <div class="step"><div><h3>Protect data shared between threads</h3><p class="sub" style="margin:0">The functions run in the thread that calls <code>TryServeFor()</code>. If another thread makes the values, use <code>rt::LatestValue</code> or a lock.</p></div></div>
+    <div class="step"><div><h3>Check first, then change</h3><p class="sub" style="margin:0">A question that writes several registers is taken as a whole, or refused without changing anything.</p></div></div>
+    <div class="step"><div><h3>Do not use an adapter with echo</h3><p class="sub" style="margin:0">Some RS-485 adapters give you back what you send. The answer to a write is the same as its question, so the slave would take its own answer for a new question. Switch the echo off in the adapter.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe in an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>TryServeFor()</code>, <code>TryServeUntil()</code></td><td class="no">✗</td><td>Wait for the line. When a question comes as the time ends, the silence, the data function and the sending come on top. Call them in an I/O thread.</td></tr>
+      <tr><td><code>GetCounters()</code></td><td class="yes">✓</td><td>Only reads; but from the thread that serves.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">Short reasons: why like this, and why not another way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why does the slave not keep the registers?</h3><div class="why"><p>You would have to copy values into it all the time and notice a write afterwards. Giving a value when it is asked for keeps it fresh, and a bad write can be refused at once.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why has it no thread of its own?</h3><div class="why"><p>The priority of the thread, when it stops and when the port is opened again are the application's decisions. The same thread can take turns with other work.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is an old question not answered?</h3><div class="why"><p>A Modbus RTU message has no number. The master would take a late answer for the one to its new question and read a wrong value. Silence is only a timeout.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the end of a question not found by the silence?</h3><div class="why"><p>USB adapters hand bytes over in portions; the silence a program sees is not the one on the line. Length and CRC are certain. Only with an unknown function does it wait for a silence of 20 ms.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is it <code>Timeout</code> when nobody asks?</h3><div class="why"><p>It means the same as in the other timed calls. It is no fault and is not counted; the loop goes on.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are a few bytes behind a question ignored?</h3><div class="why"><p>When a transmitter on an RS-485 line switches off, a meaningless byte or two can appear. Anything shorter than four bytes cannot be a Modbus message, so it does not hold up the answer.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to end</h2>
+  <p class="sub">The drive is the slave, and an <code>RtuMaster</code> in the same program asks. Two good questions, then two refusals.</p>
+  <div class="codehead"><span>RtuSlaveExample.cpp</span><span>complete program: compiles and runs on Linux</span></div>
+<pre class="hl">// A motor drive becomes a Modbus RTU slave: its speed is read, its target is written. An RtuMaster in the same
+// program asks; two threads that carry bytes between two pseudo-terminals stand for the cable.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/modbus/RtuMaster.h&gt;
+#include &lt;rt/ext/modbus/RtuSlave.h&gt;
+#include &lt;rt/os/SerialPort.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;fcntl.h&gt;
+#include &lt;unistd.h&gt;
+
+#include &lt;array&gt;
+#include &lt;atomic&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+#include &lt;thread&gt;
+
+using namespace rt::literals;
+namespace modbus = rt::ext::modbus;
+
+constexpr std::uint8_t Drive{17}; // the drive's address on the line
+
+// The drive's registers: input register 0 is the measured speed, holding register 0 the target speed.
+class DriveData final : public modbus::ISlaveData
+{
+public:
+    rt::Status ReadInputRegisters(std::uint16_t address, rt::Span&lt;std::uint16_t&gt; values) override
+    {
+        if (address != 0 || values.size() != 1)
+        {
+            return modbus::Err::IllegalAddress;
+        }
+        values[0] = target; // in a real drive the value from the encoder
+        return {};
+    }
+
+    rt::Status WriteRegisters(std::uint16_t address, rt::Span&lt;const std::uint16_t&gt; values) override
+    {
+        if (address != 0 || values.size() != 1)
+        {
+            return modbus::Err::IllegalAddress;
+        }
+        if (values[0] &gt; MaxSpeed)
+        {
+            return modbus::Err::IllegalValue; // check first, then change
+        }
+        target = values[0];
+        return {};
+    }
+
+private:
+    static constexpr std::uint16_t MaxSpeed{3000};
+    std::uint16_t target{0};
+};
+
+// One direction of the cable: carries the bytes to the other end until the port is closed.
+void Carry(int from, int to)
+{
+    std::array&lt;char, 64&gt; bytes{};
+    ssize_t count{read(from, bytes.data(), bytes.size())};
+    while (count &gt; 0 &amp;&amp; write(to, bytes.data(), static_cast&lt;std::size_t&gt;(count)) == count)
+    {
+        count = read(from, bytes.data(), bytes.size());
+    }
+}
+
+bool OpenLine(int&amp; line, rt::os::SerialPort&amp; port)
+{
+    line = posix_openpt(O_RDWR | O_NOCTTY);
+    std::array&lt;char, 64&gt; name{};
+    return grantpt(line) == 0 &amp;&amp; unlockpt(line) == 0 &amp;&amp; ptsname_r(line, name.data(), name.size()) == 0 &amp;&amp;
+           port.StartUp({.Name = name.data(), .BaudRate = 19'200}).IsOk();
+}
+
+int main()
+{
+    int masterEnd{-1};
+    int slaveEnd{-1};
+    rt::os::SerialPort masterPort;
+    rt::os::SerialPort slavePort;
+    if (!OpenLine(masterEnd, masterPort) || !OpenLine(slaveEnd, slavePort))
+    {
+        return 1;
+    }
+    std::thread there{Carry, masterEnd, slaveEnd};
+    std::thread back{Carry, slaveEnd, masterEnd};
+
+    // The drive's I/O thread: waits for questions and answers them. Timeout only means "nobody asks now".
+    // The object has a few kilobytes: it is static or a member of an object, not on the stack.
+    DriveData data;
+    static modbus::RtuSlave slave{slavePort, Drive, data};
+    std::atomic&lt;bool&gt; isStopping{false};
+    std::thread server{[&amp;] {
+        while (!isStopping.load())
+        {
+            const rt::Status status{slave.TryServeFor(50_ms)};
+            if (status.HasFailed() &amp;&amp; !status.HasFailedWith(rt::ErrKind::Timeout))
+            {
+                std::printf("port error\n");
+                return;
+            }
+        }
+    }};
+
+    modbus::RtuMaster master{masterPort};
+    std::array&lt;std::uint16_t, 1&gt; speed{};
+    const rt::Status written{master.WriteSingleRegister(Drive, 0, 1500)};
+    const rt::Status measured{master.ReadInputRegisters(Drive, 0, speed)};
+    std::printf("target written: %d, speed read: %d\n", written.IsOk() ? 1 : 0, measured.IsOk() ? 1 : 0);
+    std::printf("speed: %u\n", unsigned{speed[0]});
+
+    // The drive refuses: the master sees the reason that DriveData gave.
+    const rt::Status tooFast{master.WriteSingleRegister(Drive, 0, 9000)};
+    std::printf("9000: %s\n",
+                tooFast.HasFailed() &amp;&amp; tooFast.GetError() == modbus::Err::IllegalValue ? "IllegalValue" : "?");
+
+    // DriveData says nothing about coils.
+    const rt::Status noCoils{master.WriteSingleCoil(Drive, 0, true)};
+    std::printf("coil: %s\n",
+                noCoils.HasFailed() &amp;&amp; noCoils.GetError() == modbus::Err::IllegalFunction ? "IllegalFunction" : "?");
+
+    isStopping.store(true);
+    server.join();
+    std::printf("questions %u, refused %u\n", slave.GetCounters().Questions, slave.GetCounters().Refusals);
+    masterPort.Close();
+    slavePort.Close();
+    there.join();
+    back.join();
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>target written: 1, speed read: 1
+speed: 1500
+9000: IllegalValue
+coil: IllegalFunction
+questions 4, refused 2</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> <code>DriveData</code> refused the value 9000, and the master got just that reason. No code was written for coils; still the master was not left without an answer, it saw <code>IllegalFunction</code>.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Modbus RtuSlave · code: <code>Src/RtExt/Modbus/include/rt/ext/modbus/RtuSlave.h</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: what the slave makes of bytes that arrived together; the same rules as in QuestionFinder.cpp and RtuSlave.cpp.
+(function () {
+  const SLAVE = 0x11, el = function (id) { return document.getElementById(id); };
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function hex(bytes) { return bytes.map(function (value) { return value.toString(16).toUpperCase().padStart(2, "0"); }).join(" "); }
+  function crc16(bytes) {
+    let crc = 0xFFFF;
+    bytes.forEach(function (value) {
+      crc ^= value;
+      for (let bit = 0; bit < 8; ++bit) { crc = crc & 1 ? (crc >> 1) ^ 0xA001 : crc >> 1; }
+    });
+    return crc;
+  }
+  function frame(bytes) { const crc = crc16(bytes); return bytes.concat([crc & 255, crc >> 8]); }
+  function isWhole(bytes) { return bytes.length > 3 && crc16(bytes.slice(0, -2)) === (bytes[bytes.length - 2] | bytes[bytes.length - 1] << 8); }
+  // The size of the question in front; 0: none here (one that was cut off counts so too, after the silence).
+  function questionSize(bytes) {
+    if (bytes[0] !== SLAVE && bytes[0] !== 0 || bytes.length < 2 || bytes[1] === 0 || bytes[1] > 127) { return 0; }
+    const code = bytes[1];
+    const size = code <= 6 ? 8 : code === 15 || code === 16 ? (bytes.length > 6 ? 9 + bytes[6] : 257) : bytes.length;
+    return size <= 256 && size <= bytes.length && isWhole(bytes.slice(0, size)) ? size : 0;
+  }
+  function render() {
+    let rest = (el("mBytes").value.match(/[0-9a-fA-F]{1,2}/g) || []).map(function (text) { return parseInt(text, 16); });
+    let passed = [], html = "";
+    function flush() { if (passed.length) { html += row("passed over", hex(passed)); passed = []; } }
+    while (rest.length) {
+      const size = questionSize(rest);
+      if (size === 0) { passed.push(rest.shift()); continue; }
+      flush();
+      const question = rest.slice(0, size), isBroadcast = question[0] === 0;
+      rest = rest.slice(size);
+      const isOld = rest.length >= 4;
+      if (!isOld && rest.length) { passed = rest; rest = []; }
+      const known = question[1] <= 6 || question[1] === 15 || question[1] === 16;
+      const what = isBroadcast ? "done, no answer (broadcast)"
+        : isOld ? "old: another message follows, not done"
+        : known ? "given to ISlaveData and answered" : "refused with IllegalFunction";
+      html += row("question · function " + String(question[1]).padStart(2, "0"), hex(question) + "<br>→ " + what);
+    }
+    flush();
+    el("mOut").innerHTML = html || row("result", "Timeout: nobody asks");
+  }
+  const ask = frame([0x11, 3, 0, 0x6B, 0, 3]), write = frame([0x11, 6, 0, 1, 0, 99]);
+  [["one question", ask],
+   ["talk of another device + question", frame([0x12, 3, 0, 0, 0, 1]).concat(frame([0x12, 3, 2, 0x11, 3]), ask)],
+   ["damaged question", ask.map(function (value, index) { return index === 3 ? 0x6A : value; })],
+   ["old question + a new one", write.concat(ask)],
+   ["broadcast", frame([0, 6, 0, 1, 0, 3])],
+   ["unknown function", frame([0x11, 0x2B, 0x0E, 1, 0])]].forEach(function (item, index) {
+    const button = document.createElement("button");
+    button.className = "btn"; button.textContent = item[0];
+    button.onclick = function () { el("mBytes").value = hex(item[1]); render(); };
+    el("mCases").appendChild(button);
+    if (index === 1) { button.onclick(); }
+  });
+  el("mBytes").oninput = render;
+})();
+</script>
+</body>
+</html>

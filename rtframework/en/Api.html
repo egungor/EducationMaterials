@@ -491,6 +491,9 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line);
 <a class="nav-item" href="#c-RtuMaster" data-target="c-RtuMaster">RtuMaster<span>10</span></a>
 <a class="nav-item" href="#c-RtuMasterSettings" data-target="c-RtuMasterSettings">RtuMasterSettings<span>3</span></a>
 <a class="nav-item" href="#c-RtuMasterCounters" data-target="c-RtuMasterCounters">RtuMasterCounters<span>4</span></a>
+<a class="nav-item" href="#c-RtuSlave" data-target="c-RtuSlave">RtuSlave<span>4</span></a>
+<a class="nav-item" href="#c-ISlaveData" data-target="c-ISlaveData">ISlaveData<span>6</span></a>
+<a class="nav-item" href="#c-RtuSlaveCounters" data-target="c-RtuSlaveCounters">RtuSlaveCounters<span>4</span></a>
 <a class="nav-item" href="#c-ModbusLimits" data-target="c-ModbusLimits">ModbusLimits<span>7</span></a>
 <a class="nav-item" href="#c-ModbusErr" data-target="c-ModbusErr">ModbusErr<span>10</span></a>
 <a class="nav-item" href="#c-Sanitizer" data-target="c-Sanitizer">Sanitizer<span>6</span></a>
@@ -574,12 +577,12 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line);
 <main id="top"><div class="wrap">
   <header class="hero">
     <div class="eyebrow">RTFRAMEWORK · C++23 · NO EXCEPTIONS, NO RTTI</div>
-    <div class="docver">Document version 1.9 · 29 December 2026</div>
+    <div class="docver">Document version 1.10 · 29 December 2026</div>
     <h1>API <span>reference</span></h1>
     <p>All public types, functions and macros on one page: the signature, what it does, what it returns, and which use is a programming error. The "Guide page" links explain why a component is designed the way it is and how to use it step by step.</p>
     <div class="facts">
-      <div class="fact"><b>342</b><span>components</span></div>
-      <div class="fact"><b>2832</b><span>members and functions</span></div>
+      <div class="fact"><b>345</b><span>components</span></div>
+      <div class="fact"><b>2846</b><span>members and functions</span></div>
       <div class="fact"><b>4</b><span>modules: RtBase, RtOs, RtCore, RtExt</span></div>
       <div class="fact"><b>3</b><span>platforms: Linux, a custom POSIX operating system, Windows</span></div>
     </div>
@@ -4697,6 +4700,48 @@ settings.<var>Environment</var> = environment;</pre></details>
 <details class="example" open><summary>Example</summary><pre><b>const</b> <var>std</var>::<var>uint32_t</var> lost{master.<em>GetCounters</em>().<var>Timeouts</var>};</pre></details>
 <section class="members"><h4>Fields<span>4</span></h4><div class="member"><code class="sig"><var>std</var>::<var>uint32_t</var> <var>Questions</var>{<u>0</u>}</code><p>Questions sent, broadcasts included.</p></div><div class="member"><code class="sig"><var>std</var>::<var>uint32_t</var> <var>Timeouts</var>{<u>0</u>}</code><p>No answer, or not all of it, in time.</p></div><div class="member"><code class="sig"><var>std</var>::<var>uint32_t</var> <var>DamagedAnswers</var>{<u>0</u>}</code><p>A wrong CRC, or an answer to something else.</p></div><div class="member"><code class="sig"><var>std</var>::<var>uint32_t</var> <var>Exceptions</var>{<u>0</u>}</code><p>Questions that the device refused.</p></div></section>
 </article>
+<article class="comp" id="c-RtuSlave">
+<header class="comp-head">
+  <div class="comp-title"><h3><a href="#c-RtuSlave">rt::ext::modbus::RtuSlave</a></h3><span class="chip kind">class</span></div>
+  <div class="comp-meta"><button class="inc" type="button" title="Copy" data-copy="#include &lt;rt/ext/modbus/RtuSlave.h&gt;"><b>#include</b> &lt;rt/ext/modbus/RtuSlave.h&gt;</button><a class="guide" href="ModbusRtuSlave.html" title="The page with explanations and examples">Guide page →</a></div>
+</header>
+<p class="summary">Answers the questions of a Modbus RTU master on a serial line: the program is one of the devices.</p>
+<ul class="notes"><li>It has no thread of its own: an I/O thread calls <code>TryServeFor()</code> again and again without long pauses; the functions of the <code>ISlaveData</code> run in that thread.</li><li>A question that the master no longer waits for is not answered, and not carried out either when that is seen before the work. A broadcast is carried out and not answered. Messages of other devices are passed over.</li><li>Does not work with an RS-485 adapter that gives the program its own bytes back (echo).</li><li>The object has about 3.3 KiB: make it a member or static, not a local variable. One thread at a time uses it. Not copyable, not movable; uses no heap.</li></ul>
+<details class="example" open><summary>Example</summary><pre><var>rt</var>::ext::modbus::<var>RtuSlave</var> slave{port, <u>17</u>, data};
+<b>while</b> (!stop.<em>IsSet</em>())
+{
+    <b>const</b> <var>rt</var>::<var>Status</var> status{slave.<em>TryServeFor</em>(<u>100_ms</u>)};
+}</pre></details>
+<section class="members"><h4>Construction<span>1</span></h4><div class="member"><code class="sig"><em>RtuSlave</em>(<var>os</var>::<var>SerialPort</var>&amp; port, <var>std</var>::<var>uint8_t</var> address, <var>ISlaveData</var>&amp; data)</code><p>Answers as device <code>address</code> (1 to 247; RT_ASSERT) through <code>port</code>. Port and data must outlive the object; the port is opened before the first call.</p></div></section>
+<section class="members"><h4>Serving<span>2</span></h4><div class="member"><code class="sig"><var>Status</var> <em>TryServeFor</em>(<var>Duration</var> timeout)</code><p>Waits at most <code>timeout</code> for a question and deals with it; at most one per call. Ok also when it was refused. <code>ErrKind::Timeout</code> when none came, which is no fault; a question that has begun is kept for the next call. <code>ErrKind::InvalidState</code> if the port is not started, <code>ErrKind::ConnectionClosed</code> if it is gone.</p></div><div class="member"><code class="sig"><var>Status</var> <em>TryServeUntil</em>(<var>TimePoint</var> deadline)</code><p>Like <code>TryServeFor()</code>, until <code>deadline</code> at most.</p></div></section>
+<section class="members"><h4>Watching<span>1</span></h4><div class="member"><code class="sig"><b>const</b> <var>RtuSlaveCounters</var>&amp; <em>GetCounters</em>() <b>const</b></code><p>The counters; read from the thread that serves.</p></div></section>
+</article>
+<article class="comp" id="c-ISlaveData">
+<header class="comp-head">
+  <div class="comp-title"><h3><a href="#c-ISlaveData">rt::ext::modbus::ISlaveData</a></h3><span class="chip kind">class</span></div>
+  <div class="comp-meta"><button class="inc" type="button" title="Copy" data-copy="#include &lt;rt/ext/modbus/ISlaveData.h&gt;"><b>#include</b> &lt;rt/ext/modbus/ISlaveData.h&gt;</button><a class="guide" href="ModbusRtuSlave.html" title="The page with explanations and examples">Guide page →</a></div>
+</header>
+<p class="summary">What a slave shows to its master: the project's data behind the registers and coils.</p>
+<ul class="notes"><li>Override what the device has; what is not overridden is refused with <code>Err::IllegalFunction</code>.</li><li>The range is one the protocol allows (not empty, not past 65535); whether the device has it is for the function to say: <code>Err::IllegalAddress</code>, <code>Err::IllegalValue</code>. Every error other than a <code>modbus::Err</code> reaches the master as <code>Err::DeviceFailure</code>.</li><li>They run while the master waits: they should only check and copy. A write that is refused should change nothing.</li></ul>
+<details class="example" open><summary>Example</summary><pre><var>rt</var>::<var>Status</var> <em>ReadInputRegisters</em>(<var>std</var>::<var>uint16_t</var> address, <var>rt</var>::<var>Span</var>&lt;<var>std</var>::<var>uint16_t</var>&gt; values) <b>override</b>
+{
+    <b>if</b> (address != <u>0</u> || values.<em>size</em>() != <u>1</u>) { <b>return</b> <var>rt</var>::ext::modbus::<var>Err</var>::<var>IllegalAddress</var>; }
+    values[<u>0</u>] = speed;
+    <b>return</b> {};
+}</pre></details>
+<section class="members"><h4>Reading<span>4</span></h4><div class="member"><code class="sig"><b>virtual</b> <var>Status</var> <em>ReadCoils</em>(<var>std</var>::<var>uint16_t</var> address, <var>Span</var>&lt;<b>bool</b>&gt; values)</code><p>Fills <code>values</code> with the coils from <code>address</code> on; all false before the call.</p></div><div class="member"><code class="sig"><b>virtual</b> <var>Status</var> <em>ReadDiscreteInputs</em>(<var>std</var>::<var>uint16_t</var> address, <var>Span</var>&lt;<b>bool</b>&gt; values)</code><p>The same for discrete inputs.</p></div><div class="member"><code class="sig"><b>virtual</b> <var>Status</var> <em>ReadHoldingRegisters</em>(<var>std</var>::<var>uint16_t</var> address, <var>Span</var>&lt;<var>std</var>::<var>uint16_t</var>&gt; values)</code><p>Fills <code>values</code> with the holding registers from <code>address</code> on; all 0 before the call.</p></div><div class="member"><code class="sig"><b>virtual</b> <var>Status</var> <em>ReadInputRegisters</em>(<var>std</var>::<var>uint16_t</var> address, <var>Span</var>&lt;<var>std</var>::<var>uint16_t</var>&gt; values)</code><p>The same for input registers.</p></div></section>
+<section class="members"><h4>Writing<span>2</span></h4><div class="member"><code class="sig"><b>virtual</b> <var>Status</var> <em>WriteCoils</em>(<var>std</var>::<var>uint16_t</var> address, <var>Span</var>&lt;<b>const</b> <b>bool</b>&gt; values)</code><p>New values for the coils from <code>address</code> on: one or several (functions 05 and 15).</p></div><div class="member"><code class="sig"><b>virtual</b> <var>Status</var> <em>WriteRegisters</em>(<var>std</var>::<var>uint16_t</var> address, <var>Span</var>&lt;<b>const</b> <var>std</var>::<var>uint16_t</var>&gt; values)</code><p>New values for the holding registers from <code>address</code> on: one or several (functions 06 and 16).</p></div></section>
+</article>
+<article class="comp" id="c-RtuSlaveCounters">
+<header class="comp-head">
+  <div class="comp-title"><h3><a href="#c-RtuSlaveCounters">rt::ext::modbus::RtuSlaveCounters</a></h3><span class="chip kind">struct</span></div>
+  <div class="comp-meta"><button class="inc" type="button" title="Copy" data-copy="#include &lt;rt/ext/modbus/RtuSlave.h&gt;"><b>#include</b> &lt;rt/ext/modbus/RtuSlave.h&gt;</button><a class="guide" href="ModbusRtuSlave.html" title="The page with explanations and examples">Guide page →</a></div>
+</header>
+<p class="summary">What an <code>RtuSlave</code> has counted since it was made.</p>
+
+<details class="example" open><summary>Example</summary><pre><b>const</b> <var>std</var>::<var>uint32_t</var> missed{slave.<em>GetCounters</em>().<var>MissedQuestions</var>};</pre></details>
+<section class="members"><h4>Fields<span>4</span></h4><div class="member"><code class="sig"><var>std</var>::<var>uint32_t</var> <var>Questions</var>{<u>0</u>}</code><p>Questions to this slave that were carried out or refused, broadcasts included.</p></div><div class="member"><code class="sig"><var>std</var>::<var>uint32_t</var> <var>Refusals</var>{<u>0</u>}</code><p>Those of them that were refused.</p></div><div class="member"><code class="sig"><var>std</var>::<var>uint32_t</var> <var>MissedQuestions</var>{<u>0</u>}</code><p>Not answered, because the master had already gone on.</p></div><div class="member"><code class="sig"><var>std</var>::<var>uint32_t</var> <var>DamagedQuestions</var>{<u>0</u>}</code><p>Began like a question to this slave, but were cut off or had a wrong CRC.</p></div></section>
+</article>
 <article class="comp" id="c-ModbusLimits">
 <header class="comp-head">
   <div class="comp-title"><h3><a href="#c-ModbusLimits">rt::ext::modbus::Limits</a></h3><span class="chip kind">struct</span></div>
@@ -4713,7 +4758,7 @@ settings.<var>Environment</var> = environment;</pre></details>
   <div class="comp-meta"><button class="inc" type="button" title="Copy" data-copy="#include &lt;rt/ext/modbus/Error.h&gt;"><b>#include</b> &lt;rt/ext/modbus/Error.h&gt;</button><a class="guide" href="ModbusRtuMaster.html" title="The page with explanations and examples">Guide page →</a></div>
 </header>
 <p class="summary">Why a device refused a question (<code>ext.modbus</code>); Modbus calls it an exception.</p>
-<ul class="notes"><li>The device got the question and answered: the line is good.</li></ul>
+<ul class="notes"><li>The device got the question and answered: the line is good.</li><li>An <code>ISlaveData</code> returns one of these to refuse, too.</li></ul>
 <details class="example" open><summary>Example</summary><pre><b>if</b> (status.<em>HasFailed</em>() &amp;&amp; status.<em>GetError</em>() == <var>rt</var>::ext::modbus::<var>Err</var>::<var>IllegalAddress</var>) { <i>/* no such register */</i> }</pre></details>
 <section class="members"><h4>Values<span>10</span></h4><div class="member"><code class="sig"><var>IllegalFunction</var></code><p>The device does not know this kind of question (exception code 1).</p></div><div class="member"><code class="sig"><var>IllegalAddress</var></code><p>The device has no such register or coil, or not that many from there on (2).</p></div><div class="member"><code class="sig"><var>IllegalValue</var></code><p>The device does not take this value or count (3).</p></div><div class="member"><code class="sig"><var>DeviceFailure</var></code><p>The device failed while it did it (4).</p></div><div class="member"><code class="sig"><var>Acknowledged</var></code><p>The device has begun and needs longer; ask later whether it is done (5).</p></div><div class="member"><code class="sig"><var>DeviceBusy</var></code><p>The device is busy with something long; ask again later (6).</p></div><div class="member"><code class="sig"><var>MemoryParityError</var></code><p>The device found its extended memory damaged (8).</p></div><div class="member"><code class="sig"><var>GatewayUnavailable</var></code><p>A gateway on the way has no path to the device (10).</p></div><div class="member"><code class="sig"><var>GatewayNoAnswer</var></code><p>The device behind a gateway did not answer it (11).</p></div><div class="member"><code class="sig"><var>UnknownException</var></code><p>The device refused with a code that Modbus does not define.</p></div></section>
 </article>
