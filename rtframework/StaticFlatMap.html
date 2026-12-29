@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<title>RtFramework · StaticFlatMap</title>
+<link rel="alternate" hreflang="en" href="en/StaticFlatMap.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 6px; margin: 6px 0 12px }
+.slot { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: var(--bg2); font: 500 12px var(--mono); color: var(--dim); min-width: 0 }
+.slot b { display: block; font: 600 15px var(--mono); color: var(--strong) }
+.slot.used { border-color: var(--ok-line) }
+.slot.seen { outline: 2px dashed var(--busy-line); outline-offset: 1px }
+.slot.hit { outline: 2px solid var(--ok-line); outline-offset: 1px; background: var(--ok-bg) }
+.fields { margin-bottom: 12px }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim); max-width: 220px }
+.fields input { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>StaticFlatMap<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · STATICFLATMAP</div>
+  <h1>Key ile bul,<br><span class="grad">heap kullanmadan</span></h1>
+  <p class="lead"><code>rt::StaticFlatMap&lt;K, V, N&gt;</code> bir değeri key'i ile bulur: ID'den cihazı, addan komutu. En çok <code>N</code> kayıt nesnenin içinde, key'e göre sıralı durur. Açılışta doldurulup çalışırken aranan tablolar içindir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="11">0</b><span>1000 kayıtta en çok karşılaştırma</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap kullanımı</span></div>
+    <div class="stat"><b data-count="0">0</b><span>sessizce eklenen key</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/container/StaticFlatMap.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/container/StaticFlatMap.hpp</code>, testler: <code>Src/RtBase/tests/container/StaticFlatMapTest.cpp</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub"><code>std::map</code> her kayıt için heap'ten yer alır. Ayrıca <code>map[id]</code> yazımı, olmayan bir ID'yi boş bir değerle ekler ve kimse fark etmez. Elle yazılan arama döngüleri ise her tabloda baştan yazılır.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ std::map</span><span>heap</span></div>
+<pre class="hl">std::map&lt;DeviceId, Device&gt; devices;   // her kayıt bir allocation
+
+devices[id].Update();                 // yoksa boş bir cihaz ekler</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::StaticFlatMap</span><span>nesnenin içinde</span></div>
+<pre class="hl">rt::StaticFlatMap&lt;DeviceId, Device, 32&gt; devices;
+
+if (Device* const device{devices.Find(id)})   // yoksa nullptr
+{
+    device-&gt;Update();
+}</pre></div>
+  </div>
+  <h3 style="margin-top:22px">Hangisini kullanmalı?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İhtiyaç</th><th>Kullan</th></tr></thead>
+    <tbody>
+      <tr><td>Key senin elinde: ID, ad, adres</td><td><code>rt::StaticFlatMap&lt;K, V, N&gt;</code></td></tr>
+      <tr><td>Key'i container versin, ekleme ve silme O(1) olsun</td><td><a href="SlotMap.html"><code>rt::SlotMap</code></a></td></tr>
+      <tr><td>Key'ler 0, 1, 2, ... diye gidiyor</td><td><code>std::array</code>, key indeks olur</td></tr>
+      <tr><td>Yalnızca sırayla gezilecek</td><td><a href="StaticVector.html"><code>rt::StaticVector</code></a></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Doldur ve bul</button><button>Ekle ya da değiştir</button><button>Metin key</button><button>Gez ve sil</button><button>Kendi sıran</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/container/StaticFlatMap.hpp&gt;
+
+rt::StaticFlatMap&lt;DeviceId, Device, 32&gt; devices;
+
+RT_TRY(devices.Insert(DeviceId::Pump, pump));   // StartUp: dolu ya da ID ikinci kez → hata
+
+if (Device* const device{devices.Find(id)})     // çalışırken: yoksa nullptr
+{
+    device-&gt;Update();
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Insert: key varsa ErrKind::AlreadyExists, eski değer kalır.
+RT_TRY(limits.Insert(id, 80));
+
+// InsertOrAssign: key varsa değerini değiştirir.
+RT_TRY(limits.InsertOrAssign(id, 90));
+
+// Doluysa yeni bir key ikisinde de ErrKind::NoResources; map değişmez.</pre></div>
+    <div class="tab">
+<pre class="hl">rt::StaticFlatMap&lt;rt::FixedString&lt;16&gt;, CommandId, 20&gt; commands;
+RT_TRY(commands.Insert("start", CommandId::Start));
+
+// StringView ile aranır; key kurulmaz, metin kopyalanmaz.
+const CommandId* const command{commands.Find(receivedText)};</pre></div>
+    <div class="tab">
+<pre class="hl">for (const auto&amp; [id, device] : devices)        // key sırasıyla, her seferinde aynı sıra
+{
+    device.Reset();                             // değer değişebilir, key değişemez
+}
+
+const bool wasThere{devices.Remove(id)};        // yoksa false</pre></div>
+    <div class="tab">
+<pre class="hl">// Key'in operator< işlevi yoksa ya da başka bir sıra istiyorsan.
+struct ByBusThenAddress
+{
+    bool operator()(const Address&amp; left, const Address&amp; right) const
+    {
+        return left.Bus != right.Bus ? left.Bus &lt; right.Bus : left.Number &lt; right.Number;
+    }
+};
+rt::StaticFlatMap&lt;Address, Device, 32, ByBusThenAddress&gt; devices;</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Kayıtlar tek bir array'de, key'e göre sıralı durur. Arama ortadaki kayda bakar, her adımda kalanın yarısını eler. Araya ekleme ve silme, arkadaki kayıtları bir yer kaydırır.</p>
+  <div class="card try">
+    <p class="cap"><b>DENE</b><span>Kesik çizgi: aramanın baktığı kayıtlar.</span></p>
+    <div class="slots" id="mSlots"></div>
+    <div class="fields"><label>key<input id="mKey" type="number" value="40"></label></div>
+    <div class="controls"><button class="btn pri" id="mFind">Find</button><button class="btn" id="mInsert">Insert</button><button class="btn" id="mRemove">Remove</button><button class="btn" id="mReset">Sıfırla</button></div>
+    <div id="mOut"></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Pointer'ı ekleme ve silmeden sonra kullanma</h3><p class="sub" style="margin:0"><code>Insert()</code> ve <code>Remove()</code> kayıtları kaydırır: <code>Find()</code>'dan aldığın pointer başka bir kaydı gösterebilir. Yeniden <code>Find()</code> çağır.</p></div></div>
+    <div class="step"><div><h3>Gezerken ekleme, silme</h3><p class="sub" style="margin:0">Döngünün içinde <code>Insert()</code> ya da <code>Remove()</code> çağırma; silineceklerin key'lerini topla, döngüden sonra sil.</p></div></div>
+    <div class="step"><div><h3>Tek thread</h3><p class="sub" style="margin:0">Paylaşılıyorsa sahibinin lock'u gerekir. Açılışta doldurulup sonra yalnızca okunan bir map'i birçok thread aynı anda okuyabilir.</p></div></div>
+    <div class="step"><div><h3>NaN key olamaz</h3><p class="sub" style="margin:0">NaN hiçbir sayıdan küçük ya da büyük değildir; sıralamayı bozar.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>Find()</code>, <code>Contains()</code></td><td class="yes">✓</td><td>O(log n); en kötü süre kapasiteden bellidir.</td></tr>
+      <tr><td>var olan key için <code>InsertOrAssign()</code></td><td class="yes">✓</td><td>Bir arama ve bir atama.</td></tr>
+      <tr><td><code>Insert()</code>, <code>Remove()</code></td><td class="mid">~</td><td>O(n): en kötü durumda bütün kayıtlar kayar. Heap ve lock yoktur; küçük map'lerde sorun olmaz, büyüğünde süreyi ölç.</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span>Artan key sırasıyla eklemek hiçbir kaydı kaydırmaz. Büyük bir tabloyu açılışta bu sırayla doldur.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden hash map değil?</h3><div class="why"><p>Hash map ortalamada hızlıdır, ama key'ler çakışırsa bütün tabloyu gezebilir. Sıralı array'in en kötü süresi bellidir, hash işlevi istemez ve hep aynı sırayla gezilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>map[key]</code> yok?</h3><div class="why"><p>Olmayan bir key için ne döneceği belli değildir: <code>std::map</code> sessizce ekler. <code>Find()</code>, <code>nullptr</code> durumunu çağırana gösterir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden iki ekleme işlevi var?</h3><div class="why"><p>Aynı ID'nin iki kez tanımlanması çoğu tabloda bir hatadır; <code>Insert()</code> bunu açılışta yakalar. Değiştirmek istediğinde bunu <code>InsertOrAssign()</code> ile açıkça söylersin.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden sayılar önce key tipine çevriliyor?</h3><div class="why"><p>İşaretsiz bir key, eksi bir <code>int</code> ile doğrudan karşılaştırılırsa sonuç yanlış çıkar. Metin gibi tipler ise çevrilmeden karşılaştırılır; kopya gerekmez.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Gelen komutun adı bir tabloda cihaz ID'sine, ID de ikinci tabloda cihaza götürüyor.</p>
+  <div class="codehead"><span>StaticFlatMapExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Cihazlar ID ile, komutlar ad ile bulunur; iki tablo da açılışta dolar.
+#include &lt;rt/container/StaticFlatMap.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+enum class DeviceId : std::uint8_t
+{
+    Valve = 1,
+    Pump = 3,
+    Motor = 7,
+};
+
+struct Device
+{
+    const char* Name{""};
+    int RunCount{0};
+};
+
+using DeviceMap = rt::StaticFlatMap&lt;DeviceId, Device, 8&gt;;
+using CommandMap = rt::StaticFlatMap&lt;rt::FixedString&lt;16&gt;, DeviceId, 8&gt;;
+
+rt::Status StartUp(DeviceMap&amp; devices, CommandMap&amp; commands)
+{
+    RT_TRY(devices.Insert(DeviceId::Motor, {.Name = "motor"})); // sıra önemli değil: tablo key'e göre dizilir
+    RT_TRY(devices.Insert(DeviceId::Valve, {.Name = "vana"}));
+    RT_TRY(devices.Insert(DeviceId::Pump, {.Name = "pompa"}));
+
+    RT_TRY(commands.Insert("doldur", DeviceId::Pump));
+    return commands.Insert("dondur", DeviceId::Motor);
+}
+
+void Run(rt::StringView command, DeviceMap&amp; devices, const CommandMap&amp; commands)
+{
+    const DeviceId* const id{commands.Find(command)}; // StringView ile aranır, kopya string yok
+    Device* const device{id != nullptr ? devices.Find(*id) : nullptr};
+    if (device == nullptr)
+    {
+        std::printf("%.*s: bilinmeyen komut\n", static_cast&lt;int&gt;(command.size()), command.data());
+        return;
+    }
+    ++device-&gt;RunCount; // değer yerinde değişir
+    std::printf("%.*s: %s çalıştı\n", static_cast&lt;int&gt;(command.size()), command.data(), device-&gt;Name);
+}
+
+int main()
+{
+    DeviceMap devices;
+    CommandMap commands;
+    if (const rt::Status status{StartUp(devices, commands)}; !status.IsOk())
+    {
+        return 1;
+    }
+    // Aynı ID ikinci kez: hata, eski cihaz yerinde kalır.
+    const rt::Status twice{devices.Insert(DeviceId::Pump, {.Name = "yedek pompa"})};
+    std::printf("ID 3 ikinci kez eklendi mi: %s\n", twice.IsOk() ? "evet" : "hayır");
+
+    for (const rt::StringView command : {rt::StringView{"doldur"}, rt::StringView{"dur"}, rt::StringView{"doldur"}})
+    {
+        Run(command, devices, commands);
+    }
+    for (const auto&amp; [id, device] : devices) // key sırasıyla
+    {
+        std::printf("ID %d %s: %d kez\n", static_cast&lt;int&gt;(id), device.Name, device.RunCount);
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>ID 3 ikinci kez eklendi mi: hayır
+doldur: pompa çalıştı
+dur: bilinmeyen komut
+doldur: pompa çalıştı
+ID 1 vana: 0 kez
+ID 3 pompa: 2 kez
+ID 7 motor: 0 kez</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Cihazlar karışık sırayla eklendi, ama döngü onları ID sırasıyla veriyor. ID 3 ikinci kez eklenemedi ve ilk pompa yerinde kaldı. Bilinmeyen komut bir <code>nullptr</code> ile anlaşıldı; tabloya bir şey eklenmedi.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · StaticFlatMap · kod: <code>Src/RtBase/include/rt/container/StaticFlatMap.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: rt::StaticFlatMap<int, V, 8>. StaticFlatMap.hpp ile aynı davranış: sıralı array, std::lower_bound araması.
+(function () {
+  const CAPACITY = 8;
+  let keys, seen, hit, note;
+  function reset() { keys = [10, 20, 30, 40, 50, 60]; seen = []; hit = -1; note = "hazır"; }
+  function findPlace(key) {
+    let first = 0, length = keys.length; seen = []; hit = -1;
+    while (length > 0) {
+      const half = Math.floor(length / 2);
+      seen.push(first + half);
+      if (keys[first + half] < key) { first += half + 1; length -= half + 1; } else { length = half; }
+    }
+    if (first < keys.length && keys[first] === key) { hit = first; }
+    return first;
+  }
+  function readKey() { return Math.trunc(Number(document.getElementById("mKey").value)) || 0; }
+  function find() {
+    const key = readKey(); findPlace(key);
+    note = "Find(" + key + ") → " + (hit >= 0 ? "bulundu" : "nullptr") + ", bakılan kayıt: " + seen.length;
+  }
+  function insert() {
+    const key = readKey(), place = findPlace(key); seen = [];
+    if (hit >= 0) { note = "Insert(" + key + ") → AlreadyExists"; return; }
+    if (keys.length === CAPACITY) { note = "Insert(" + key + ") → NoResources"; return; }
+    note = "Insert(" + key + ") → Ok, kayan kayıt: " + (keys.length - place);
+    keys.splice(place, 0, key); hit = place;
+  }
+  function remove() {
+    const key = readKey(), place = findPlace(key); seen = [];
+    if (hit < 0) { note = "Remove(" + key + ") → false"; return; }
+    keys.splice(place, 1); hit = -1;
+    note = "Remove(" + key + ") → true, kayan kayıt: " + (keys.length - place);
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const box = document.getElementById("mSlots");
+    box.innerHTML = "";
+    for (let index = 0; index < CAPACITY; ++index) {
+      const isUsed = index < keys.length, cell = document.createElement("div");
+      cell.className = "slot" + (isUsed ? " used" : "") + (index === hit ? " hit" : seen.includes(index) ? " seen" : "");
+      cell.innerHTML = index + "<b>" + (isUsed ? keys[index] : "–") + "</b>";
+      box.appendChild(cell);
+    }
+    document.getElementById("mOut").innerHTML = row("son işlem", note) + row("kayıt · kapasite", keys.length + " · " + CAPACITY);
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("mFind", find); on("mInsert", insert); on("mRemove", remove); on("mReset", reset);
+  reset(); render();
+})();
+</script>
+</body>
+</html>

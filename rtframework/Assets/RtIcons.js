@@ -43,6 +43,7 @@
     IniReader: ["info", '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 11.5h1.5M9 15h2M13 15h2M9 18h2M13 18h2"/><path d="M12.2 10.5h-.7v2h.7M14 10.5h.7v2H14"/>'],
     // Fixed-capacity data structures
     Span: ["dom", '<path d="M2 11h20v5H2zM7 11v5M12 11v5M17 11v5M7 8V6h10v2"/>'],
+    StaticFlatMap: ["dom", '<path d="M3 5h6v4H3zM3 10h6v4H3zM3 15h6v4H3z" fill="currentColor" fill-opacity=".28"/><path d="M12 5h9v4h-9zM12 10h9v4h-9zM12 15h9v4h-9z"/>'],
     StaticVector: ["dom", '<path d="M3 7h10v10H3z" fill="currentColor" fill-opacity=".28" stroke="none"/><path d="M3 7h18v10H3zM8 7v10M13 7v10"/>'],
     StaticQueue: ["dom", '<path d="M3 8h18M3 16h18M8 10.5v3M12 10.5v3M16 10.5v3"/>'],
     StaticList: ["dom", '<circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/><path d="M7.2 12h2.6M14.2 12h2.6"/>'],
