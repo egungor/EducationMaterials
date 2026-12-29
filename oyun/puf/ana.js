@@ -65,7 +65,7 @@ async function kusSoyle(k) {
 function kusUcur(k, t) {
   const g = $('h1').getBoundingClientRect(), r = kartlar[0].el.getBoundingClientRect(), w = k.el.offsetWidth, h = k.el.offsetHeight, bos = g.left, z = t * (.32 + k.n * .05) + k.n * 2.1, hop = Math.max(0, 1 - (performance.now() - k.hop) / 500);
   // ikisi başlığın yanlarında uçar, üçüncüsü ilk kartın sağ üst köşesinde dolanır
-  const [ox, oy, sx] = k.n === 0 ? [bos * .45, g.top + g.height * .34, Math.min(14, bos * .1)] : k.n === 1 ? [innerWidth - bos * .45, g.top + g.height * .78, Math.min(12, bos * .12)] : innerWidth < innerHeight ? [r.right - w * .62, r.top - h * .02, 12] : [bos * .8, g.top + g.height * .8, bos * .12];
+  const [ox, oy, sx] = k.n === 0 ? [bos * .45, g.top + g.height * (innerWidth < innerHeight ? .82 : .34), Math.min(14, bos * .1)] : k.n === 1 ? [innerWidth - bos * .45, g.top + g.height * .78, Math.min(12, bos * .12)] : innerWidth < innerHeight ? [r.right - w * .62, r.top - h * .02, 12] : [bos * .8, g.top + g.height * .8, bos * .12];
   k.x = ox - w / 2 + Math.sin(z) * sx; k.y = oy - h / 2 + Math.sin(z * 1.9) * 7 - Math.sin(hop * Math.PI) * 26;
   k.x = Math.max(2, Math.min(innerWidth - w - 2, k.x)); k.y = Math.max(0, k.y);
   k.el.style.transform = `translate(${k.x.toFixed(1)}px,${k.y.toFixed(1)}px) rotate(${(Math.sin(z + 1) * 6).toFixed(1)}deg)`;
