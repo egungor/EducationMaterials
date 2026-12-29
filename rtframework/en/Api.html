@@ -238,6 +238,7 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line);
 <a class="nav-item" href="#c-DynamicSpscQueue" data-target="c-DynamicSpscQueue">DynamicSpscQueue<span>14</span></a>
 <a class="nav-item" href="#c-MpscQueue" data-target="c-MpscQueue">MpscQueue<span>8</span></a>
 <a class="nav-item" href="#c-DynamicMpscQueue" data-target="c-DynamicMpscQueue">DynamicMpscQueue<span>11</span></a>
+<a class="nav-item" href="#c-LatestValue" data-target="c-LatestValue">LatestValue<span>6</span></a>
 <a class="nav-group" href="#g-memory">Memory and pools</a>
 <a class="nav-item" href="#c-Owned" data-target="c-Owned">Owned<span>9</span></a>
 <a class="nav-item" href="#c-Shared" data-target="c-Shared">Shared<span>12</span></a>
@@ -562,12 +563,12 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line);
 <main id="top"><div class="wrap">
   <header class="hero">
     <div class="eyebrow">RTFRAMEWORK · C++23 · NO EXCEPTIONS, NO RTTI</div>
-    <div class="docver">Document version 1.4 · 29 December 2026</div>
+    <div class="docver">Document version 1.5 · 29 December 2026</div>
     <h1>API <span>reference</span></h1>
     <p>All public types, functions and macros on one page: the signature, what it does, what it returns, and which use is a programming error. The "Guide page" links explain why a component is designed the way it is and how to use it step by step.</p>
     <div class="facts">
-      <div class="fact"><b>330</b><span>components</span></div>
-      <div class="fact"><b>2733</b><span>members and functions</span></div>
+      <div class="fact"><b>331</b><span>components</span></div>
+      <div class="fact"><b>2739</b><span>members and functions</span></div>
       <div class="fact"><b>4</b><span>modules: RtBase, RtOs, RtCore, RtExt</span></div>
       <div class="fact"><b>3</b><span>platforms: Linux, a custom POSIX operating system, Windows</span></div>
     </div>
@@ -1265,6 +1266,18 @@ history.<em>Push</em>(sample);                      <i>// never fails; element 2
 <section class="members"><h4>Sending (from any thread)<span>4</span></h4><div class="member"><code class="sig"><b>bool</b> <em>TryPush</em>(<b>const</b> <var>T</var>&amp; value)</code><p>Adds the element by copying it; if there is no room, returns false and counts it. Never waits.</p></div><div class="member"><code class="sig"><b>bool</b> <em>TryPush</em>(<var>T</var>&amp;&amp; value)</code><p>Adds the element by moving it.</p></div><div class="member"><code class="sig"><b>bool</b> <em>TryEmplace</em>(<var>TArgs</var>&amp;&amp;... arguments)</code><p>Constructs the element inside the queue.</p></div><div class="member"><code class="sig"><b>bool</b> <em>TryEmplaceLeaving</em>(<var>std</var>::<var>size_t</var> reserve, <var>TArgs</var>&amp;&amp;... arguments)</code><p>Adds while leaving the last <code>reserve</code> places free: to keep room for important traffic.</p></div></section>
 <section class="members"><h4>Receiving (the only consumer)<span>1</span></h4><div class="member"><code class="sig"><b>bool</b> <em>TryPop</em>(<var>T</var>&amp; out)</code><p>Moves the oldest element into <code>out</code>; false if there is none. Never waits.</p></div></section>
 <section class="members"><h4>State<span>3</span></h4><div class="member"><code class="sig"><var>std</var>::<var>uint64_t</var> <em>GetRejectedCount</em>() <b>const</b></code><p>The number of sends refused because there was no room.</p></div><div class="member"><code class="sig"><var>std</var>::<var>size_t</var> <em>GetApproximateSize</em>() <b>const</b></code><p>The number of waiting elements; an approximate value while other threads are running.</p></div><div class="member"><code class="sig"><var>std</var>::<var>size_t</var> <em>GetCapacity</em>() <b>const</b></code><p>The capacity.</p></div></section>
+</article>
+<article class="comp" id="c-LatestValue">
+<header class="comp-head">
+  <div class="comp-title"><h3><a href="#c-LatestValue">rt::LatestValue&lt;T&gt;</a></h3><span class="chip kind">class template</span></div>
+  <div class="comp-meta"><button class="inc" type="button" title="Copy" data-copy="#include &lt;rt/container/LatestValue.hpp&gt;"><b>#include</b> &lt;rt/container/LatestValue.hpp&gt;</button><a class="guide" href="LatestValue.html" title="The page with explanations and examples">Guide page →</a></div>
+</header>
+<p class="summary">The newest of a value that changes often: one thread writes it, any number of threads read it without a lock.</p>
+<ul class="notes"><li>A reader always gets a whole value; values in between are lost. If every event matters, use a queue or <code>rt::core::Topic</code>.</li><li><code>Write()</code> is called from one thread (or one interrupt) only. The compiler does not check it.</li><li><code>T</code> must be trivially copyable. A pointer or a view in it is carried as an address only.</li><li>Its size is four times <code>T</code> plus 8 bytes. Not copyable, not movable.</li></ul>
+<details class="example" open><summary>Example</summary><pre><var>rt</var>::<var>LatestValue</var>&lt;<var>Pose</var>&gt; pose;
+pose.<em>Write</em>(newPose);                <i>// the one writer</i>
+<b>const</b> <var>Pose</var> current{pose.<em>Read</em>()};    <i>// any thread</i></pre></details>
+<section class="members"><h4>Members<span>6</span></h4><div class="member"><code class="sig"><b>explicit</b> <em>LatestValue</em>(<b>const</b> <var>T</var>&amp; initial = <var>T</var>{})</code><p><code>initial</code>: what is read until the first <code>Write()</code>.</p></div><div class="member"><code class="sig"><b>void</b> <em>Write</em>(<b>const</b> <var>T</var>&amp; value)</code><p>Makes the value the newest one. Called by the writer only; never waits.</p></div><div class="member"><code class="sig"><var>T</var> <em>Read</em>() <b>const</b></code><p>The newest whole value. Tries again only if 3 new values were completed during one copy.</p></div><div class="member"><code class="sig"><b>bool</b> <em>ReadIfNew</em>(<var>std</var>::<var>uint64_t</var>&amp; lastSeen, <var>T</var>&amp; out) <b>const</b></code><p>If there is a newer value than number <code>lastSeen</code>, reads it, stores its number and returns true. <code>lastSeen</code> belongs to the reader and starts at 0.</p></div><div class="member"><code class="sig"><var>std</var>::<var>uint64_t</var> <em>GetWriteCount</em>() <b>const</b></code><p>How many values were written so far; 0: only the initial one is there.</p></div><div class="member"><code class="sig"><b>static</b> <b>constexpr</b> <var>std</var>::<var>size_t</var> <var>SlotCount</var>{<u>4</u>}</code><p>The number of copies kept.</p></div></section>
 </article>
 </section>
 <section class="group" id="g-memory"><header class="group-head"><span class="chip mod">RtBase</span><h2>Memory and pools</h2><p>Object and block pools, single ownership.</p></header>

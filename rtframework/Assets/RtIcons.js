@@ -47,6 +47,7 @@
     StaticQueue: ["dom", '<path d="M3 8h18M3 16h18M8 10.5v3M12 10.5v3M16 10.5v3"/>'],
     StaticList: ["dom", '<circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/><path d="M7.2 12h2.6M14.2 12h2.6"/>'],
     RingBuffer: ["dom", '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/>'],
+    LatestValue: ["dom", '<path d="M4 17a8 8 0 1 1 16 0M12 17l4-6M2.5 20.5h19"/><circle cx="12" cy="17" r="1.4" fill="currentColor" stroke="none"/>'],
     MpscQueue: ["dom", '<path d="M2 6h4l3 6M2 12h7M2 18h4l3-6M11 8h6v8h-6zM19 12h3M20.5 10.5l1.5 1.5-1.5 1.5"/>'],
     SpscQueue: ["dom", '<path d="M2 12h4M4.5 10l2 2-2 2M9 8h6v8H9zM17 12h4M19.5 10l2 2-2 2"/>'],
     SlotMap: ["dom", '<path d="M3 10h18v8H3zM9 10v8M15 10v8M12 3v4M10 5l2 2 2-2"/>'],
