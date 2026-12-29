@@ -14,7 +14,8 @@
     document.querySelectorAll('meta[name="theme-color"][data-acik]').forEach(function (m) { m.content = m.getAttribute(theme === "light" ? "data-acik" : "data-koyu"); });
     document.querySelectorAll("[data-tema]").forEach(function (b) {
       b.textContent = theme === "light" ? "☾" : "☀";
-      b.setAttribute("aria-label", theme === "light" ? "Koyu temaya geç" : "Açık temaya geç");
+      b.setAttribute("aria-label", root.lang === "en" ? (theme === "light" ? "Switch to the dark theme" : "Switch to the light theme")
+        : (theme === "light" ? "Koyu temaya geç" : "Açık temaya geç"));
       b.title = b.getAttribute("aria-label");
     });
   }
