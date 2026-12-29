@@ -54,6 +54,12 @@ yenilenince bu sayfaya da bakın. Ayar tabloları, örnek program ve çıktısı
 (`Doc/Design/SettingsGuide.html`, `Src/Supervisor/examples/`, `Examples/demo.ini`), şemalar ve simülasyon
 `Doc/Design/SupervisorDesign.html` sayfasındandır: orada değişirse burada da değiştirin.
 
+## Dil
+
+`dokuman/`, `rtframework/` ve `supervisor/` iki dillidir: Türkçe sayfanın İngilizcesi yanındaki `en/` klasöründedir. Birini
+değiştirince ötekini de değiştirin. Dil düğmesi ve son seçilen dil `rtframework/Assets/RtDoc.js` içinden, `dokuman/`
+sayfasında `ortak/dil.js` içinden gelir. Sitenin diğer sayfaları Türkçedir.
+
 ## Yayın
 
 GitHub Pages, depo kökünü yayınlar: ana sayfa kökte, EW Lab `ew-lab-pwa/` altında, dokümanlar

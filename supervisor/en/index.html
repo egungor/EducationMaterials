@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Supervisor · User guide</title>
+<meta name="description" content="How to use the Supervisor: it starts programs in order, watches them and restarts the ones that crash or hang.">
+<link rel="alternate" hreflang="tr" href="../index.html">
+<link rel="stylesheet" href="../../rtframework/Assets/RtDoc.css?v=3">
+<script src="../../rtframework/Assets/RtDoc.js?v=2"></script>
+<style>
+main :not(pre) > code, footer code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.tbl th code { text-transform: none }
+.tbl td:first-child code, .keys td:nth-child(2) code { white-space: nowrap }
+section h3.part { margin-top: 28px }
+.flow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0 4px }
+.flow .st { border: 1px solid var(--line); border-radius: 10px; padding: 7px 12px; background: var(--inset); font: 600 13px var(--mono); color: var(--ink) }
+.flow .st.ok { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ok-ink) }
+.flow .st.busy { border-color: var(--busy-line); background: var(--busy-bg); color: var(--busy-ink) }
+.flow .st.err { border-color: var(--err-line); background: var(--err-bg); color: var(--err-ink) }
+.flow .ar { color: var(--dim) }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px }
+.fields label { display: grid; gap: 5px; color: var(--muted); font-size: 13px }
+.fields input { width: 100%; box-sizing: border-box; background: var(--inset); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: 600 14px var(--mono) }
+.dia { overflow-x: auto; margin: 18px 0 0; padding: 18px; border: 1px solid var(--line); border-radius: var(--r); background: var(--card) }
+.dia svg { display: block; width: 100%; height: auto; min-width: 760px }
+.dia.sm svg { min-width: 0 }
+figure { margin: 0 } figcaption { color: var(--muted); font-size: 14.5px; margin-top: 10px; max-width: 840px }
+.dia text { font: 13px var(--sans); fill: var(--ink) }
+.dia .b { font-weight: 700; font-size: 14.5px; fill: var(--strong) }
+.dia .m { fill: var(--muted) } .dia .e { text-anchor: end } .dia .c { text-anchor: middle }
+.dia .box { fill: var(--card2); stroke: var(--line); stroke-width: 1.5 }
+.dia .ln { fill: none; stroke: var(--muted); stroke-width: 1.6 }
+.dia .ok { stroke: var(--ok) } .dia .err { stroke: var(--err) } .dia .dom { stroke: var(--dom) } .dia .busy { stroke: var(--busy) } .dia .info { stroke: var(--info) }
+.dia .fok { fill: var(--ok) } .dia .ferr { fill: var(--err) } .dia .fdom { fill: var(--dom) }
+.lane { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 14px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line) }
+.lane:first-child { border-top: 0 } .lane b { display: block; color: var(--strong) }
+.lane label { display: flex; gap: 8px; align-items: center; font-size: 13.5px; color: var(--muted); min-height: 30px; cursor: pointer }
+.lane small { font-size: 13.5px; color: var(--muted); display: block; line-height: 30px }
+input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--dom); flex: none; margin: 0 }
+input:focus-visible, button:focus-visible { outline: 2px solid var(--info); outline-offset: 2px }
+.track { position: relative; height: 38px; border-radius: 8px; background: var(--inset); overflow: hidden }
+.track i { position: absolute; top: 0; bottom: 0; font: 600 13px/38px var(--sans); padding-left: 7px; overflow: hidden; white-space: nowrap; border-right: 1px solid var(--card); background: var(--x-bg); color: var(--x-ink); box-shadow: inset 0 -4px 0 var(--x) }
+.s-wait { --x: var(--dim); --x-bg: var(--inset); --x-ink: var(--muted) }
+.s-start { --x: var(--info); --x-bg: var(--info-bg); --x-ink: var(--info-ink) }
+.s-run { --x: var(--ok); --x-bg: var(--ok-bg); --x-ink: var(--ok-ink) }
+.s-hung, .s-stop { --x: var(--wire); --x-bg: var(--wire-bg); --x-ink: var(--wire-ink) }
+.s-back { --x: var(--busy); --x-bg: var(--busy-bg); --x-ink: var(--busy-ink) }
+.s-fail { --x: var(--err); --x-bg: var(--err-bg); --x-ink: var(--err-ink) }
+.s-block { --x: var(--dom); --x-bg: var(--dom-bg); --x-ink: var(--dom-ink) }
+.axis { display: flex; justify-content: space-between; font: 13px var(--mono); color: var(--muted); margin-left: 214px }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13.5px; color: var(--muted); margin: 14px 0 0 }
+.legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; background: var(--x) }
+.knobs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 18px 0 6px }
+.knobs label { font-size: 14px; color: var(--muted) } .knobs output { color: var(--strong); font-weight: 700 }
+.knobs input[type=range] { width: 100%; height: 32px; accent-color: var(--dom); display: block }
+.knobs .chk { display: flex; gap: 8px; align-items: flex-start }
+.log { margin: 16px 0 0; padding: 12px 14px; list-style: none; border-radius: 10px; background: var(--code-bg); border: 1px solid var(--line); font-size: 14px; max-height: 280px; overflow: auto }
+.log li { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 10px; padding: 2px 0 }
+.log time { font: 13px/1.7 var(--mono); color: var(--muted); text-align: right }
+.card > p { margin: 0 0 10px; color: var(--muted); font-size: 15px } .card > p:last-child { margin-bottom: 0 }
+.grid + .card, .card + .grid, figure + .grid, figure + .card, .grid + .grid, .grid + figure { margin-top: 18px }
+@media (max-width: 900px) { .knobs { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+@media (max-width: 700px) {
+  .lane { grid-template-columns: minmax(0, 1fr); gap: 4px } .axis { margin-left: 0 } .dia { padding: 12px }
+  .stack thead { display: none } .stack tr { display: block; padding: 10px 0; border-bottom: 1px solid var(--line) }
+  .stack td { display: block; border: 0; padding: 3px 0 } .stack td:first-child { font-weight: 700 }
+  .stack td[data-h]::before { content: attr(data-h) ": "; color: var(--dim) }
+}
+@media (max-width: 640px) {
+  .keys thead { display: none }
+  .keys tr { display: block; padding: 10px 0; border-bottom: 1px solid var(--line) }
+  .keys td { display: block; border: 0; padding: 2px 4px }
+  .keys td:nth-child(2):before { content: "if left out: "; color: var(--dim) }
+  .keys td:nth-child(3):before { content: "allowed: "; color: var(--dim) }
+}
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="#top">Super<span>visor</span></a>
+  <a href="../../dokuman/en/">← Documentation</a>
+  <a href="#use">Usage</a><a href="#how">Try it</a><a href="#life">Life cycle</a><a href="#health">Health</a><a href="#modes">Modes</a><a href="#restart">Recovery</a><a href="#settings">Settings</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#trouble">Problems</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">SUPERVISOR · USER GUIDE</div>
+  <h1>It starts programs, <span class="grad">watches them</span><br>and gets the fallen ones up again</h1>
+  <p class="lead">The Supervisor is the first program that runs when the machine comes up. It starts the other programs in the order of the settings file, watches their health, and restarts by rule a program that crashes or hangs. It is written with RtFramework; the programs it watches do not have to use the framework.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>settings file: <code>supervisor.ini</code></span></div>
+    <div class="stat"><b data-count="32">0</b><span>programs, at most</span></div>
+    <div class="stat"><b data-count="200">0</b><span>ms: between two beats of a program</span></div>
+    <div class="stat"><b data-count="0">0</b><span>programs close if the Supervisor crashes</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State.</b> Tried on Linux. The Windows version has been built and tried under Wine, not yet on real Windows. It has not been built on the custom operating system yet.</span></div>
+  <figure><div class="dia"><svg viewBox="0 0 1070 366" role="img" aria-label="The operating system starts the Supervisor, and the Supervisor starts the programs in order. The programs send their heartbeat to a multicast group, and the Supervisor listens to the group.">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--ok)"/></marker>
+<marker id="ad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--dom)"/></marker></defs>
+<rect class="box" x="10" y="92" width="160" height="66" rx="10"/><text class="b c" x="90" y="120">Operating system</text><text class="m c" x="90" y="141">service manager</text>
+<path class="ln" d="M170 125H268" marker-end="url(#a)"/><text class="m c" x="219" y="115">starts first</text><text class="m c" x="219" y="145">gets it up</text><text class="m c" x="219" y="161">after a crash</text>
+<rect class="box info" x="270" y="60" width="200" height="190" rx="12"/><text class="b c" x="370" y="90">Supervisor</text>
+<text class="c" x="370" y="124">order, dependencies</text><text class="c" x="370" y="150">health checks</text><text class="c" x="370" y="176">restarts</text><text class="c" x="370" y="202">log and status</text>
+<rect class="box" x="10" y="282" width="160" height="54" rx="10"/><text class="b c" x="90" y="314">supervisor.ini</text>
+<path class="ln" d="M170 309H310V252" marker-end="url(#a)"/><text class="m c" x="236" y="329">read at start-up</text>
+<path class="ln info" d="M470 84H960"/><text class="c" x="520" y="72">starts,</text><text class="c" x="520" y="104">stops</text>
+<path class="ln" d="M632 84V122" marker-end="url(#a)"/><path class="ln" d="M800 84V122" marker-end="url(#a)"/><path class="ln" d="M960 84V122" marker-end="url(#a)"/>
+<text class="b" x="642" y="110">1</text><text class="b" x="810" y="110">2</text><text class="b" x="970" y="110">3</text>
+<rect class="box" x="570" y="124" width="124" height="54" rx="10"/><text class="b c" x="632" y="156">SensorHub</text>
+<rect class="box" x="738" y="124" width="124" height="54" rx="10"/><text class="b c" x="800" y="156">Tracker</text>
+<rect class="box" x="898" y="124" width="124" height="54" rx="10"/><text class="b c" x="960" y="156">Recorder</text>
+<path class="ln dom" d="M738 151H696" marker-end="url(#ad)"/><text class="c fdom" x="716" y="200">depends</text><path class="ln dom" d="M716 186V155" stroke-dasharray="3 3"/>
+<text class="m c" x="960" y="42">independent</text><path class="ln" d="M960 48V78" stroke-dasharray="3 3"/>
+<path class="ln ok" d="M632 178V272" marker-end="url(#ag)"/><path class="ln ok" d="M800 178V272" marker-end="url(#ag)"/><path class="ln ok" d="M960 178V272" marker-end="url(#ag)"/><text class="fok" x="810" y="232">beats</text>
+<rect class="box ok" x="570" y="274" width="452" height="76" rx="12"/><text class="b" x="586" y="300">Multicast group</text><text class="m e" x="1006" y="300">in the machine and network</text>
+<text x="586" y="330">HealthMessage: who I am, ready or not, health, mode, sequence</text>
+<path class="ln ok" d="M570 312H420V252" marker-end="url(#ag)"/><text class="fok c" x="496" y="332">listens every 100 ms</text>
+</svg></div><figcaption>The order 1, 2, 3 is the order in the settings file. Tracker does not start before SensorHub is ready; Recorder is not affected by how the two turn out.</figcaption></figure>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">In a system of several programs one can crash, one can hang, one can come up before the other. A start-up script notices none of this.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ start-up script</span><span>starts and forgets</span></div>
+<pre>./SensorHub &amp;
+sleep 3          # ready by now, we hope
+./Tracker &amp;
+# if Tracker hangs: nobody knows</pre></div>
+    <div class="good"><div class="codehead"><span>✓ supervisor.ini</span><span>waits, watches, restarts</span></div>
+<pre>[app.SensorHub]
+Path = /opt/sys/SensorHub
+
+[app.Tracker]
+Path      = /opt/sys/Tracker
+DependsOn = SensorHub</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <p class="sub">One job per tab. The commands can be copied as they are.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Build</button><button>Write the settings file</button><button>Check and run</button><button>Look at the status</button><button>Prepare a program</button><button>Start at boot</button><button>Stop</button></div>
+    <div class="tab on">
+<pre># In the Supervisor repository. No path is needed if RtFramework is in the folder beside it.
+cmake -S Src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRTFRAMEWORK_DIR=/path/RtFramework
+cmake --build build
+# The program built: build/Supervisor/Supervisor</pre></div>
+    <div class="tab">
+<pre># The shortest file: two required settings and one program
+[supervisor]
+SystemId    = 1
+StateFolder = /var/lib/supervisor
+
+[app.Tracker]
+Path = /opt/sys/Tracker</pre>
+      <p class="sub">Every setting you leave out has a default. All of them are in <a href="#settings">Settings</a>.</p></div>
+    <div class="tab">
+<pre>Supervisor --check supervisor.ini    # only checks, writes all errors with line numbers
+Supervisor supervisor.ini            # starts and watches the programs</pre>
+      <div class="card" style="overflow:auto;margin-top:12px"><table class="tbl">
+        <thead><tr><th>Exit code</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>0</code></td><td>Ended without problems.</td></tr>
+          <tr><td><code>1</code></td><td>The settings file is wrong or could not be read. No program was started.</td></tr>
+          <tr><td><code>2</code></td><td>The command was written wrong.</td></tr>
+          <tr><td><code>3</code></td><td>It could not run; for example, another Supervisor with the same <code>SystemId</code> is running. For <code>--status</code>: no status came from the Supervisor or from one of the programs.</td></tr>
+        </tbody></table></div></div>
+    <div class="tab">
+<pre>Supervisor --status supervisor.ini</pre>
+<pre style="margin-top:12px">system 1: 2 programs
+PROGRAM                          STATE        HEALTH    MODE                 PROCESS     RESTARTS
+Sensor                           running      healthy   3 Operational        20922       0
+Tracker                          running      healthy   3 Operational        20928       1</pre>
+      <p class="sub">Used on the same machine and with the same file as the running Supervisor. It only listens and changes nothing.</p></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/ext/supervision/HealthClient.h&gt;
+#include &lt;rt/os/StopSignal.h&gt;
+using namespace rt::ext::supervision;
+using namespace rt::literals;
+
+static HealthClient health;                         // about 2 KB: not a local variable
+static rt::os::StopSignal stop;                     // the request to stop arrives here
+
+RT_TRY(stop.StartUp());
+RT_TRY(health.StartUp({.ApplicationName = "Tracker"}));
+RT_TRY_ASSIGN(const Checkpoint cycle, health.AddCheckpoint("Cycle", 500_ms));
+
+health.ReportReady();                               // the programs that depend on it start now
+
+while (!stop.TryWaitFor(20_ms))
+{
+    DoOneCycle();
+    cycle.Touch();                                  // "the loop turns"
+}
+health.ShutDown();                                  // last</pre>
+      <p class="sub">Details: <a href="../../rtframework/en/HealthClient.html">HealthClient</a>. A program that does not use the framework can send the same messages itself: <a href="../../rtframework/en/SupervisionProtocol.html">the supervision protocol</a>. For a program that sends no messages at all, write <code>Health = ProcessOnly</code> in the settings file.</p></div>
+    <div class="tab">
+<pre># Linux, systemd. The service file is in the repository: Deploy/supervisor.service
+sudo install -D build/Supervisor/Supervisor /opt/supervisor/Supervisor
+sudo install -D -m 644 supervisor.ini /etc/supervisor/supervisor.ini
+sudo install -m 644 Deploy/supervisor.service /etc/systemd/system/supervisor.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now supervisor
+
+journalctl -u supervisor -f          # follow the log</pre>
+      <p class="sub">If you write your own service file, <code>KillMode=process</code> is a must. Without it systemd closes all programs too when the Supervisor crashes.</p></div>
+    <div class="tab">
+<pre>sudo systemctl stop supervisor       # if it runs as a service
+# If it runs in a terminal: Ctrl+C</pre>
+      <p class="sub">The programs are closed one by one, in the reverse of the start order. A program that does not follow the request to stop within <code>StopTimeout</code> is ended by force.</p></div>
+  </div>
+  <div class="tip"><b>✓</b><span>After a change to the settings file, first <code>--check</code>, then restart. The Supervisor reads the file only at start-up.</span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · TRY THE RULES</div>
+  <h2>Choose a scenario</h2>
+  <p class="sub">Change the dependencies and the rules. The 40 seconds below are worked out again at every change.</p>
+<div class="card">
+<div class="controls"><div class="seg" id="scen"></div></div>
+<div id="lanes"></div>
+<div class="axis"><span>0 s</span><span>10</span><span>20</span><span>30</span><span>40 s</span></div>
+<div class="legend"><span class="s-wait">Waiting for its turn</span><span class="s-start">Starting</span><span class="s-run">Running</span><span class="s-hung">Hung / being closed</span><span class="s-back">Waiting before a retry</span><span class="s-fail">Given up</span><span class="s-block">Blocked</span></div>
+<div class="knobs">
+<label for="kDelay">First delay: <output id="oDelay"></output><input type="range" id="kDelay" min="0.5" max="5" step="0.5" value="1"></label>
+<label for="kMax">Retries at most: <output id="oMax"></output><input type="range" id="kMax" min="0" max="6" step="1" value="3"></label>
+<label for="kHb">Heartbeat limit: <output id="oHb"></output><input type="range" id="kHb" min="0.5" max="6" step="0.5" value="2"></label>
+<label for="kDep" class="chk"><input type="checkbox" id="kDep"><span>Restart a program too when what it depends on falls</span></label>
+</div>
+<ul class="log" id="log" tabindex="0" aria-label="Log of events"></ul>
+</div>
+<div class="note"><b>ℹ</b><span>The model is simplified: the program names and times are examples, and SensorHub and Tracker count as critical. The delay doubles at every retry, closing takes 1 s, the count of a program that runs 10 s without problems starts again from zero, and the system row shows only the overall health.</span></div>
+
+</section>
+
+<section id="life">
+  <div class="eyebrow">04 · LIFE CYCLE</div>
+  <h2>Every program has a state</h2>
+  <p class="sub">Every 100 ms the Supervisor looks at the processes and the beats that arrived, changes the state and logs it.</p>
+<div class="grid g3">
+  <div class="card"><h3>Dependencies are written by name</h3><p><code>DependsOn = SensorHub</code>. A program can depend on several others. Putting a new program in between does not break the chain.</p></div>
+  <div class="card"><h3>There are two ways to be ready</h3><p><code>Reported</code>: the program itself says "I am ready" when its start-up is done. <code>Alive</code>: the process counts as ready once it has stayed up for a certain time; for programs you cannot change.</p></div>
+  <div class="card"><h3>The independent ones are not held up</h3><p>An independent program starts once the first attempt of the one before it has an outcome. A dependent one waits until the other is ready.</p></div>
+</div>
+<figure><div class="dia"><svg viewBox="0 0 1040 462" role="img" aria-label="Life cycle of a program. The states Waiting, Blocked, Backoff, Finished, GivenUp in the mode Stopped; Starting, Healthy, Degraded, Failed, Stopping in the mode Running; and the transitions between them">
+<rect x="8" y="8" width="424" height="446" rx="14" fill="none" stroke="var(--line)" stroke-width="2"/><text class="b" x="24" y="34">Stopped</text><text class="m" x="24" y="444">no process</text>
+<rect x="592" y="8" width="440" height="446" rx="14" fill="none" stroke="var(--ok)" stroke-width="2"/><text class="b" x="608" y="34">Running</text><text class="m" x="608" y="444">process exists</text>
+<rect class="box" x="280" y="60" width="130" height="48" rx="10"/><text class="b c" x="345" y="89">Waiting</text>
+<rect class="box dom" x="40" y="60" width="130" height="48" rx="10"/><text class="b c" x="105" y="89">Blocked</text>
+<rect class="box busy" x="280" y="190" width="130" height="48" rx="10"/><text class="b c" x="345" y="219">Backoff</text>
+<rect class="box" x="280" y="280" width="130" height="48" rx="10"/><text class="b c" x="345" y="309">Finished</text>
+<rect class="box err" x="280" y="370" width="130" height="48" rx="10"/><text class="b c" x="345" y="399">GivenUp</text>
+<rect class="box info" x="620" y="48" width="130" height="48" rx="10"/><text class="b c" x="685" y="77">Starting</text>
+<rect x="846" y="34" width="168" height="244" rx="12" fill="none" stroke="var(--muted)" stroke-dasharray="4 4"/>
+<rect class="box ok" x="865" y="48" width="130" height="48" rx="10"/><text class="b c" x="930" y="77">Healthy</text>
+<rect class="box busy" x="865" y="132" width="130" height="48" rx="10"/><text class="b c" x="930" y="161">Degraded</text>
+<rect class="box err" x="865" y="216" width="130" height="48" rx="10"/><text class="b c" x="930" y="245">Failed</text>
+<path class="ln" d="M930 98V130" marker-start="url(#a)" marker-end="url(#a)"/><path class="ln" d="M930 182V214" marker-start="url(#a)" marker-end="url(#a)"/>
+<rect class="box" x="620" y="346" width="130" height="48" rx="10"/><text class="b c" x="685" y="375">Stopping</text>
+<path class="ln" d="M410 74H618" marker-end="url(#a)"/><text class="c" x="512" y="48">its turn has come,</text><text class="c" x="512" y="65">dependency is ready</text>
+<path class="ln" d="M750 72H844" marker-end="url(#a)"/><text class="c" x="797" y="63">ready</text>
+<path class="ln" d="M685 96V344" marker-end="url(#a)"/><text x="693" y="214">not ready</text><text x="693" y="231">in time</text>
+<path class="ln" d="M930 278V370H752" marker-end="url(#a)"/><text class="e" x="920" y="308">beats stopped,</text><text class="e" x="920" y="325">stop requested, or</text><text class="e" x="920" y="342">restart wanted</text>
+<path class="ln" d="M592 304H562M562 98V394"/><path class="ln" d="M562 98H412" marker-end="url(#a)"/><path class="ln" d="M562 214H412" marker-end="url(#a)"/><path class="ln" d="M562 304H412" marker-end="url(#a)"/><path class="ln" d="M562 394H412" marker-end="url(#a)"/>
+<text class="c" x="490" y="117">we closed it</text><text class="c" x="490" y="206">retries left</text><text class="c" x="490" y="296">its work is done</text><text class="c" x="490" y="386">no retries left</text>
+<text class="b c" x="512" y="428">process ended</text>
+<path class="ln" d="M345 190V110" marker-end="url(#a)"/><text x="353" y="154">delay</text><text x="353" y="171">is over</text>
+<path class="ln" d="M280 74H172" marker-end="url(#a)"/><text class="c" x="226" y="64">blocked</text><path class="ln" d="M170 94H278" marker-end="url(#a)"/><text class="c" x="226" y="114">cleared</text>
+
+</svg></div><figcaption>In whichever state the process ends, it goes back to the mode <code>Stopped</code>; four conditions, looked at in order, decide where it arrives. When the delay is over the program is not started directly: the dependencies are looked at again first.</figcaption></figure>
+  <h3 class="part">What the states mean</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>State (log)</th><th><code>--status</code></th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>Waiting</code></td><td>not started</td><td>Waits for its turn to start or for its dependency.</td></tr>
+      <tr><td><code>Starting</code></td><td>starting</td><td>The process is up and is expected to say "I am ready".</td></tr>
+      <tr><td><code>Healthy</code>, <code>Degraded</code>, <code>Failed</code></td><td>running</td><td>Ready. The three are the health level that the program itself reports. If a checkpoint falls silent, <code>stalled</code> is shown.</td></tr>
+      <tr><td><code>Stopping</code></td><td>stopping</td><td>It has been asked to stop.</td></tr>
+      <tr><td><code>Backoff</code></td><td>not started</td><td>Waits before the restart.</td></tr>
+      <tr><td><code>Finished</code></td><td>finished</td><td>Closed with code 0, its work is done.</td></tr>
+      <tr><td><code>GivenUp</code></td><td>given up</td><td>No retries left.</td></tr>
+      <tr><td><code>Blocked</code></td><td>not started</td><td>A program it depends on was given up.</td></tr>
+    </tbody></table></div>
+
+  <h3 class="part">What happens when?</h3>
+  <p class="sub">Choose an event. The settings have their default values.</p>
+  <div class="card">
+    <div class="controls" id="cases"></div>
+    <div class="flow" id="flow" aria-live="polite"></div>
+    <p class="sub" id="caseText" style="margin:10px 0 0"></p>
+  </div>
+
+  <h3 class="part">The health of the whole system</h3>
+  <p class="sub">Worked out from the states of the programs, logged and published.</p>
+<div class="card" style="overflow:auto"><table class="tbl stack"><thead><tr><th>Health</th><th>When</th></tr></thead><tbody>
+<tr><td><code>Failed</code></td><td>A program with <code>Critical = yes</code> in the settings file is <code>GivenUp</code> or <code>Blocked</code></td></tr>
+<tr><td><code>Degraded</code></td><td>A program that is not critical is <code>GivenUp</code> or <code>Blocked</code>; or a program is being retried</td></tr>
+<tr><td><code>Healthy</code></td><td>In all other cases</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="health">
+  <div class="eyebrow">05 · HEALTH</div>
+  <h2>How is a hung program noticed?</h2>
+  <p class="sub">A crashed program is reported by the operating system. The hard case is the one that looks alive but does no work. A heartbeat sent by a separate thread cannot catch it on its own.</p>
+<div class="grid g2">
+<figure><div class="dia sm"><svg viewBox="0 0 500 220" role="img" aria-label="The wrong way: the worker thread hangs, the separate heartbeat thread keeps beating, and the Supervisor thinks all is healthy">
+<text class="b ferr" x="10" y="22">Not enough: a separate heartbeat thread</text>
+<rect class="box err" x="10" y="42" width="170" height="56" rx="10"/><text class="b c" x="95" y="66">Worker thread</text><text class="ferr c" x="95" y="86">locked up</text>
+<rect class="box" x="10" y="140" width="170" height="56" rx="10"/><text class="b c" x="95" y="164">Heartbeat thread</text><text class="m c" x="95" y="184">knows nothing</text>
+<path class="ln" d="M180 168H328" marker-end="url(#a)"/><text class="c" x="254" y="158">keeps beating</text>
+<rect class="box" x="330" y="140" width="160" height="56" rx="10"/><text class="b c" x="410" y="164">Supervisor</text><text class="ferr c" x="410" y="184">thinks "healthy"</text></svg></div></figure>
+<figure><div class="dia sm"><svg viewBox="0 0 500 220" role="img" aria-label="The recommended way: the worker thread touches a checkpoint, and HealthClient tells the Supervisor the name of the point that hangs">
+<text class="b fok" x="10" y="22">The Supervisor's way: checkpoints</text>
+<rect class="box err" x="10" y="42" width="170" height="56" rx="10"/><text class="b c" x="95" y="66">Worker thread</text><text class="ferr c" x="95" y="86">locked up</text>
+<path class="ln err" d="M95 98V138" stroke-dasharray="4 4" marker-end="url(#a)"/><text x="105" y="123">no more touches</text>
+<rect class="box" x="10" y="140" width="170" height="56" rx="10"/><text class="b c" x="95" y="164">HealthClient</text><text class="m c" x="95" y="184">measures silence</text>
+<path class="ln ok" d="M180 168H328" marker-end="url(#a)"/><text class="c" x="254" y="158">"Cycle hangs"</text>
+<rect class="box ok" x="330" y="140" width="160" height="56" rx="10"/><text class="b c" x="410" y="164">Supervisor</text><text class="fok c" x="410" y="184">knows where it is</text></svg></div></figure>
+</div>
+<div class="card" style="overflow:auto"><table class="tbl stack"><thead><tr><th>Check</th><th>What it catches</th><th>What the program must do</th></tr></thead><tbody>
+<tr><td>Is the process alive</td><td data-h="What it catches">A crash, an unexpected exit. The exit code or the signal is written to the log.</td><td data-h="What the program must do">Nothing; works for every program</td></tr>
+<tr><td>Heartbeat and checkpoints</td><td data-h="What it catches">A deadlock, an endless loop, an Active Object that handles no messages. Which point fell silent is written to the log too.</td><td data-h="What the program must do">Add a <code>HealthClient</code>; one touch in every watched thread</td></tr>
+<tr><td>The health it reports itself</td><td data-h="What it catches">Runs but is faulty: <code>Degraded</code>, <code>Failed</code>. Logged and published; no restart.</td><td data-h="What the program must do">Optional; a program that uses SysMode passes on <code>GetStatus().Health</code></td></tr>
+</tbody></table></div>
+  <h3 class="part">One message, two paths</h3>
+  <p class="sub">Every 200 ms a program makes one health message and sends it over two paths. Decisions are taken from the copy inside the machine; the copy on the network is for watching. Whoever writes the program does not see this: <code>HealthClient</code> is started once.</p>
+<figure><div class="dia"><svg viewBox="0 0 1040 250" role="img" aria-label="The health message of a program goes to the Supervisor over the path inside the machine and to other platforms over the network">
+<rect x="8" y="8" width="640" height="234" rx="14" fill="none" stroke="var(--line)" stroke-width="2"/><text class="m" x="24" y="32">this machine</text>
+<rect class="box" x="40" y="86" width="200" height="78" rx="12"/><text class="b c" x="140" y="119">Program</text><text class="m c" x="140" y="142">makes one message</text>
+<rect class="box ok" x="430" y="42" width="196" height="78" rx="12"/><text class="b c" x="528" y="75">Supervisor</text><text class="fok c" x="528" y="98">decides</text>
+<rect class="box info" x="820" y="146" width="200" height="78" rx="12"/><text class="b c" x="920" y="179">Other platforms</text><text class="m c" x="920" y="202">only watch</text>
+<path class="ln ok" d="M240 104H335V81H428" marker-end="url(#a)"/><text class="b c" x="335" y="62">1. inside the machine</text>
+<path class="ln" d="M240 146H335V185H818" marker-end="url(#a)"/><text class="b c" x="480" y="174">2. over the network</text><text class="m c" x="480" y="206">same message, same multicast address</text>
+</svg></div><figcaption>If the network is cut, only path 2 stops. The Supervisor goes on watching and repairing the programs.</figcaption></figure>
+<div class="card" style="overflow:auto"><table class="tbl stack"><thead><tr><th>What happened</th><th>What the Supervisor does</th><th>What another platform shows</th></tr></thead><tbody>
+<tr><td>All is well</td><td data-h="What the Supervisor does">Watches</td><td data-h="What another platform shows">Running</td></tr>
+<tr><td>A program hung or crashed</td><td data-h="What the Supervisor does">Restarts it by the rules</td><td data-h="What another platform shows">That program is being restarted</td></tr>
+<tr><td>The network was cut</td><td data-h="What the Supervisor does">Restarts nothing, goes on watching</td><td data-h="What another platform shows">No connection to the machine; it does not say "the program crashed"</td></tr>
+<tr><td>The machine went off</td><td data-h="What the Supervisor does">Not running</td><td data-h="What another platform shows">No connection to the machine</td></tr>
+</tbody></table></div>
+  <h3 class="part">A program without RtFramework can take part too</h3>
+  <p class="sub">It only has to follow the message rules. The definition byte by byte and an example in C: <a href="../../rtframework/en/SupervisionProtocol.html">the supervision protocol</a>.</p>
+<div class="card" style="overflow:auto"><table class="tbl stack"><thead><tr><th>Rule</th><th>What the program does</th></tr></thead><tbody>
+<tr><td>Learn who you are</td><td>Reads the environment variables at start-up: system id, program name, <code>LaunchId</code>, group address, beat period</td></tr>
+<tr><td>Beat</td><td>Sends one <code>HealthMessage</code> per period; the sequence number always rises. If its work hangs, it says so in the message</td></tr>
+<tr><td>Say that you are ready</td><td>Marks the "ready" field of the message when its start-up is done</td></tr>
+<tr><td>Follow the request to stop</td><td>Closes cleanly when <code>StopMessage</code> arrives; on POSIX, SIGTERM means the same</td></tr>
+<tr><td>Optional</td><td>Health level, mode, request for a restart</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="modes">
+  <div class="eyebrow">06 · MODES</div>
+  <h2>The Supervisor knows the modes but does not change them</h2>
+  <p class="sub">Every program manages its own mode and reports it in the health message. The Supervisor logs and publishes it. It does not start or stop programs because of a mode.</p>
+<figure><div class="dia"><svg viewBox="0 0 1040 210" role="img" aria-label="The program reports its mode to the Supervisor in the health message; the Supervisor writes it to the log and publishes it in the status message">
+<rect class="box" x="20" y="66" width="210" height="78" rx="12"/><text class="b c" x="125" y="99">Program</text><text class="m c" x="125" y="122">changes its own mode</text>
+<rect class="box ok" x="430" y="66" width="210" height="78" rx="12"/><text class="b c" x="535" y="99">Supervisor</text><text class="m c" x="535" y="122">keeps all the modes</text>
+<rect class="box" x="810" y="14" width="210" height="70" rx="12"/><text class="b c" x="915" y="44">Log</text><text class="m c" x="915" y="66">every change of mode</text>
+<rect class="box info" x="810" y="126" width="210" height="70" rx="12"/><text class="b c" x="915" y="156">Status message</text><text class="m c" x="915" y="178">display, other platforms</text>
+<path class="ln ok" d="M230 105H428" marker-end="url(#a)"/><text class="c" x="330" y="94">mode in the health message</text>
+<path class="ln" d="M640 105H725V49H808" marker-end="url(#a)"/><path class="ln" d="M725 105V161H808" marker-end="url(#a)"/>
+</svg></div><figcaption>A line of the log: <code>Tracker: mode 3 Operational</code>. There is no command that sends a mode back to the program.</figcaption></figure>
+  <h3 class="part">Common mode numbers</h3>
+  <p class="sub">If the programs use the same numbers with the same meaning, logs and displays are easy to read. The project's own modes are between 8 and 254; 0 is not valid. A new mode is reported within 200 ms at the latest.</p>
+<div class="card" style="overflow:auto"><table class="tbl stack"><thead><tr><th>No</th><th>Mode</th><th>Meaning</th></tr></thead><tbody>
+<tr><td>1</td><td><code>Startup</code></td><td>Starting up, making its connections</td></tr>
+<tr><td>2</td><td><code>Standby</code></td><td>Idle, ready and waiting</td></tr>
+<tr><td>3</td><td><code>Operational</code></td><td>Doing its real work</td></tr>
+<tr><td>4</td><td><code>Maintenance</code></td><td>Being set up or updated</td></tr>
+<tr><td>5</td><td><code>Test</code></td><td>Entered by command; the system tests itself or the hardware and does not do its real work</td></tr>
+<tr><td>6</td><td><code>Sanitize</code></td><td>Erases first the keys, then the remaining sensitive data; stays idle when done</td></tr>
+<tr><td>7</td><td><code>Shutdown</code></td><td>Saving its data and closing</td></tr>
+</tbody></table></div>
+  <h3 class="part">Three things a program that erases data must watch</h3>
+<div class="grid g3">
+  <div class="card"><h3>The loop must turn while erasing</h3><p>If the checkpoint falls silent during a long erase, the Supervisor takes the program for hung and closes it in the middle of the erase. Erase piece by piece and call <code>Touch()</code> at each piece. The same goes for long tests.</p></div>
+  <div class="card"><h3>Closing needs enough time</h3><p>If data is erased on shutdown, <code>StopTimeout</code> must be long enough for the erase. When the time is over, the program is ended by force.</p></div>
+  <div class="card"><h3>A half-done erase must be remembered</h3><p>If a program crashes while erasing, the Supervisor restarts it but does not tell it to go on erasing. The program has to remember that itself.</p></div>
+</div>
+</section>
+
+<section id="restart">
+  <div class="eyebrow">07 · RESTART</div>
+  <h2>How does a fallen program get up again?</h2>
+  <p class="sub">A crash, a hang and the program's own request follow the same rules: wait, restart, give up when no retries are left.</p>
+  <h3 class="part">How long do the retries take?</h3>
+  <p class="sub">Each delay is <code>RestartBackoff</code> times the one before and never exceeds <code>RestartDelayMax</code>.</p>
+  <div class="card">
+    <div class="fields">
+      <label>RestartDelay (s)<input id="d" type="number" min="0.001" step="0.5" value="1"></label>
+      <label>RestartBackoff<input id="b" type="number" min="1" max="10" value="2"></label>
+      <label>RestartDelayMax (s)<input id="m" type="number" min="0.001" value="30"></label>
+      <label>MaxRetries<input id="n" type="number" min="0" max="1000" value="5"></label>
+    </div>
+    <div class="out" style="margin-top:14px"><div class="orow"><span>delays</span><b id="delays"></b></div><div class="orow"><span>sum of the delays</span><b id="total"></b></div></div>
+  </div>
+
+  <h3 class="part">A program can say "restart me"</h3>
+  <p class="sub">A program that sees it cannot recover asks for it and gives the reason: <code>health.RequestRestart("GPU does not answer")</code>. It can ask only for itself.</p>
+<figure><div class="dia"><svg viewBox="0 0 1040 120" role="img" aria-label="The steps request, clean stop, delay and restart">
+<rect class="box err" x="10" y="26" width="200" height="68" rx="12"/><text class="b c" x="110" y="55">Program asks</text><text class="m c" x="110" y="77">reason goes to the log</text>
+<rect class="box" x="283" y="26" width="200" height="68" rx="12"/><text class="b c" x="383" y="55">Clean stop</text><text class="m c" x="383" y="77">by force if time runs out</text>
+<rect class="box busy" x="556" y="26" width="200" height="68" rx="12"/><text class="b c" x="656" y="55">Delay</text><text class="m c" x="656" y="77">uses up a retry</text>
+<rect class="box ok" x="829" y="26" width="200" height="68" rx="12"/><text class="b c" x="929" y="55">Restart</text><text class="m c" x="929" y="77">program learns the reason</text>
+<path class="ln" d="M210 60H281" marker-end="url(#a)"/><path class="ln" d="M483 60H554" marker-end="url(#a)"/><path class="ln" d="M756 60H827" marker-end="url(#a)"/>
+</svg></div><figcaption>The request counts like a crash: the same delay, the same retries. When none are left it becomes <code>GivenUp</code>, so no fast loop can arise.</figcaption></figure>
+  <h3 class="part">If a critical program cannot be saved</h3>
+  <p class="sub">When no retries are left, <code>OnGiveUp</code> is applied. It can be written only for a program with <code>Critical = yes</code>. If you want it applied at the first crash, write <code>MaxRetries = 0</code>.</p>
+<div class="card" style="overflow:auto"><table class="tbl stack"><thead><tr><th><code>OnGiveUp</code></th><th>What happens</th><th>When it fits</th></tr></thead><tbody>
+<tr><td><code>Continue</code></td><td data-h="What happens">That program stays closed, the others run; the health is <code>Failed</code></td><td data-h="When it fits">When running with a part missing is better than stopping</td></tr>
+<tr><td><code>StopAll</code></td><td data-h="What happens">All programs are closed in reverse order; the Supervisor stays up and publishes the status</td><td data-h="When it fits">When running with a part missing is dangerous</td></tr>
+<tr><td><code>RestartAll</code></td><td data-h="What happens">All programs are closed and started again in order</td><td data-h="When it fits">When the problem is in the state the programs share</td></tr>
+<tr><td><code>Reboot</code> <span class="soon">NOT YET</span></td><td data-h="What happens">The programs are closed and the machine is restarted</td><td data-h="When it fits">When the problem is in a driver or the hardware</td></tr>
+</tbody></table></div>
+  <div class="note"><b>ℹ</b><span><code>RestartAll</code> does not loop forever: it is applied at most <code>MaxSystemRestarts</code> (3) times, after that it behaves like <code>Continue</code>. The count is kept on disk; it returns to zero when the system has run for 10 minutes without problems.</span></div>
+  <h3 class="part">If the Supervisor crashes, the programs go on running</h3>
+<figure><div class="dia"><svg viewBox="0 0 1040 120" role="img" aria-label="The Supervisor crashes, the program logs an error and works on, the operating system starts the Supervisor, and the Supervisor adopts the running programs">
+<rect class="box err" x="10" y="26" width="200" height="68" rx="12"/><text class="b c" x="110" y="55">Supervisor crashes</text><text class="m c" x="110" y="77">programs not affected</text>
+<rect class="box busy" x="283" y="26" width="200" height="68" rx="12"/><text class="b c" x="383" y="55">Program logs it</text><text class="m c" x="383" y="77">as an error, and works on</text>
+<rect class="box info" x="556" y="26" width="200" height="68" rx="12"/><text class="b c" x="656" y="55">Supervisor comes up</text><text class="m c" x="656" y="77">started by the OS</text>
+<rect class="box ok" x="829" y="26" width="200" height="68" rx="12"/><text class="b c" x="929" y="55">Adopts the programs</text><text class="m c" x="929" y="77">program logs "it is back"</text>
+<path class="ln" d="M210 60H281" marker-end="url(#a)"/><path class="ln" d="M483 60H554" marker-end="url(#a)"/><path class="ln" d="M756 60H827" marker-end="url(#a)"/>
+</svg></div><figcaption>A program that hears nothing from the Supervisor for 5 seconds logs this as an error, once per outage. If the Supervisor comes back sooner, the program notices that too and logs it.</figcaption></figure>
+<div class="grid g3">
+  <div class="card"><h3>How does a program know?</h3><p>The Supervisor sends every program a status message once a second. If none comes for 5 seconds, <code>HealthClient</code> logs an error once. The program can also look for itself with <code>IsSupervisorLost()</code>.</p></div>
+  <div class="card"><h3>What does the new Supervisor do?</h3><p>First it listens for 1.2 seconds. It takes over the running programs as they are and starts only the missing ones. The process ids and retry counts are in the file <code>supervisor-state.ini</code> in <code>StateFolder</code>.</p></div>
+  <div class="card"><h3>The exit code may be unknown</h3><p>If an adopted program ends later, its exit code cannot be read on Linux. The exit then counts as a failure and the program is restarted.</p></div>
+</div>
+</section>
+
+<section id="settings">
+  <div class="eyebrow">08 · SETTINGS</div>
+  <h2>supervisor.ini</h2>
+  <p class="sub"><code>[supervisor]</code> holds the settings of the machine, <code>[app.Name]</code> those of one program. <code>[defaults]</code> changes the default for all programs; the program's own section goes before everything else.</p>
+  <div class="grid g2">
+    <div class="note"><b>ℹ</b><span>The order in the file is the start order. Times are written with a unit: <code>500ms</code>, <code>2s</code>, <code>1min</code>.</span></div>
+    <div class="warn"><b>⚠</b><span>A comment stands on a line of its own (<code>#</code> or <code>;</code>). A comment written after a value counts as part of the value.</span></div>
+  </div>
+  <h3 class="part"><code>[supervisor]</code></h3>
+  <div class="card" style="overflow:auto"><table class="tbl keys"><thead><tr><th>Key</th><th>If left out</th><th>Allowed values</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>SystemId</code></td><td><b>required</b></td><td>a number from 1 up</td><td>The id of this machine. It must differ on every machine in the same network.</td></tr>
+<tr><td><code>StateFolder</code></td><td><b>required</b></td><td>full path</td><td>What the Supervisor needs when it comes up again is kept here: process ids, retry counts.</td></tr>
+<tr><td><code>LogFolder</code></td><td>no log file is written</td><td>full path</td><td>The folder of the log files.</td></tr>
+<tr><td><code>MaxSystemRestarts</code></td><td><code>3</code></td><td>0 – 1000</td><td>How many times <code>OnGiveUp = RestartAll</code> is applied at most. After that it behaves like <code>Continue</code>.</td></tr>
+<tr><td><code>ScanPeriod</code></td><td><code>100ms</code></td><td>10ms – 1s</td><td>How often the Supervisor looks at the programs.</td></tr>
+<tr><td><code>Priority</code></td><td><code>32</code></td><td>0 – 32</td><td>The real-time priority of the Supervisor; it must be higher than that of the programs. 0 is normal priority. Without permission an error is logged and it runs at normal priority.</td></tr>
+<tr><td><code>HealthGroup</code></td><td><code>239.255.77.9:47110</code></td><td>multicast address and port</td><td>The address the health messages go to. It must be the same on all machines in the same network.</td></tr>
+<tr><td><code>HealthInterface</code></td><td>the operating system chooses</td><td>an IP address of this machine</td><td>The network card the messages leave from. Write it if the machine has more than one.</td></tr>
+<tr><td><code>HealthTtl</code></td><td><code>1</code></td><td>1 – 255</td><td>How many routers a message can pass. 1 means it stays in the same network.</td></tr>
+</tbody></table></div>
+  <h3 class="part"><code>[app.Name]</code>: only in the program's own section</h3>
+  <div class="card" style="overflow:auto"><table class="tbl keys"><thead><tr><th>Key</th><th>If left out</th><th>Allowed values</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>Path</code></td><td><b>required</b></td><td>full path</td><td>The file to run.</td></tr>
+<tr><td><code>Arguments</code></td><td>no arguments</td><td>at most 32 arguments</td><td>Separated by spaces. An argument with a space inside goes in double quotes.</td></tr>
+<tr><td><code>WorkingDirectory</code></td><td>that of the Supervisor</td><td>full path</td><td>The folder the program runs in.</td></tr>
+<tr><td><code>DependsOn</code></td><td>independent</td><td>names of programs above, separated by commas</td><td>This program is not started before the ones named are ready. A program that finished its work with code 0 counts as ready too.</td></tr>
+<tr><td><code>Critical</code></td><td><code>no</code></td><td><code>yes</code>, <code>no</code></td><td>With <code>yes</code>, losing this program makes the health of the whole system <code>Failed</code>.</td></tr>
+<tr><td><code>OnGiveUp</code></td><td><code>Continue</code></td><td><code>Continue</code>, <code>StopAll</code>, <code>RestartAll</code></td><td>What is done when no retries are left. Can be written only with <code>Critical = yes</code>. <code>Reboot</code> is not accepted yet.</td></tr>
+</tbody></table></div>
+  <h3 class="part">Readiness and health</h3>
+  <p class="sub">These and the ones in the next table can also be written in <code>[defaults]</code>.</p>
+  <div class="card" style="overflow:auto"><table class="tbl keys"><thead><tr><th>Key</th><th>If left out</th><th>Allowed values</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>Health</code></td><td><code>Heartbeat</code></td><td><code>Heartbeat</code>, <code>ProcessOnly</code></td><td><code>Heartbeat</code>: the program sends health messages, and a hang is noticed too. <code>ProcessOnly</code>: only whether it runs is looked at.</td></tr>
+<tr><td><code>HeartbeatTimeout</code></td><td><code>2s</code></td><td>600ms – 24h</td><td>If the messages stop for this long, the program counts as hung.</td></tr>
+<tr><td><code>ReadyWhen</code></td><td><code>Reported</code></td><td><code>Reported</code>, <code>Alive</code></td><td><code>Reported</code>: when the program says "I am ready". <code>Alive</code>: when it has stayed up for <code>AliveFor</code>.</td></tr>
+<tr><td><code>AliveFor</code></td><td><code>3s</code></td><td>1ms – 24h</td><td>The time for <code>ReadyWhen = Alive</code>.</td></tr>
+<tr><td><code>StartTimeout</code></td><td><code>10s</code></td><td>1ms – 24h</td><td>For <code>ReadyWhen = Reported</code>: a program that is not ready within this time counts as failed to start.</td></tr>
+</tbody></table></div>
+  <h3 class="part">Restarting and closing</h3>
+  <div class="card" style="overflow:auto"><table class="tbl keys"><thead><tr><th>Key</th><th>If left out</th><th>Allowed values</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>Restart</code></td><td><code>OnFailure</code></td><td><code>Never</code>, <code>OnFailure</code>, <code>Always</code></td><td><code>OnFailure</code>: a crash, a hang, an exit code other than 0 or the program's own request. <code>Always</code>: restarted even if it closes with code 0.</td></tr>
+<tr><td><code>RestartDelay</code></td><td><code>1s</code></td><td>1ms – 24h</td><td>The delay before the first retry.</td></tr>
+<tr><td><code>RestartBackoff</code></td><td><code>2</code></td><td>1 – 10</td><td>How many times the one before each delay is. With 1 it always stays the same.</td></tr>
+<tr><td><code>RestartDelayMax</code></td><td><code>30s</code></td><td>1ms – 24h</td><td>The upper limit of the delay. It cannot be shorter than <code>RestartDelay</code>.</td></tr>
+<tr><td><code>MaxRetries</code></td><td><code>5</code></td><td>0 – 1000</td><td>After this many retries the program is given up. With 0 it is given up at the first crash.</td></tr>
+<tr><td><code>ResetAfter</code></td><td><code>60s</code></td><td>0s – 24h</td><td>After running this long without problems the retry count returns to zero. With <code>0s</code> it never does.</td></tr>
+<tr><td><code>StopTimeout</code></td><td><code>5s</code></td><td>1ms – 24h</td><td>The time waited after the request to stop. When it is over, the program is ended by force.</td></tr>
+<tr><td><code>OnDependencyLost</code></td><td><code>KeepRunning</code></td><td><code>KeepRunning</code>, <code>Restart</code></td><td>If a program it depends on falls while running: go on running, or restart together with it.</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">09 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>The program must say "I am ready"</h3><p class="sub" style="margin:0">A program that does not call <code>ReportReady()</code> counts as failed to start when <code>StartTimeout</code> is over, and is closed. For a program that sends no messages, write <code>Health = ProcessOnly</code>.</p></div></div>
+    <div class="step"><div><h3>The program must follow the request to stop</h3><p class="sub" style="margin:0"><code>StopSignal</code> takes care of it. A program that does not follow is ended by force after <code>StopTimeout</code>, with its work half done.</p></div></div>
+    <div class="step"><div><h3>The program must not put itself in the background</h3><p class="sub" style="margin:0">If the process that was started ends at once, the Supervisor takes the program for closed. A program must run in the foreground and must not restart itself; if it needs to, it asks with <code>RequestRestart()</code>.</p></div></div>
+    <div class="step"><div><h3>A separate <code>SystemId</code> for every machine</h3><p class="sub" style="margin:0">A second Supervisor that uses the same number in the same network writes an error to the log. On the same machine the second Supervisor exits without starting any program.</p></div></div>
+    <div class="step"><div><h3>What others depend on stands higher up</h3><p class="sub" style="margin:0"><code>DependsOn</code> accepts only programs written earlier in the file. That way a circular dependency cannot be written.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">10 · REAL TIME</div>
+  <h2>How does it affect RT threads?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Call in the program</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Checkpoint::Touch()</code></td><td class="yes">✓</td><td>A single atomic increment. Can be called in every turn of the RT loop.</td></tr>
+      <tr><td><code>HealthClient::StartUp()</code>, <code>ShutDown()</code></td><td class="no">✗</td><td>Opens and closes a socket and a thread. Only at start-up and shutdown.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>The Supervisor's own thread runs at the highest RT level (<code>Priority = 32</code>); its work is very short. So an RT program in an endless loop cannot stop it. Keep the threads of the programs at level 31 at most. The programs do not inherit the Supervisor's priority.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">11 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why is it not enough to look at the process?</h3><div class="why"><p>A program whose main loop hangs still looks as if it runs. A checkpoint proves that the loop really turns, and puts the name of the place that hangs in the log.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does it wait between retries?</h3><div class="why"><p>Restarting without a pause a program that crashes as soon as it starts fills up the processor and the log. A growing delay gives a passing problem time to clear. When the program has run for 60 seconds without problems, the count returns to zero.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does a program go on running when its dependency falls?</h3><div class="why"><p>Most programs can connect again when the other side comes back. For a program that must restart together with it, write <code>OnDependencyLost = Restart</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a program that reports "Failed" not restarted?</h3><div class="why"><p>A program with a broken sensor, for example, is not cured by a restart. The program itself knows its health; if a restart would help, it asks for one with <code>RequestRestart()</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the Supervisor not change the modes?</h3><div class="why"><p>Every program manages and reports its own mode. The Supervisor knows, logs and publishes the mode; it gives no commands.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why UDP multicast and not shared memory?</h3><div class="why"><p>A Supervisor that comes up again recognizes the running programs by itself, and a display on another machine can listen to the same message. One lost message does not change the outcome: the limit is at least three beats. Because forged messages can come from the network, decisions look only at the copy inside the machine.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does a single thread take the decisions?</h3><div class="why"><p>Order, dependency and restart affect each other. When all of them are looked at in one place, two decisions cannot collide. The times do not depend on the system clock: the rules hold even if the clock is wrong at start-up or is corrected later.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why an INI file?</h3><div class="why"><p>It can be edited in the field without a special tool and can hold comments. The whole file is checked first and errors are written with their line numbers; a wrong file never brings up half a system.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Who watches the Supervisor?</h3><div class="why"><p>The operating system. On Linux, systemd starts a crashed Supervisor again after 1 second, and it takes over the running programs.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> <code>OnGiveUp = Reboot</code>, retrying a given-up program by command, reading the settings file again while running, running as a Windows service. The messages of the Supervisor are not signed: it is designed for a trusted network.</span></div>
+</section>
+
+<section id="trouble">
+  <div class="eyebrow">12 · PROBLEM SOLVING</div>
+  <h2>What to do when you see it in the log?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Log line or symptom</th><th>Cause</th><th>Solution</th></tr></thead>
+    <tbody>
+      <tr><td><code>Starting -&gt; Stopping (StartTimedOut)</code></td><td>The program did not say "I am ready" within <code>StartTimeout</code>.</td><td>Add the call to <code>ReportReady()</code>, make the time longer, or write <code>Health = ProcessOnly</code>.</td></tr>
+      <tr><td><code>checkpoint Cycle is silent</code></td><td>The loop of that checkpoint did not turn within its time.</td><td>Find the call that hangs in the loop. If the loop really is slow, give the checkpoint more time.</td></tr>
+      <tr><td><code>did not stop in time, ended by force</code></td><td>The program did not follow the request to stop.</td><td>Use <code>StopSignal</code> or increase <code>StopTimeout</code>.</td></tr>
+      <tr><td><code>cannot be started</code></td><td>The file cannot be run.</td><td>Check the path and the permission to execute.</td></tr>
+      <tr><td><code>SystemId … is used by another Supervisor too</code></td><td>There is a second Supervisor with the same number in the network or on this machine.</td><td>Give the machines different values of <code>SystemId</code>.</td></tr>
+      <tr><td><code>no real-time priority</code></td><td>The Supervisor has no permission for RT priority.</td><td>Run it as root or as a service that has <code>LimitRTPRIO</code>; if you do not want that, <code>Priority = 0</code>.</td></tr>
+      <tr><td><code>no way to the network</code></td><td>There is no network card, or the cable is not plugged in.</td><td>The programs are still watched. It clears by itself when the network comes.</td></tr>
+      <tr><td><code>-&gt; GivenUp (…)</code></td><td>No retries left.</td><td>Remove the cause given in the lines before, then stop and start the Supervisor. This closes and starts all programs.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">13 · EXAMPLE</div>
+  <h2>An example from start to finish</h2>
+  <p class="sub">Two programs: Sensor, and Tracker, which depends on it. At its first start Tracker hangs on purpose after one second. The Supervisor is expected to notice this and restart it.</p>
+  <div class="codehead"><span>Try it</span><span>in the Supervisor repository, after building</span></div>
+<pre>mkdir -p /tmp/demo
+cp build/Supervisor/Supervisor build/Supervisor/examples/ExampleApp Examples/demo.ini /tmp/demo/
+/tmp/demo/Supervisor /tmp/demo/demo.ini     # stop with Ctrl+C</pre>
+  <div class="codehead" style="margin-top:16px"><span>Examples/demo.ini</span><span>settings file</span></div>
+<pre># Two programs to try the Supervisor with: Tracker hangs once. How to run it is in the README.
+
+[supervisor]
+SystemId    = 1
+StateFolder = /tmp/demo/state
+
+[defaults]
+HeartbeatTimeout = 1s
+StopTimeout      = 1s
+
+[app.Sensor]
+Path     = /tmp/demo/ExampleApp
+Critical = yes
+
+[app.Tracker]
+Path      = /tmp/demo/ExampleApp
+Arguments = hang
+DependsOn = Sensor</pre>
+  <div class="codehead" style="margin-top:16px"><span>ExampleApp.cpp</span><span>both programs are this one</span></div>
+<pre class="hl">// A program the way the Supervisor likes it: it reports that it is ready and what it does, its main loop
+// proves that it still turns, and it ends when it is asked to. Started by hand it runs just the same.
+//
+//   ExampleApp            works until it is stopped
+//   ExampleApp hang       its loop hangs after a second, at the first start only: what the Supervisor is for
+
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/supervision/Checkpoint.h&gt;
+#include &lt;rt/ext/supervision/CommonMode.h&gt;
+#include &lt;rt/ext/supervision/HealthClient.h&gt;
+#include &lt;rt/os/StopSignal.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+using namespace rt::literals;
+using rt::ext::supervision::Checkpoint;
+using rt::ext::supervision::CommonMode;
+using rt::ext::supervision::GetCommonModeName;
+using rt::ext::supervision::HealthClient;
+
+namespace
+{
+
+constexpr rt::Duration TurnPeriod{20_ms};
+constexpr int HangingTurn{50};
+
+rt::Status Run(HealthClient&amp; health, bool isHanging)
+{
+    static rt::os::StopSignal stop{};
+    RT_TRY(stop.StartUp());
+    RT_TRY(health.StartUp({.ApplicationName = "ExampleApp"})); // the Supervisor's name for it takes its place
+
+    // The main loop turns every `TurnPeriod`; when it has not for 500 ms, it hangs.
+    RT_TRY_ASSIGN(const Checkpoint cycle, health.AddCheckpoint("Cycle", 500_ms));
+
+    health.ReportReady(); // now the programs that depend on this one are started
+    RT_TRY(health.SetMode(CommonMode::Operational, GetCommonModeName(CommonMode::Operational)));
+
+    for (int turn = 0; !stop.TryWaitFor(TurnPeriod); ++turn) // ends: SIGTERM, Ctrl+C or the Supervisor's request
+    {
+        cycle.Touch();
+        while (isHanging &amp;&amp; health.GetRestartCount() == 0 &amp;&amp; turn == HangingTurn) // never ends
+        {
+            rt::os::ThisThread::SleepFor(1_s);
+        }
+    }
+    return rt::Ok();
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    static HealthClient health{}; // static: too big for the stack
+    const bool isHanging{argc &gt; 1 &amp;&amp; rt::StringView{argv[1]} == "hang"};
+    const rt::Status result{Run(health, isHanging)};
+    health.ShutDown(); // last: the beats go on while the program ends
+    return result.IsOk() ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>a real run; date and component name left out</span></div>
+<pre>23:17:39.659 INFO    system 1: 2 programs
+23:17:40.860 INFO    Sensor: started, process 20922
+23:17:40.860 INFO    Sensor: Waiting -&gt; Starting (Launch)
+23:17:40.959 INFO    Sensor: Starting -&gt; Healthy (Ready)
+23:17:40.959 INFO    Sensor: mode 3 Operational
+23:17:40.960 INFO    Tracker: started, process 20924
+23:17:40.960 INFO    Tracker: Waiting -&gt; Starting (Launch)
+23:17:41.059 INFO    Tracker: Starting -&gt; Healthy (Ready)
+23:17:41.059 INFO    Tracker: mode 3 Operational
+23:17:42.859 WARNING Tracker: checkpoint Cycle is silent
+23:17:43.759 WARNING Tracker: Healthy -&gt; Stopping (HeartbeatLost)
+23:17:43.759 INFO    system: Healthy -&gt; Degraded
+23:17:44.859 WARNING Tracker: did not stop in time, ended by force
+23:17:44.959 INFO    Tracker: ended: no beat, silent: Cycle
+23:17:44.959 WARNING Tracker: Stopping -&gt; Backoff (Exited)
+23:17:46.059 INFO    Tracker: Backoff -&gt; Waiting (RetryDue)
+23:17:46.060 INFO    Tracker: started, process 20928
+23:17:46.060 INFO    Tracker: Waiting -&gt; Starting (Launch)
+23:17:46.159 INFO    Tracker: Starting -&gt; Healthy (Ready)
+23:17:46.159 INFO    Tracker: mode 3 Operational
+23:17:46.159 INFO    system: Degraded -&gt; Healthy
+23:17:49.060 INFO    stopping every program
+23:17:49.159 INFO    Tracker: Healthy -&gt; Stopping (StopRequested)
+23:17:49.259 INFO    Tracker: ended: stopped
+23:17:49.259 INFO    Tracker: Stopping -&gt; Waiting (Exited)
+23:17:49.259 INFO    Sensor: Healthy -&gt; Stopping (StopRequested)
+23:17:49.261 INFO    system: Healthy -&gt; Degraded
+23:17:49.359 INFO    Sensor: ended: stopped
+23:17:49.359 INFO    Sensor: Stopping -&gt; Waiting (Exited)
+23:17:49.360 INFO    every program has stopped</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> Tracker was started when Sensor was ready. The name of the place that hung (<code>Cycle</code>) was written to the log. Tracker was first told to stop, and ended by force when it did not. On shutdown the order was reversed.</span></div>
+</section>
+</main>
+
+<footer>Supervisor · user guide · <a href="../../rtframework/en/">RtFramework components</a> · <a href="../../dokuman/en/">Documentation</a></footer>
+
+<script>
+"use strict";
+(function () {
+  // The rules are those of the state table in the Supervisor (AppTable).
+  var CASES = [
+    ["Crashed", ["Healthy", "Backoff", "Waiting", "Starting", "Healthy"], "It is restarted after 1 second. The program is told why it was closed."],
+    ["Hung", ["Healthy", "Stopping", "Backoff", "Waiting", "Starting", "Healthy"], "If no healthy beat comes for 2 seconds, it is asked to stop. If it has not closed after 5 seconds, it is ended by force and then restarted."],
+    ["Not ready", ["Starting", "Stopping", "Backoff", "Waiting", "Starting"], "A program that does not say \"I am ready\" within 10 seconds is closed and tried again. Those that depend on it wait."],
+    ["Asked for it", ["Healthy", "Stopping", "Backoff", "Waiting", "Starting", "Healthy"], "A program that calls RequestRestart() is closed cleanly and restarted. This counts as a retry too."],
+    ["Closed with 0", ["Healthy", "Finished"], "Its work counts as done and it is not restarted. For a program that must always run, write Restart = Always."],
+    ["No retries left", ["Healthy", "GivenUp"], "It is given up after 5 retries. Dependent programs that have not started yet become Blocked. For a critical program, OnGiveUp says what is done: Continue, StopAll or RestartAll."],
+    ["Bad health", ["Healthy", "Degraded", "Failed"], "The health that the program itself reports is logged and published. The program is not restarted because of it."]
+  ];
+  var KIND = { Healthy: "ok", Finished: "ok", Starting: "busy", Stopping: "busy", Backoff: "busy", Degraded: "busy", GivenUp: "err", Failed: "err", Waiting: "" };
+  var bar = document.getElementById("cases"), flow = document.getElementById("flow"), text = document.getElementById("caseText");
+  function show(index) {
+    Array.prototype.forEach.call(bar.children, function (b, i) { b.classList.toggle("on", i === index); b.setAttribute("aria-pressed", i === index); });
+    flow.innerHTML = CASES[index][1].map(function (s) { return '<span class="st ' + KIND[s] + '">' + s + "</span>"; }).join('<span class="ar">→</span>');
+    text.textContent = CASES[index][2];
+  }
+  CASES.forEach(function (c, i) {
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "btn sm"; b.textContent = c[0]; b.onclick = function () { show(i); };
+    bar.appendChild(b);
+  });
+  show(0);
+
+  // AppTable::GetRetryDelay
+  function seconds(ms) {
+    return ms < 1000 ? ms + " ms" : (Math.round(ms / 100) / 10).toLocaleString("en-GB") + " s";
+  }
+  function update() {
+    var v = ["d", "b", "m", "n"].map(function (id) { return +document.getElementById(id).value; });
+    var out = document.getElementById("delays"), total = document.getElementById("total");
+    var delay = Math.round(v[0] * 1000), most = Math.round(v[2] * 1000);
+    if (!(delay >= 1 && most >= delay && v[1] >= 1 && v[1] <= 10 && v[1] % 1 === 0 && v[3] >= 0 && v[3] <= 1000 && v[3] % 1 === 0)) {
+      out.textContent = "The Supervisor does not accept these values"; total.textContent = "—"; return;
+    }
+    var list = [], sum = 0;
+    for (var i = 0; i < v[3]; ++i) { list.push(seconds(delay)); sum += delay; delay = Math.min(delay * v[1], most); }
+    out.textContent = list.length === 0 ? "none: given up at the first crash" : list.slice(0, 8).join(", ") + (list.length > 8 ? " …" : "");
+    total.textContent = seconds(sum);
+  }
+  ["d", "b", "m", "n"].forEach(function (id) { document.getElementById(id).addEventListener("input", update); });
+  update();
+})();
+
+(function () {
+const $=id=>document.getElementById(id);
+/* ---- simulation: the unit of time is 100 ms ---- */
+const END=400, STOP=10, RESET=100, INF=1e9;
+const APPS=[{n:'SensorHub',d:[],r:15},{n:'Tracker',d:[0],r:20},{n:'Recorder',d:[],r:10},{n:'Panel',d:[1],r:15}];
+const SC=[
+ {t:'Start-up without problems'},
+ {t:'Tracker never starts',fail:{1:INF}},
+ {t:'SensorHub starts at the third try',fail:{0:2}},
+ {t:'SensorHub crashes',crash:{0:150}},
+ {t:'Tracker hangs',hang:{1:150}},
+ {t:'Recorder keeps crashing',loop:{2:15}}];
+let sc=1; const dep=[false,true,false,true];
+const NAME={wait:'Waiting',start:'Starting',run:'Running',hung:'Hung',stop:'Closing',back:'Delay',fail:'Given up',block:'Blocked'};
+function simulate(S,dep,o){
+  const A=APPS.map((a,i)=>({n:a.n,r:a.r,d:dep[i]?a.d:[],st:'wait',t0:0,tries:0,att:0,done:false,seg:[],used:false}));
+  const ev=[]; let t=0; const sys=[]; let cur='', t1=0;
+  const log=(i,m)=>ev.push([t,A[i].n,m]);
+  const set=(a,s)=>{if(t>a.t0)a.seg.push([a.st,a.t0,t]);a.st=s;a.t0=t;};
+  const up=a=>a.st==='run'||a.st==='hung';
+  const gone=a=>a.st==='fail'||a.st==='block';
+  const settled=a=>a.done||gone(a)||(a.st==='wait'&&a.d.some(x=>settled(A[x])&&!up(A[x])));
+  const start=i=>{const a=A[i];a.att++;set(a,'start');log(i,a.att>1?'starting, attempt '+a.att:'starting');};
+  const lost=i=>{if(!o.dep)return;A.forEach((b,j)=>{if(b.d.includes(i)&&(up(b)||b.st==='start')){b.why='dep';set(b,'stop');log(j,'being closed because '+A[i].n+' fell');lost(j);}});};
+  const fail=(i,m)=>{const a=A[i];a.done=true;a.tries++;
+    if(a.tries>o.max){set(a,'fail');log(i,m+'; no retries left, given up');}
+    else{a.wait=Math.min(o.delay*2**(a.tries-1),300);set(a,'back');log(i,m+'; retry '+a.tries+' in '+a.wait/10+' s');}};
+  for(;t<END;t++){A.forEach((a,i)=>{
+    const e=t-a.t0;
+    if(a.st==='block'&&!a.d.some(x=>gone(A[x])))set(a,'wait');
+    if(a.st==='wait'){
+      const bad=a.d.find(x=>gone(A[x]));
+      if(bad!==undefined){set(a,'block');log(i,'blocked because '+A[bad].n+' does not run');}
+      else if(A.slice(0,i).every(settled)&&a.d.every(x=>up(A[x])))start(i);
+    }else if(a.st==='start'){
+      if(a.att<=(S.fail?.[i]??0)){if(e>=8)fail(i,'failed to start');}
+      else if(e>=a.r){a.done=true;set(a,'run');log(i,'ready');}
+    }else if(a.st==='run'){
+      if(a.tries&&e>=RESET){a.tries=0;log(i,'ran 10 s without problems, retry count back to zero');}
+      if(S.crash?.[i]<=t&&!a.used){a.used=true;fail(i,'crashed');lost(i);}
+      else if(S.loop?.[i]<=e){fail(i,'crashed');lost(i);}
+      else if(S.hang?.[i]<=t&&!a.used){a.used=true;set(a,'hung');log(i,'hung, no more heartbeats');}
+    }else if(a.st==='hung'){
+      if(e>=o.hb){a.why='hang';set(a,'stop');log(i,'heartbeat limit exceeded, being closed');lost(i);}
+    }else if(a.st==='stop'){
+      if(e>=STOP){if(a.why==='dep')set(a,'wait');else fail(i,'ended by force');}
+    }else if(a.st==='back'&&e>=a.wait){a.d.every(x=>up(A[x]))?start(i):set(a,'wait');}
+  });
+  // the system: SensorHub and Tracker count as critical
+  const step=()=>{
+    const down=A.map((a,i)=>gone(a)?i:-1).filter(i=>i>=0);
+    const h=down.some(i=>i<2)?'Failed':down.length||A.some(a=>a.st==='back'||a.st==='stop'||(a.st==='start'&&a.att>1))?'Degraded':'Healthy';
+    const s=h;
+    if(s!==cur){if(cur)sys.push([cur,t1,t]);cur=s;t1=t;ev.push([t,'System',s]);}
+  };step();}
+  sys.push([cur,t1,t]);
+  A.forEach(a=>set(a,a.st));
+  return {A,ev,sys};
+}
+$('scen').innerHTML=SC.map((s,i)=>`<button type="button" data-i="${i}">${s.t}</button>`).join('');
+$('lanes').innerHTML='<div class="lane"><div><b>System</b><small>overall health</small></div><div class="track" id="tS"></div></div>'+APPS.map((a,i)=>`<div class="lane"><div><b>${i+1}. ${a.n}</b>${a.d.length?`<label for="d${i}"><input type="checkbox" id="d${i}" checked>Depends on ${APPS[a.d[0]].n}</label>`:'<small>Independent</small>'}</div><div class="track" id="t${i}"></div></div>`).join('');
+function draw(){
+  const o={delay:$('kDelay').value*10,max:+$('kMax').value,hb:$('kHb').value*10,dep:$('kDep').checked};
+  $('oDelay').textContent=o.delay/10+' s';$('oMax').textContent=o.max;$('oHb').textContent=o.hb/10+' s';
+  APPS.forEach((a,i)=>{if(a.d.length)dep[i]=$('d'+i).checked;});
+  const {A,ev,sys}=simulate(SC[sc],dep,o);
+  A.forEach((a,i)=>$('t'+i).innerHTML=a.seg.map(([s,x,y])=>`<i class="s-${s}" style="left:${x/END*100}%;width:${(y-x)/END*100}%" title="${NAME[s]}: ${x/10}–${y/10} s">${(y-x)>=44?NAME[s]:''}</i>`).join(''));
+  const HC={Healthy:'run',Degraded:'back',Failed:'fail'};
+  $('tS').innerHTML=sys.map(([s,x,y])=>`<i class="s-${HC[s]}" style="left:${x/END*100}%;width:${(y-x)/END*100}%" title="${s}: ${x/10}–${y/10} s">${(y-x)>=80?s:''}</i>`).join('');
+  $('log').innerHTML=ev.map(([t,n,m])=>`<li><time>${(t/10).toFixed(1)} s</time><span><b>${n}</b> ${m}</span></li>`).join('');
+  document.querySelectorAll('#scen button').forEach((b,i)=>{b.classList.toggle('on',i===sc);b.setAttribute('aria-pressed',i===sc);});
+}
+$('scen').onclick=e=>{const b=e.target.closest('button');if(b){sc=+b.dataset.i;draw();}};
+$('how').addEventListener('input',draw);
+draw();
+})();
+</script>
+</body>
+</html>
