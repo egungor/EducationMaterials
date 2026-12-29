@@ -51,6 +51,7 @@
     SpscQueue: ["dom", '<path d="M2 12h4M4.5 10l2 2-2 2M9 8h6v8H9zM17 12h4M19.5 10l2 2-2 2"/>'],
     SlotMap: ["dom", '<path d="M3 10h18v8H3zM9 10v8M15 10v8M12 3v4M10 5l2 2 2-2"/>'],
     Bitmap: ["dom", '<path d="M4 4h4v4H4zM16 10h4v4h-4zM10 16h4v4h-4z" fill="currentColor" stroke="none"/><path d="M10 4h4v4h-4zM16 4h4v4h-4zM4 10h4v4H4zM10 10h4v4h-4zM4 16h4v4H4zM16 16h4v4h-4z"/>'],
+    ByteReader: ["dom", '<path d="M3 9h18v7H3zM7.5 9v7M12 9v7M16.5 9v7M9.8 3.5v3M8.3 5.2l1.5 1.5 1.5-1.5M5 20h6M9 18.3l2 1.7-2 1.7"/>'],
     // Object and memory pools
     SecureZero: ["ok", '<path d="M12 2.5l8 3v6c0 5-3.4 8.4-8 10-4.6-1.6-8-5-8-10v-6z"/><ellipse cx="12" cy="11.5" rx="2.6" ry="3.8"/>'],
     Owned: ["ok", '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/>'],
