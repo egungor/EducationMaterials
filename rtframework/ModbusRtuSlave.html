@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<title>RtFramework · Modbus RtuSlave</title>
+<link rel="alternate" hreflang="en" href="en/ModbusRtuSlave.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">modbus<span>::</span>RtuSlave<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · MODBUS</div>
+  <h1>Programın hatta<br><span class="grad">bir Modbus cihazı olsun</span></h1>
+  <p class="lead"><code>rt::ext::modbus::RtuSlave</code> seri hattaki bir master'ın (bir PLC, bir panel, başka bir bilgisayar) Modbus RTU sorularını cevaplar. Sen register'ların arkasındaki veriyi yazarsın; soruyu hattan ayıklamak, kontrol etmek ve cevaplamak ona aittir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="8">0</b><span>function: 01-06, 15, 16</span></div>
+    <div class="stat"><b data-count="6">0</b><span>override edilebilen veri fonksiyonu</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap kullanımı</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/ext/modbus/RtuSlave.h&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtExt/Modbus/</code>, testler: <code>Src/RtExt/Modbus/tests/</code>, CMake: <code>Rt::Ext::Modbus</code>. Testler bir pseudo-terminal üzerinden çalışır. Gerçek bir PLC ile, RS-485 hattında ve Windows'ta henüz denenmedi. Soran taraf için: <a href="ModbusRtuMaster.html">RtuMaster</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Slave olmak master olmaktan zordur: soru her an gelebilir, hatta başka cihazların mesajları da geçer ve cevabın bir süresi vardır. Geç gönderilen doğru bir cevap, master'ın bir sonraki sorusunun cevabı sanılabilir.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ elle</span><span>byte sayarak</span></div>
+<pre class="hl">int n = read(port, buffer, 8);
+// 8 byte tek mesaj mı? bize mi?
+if (buffer[0] == 17 &amp;&amp; crcOk(buffer, 8))
+    answer(buffer);
+// kayan bir byte'tan sonra hiç toparlanmaz</pre></div>
+    <div class="good"><div class="codehead"><span>✓ RtuSlave</span><span>yalnızca veri senin</span></div>
+<pre class="hl">rt::Status ReadHoldingRegisters(
+    std::uint16_t address,
+    rt::Span&lt;std::uint16_t&gt; values) override;
+
+slave.TryServeFor(100_ms);</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Veriyi yaz</button><button>Kur ve çalıştır</button><button>Yazmayı kontrol et</button><button>Adaptör çekilirse</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/modbus/RtuSlave.h&gt;
+
+class DriveData final : public rt::ext::modbus::ISlaveData
+{
+public:
+    // Master holding register okudu. values: kaç tane istediyse o kadar, hepsi 0.
+    rt::Status ReadHoldingRegisters(std::uint16_t address, rt::Span&lt;std::uint16_t&gt; values) override
+    {
+        if (address + values.size() &gt; registers.size())
+        {
+            return rt::ext::modbus::Err::IllegalAddress;   // master bu nedeni görür
+        }
+        for (std::size_t index{0}; index &lt; values.size(); ++index)
+        {
+            values[index] = registers[address + index];
+        }
+        return {};
+    }
+    // Yazılmayan fonksiyonlar master'a IllegalFunction der.
+
+private:
+    std::array&lt;std::uint16_t, 32&gt; registers{};
+};</pre></div>
+    <div class="tab">
+<pre class="hl">// Üye ya da static: nesne yaklaşık 3,3 KiB.
+rt::os::SerialPort port;
+DriveData data;
+rt::ext::modbus::RtuSlave slave{port, 17, data};                 // hattaki adresimiz: 17
+
+RT_TRY(port.StartUp({.Name = "/dev/ttyUSB0", .BaudRate = 19200, .Parity = rt::os::SerialParity::Even}));
+
+// I/O thread'inde:
+while (!stop.IsSet())
+{
+    const rt::Status status{slave.TryServeFor(100_ms)};          // en çok bir soru
+    if (status.HasFailed() &amp;&amp; !status.HasFailedWith(rt::ErrKind::Timeout))
+    {
+        return status;                                            // portun hatası
+    }
+}</pre></div>
+    <div class="tab">
+<pre class="hl">rt::Status WriteRegisters(std::uint16_t address, rt::Span&lt;const std::uint16_t&gt; values) override
+{
+    if (address != TargetSpeed || values.size() != 1)
+    {
+        return rt::ext::modbus::Err::IllegalAddress;
+    }
+    if (values[0] &gt; MaxSpeed)
+    {
+        return rt::ext::modbus::Err::IllegalValue;                // reddedilen yazma hiçbir şeyi değiştirmez
+    }
+    target.Store(values[0]);                                      // kontrol thread'ine: örneğin rt::LatestValue
+    return {};
+}</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Status status{slave.TryServeFor(100_ms)};
+if (status.HasFailedWith(rt::ErrKind::ConnectionClosed))
+{
+    port.Close();                                                 // slave aynı kalır
+}
+if (!port.IsStarted())                                            // örneğin saniyede bir
+{
+    const rt::Status opened{port.StartUp(settings)};
+}</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Hattaki byte'lardan soruya</h2>
+  <p class="sub">Slave adresiyle başlayan her yere bakar. Sorunun boyu kendi byte'larından bellidir; CRC tutarsa soru bulunmuştur, tutmazsa bir byte ilerler. Böylece başka cihazların mesajları ve bozuk byte'lar kendiliğinden geçilir.</p>
+  <div class="card try">
+    <p class="cap"><b>DENE</b> <span>Bir anda gelmiş byte'lar (hex). Slave'in adresi 0x11.</span></p>
+    <div class="fields"><label>gelen byte'lar<input id="mBytes" spellcheck="false"></label></div>
+    <div class="controls" id="mCases"></div>
+    <div id="mOut"></div>
+  </div>
+  <h3 style="margin-top:22px">Soru bulununca</h3>
+  <div class="steps">
+    <div class="step"><div><h3>Sessizliği bekle</h3><p class="sub" style="margin:0">Protokolün istediği 3,5 byte'lık süre (19200 baud'un üstünde 1,75 ms). Bu sırada yeni bir mesaj gelirse master artık beklemiyordur: eski soru yapılmaz ve cevaplanmaz.</p></div></div>
+    <div class="step"><div><h3>Protokol sınırlarını kontrol et</h3><p class="sub" style="margin:0">Sayı sıfır ya da fazla mı, aralık 65535'i aşıyor mu, coil değeri geçerli mi? Bunlar sana gelmeden reddedilir.</p></div></div>
+    <div class="step"><div><h3><code>ISlaveData</code>'ya sor</h3><p class="sub" style="margin:0">Döndürdüğün <code>modbus::Err</code> master'a gider; başka her hata <code>DeviceFailure</code> olur.</p></div></div>
+    <div class="step"><div><h3>Cevapla</h3><p class="sub" style="margin:0">Master bu arada başka bir şey sorduysa cevap gönderilmez. Broadcast hiç cevaplanmaz.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">Sayaçlar ne söyler?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Sayaç</th><th>Ne zaman artar?</th><th>Artıyorsa</th></tr></thead>
+    <tbody>
+      <tr><td><code>Refusals</code></td><td>Soru reddedildi.</td><td>Master'ın register listesi seninkiyle aynı mı?</td></tr>
+      <tr><td><code>MissedQuestions</code></td><td>Master cevabı beklemeden devam etti.</td><td><code>TryServeFor()</code> seyrek çağrılıyor ya da veri fonksiyonları yavaş; belki master'ın timeout'u kısa.</td></tr>
+      <tr><td><code>DamagedQuestions</code></td><td>Bize başlayan bir soru yarım kaldı ya da CRC'si yanlış.</td><td>Kablo, sonlandırma direnci ya da hat ayarları.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Durmadan çağır</h3><p class="sub" style="margin:0">Master cevabı bekler, çoğu zaman 100 ms ile 1 s arası. İki <code>TryServeFor()</code> arasında başka uzun iş yapma.</p></div></div>
+    <div class="step"><div><h3>Veri fonksiyonları kısa olsun</h3><p class="sub" style="margin:0">Değeri kopyala ve dön; diske yazma, başka cihaza sorma. Uzun bir işi başlat, durumunu ayrı bir register'da göster.</p></div></div>
+    <div class="step"><div><h3>Thread'ler arasındaki veriyi koru</h3><p class="sub" style="margin:0">Fonksiyonların <code>TryServeFor()</code>'u çağıran thread'de çalışır. Değeri başka bir thread üretiyorsa <code>rt::LatestValue</code> ya da bir lock kullan.</p></div></div>
+    <div class="step"><div><h3>Önce kontrol et, sonra değiştir</h3><p class="sub" style="margin:0">Birden çok register yazan bir soru ya bütünüyle kabul edilir ya da hiçbir şeyi değiştirmeden reddedilir.</p></div></div>
+    <div class="step"><div><h3>Echo'lu adaptör kullanma</h3><p class="sub" style="margin:0">Bazı RS-485 adaptörleri gönderdiğini sana geri verir. Yazma cevabı sorunun aynısı olduğu için slave kendi cevabını yeni bir soru sanar. Adaptörde echo kapatılmalıdır.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>TryServeFor()</code>, <code>TryServeUntil()</code></td><td class="no">✗</td><td>Hattı bekler. Soru süre dolarken gelirse sessizlik, veri fonksiyonu ve gönderme verilen süreye eklenir. Bir I/O thread'inde çağır.</td></tr>
+      <tr><td><code>GetCounters()</code></td><td class="yes">✓</td><td>Yalnızca okur; ama soruları cevaplayan thread'den.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Register'ları neden slave saklamıyor?</h3><div class="why"><p>Saklasaydı değeri sürekli kopyalaman, yazılanı da sonradan fark etmen gerekirdi. Sorulunca vermek değeri taze tutar ve kötü bir yazmayı anında reddettirir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden kendi thread'i yok?</h3><div class="why"><p>Thread'in önceliği, ne zaman duracağı ve portun yeniden açılması uygulamanındır. Aynı thread başka bir işi de sırayla yapabilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Eski soru neden cevaplanmıyor?</h3><div class="why"><p>Modbus RTU mesajında sıra numarası yoktur. Geç giden bir cevabı master yeni sorusunun cevabı sanır ve yanlış değer okur. Susmak ise yalnızca bir timeout'tur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Sorunun sonu neden sessizlikle bulunmuyor?</h3><div class="why"><p>USB adaptörler byte'ları toplu verir; programın gördüğü sessizlik hattaki sessizlik değildir. Uzunluk ve CRC kesindir. Yalnızca tanınmayan bir function'da 20 ms'lik sessizlik beklenir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Soru gelmemesi neden <code>Timeout</code>?</h3><div class="why"><p>Diğer süreli çağrılarla aynı anlamdadır. Hata değildir ve sayılmaz; döngü devam eder.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Sondaki birkaç byte neden yok sayılıyor?</h3><div class="why"><p>RS-485 hattında verici kapanırken bir iki anlamsız byte oluşabilir. Dört byte'tan kısa bir şey Modbus mesajı olamaz; bu yüzden cevabı engellemez.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Sürücü slave, aynı programdaki <code>RtuMaster</code> soran taraftır. İki geçerli soru, sonra iki ret.</p>
+  <div class="codehead"><span>RtuSlaveExample.cpp</span><span>tam program: Linux'ta derlenir ve çalışır</span></div>
+<pre class="hl">// Bir motor sürücüsü Modbus RTU'da slave olur: hızı okunur, hedefi yazılır. Soran taraf aynı programdaki bir
+// RtuMaster'dır; kablonun yerini, iki pseudo-terminal arasında byte taşıyan iki thread tutar.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/modbus/RtuMaster.h&gt;
+#include &lt;rt/ext/modbus/RtuSlave.h&gt;
+#include &lt;rt/os/SerialPort.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;fcntl.h&gt;
+#include &lt;unistd.h&gt;
+
+#include &lt;array&gt;
+#include &lt;atomic&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+#include &lt;thread&gt;
+
+using namespace rt::literals;
+namespace modbus = rt::ext::modbus;
+
+constexpr std::uint8_t Drive{17}; // sürücünün hattaki adresi
+
+// Sürücünün register'ları: input register 0 ölçülen hız, holding register 0 hedef hız.
+class DriveData final : public modbus::ISlaveData
+{
+public:
+    rt::Status ReadInputRegisters(std::uint16_t address, rt::Span&lt;std::uint16_t&gt; values) override
+    {
+        if (address != 0 || values.size() != 1)
+        {
+            return modbus::Err::IllegalAddress;
+        }
+        values[0] = target; // gerçek bir sürücüde encoder'dan gelen değer
+        return {};
+    }
+
+    rt::Status WriteRegisters(std::uint16_t address, rt::Span&lt;const std::uint16_t&gt; values) override
+    {
+        if (address != 0 || values.size() != 1)
+        {
+            return modbus::Err::IllegalAddress;
+        }
+        if (values[0] &gt; MaxSpeed)
+        {
+            return modbus::Err::IllegalValue; // önce kontrol, sonra değişiklik
+        }
+        target = values[0];
+        return {};
+    }
+
+private:
+    static constexpr std::uint16_t MaxSpeed{3000};
+    std::uint16_t target{0};
+};
+
+// Kablonun bir yönü: port kapanana kadar gelen byte'ları öbür uca taşır.
+void Carry(int from, int to)
+{
+    std::array&lt;char, 64&gt; bytes{};
+    ssize_t count{read(from, bytes.data(), bytes.size())};
+    while (count &gt; 0 &amp;&amp; write(to, bytes.data(), static_cast&lt;std::size_t&gt;(count)) == count)
+    {
+        count = read(from, bytes.data(), bytes.size());
+    }
+}
+
+bool OpenLine(int&amp; line, rt::os::SerialPort&amp; port)
+{
+    line = posix_openpt(O_RDWR | O_NOCTTY);
+    std::array&lt;char, 64&gt; name{};
+    return grantpt(line) == 0 &amp;&amp; unlockpt(line) == 0 &amp;&amp; ptsname_r(line, name.data(), name.size()) == 0 &amp;&amp;
+           port.StartUp({.Name = name.data(), .BaudRate = 19'200}).IsOk();
+}
+
+int main()
+{
+    int masterEnd{-1};
+    int slaveEnd{-1};
+    rt::os::SerialPort masterPort;
+    rt::os::SerialPort slavePort;
+    if (!OpenLine(masterEnd, masterPort) || !OpenLine(slaveEnd, slavePort))
+    {
+        return 1;
+    }
+    std::thread there{Carry, masterEnd, slaveEnd};
+    std::thread back{Carry, slaveEnd, masterEnd};
+
+    // Sürücünün I/O thread'i: soru bekler, cevaplar. Timeout yalnızca "şimdi soran yok" demektir.
+    // Nesne birkaç kilobyte'tır: stack'e değil, static'e ya da bir nesnenin üyesi olarak konur.
+    DriveData data;
+    static modbus::RtuSlave slave{slavePort, Drive, data};
+    std::atomic&lt;bool&gt; isStopping{false};
+    std::thread server{[&amp;] {
+        while (!isStopping.load())
+        {
+            const rt::Status status{slave.TryServeFor(50_ms)};
+            if (status.HasFailed() &amp;&amp; !status.HasFailedWith(rt::ErrKind::Timeout))
+            {
+                std::printf("port hatası\n");
+                return;
+            }
+        }
+    }};
+
+    modbus::RtuMaster master{masterPort};
+    std::array&lt;std::uint16_t, 1&gt; speed{};
+    const rt::Status written{master.WriteSingleRegister(Drive, 0, 1500)};
+    const rt::Status measured{master.ReadInputRegisters(Drive, 0, speed)};
+    std::printf("hedef yazıldı: %d, hız okundu: %d\n", written.IsOk() ? 1 : 0, measured.IsOk() ? 1 : 0);
+    std::printf("hız: %u\n", unsigned{speed[0]});
+
+    // Sürücü reddeder: master, DriveData'nın verdiği nedeni görür.
+    const rt::Status tooFast{master.WriteSingleRegister(Drive, 0, 9000)};
+    std::printf("9000: %s\n",
+                tooFast.HasFailed() &amp;&amp; tooFast.GetError() == modbus::Err::IllegalValue ? "IllegalValue" : "?");
+
+    // DriveData coil'lerden söz etmiyor.
+    const rt::Status noCoils{master.WriteSingleCoil(Drive, 0, true)};
+    std::printf("coil: %s\n",
+                noCoils.HasFailed() &amp;&amp; noCoils.GetError() == modbus::Err::IllegalFunction ? "IllegalFunction" : "?");
+
+    isStopping.store(true);
+    server.join();
+    std::printf("soru %u, ret %u\n", slave.GetCounters().Questions, slave.GetCounters().Refusals);
+    masterPort.Close();
+    slavePort.Close();
+    there.join();
+    back.join();
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>hedef yazıldı: 1, hız okundu: 1
+hız: 1500
+9000: IllegalValue
+coil: IllegalFunction
+soru 4, ret 2</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> 9000 değerini <code>DriveData</code> reddetti ve master tam o nedeni aldı. Coil'ler için hiç kod yazılmadı; yine de master cevapsız kalmadı, <code>IllegalFunction</code> gördü.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Modbus RtuSlave · kod: <code>Src/RtExt/Modbus/include/rt/ext/modbus/RtuSlave.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: slave'in bir anda gelmiş byte'lardan ne çıkardığı; QuestionFinder.cpp ve RtuSlave.cpp ile aynı kurallar.
+(function () {
+  const SLAVE = 0x11, el = function (id) { return document.getElementById(id); };
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function hex(bytes) { return bytes.map(function (value) { return value.toString(16).toUpperCase().padStart(2, "0"); }).join(" "); }
+  function crc16(bytes) {
+    let crc = 0xFFFF;
+    bytes.forEach(function (value) {
+      crc ^= value;
+      for (let bit = 0; bit < 8; ++bit) { crc = crc & 1 ? (crc >> 1) ^ 0xA001 : crc >> 1; }
+    });
+    return crc;
+  }
+  function frame(bytes) { const crc = crc16(bytes); return bytes.concat([crc & 255, crc >> 8]); }
+  function isWhole(bytes) { return bytes.length > 3 && crc16(bytes.slice(0, -2)) === (bytes[bytes.length - 2] | bytes[bytes.length - 1] << 8); }
+  // Baştaki sorunun boyu; 0: burada soru yok (yarım kalan da sessizlikten sonra böyle sayılır).
+  function questionSize(bytes) {
+    if (bytes[0] !== SLAVE && bytes[0] !== 0 || bytes.length < 2 || bytes[1] === 0 || bytes[1] > 127) { return 0; }
+    const code = bytes[1];
+    const size = code <= 6 ? 8 : code === 15 || code === 16 ? (bytes.length > 6 ? 9 + bytes[6] : 257) : bytes.length;
+    return size <= 256 && size <= bytes.length && isWhole(bytes.slice(0, size)) ? size : 0;
+  }
+  function render() {
+    let rest = (el("mBytes").value.match(/[0-9a-fA-F]{1,2}/g) || []).map(function (text) { return parseInt(text, 16); });
+    let passed = [], html = "";
+    function flush() { if (passed.length) { html += row("geçildi", hex(passed)); passed = []; } }
+    while (rest.length) {
+      const size = questionSize(rest);
+      if (size === 0) { passed.push(rest.shift()); continue; }
+      flush();
+      const question = rest.slice(0, size), isBroadcast = question[0] === 0;
+      rest = rest.slice(size);
+      const isOld = rest.length >= 4;
+      if (!isOld && rest.length) { passed = rest; rest = []; }
+      const known = question[1] <= 6 || question[1] === 15 || question[1] === 16;
+      const what = isBroadcast ? "yapıldı, cevap yok (broadcast)"
+        : isOld ? "eski: arkasından başka mesaj gelmiş, yapılmadı"
+        : known ? "ISlaveData'ya soruldu ve cevaplandı" : "IllegalFunction ile reddedildi";
+      html += row("soru · function " + String(question[1]).padStart(2, "0"), hex(question) + "<br>→ " + what);
+    }
+    flush();
+    el("mOut").innerHTML = html || row("sonuç", "Timeout: soran yok");
+  }
+  const ask = frame([0x11, 3, 0, 0x6B, 0, 3]), write = frame([0x11, 6, 0, 1, 0, 99]);
+  [["bir soru", ask],
+   ["başka cihazın konuşması + soru", frame([0x12, 3, 0, 0, 0, 1]).concat(frame([0x12, 3, 2, 0x11, 3]), ask)],
+   ["bozuk soru", ask.map(function (value, index) { return index === 3 ? 0x6A : value; })],
+   ["eski soru + yenisi", write.concat(ask)],
+   ["broadcast", frame([0, 6, 0, 1, 0, 3])],
+   ["tanınmayan function", frame([0x11, 0x2B, 0x0E, 1, 0])]].forEach(function (item, index) {
+    const button = document.createElement("button");
+    button.className = "btn"; button.textContent = item[0];
+    button.onclick = function () { el("mBytes").value = hex(item[1]); render(); };
+    el("mCases").appendChild(button);
+    if (index === 1) { button.onclick(); }
+  });
+  el("mBytes").oninput = render;
+})();
+</script>
+</body>
+</html>
