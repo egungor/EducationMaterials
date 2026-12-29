@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<title>RtFramework · NetSender · NetReceiver</title>
+<link rel="alternate" hreflang="en" href="en/NetSender.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>core<span>::</span>NetSender<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTCORE</div>
+  <h1>Message başka makineye,<br><span class="grad">component farkında değil</span></h1>
+  <p class="lead"><code>rt::core::NetSender</code> bir catalog message'ını ağdaki başka bir programa gönderir; oradaki <code>rt::core::NetReceiver</code> onu doğru component'in mailbox'ına koyar. İki program da RtFramework kullanır. Command, request / reply ve publication, process içindeki kodun aynısıyla çalışır.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="2">0</b><span>transport: TCP ve UDP</span></div>
+    <div class="stat"><b data-count="4096">0</b><span>byte: en büyük message (UDP: 1400)</span></div>
+    <div class="stat"><b data-count="28">0</b><span>byte: her message'ın header'ı</span></div>
+    <div class="stat"><b data-count="0">0</b><span><code>StartUp()</code>'tan sonra heap kullanımı</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtCore/</code>, testler: <code>Src/RtCore/tests/NetTest.cpp</code>, CMake: <code>Rt::Core</code>. Linux'ta loopback üzerinden test edildi; Windows'ta henüz çalıştırılmadı. Karşı taraf RtFramework kullanmıyorsa: <a href="TcpClient.html">TcpClient</a>. Aynı makinedeki process'ler için: <a href="IpcReceiver.html">IpcSender</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">İki bilgisayardaki iki program konuşacaksa birinin struct'ı byte'lara çevirmesi, ötekinin türünü anlayıp doğru yere vermesi, cevabı da soran tarafa geri götürmesi gerekir. Bu kod her message için yeniden yazılır; iki program farklı sürümdeyse de sessizce yanlış değer okur.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ elle</span><span>her message için yeniden</span></div>
+<pre class="hl">void OnMessage(rt::Span&lt;const std::byte&gt; bytes) override
+{
+    switch (ReadType(bytes))
+    {
+    case 0x0101: /* boyu tut, kopyala, Post et */ break;
+    case 0x0102: /* kim sordu? cevap nereye? */ break;
+    }
+    // karşı taraf eski sürümse?
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ NetSender · NetReceiver</span><span>tür başına bir satır</span></div>
+<pre class="hl">inbox.Route&lt;SpeedCommand&gt;(motor);
+inbox.Route&lt;SpeedRequest&gt;(motor);
+
+// öteki makinede
+toMotor.Send(SpeedCommand{.Rpm = 1200});
+// sürüm farklıysa bağlantı hiç kurulmaz</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">TCP</button><button>UDP</button><button>Gönder</button><button>Sor ve cevapla</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/core/NetSender.hpp&gt;                  // panel programı
+
+rt::core::NetSender toMotor;
+RT_TRY(toMotor.StartUp(rt::core::NetSenderTcpSettings{
+    .Thread = {.Name = "to-motor", .Priority = rt::os::ThreadPriority::Normal()},
+    .RemoteEndpoint = {rt::os::Ipv4Address{192, 168, 1, 10}, 5000},
+    .ProtocolVersion = CatalogVersion}));
+toMotor.Route&lt;SpeedReply&gt;(panel);                 // kendi request'lerimizin reply'ları
+RT_TRY(toMotor.Start());                          // motor henüz yoksa hata değildir
+
+#include &lt;rt/core/NetReceiver.hpp&gt;                // motor programı
+
+rt::core::NetReceiver inbox;
+RT_TRY(inbox.StartUp(rt::core::NetReceiverTcpSettings{
+    .Thread = {.Name = "motor-inbox", .Priority = rt::os::ThreadPriority::Normal()},
+    .LocalEndpoint = {rt::os::Ipv4Address::Any(), 5000},
+    .ProtocolVersion = CatalogVersion,
+    .RouteCapacity = 4}));
+inbox.Route&lt;SpeedCommand&gt;(motor);                 // Motor bu türü handle etmiyorsa derlenmez
+inbox.Route&lt;SpeedRequest&gt;(motor);
+RT_TRY(inbox.Start());</pre></div>
+    <div class="tab">
+<pre class="hl">rt::core::NetSender status;                       // gönderen: tek alıcı ya da multicast grubu
+RT_TRY(status.StartUp(rt::core::NetSenderUdpSettings{
+    .RemoteEndpoint = {rt::os::Ipv4Address{239, 1, 2, 3}, 5001},
+    .ProtocolVersion = CatalogVersion}));
+RT_TRY(status.Start());                           // thread oluşturmaz
+
+rt::core::NetReceiver inbox;                      // alan
+RT_TRY(inbox.StartUp(rt::core::NetReceiverUdpSettings{
+    .Thread = {.Name = "status-inbox", .Priority = rt::os::ThreadPriority::Normal()},
+    .Socket = {.LocalEndpoint = {rt::os::Ipv4Address::Any(), 5001}},
+    .ProtocolVersion = CatalogVersion,
+    .RouteCapacity = 4,
+    .MulticastGroup = rt::os::Ipv4Address{239, 1, 2, 3}}));
+inbox.Route&lt;SpeedChanged&gt;(panel);                 // gerisi TCP ile aynı
+RT_TRY(inbox.Start());</pre></div>
+    <div class="tab">
+<pre class="hl">// Herhangi bir thread; ağı hiç beklemez.
+const rt::Status sent{toMotor.Send(SpeedCommand{.Rpm = 1200})};
+if (sent.HasFailedWith(rt::ErrKind::InvalidState))
+{
+    // bağlantı yok: message saklanmadı
+}
+
+// Her publication'ı ağa da gönder (startup phase):
+motor.SpeedChangedTopic.Subscribe(status);</pre></div>
+    <div class="tab">
+<pre class="hl">// Soran: local kullanımla aynı, yalnızca NetSender'a verilir. Yalnızca TCP.
+toMotor.Send(SpeedRequest{.ReplyTo = MakeReplyTo&lt;SpeedReply&gt;(200_ms)});
+
+void OnMessage(const SpeedReply&amp; reply) override;                      // ya bu gelir
+void OnMessage(const rt::core::ReplyTimeout&lt;SpeedReply&gt;&amp;) override;    // ya da bu
+
+// Cevaplayan: kimin sorduğunu bilmez.
+void OnMessage(const SpeedRequest&amp; request) override
+{
+    static_cast&lt;void&gt;(request.ReplyTo.Send(SpeedReply{.Rpm = rpm}));
+}</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Bir message'ın yolu</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Gönderen component</h3><p class="sub" style="margin:0"><code>Send()</code> struct'ın byte'larının önüne 28 byte'lık bir header koyar. TCP'de ikisi bağlantının send buffer'ına kopyalanır ve bağlantının thread'i gönderir; UDP'de tek bir datagram olarak hemen gider.</p></div></div>
+    <div class="step"><div><h3>NetReceiver'ın thread'i</h3><p class="sub" style="margin:0">Header'ı kontrol eder, <code>Id</code> ile route'u bulur, message'ı doğrudan bir pool block'unda kurar ve component'in mailbox'ına koyar.</p></div></div>
+    <div class="step"><div><h3>Alan component</h3><p class="sub" style="margin:0"><code>OnMessage(const T&amp;)</code> kendi thread'inde çalışır; local bir <code>Post()</code> ile gelmiş gibi.</p></div></div>
+    <div class="step"><div><h3>Reply</h3><p class="sub" style="margin:0"><code>ReplyTo.Send()</code> cevabı, sorunun geldiği bağlantıdan soran programa götürür. O bağlantı kapandıysa <code>InvalidState</code> döner; cevap başka bir programa gitmez.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">Header: 28 byte, little-endian</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Byte</th><th>Alan</th><th>Ne işe yarar?</th></tr></thead>
+    <tbody>
+      <tr><td>0-3</td><td>İşaret ve format sürümü</td><td><code>R T N 1</code>: rastgele bir programın byte'ları message sanılmaz.</td></tr>
+      <tr><td>4-7</td><td>Protokol sürümü</td><td>Projenin catalog'una verdiği numara (<code>ProtocolVersion</code>).</td></tr>
+      <tr><td>8-11</td><td><code>Id</code></td><td>Message'ın catalog numarası. 0: bağlantı kurulunca iki tarafın da gönderdiği ilk frame.</td></tr>
+      <tr><td>12-15</td><td>Boy</td><td>Struct'ın boyu; route edilen türünkinden farklıysa message verilmez.</td></tr>
+      <tr><td>16-19</td><td>Request numarası</td><td>Reply'ı soruya bağlar (TCP).</td></tr>
+      <tr><td>20-23</td><td>Oturum</td><td>Gönderen yeniden başlayınca değişir (UDP).</td></tr>
+      <tr><td>24-27</td><td>Sıra numarası</td><td>Kaybolan ve geç gelen message'ları ayırır (UDP).</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">UDP'de sıra numarası</h3>
+  <p class="sub">Ağ bir datagram'ı kaybedebilir, geciktirebilir ya da iki kez getirebilir. Receiver her gönderenin son numarasını bilir: yalnızca daha yeni olan component'e gider.</p>
+  <div class="card try">
+    <p class="cap"><b>DENE</b> <span>Bir göndericinin datagram'ları, geliş sırasıyla: numaralar. Yeniden başlama: R.</span></p>
+    <div class="fields"><label>gelen numaralar<input id="mBytes" spellcheck="false"></label></div>
+    <div class="controls" id="mCases"></div>
+    <div id="mOut"></div>
+  </div>
+  <h3 style="margin-top:22px">TCP mi, UDP mi?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>TCP</th><th>UDP</th></tr></thead>
+    <tbody>
+      <tr><td>Ne için?</td><td>command, ayar, request / reply</td><td>sık yenilenen durum: hız, konum, sıcaklık</td></tr>
+      <tr><td>Bir message kaybolursa</td><td>Bağlantı sürdükçe TCP yeniden gönderir; sonrakiler onu bekler.</td><td>Kayıptır ve sayılır; sonraki onu beklemez.</td></tr>
+      <tr><td>Kaç alıcı?</td><td>bir <code>NetReceiver</code></td><td>bir program, multicast grubu ya da broadcast</td></tr>
+      <tr><td>Request / reply</td><td>✓</td><td>✗ (<code>NotSupported</code>)</td></tr>
+      <tr><td>En büyük message</td><td>4096 byte</td><td>1400 byte</td></tr>
+      <tr><td>Gönderenin thread'i</td><td>bir tane</td><td>yok</td></tr>
+      <tr><td>Karşı taraf yoksa <code>Send()</code></td><td><code>InvalidState</code></td><td><code>Ok</code>: kimse bilmez</td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:22px">Teslim edilemeyen message</h3>
+  <p class="sub">Gönderen bunu öğrenmez; alan taraftaki <code>GetStatistics()</code> nedenine göre sayar.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Sayaç</th><th>Ne oldu?</th></tr></thead>
+    <tbody>
+      <tr><td><code>UnknownCount</code></td><td>Bu <code>Id</code> için route yok ya da struct'ın boyu farklı.</td></tr>
+      <tr><td><code>DroppedCount</code></td><td>Component almadı: mailbox dolu, pool boş ya da component çalışmıyor.</td></tr>
+      <tr><td><code>LostCount</code>, <code>LateCount</code></td><td>UDP: hiç gelmedi; yenisinden sonra ya da iki kez geldi.</td></tr>
+      <tr><td><code>VersionCount</code></td><td>Karşı tarafın protokol sürümü farklı. TCP'de bağlantı kapanır ve neden iki tarafın log'una da yazılır.</td></tr>
+      <tr><td><code>DamagedCount</code></td><td>Gelenler bir <code>NetSender</code> message'ı değil.</td></tr>
+      <tr><td><code>UnansweredCount</code></td><td>Cevaplanmamış request sayısı <code>PendingRequestCapacity</code>'yi aştı; en eskisi artık cevaplanamaz.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Struct'ta boyu belli türler kullan</h3><p class="sub" style="margin:0"><code>std::int32_t</code>, <code>float</code>, <code>bool</code>, türü yazılmış <code>enum</code>. <code>long</code>, <code>wchar_t</code>, bit field, pointer ve reference olmaz: struct ağdan bellekteki hâliyle geçer. Pointer'ı ve bu türleri compiler yakalayamaz.</p></div></div>
+    <div class="step"><div><h3>Struct değişince sürümü artır</h3><p class="sub" style="margin:0">Aynı boyda kalan bir değişikliği yalnızca <code>ProtocolVersion</code> yakalar. Sürümü catalog header'ında tut; <code>Id</code> numarası hiç yeniden kullanılmaz.</p></div></div>
+    <div class="step"><div><h3><code>Ok</code> "yola çıktı" demektir</h3><p class="sub" style="margin:0">Uygulandığını bilmen gerekiyorsa command yerine request gönder: ya cevap gelir ya <code>ReplyTimeout</code>.</p></div></div>
+    <div class="step"><div><h3>Kopukluktan sonra güncel durumu gönder</h3><p class="sub" style="margin:0">Bağlantı yokken reddedilen message sonradan gönderilmez. Durumu periyodik yayınlamak en basit çözümdür; bağlantıyı <code>IsConnected()</code> söyler.</p></div></div>
+    <div class="step"><div><h3>Büyük veriyi parçala</h3><p class="sub" style="margin:0">4096 byte'tan büyük veri parçalar hâlinde gider ya da kendi <a href="TcpClient.html">TcpClient</a> bağlantısını kullanır; aynı bağlantıdaki command'lar onu beklemez.</p></div></div>
+    <div class="step"><div><h3>Yalnızca kapalı ağda kullan</h3><p class="sub" style="margin:0">Karşı tarafın kim olduğu doğrulanmaz ve veri şifrelenmez.</p></div></div>
+    <div class="step"><div><h3><code>Route()</code>'lar <code>Start()</code>'tan önce</h3><p class="sub" style="margin:0">Her <code>Id</code> bir kez; sonra liste değişmez. Yok etmeden önce <code>RequestStop()</code> ve <code>Join()</code>. İhlal <code>RT_ASSERT</code> ile yakalanır.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>IsConnected()</code>, <code>GetStatistics()</code></td><td class="yes">✓</td><td>Yalnızca atomic okur.</td></tr>
+      <tr><td>TCP: <code>Send()</code>, <code>ReplyTo.Send()</code></td><td class="mid">~</td><td>Ağı beklemez, heap kullanmaz; ama kısa bir kopyalama süresince lock alır ve uyuyan thread'i bir system call ile uyandırır.</td></tr>
+      <tr><td>UDP: <code>Send()</code></td><td class="mid">~</td><td>Beklemeyen bir system call; süresi sınırlı ama sabit değildir. Aynı sender'ı kullanan thread'ler birbirini bu süre kadar bekler.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Start()</code>, <code>Join()</code></td><td class="no">✗</td><td>Startup ve kapanış: heap, thread, bekleme.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden struct'ın byte'ları gönderiliyor?</h3><div class="why"><p>Her message için yazma ve okuma fonksiyonu gerekmez. Karşılığında iki makinenin aynı bellek düzenini kullanması gerekir; protokol sürümü bunu bağlantı kurulurken kontrol eder.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Sürüm neden ilk frame'de karşılaştırılıyor?</h3><div class="why"><p>Uyuşmazlık, yanlış okunan ilk command'da değil, bağlantı kurulurken ortaya çıkar. Sender karşının sürümünü görmeden hiçbir message göndermez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>UDP'de neden request yok?</h3><div class="why"><p>Kaybolabilen bir soru ve kaybolabilen bir cevap: her timeout'ta command'ın uygulanıp uygulanmadığı belirsiz kalırdı. Cevap isteyen iş TCP'ye aittir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Geç gelen datagram neden atılıyor?</h3><div class="why"><p>UDP güncel değerler içindir. Eski bir konumu yenisinden sonra vermek, component'i geriye götürürdü.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Alan ve gönderen neden ayrı nesneler?</h3><div class="why"><p>Bağlantıyı kimin kurduğu ve kimin dinlediği kodda açıkça görünür. Hem gönderen hem alan bir programda ikisinden birer tane bulunur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Cevaplanmamış request'lerin sayısı neden sınırlı?</h3><div class="why"><p>Bir component bir soruyu hiç cevaplamayabilir. Sınırsız bir liste zamanla belleği doldururdu; burada en eski soru yerini yenisine bırakır.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Panel motora TCP ile command gönderir ve soru sorar; motor durumunu UDP ile yayınlar. Sonra motor programı kapanır.</p>
+  <div class="codehead"><span>NetSenderExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// İki program: "motor" ve "panel", normalde iki ayrı bilgisayarda. Panel motora TCP ile bir command gönderir ve
+// hızını sorar; motor her hız değişimini UDP ile yayınlar. İkisinin ortak yanı yalnızca message catalog'udur.
+// Örnekte ikisi de aynı process'te durur ve loopback üzerinden konuşur; component'ler için fark yoktur.
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/IpcMessage.hpp&gt;
+#include &lt;rt/core/LogLevel.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/NetReceiver.hpp&gt;
+#include &lt;rt/core/NetSender.hpp&gt;
+#include &lt;rt/core/ReplyTo.hpp&gt;
+#include &lt;rt/core/Topic.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Ipv4Endpoint.h&gt;
+#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/os/Thread.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+// ---- Catalog: ağdan geçen message'lar. İki program da bu tanımlarla derlenir. ----
+constexpr std::uint32_t CatalogVersion{1}; // aşağıdaki bir struct değişince artar
+
+struct SpeedCommand
+{
+    static constexpr rt::core::MessageId Id{0x0101};
+    std::int32_t Rpm{0}; // int değil: boyu iki makinede de aynı olmalı
+};
+struct SpeedReply
+{
+    static constexpr rt::core::MessageId Id{0x0103};
+    std::int32_t Rpm{0};
+};
+struct SpeedRequest
+{
+    static constexpr rt::core::MessageId Id{0x0102};
+    rt::core::ReplyTo&lt;SpeedReply&gt; ReplyTo; // ağdan geçerken framework yeniden kurar
+};
+struct SpeedChanged
+{
+    static constexpr rt::core::MessageId Id{0x0104};
+    std::int32_t Rpm{0};
+};
+
+rt::os::ThreadSettings MakeThread(rt::StringView name)
+{
+    return rt::os::ThreadSettings{.Name = name, .Priority = rt::os::ThreadPriority::Normal()};
+}
+
+rt::core::ActiveObjectSettings MakeSettings(rt::StringView name, std::size_t requestCapacity)
+{
+    return rt::core::ActiveObjectSettings{.Thread = MakeThread(name),
+                                          .MailboxCapacity = 8,
+                                          .UrgentMailboxCapacity = 1,
+                                          .TimerCapacity = 0,
+                                          .PendingRequestCapacity = requestCapacity};
+}
+
+// ---- Motor programı ----
+// Motor component'i message'ın ağdan geldiğini bilmez: kodu local kullanımla aynıdır.
+class Motor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SpeedCommand, SpeedRequest&gt;&gt;
+{
+public:
+    rt::core::Topic&lt;SpeedChanged, 2&gt; SpeedChangedTopic; // NOLINT(*-non-private-member-variables-in-classes)
+
+private:
+    virtual void OnMessage(const SpeedCommand&amp; message) override
+    {
+        rpm = message.Rpm;
+        std::printf("[motor] SpeedCommand alındı: %d\n", rpm);
+        static_cast&lt;void&gt;(SpeedChangedTopic.Publish(SpeedChanged{.Rpm = rpm})); // kaçan değerin yerini sonraki alır
+    }
+
+    virtual void OnMessage(const SpeedRequest&amp; message) override
+    {
+        static_cast&lt;void&gt;(message.ReplyTo.Send(SpeedReply{.Rpm = rpm})); // soran programa, geldiği bağlantıdan döner
+    }
+
+    std::int32_t rpm{0};
+};
+
+class MotorProgram
+{
+public:
+    // Command'lar TCP'den girer. Port 0: örnek için boş bir port.
+    rt::Status StartUp()
+    {
+        RT_TRY(pool.StartUp({16, 0, 0, 0}));
+        RT_TRY(motor.StartUp(MakeSettings("motor", 0), pool));
+        RT_TRY(inbox.StartUp(rt::core::NetReceiverTcpSettings{.Thread = MakeThread("motor-inbox"),
+                                                              .LocalEndpoint = {rt::os::Ipv4Address::Loopback(), 0},
+                                                              .ProtocolVersion = CatalogVersion,
+                                                              .RouteCapacity = 2}));
+        inbox.Route&lt;SpeedCommand&gt;(motor);
+        inbox.Route&lt;SpeedRequest&gt;(motor); // request de aynı satır: reply yolunu kendisi bulur
+        return rt::Ok();
+    }
+
+    // Durum UDP'den çıkar: panel kapalıysa motor bunu fark etmez bile.
+    rt::Status Start(const rt::os::Ipv4Endpoint&amp; panel)
+    {
+        RT_TRY(
+            status.StartUp(rt::core::NetSenderUdpSettings{.RemoteEndpoint = panel, .ProtocolVersion = CatalogVersion}));
+        motor.SpeedChangedTopic.StartUp(pool);
+        motor.SpeedChangedTopic.Subscribe(status); // her publication ağa da gider
+        RT_TRY(status.Start());
+        RT_TRY(motor.Start());
+        return inbox.Start();
+    }
+
+    void Stop()
+    {
+        inbox.RequestStop(); // önce message getiren durur
+        inbox.Join();
+        motor.RequestStop();
+        motor.Join();
+        status.RequestStop();
+        status.Join();
+        std::printf("[motor] kapandı\n");
+    }
+
+    [[nodiscard]] rt::os::Ipv4Endpoint GetEndpoint() const { return inbox.GetLocalEndpoint(); }
+
+private:
+    rt::core::MessagePool pool;
+    rt::core::NetSender status;
+    rt::core::NetReceiver inbox;
+    Motor motor;
+};
+
+// ---- Panel programı ----
+struct AskCommand
+{
+    rt::Duration Timeout{rt::Duration::Zero()};
+};
+
+class Panel final : public rt::core::ActiveObject&lt;
+                        rt::core::Handles&lt;AskCommand, SpeedReply, rt::core::ReplyTimeout&lt;SpeedReply&gt;, SpeedChanged&gt;&gt;
+{
+public:
+    explicit Panel(rt::core::NetSender&amp; toMotorToUse) :
+        toMotor{toMotorToUse}
+    {
+        static_cast&lt;void&gt;(done.StartUp(0, 1));
+    }
+
+    rt::Status Ask(rt::Duration timeout) { return Post(AskCommand{.Timeout = timeout}); }
+    bool WaitUntilDone() { return done.TryTakeFor(10_s); } // yalnızca örnek için: main bekler
+
+private:
+    virtual void OnMessage(const AskCommand&amp; message) override
+    {
+        // Local request / reply ile aynı kod. Bağlantı yoksa Send reddeder; timeout yine de gelir.
+        static_cast&lt;void&gt;(toMotor.Send(SpeedRequest{.ReplyTo = MakeReplyTo&lt;SpeedReply&gt;(message.Timeout)}));
+    }
+
+    virtual void OnMessage(const SpeedReply&amp; message) override
+    {
+        std::printf("[panel] motorun cevabı: %d\n", message.Rpm);
+        done.Give();
+    }
+
+    virtual void OnMessage(const rt::core::ReplyTimeout&lt;SpeedReply&gt;&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        std::printf("[panel] timeout: motor cevap vermedi\n");
+        done.Give();
+    }
+
+    virtual void OnMessage(const SpeedChanged&amp; message) override
+    {
+        std::printf("[panel] motorun yayını: %d\n", message.Rpm);
+        done.Give();
+    }
+
+    rt::core::NetSender&amp; toMotor;
+    rt::os::Semaphore done;
+};
+
+class PanelProgram
+{
+public:
+    rt::Status StartUp(const rt::os::Ipv4Endpoint&amp; motor)
+    {
+        RT_TRY(pool.StartUp({16, 0, 0, 0}));
+        RT_TRY(panel.StartUp(MakeSettings("panel", 2), pool));
+        RT_TRY(toMotor.StartUp(rt::core::NetSenderTcpSettings{
+            .Thread = MakeThread("to-motor"), .RemoteEndpoint = motor, .ProtocolVersion = CatalogVersion}));
+        toMotor.Route&lt;SpeedReply&gt;(panel); // kendi request'lerimizin reply'ları aynı bağlantıdan gelir
+        RT_TRY(status.StartUp(
+            rt::core::NetReceiverUdpSettings{.Thread = MakeThread("panel-status"),
+                                             .Socket = {.LocalEndpoint = {rt::os::Ipv4Address::Loopback(), 0}},
+                                             .ProtocolVersion = CatalogVersion,
+                                             .RouteCapacity = 1}));
+        status.Route&lt;SpeedChanged&gt;(panel);
+        return rt::Ok();
+    }
+
+    rt::Status Start()
+    {
+        RT_TRY(panel.Start());
+        RT_TRY(status.Start());
+        return toMotor.Start();
+    }
+
+    void Stop()
+    {
+        toMotor.RequestStop();
+        toMotor.Join();
+        status.RequestStop();
+        status.Join();
+        panel.RequestStop();
+        panel.Join();
+    }
+
+    bool WaitForLink(bool isWanted) const // yalnızca örnek için
+    {
+        const rt::TimePoint giveUp{rt::os::MonotonicClock::Now() + 10_s};
+        while (toMotor.IsConnected() != isWanted) // ends: bağlantı istenen halde, ya da 10 saniye sonra
+        {
+            if (rt::os::MonotonicClock::Now() &gt; giveUp)
+            {
+                return false;
+            }
+            rt::os::ThisThread::SleepFor(1_ms);
+        }
+        return true;
+    }
+
+    rt::Status SetSpeed(std::int32_t rpm) { return toMotor.Send(SpeedCommand{.Rpm = rpm}); }
+    bool AskAndWait(rt::Duration timeout) { return panel.Ask(timeout).IsOk() &amp;&amp; panel.WaitUntilDone(); }
+    bool WaitForStatus() { return panel.WaitUntilDone(); }
+    [[nodiscard]] rt::os::Ipv4Endpoint GetEndpoint() const { return status.GetLocalEndpoint(); }
+
+private:
+    rt::core::MessagePool pool;
+    rt::core::NetSender toMotor;
+    rt::core::NetReceiver status;
+    Panel panel{toMotor};
+};
+
+int main()
+{
+    // static: pool'lar, component'ler ve buffer'lar büyük nesnelerdir, stack'te durmazlar.
+    static rt::core::Logger logger; // örnekte bağlantı log'ları görünmesin: yalnızca Error
+    static MotorProgram motor;
+    static PanelProgram panel;
+    if (!logger.StartUp({.Level = rt::core::LogLevel::Error}).IsOk() || !motor.StartUp().IsOk() ||
+        !panel.StartUp(motor.GetEndpoint()).IsOk() || !panel.Start().IsOk() || !motor.Start(panel.GetEndpoint()).IsOk())
+    {
+        return 1;
+    }
+
+    // 1) Command, sonra soru. Bağlantı kurulmadan gönderilen reddedilirdi.
+    if (!panel.WaitForLink(true) || !panel.SetSpeed(1200).IsOk() || !panel.WaitForStatus() || !panel.AskAndWait(5_s))
+    {
+        return 1;
+    }
+
+    // 2) Motor programı kapanır: bağlantı gider, command reddedilir, soru timeout ile biter.
+    motor.Stop();
+    if (!panel.WaitForLink(false))
+    {
+        return 1;
+    }
+    std::printf("[panel] SpeedCommand %s\n", panel.SetSpeed(1500).IsOk() ? "gönderildi" : "reddedildi: bağlantı yok");
+    const bool isDone{panel.AskAndWait(50_ms)};
+    panel.Stop();
+    return isDone ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>[motor] SpeedCommand alındı: 1200
+[panel] motorun yayını: 1200
+[panel] motorun cevabı: 1200
+[motor] kapandı
+[panel] SpeedCommand reddedildi: bağlantı yok
+[panel] timeout: motor cevap vermedi</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>Motor</code> ve <code>Panel</code> component'lerinde ağla ilgili tek satır <code>toMotor.Send()</code>'dir. Motor kapanınca command hemen reddedilir; soru ise her durumda sonuçlanır: burada <code>ReplyTimeout</code> ile.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · NetSender · NetReceiver · kod: <code>Src/RtCore/include/rt/core/NetSender.hpp</code>, <code>NetReceiver.hpp</code>, <code>NetMessage.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: NetReceiver::IsNewest() ile aynı kurallar (NetReceiver.cpp), tek gönderen için.
+(function () {
+  const el = function (id) { return document.getElementById(id); };
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const items = el("mBytes").value.trim().split(/[\s,]+/).filter(Boolean).slice(0, 16);
+    let last = null, lost = 0, late = 0, html = "";
+    for (const item of items) {
+      if (item.toUpperCase() === "R") { last = null; html += row("R", "gönderen yeniden başladı: yeni oturum"); continue; }
+      if (!/^\d{1,6}$/.test(item)) { html += row("?", "yalnızca numara ya da R"); break; }
+      const number = Number(item);
+      if (last === null) { html += row(number, "✓ verildi; öncesi bilinmiyor"); last = number; continue; }
+      const ahead = number - last;
+      if (ahead <= 0) { late += 1; html += row(number, "✗ geç ya da ikinci kez: verilmedi"); continue; }
+      lost += ahead - 1; last = number;
+      html += row(number, ahead === 1 ? "✓ verildi" : "✓ verildi; eksik: " + (ahead - 1));
+    }
+    el("mOut").innerHTML = html + row("LostCount · LateCount", lost + " · " + late);
+  }
+  const cases = [["sırayla", "1 2 3 4"], ["kayıp", "1 2 5 6"], ["geç gelen", "1 2 4 3 5"], ["iki kez", "1 2 2 3"], ["yeniden başlama", "41 42 R 1 2"]];
+  for (const item of cases) {
+    const button = document.createElement("button");
+    button.type = "button"; button.className = "btn"; button.textContent = item[0];
+    button.addEventListener("click", function () { el("mBytes").value = item[1]; render(); });
+    el("mCases").appendChild(button);
+  }
+  el("mBytes").value = cases[2][1];
+  el("mBytes").addEventListener("input", render);
+  render();
+})();
+</script>
+</body>
+</html>
