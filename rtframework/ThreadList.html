@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-30">
+<title>RtFramework · ThreadList · ThisProcess</title>
+<link rel="alternate" hreflang="en" href="en/ThreadList.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>ThreadList<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS</div>
+  <h1>Thread'ler ve process,<br><span class="grad">ne kadar kullandı?</span></h1>
+  <p class="lead"><code>rt::os::ThreadList</code> programın çalışan thread'lerini bilir: adı, kullandığı işlemci zamanı, stack'inde inilen en derin yer. <code>rt::os::ThisProcess</code> aynı soruyu bütün program için yanıtlar: işlemci zamanı, bellek, açık dosyalar. İkisi de yalnızca o anki sayıyı verir; sürekli izleyen ve uyaran <a href="ResourceMonitor.html">ResourceMonitor</a>'dür.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>liste, bir program için</span></div>
+    <div class="stat"><b data-count="0">0</b><span>liste açılmamış programda kayıt ve lock</span></div>
+    <div class="stat"><b data-count="3">0</b><span>sayı: CPU zamanı, bellek, açık dosya</span></div>
+    <div class="stat"><b data-count="0">0</b><span><code>StartUp()</code>'tan sonra heap kullanımı</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/</code>, testler: <code>ThreadListTest.cpp</code>, <code>ThisProcessTest.cpp</code>, CMake: <code>Rt::Os</code>. Linux'ta test edildi; Windows'ta henüz çalıştırılmadı.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bir thread'in stack'i için sayı çoğu zaman tahminle seçilir: küçükse program açıklamasız çöker, büyükse bellek boşa gider. Ne kadarının kullanıldığını çalışan program söyleyebilir.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ tahmin</span></div>
+<pre class="hl">settings.StackSize = 256 * 1024;
+// yeter herhalde</pre></div>
+    <div class="good"><div class="codehead"><span>✓ ThreadList</span></div>
+<pre class="hl">// motor: 21 KB kullanılmış, 256 KB'tan
+settings.StackSize = 64 * 1024;</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Thread'ler</button><button>Bütün program</button><button>CPU yüzdesi</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/ThreadList.h&gt;
+
+// main()'in başında, ilk rt::os::Thread'den önce
+static rt::os::ThreadList threads;
+RT_TRY(threads.StartUp({.Capacity = 16, .MeasureStacks = true}));
+
+// sonra, herhangi bir thread
+std::array&lt;rt::os::ThreadUsage, 16&gt; usage;
+const std::size_t count{threads.Read(usage)};
+for (std::size_t index = 0; index &lt; count; ++index)
+{
+    const rt::os::ThreadUsage& one{usage.at(index)};
+    // one.Name, one.Number, one.CpuTime (Result&lt;Duration&gt;), one.StackPeak (Result&lt;std::size_t&gt;), one.StackSize
+}</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/ThisProcess.h&gt;
+
+const rt::Result&lt;rt::Duration&gt; cpu{rt::os::ThisProcess::GetCpuTime()};         // başlangıçtan beri
+const rt::Result&lt;std::uint64_t&gt; memory{rt::os::ThisProcess::GetMemorySize()};  // byte
+const rt::Result&lt;std::size_t&gt; files{rt::os::ThisProcess::GetOpenFileCount()};</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::TimePoint begin{rt::os::MonotonicClock::Now()};
+RT_TRY_ASSIGN(const rt::Duration before, rt::os::ThisProcess::GetCpuTime());
+DoWork();
+RT_TRY_ASSIGN(const rt::Duration after, rt::os::ThisProcess::GetCpuTime());
+const rt::Duration elapsed{rt::os::MonotonicClock::Now() - begin};
+const double percent{100.0 * (after - before).GetSecondsAsDouble() / elapsed.GetSecondsAsDouble()};
+// 100: bir core tam dolu; birden çok thread bunu aşabilir</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Bir thread'in listedeki hayatı</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Girer</h3><p class="sub" style="margin:0">Yeni thread kendi işine başlamadan önce listede boş bir yer alır ve bir numara alır. <code>MeasureStacks</code> açıksa stack'inin boş kısmını bir desenle doldurur.</p></div></div>
+    <div class="step"><div><h3>Çalışır</h3><p class="sub" style="margin:0"><code>Read()</code> işletim sistemine thread'in işlemci zamanını sorar ve stack'te desenin bozulduğu ilk yeri arar. Thread bundan etkilenmez.</p></div></div>
+    <div class="step"><div><h3>Çıkar</h3><p class="sub" style="margin:0">İşi bitince yerini boşaltır. O anda bir <code>Read()</code> sürüyorsa onu bekler.</p></div></div>
+  </div>
+  <h2 style="margin-top:28px">İşletim sistemine göre</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Sayı</th><th>Linux</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td>Thread'in CPU zamanı</td><td>nanosaniye adımlı</td><td>yaklaşık 15 ms adımlı</td></tr>
+      <tr><td>Stack'in en derin yeri</td><td>boyama ile</td><td>işletim sisteminin sayısı, 4 KB adımlı</td></tr>
+      <tr><td>Bellek</td><td>RAM'deki kısım, ortak kütüphanelerle</td><td>yalnızca bu programın olan (private bytes)</td></tr>
+      <tr><td>Açık dosya</td><td>dosya, socket, pipe, queue</td><td>bütün handle'lar: thread ve event'ler de</td></tr>
+    </tbody></table></div>
+  <p class="sub">İşletim sisteminin söylemediği bir sayı <code>ErrKind::NotSupported</code>'tır; diğerleri gelir.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>İlk thread'den önce aç</h3><p class="sub" style="margin:0">Bir <code>rt::os::Thread</code> çalışırken <code>StartUp()</code> <code>InvalidState</code> döner. Logger da bir thread başlatır: ondan önce aç.</p></div></div>
+    <div class="step"><div><h3>Liste thread'lerden uzun yaşasın</h3><p class="sub" style="margin:0"><code>static</code> yap. İçinde thread varken yok edilen bir liste programı durdurur (<code>RT_ASSERT</code>).</p></div></div>
+    <div class="step"><div><h3>Listede olmayanlar</h3><p class="sub" style="margin:0"><code>main()</code>'in thread'i ve başka kütüphanelerin açtığı thread'ler listede yoktur. Liste doluysa yeni thread yine çalışır, yalnızca görünmez: <code>GetMissedCount()</code>.</p></div></div>
+    <div class="step"><div><h3>Stack sayısına pay bırak</h3><p class="sub" style="margin:0">Görülen, şimdiye kadar yazılmış en derin yerdir. Hiç yazılmamış büyük bir dizi iz bırakmaz ve henüz çalışmamış bir yol daha derine inebilir.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Çağrı</th><th>RT thread</th><th>Not</th></tr></thead>
+    <tbody>
+      <tr><td>Listedeki bir thread'in işi</td><td class="yes">✓</td><td>Yalnızca başlarken ve biterken bir iş yapılır.</td></tr>
+      <tr><td><code>ThisProcess::GetCpuTime()</code></td><td class="yes">✓</td><td>Tek bir system call.</td></tr>
+      <tr><td><code>ThreadList::Read()</code></td><td class="no">✗</td><td>Stack'leri tarar; süre stack boyuna bağlıdır.</td></tr>
+      <tr><td><code>ThisProcess::GetMemorySize()</code>, <code>GetOpenFileCount()</code></td><td class="no">✗</td><td>Linux'ta işletim sisteminin bir dosyasını okur, yaklaşık 20 µs.</td></tr>
+      <tr><td><code>ThreadList::StartUp()</code></td><td class="no">✗</td><td>Yalnızca startup: bellek ayırır.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden her thread kendiliğinden yazılmıyor?</h3><div class="why"><p>Yazılır, ama yalnızca listeyi açan bir programda. Açmayan bir programda thread'ler tek bir pointer'a bakıp geçer.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden başlangıçta açılmak zorunda?</h3><div class="why"><p>Sonradan açılan bir liste ondan önce başlayan thread'leri sessizce göstermezdi. Eksik bir liste, liste olmamasından kötüdür.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Number</code> var?</h3><div class="why"><p>Aynı ad iki thread'de ya da yeniden başlatılan bir thread'de görülebilir. Numara hiç yinelenmez; iki okuma arasında aynı thread'e bakıldığını o söyler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden yüzde değil de zaman?</h3><div class="why"><p>Yüzde iki okuma arasındaki farktır ve ne kadar geriye bakılacağını çağıran bilir. <code>ResourceMonitor</code> bunu her ölçümde yapar.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Biri çalışan, biri bekleyen iki thread; <code>main()</code> ikisine de bakar.</p>
+  <div class="codehead"><span>ThreadListExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Örnek: programın kendi thread'leri ne kullanıyor?
+//
+//   hesap   60 ms boyunca işlemciyi kullanır
+//   bekçi   yalnızca bekler
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThisProcess.h&gt;
+#include &lt;rt/os/Thread.h&gt;
+#include &lt;rt/os/ThreadList.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+struct Limits
+{
+    static constexpr std::size_t MostThreads{4};
+    static constexpr rt::Duration WorkTime{60_ms};
+    static constexpr rt::Duration SomeWork{5_ms};
+};
+
+struct Signals
+{
+    rt::os::Semaphore Done;   // bir thread ölçülecek duruma geldi
+    rt::os::Semaphore MayEnd; // ölçüm bitti
+};
+
+void Compute(void* context)
+{
+    auto&amp; signals{*static_cast&lt;Signals*&gt;(context)};
+    const rt::TimePoint end{rt::os::MonotonicClock::Now() + Limits::WorkTime};
+    while (rt::os::MonotonicClock::Now() &lt; end)
+    {
+        // boş dönmek de işlemciyi kullanır
+    }
+    signals.Done.Give();
+    signals.MayEnd.Take();
+}
+
+void Watch(void* context)
+{
+    auto&amp; signals{*static_cast&lt;Signals*&gt;(context)};
+    signals.Done.Give();
+    signals.MayEnd.Take();
+}
+
+rt::Status Run()
+{
+    // İlk thread'den önce açılır; sonra başlayan her thread kendini listeye yazar.
+    static rt::os::ThreadList threads;
+    RT_TRY(threads.StartUp({.Capacity = Limits::MostThreads, .MeasureStacks = true}));
+
+    static Signals signals;
+    RT_TRY(signals.Done.StartUp(0, 2));
+    RT_TRY(signals.MayEnd.StartUp(0, 2));
+    static rt::os::Thread compute;
+    static rt::os::Thread watch;
+    RT_TRY(compute.StartUp({.Name = "hesap", .Priority = rt::os::ThreadPriority::Normal()}, &amp;Compute, &amp;signals));
+    signals.Done.Take();
+    RT_TRY(watch.StartUp({.Name = "bekci", .Priority = rt::os::ThreadPriority::Normal()}, &amp;Watch, &amp;signals));
+    signals.Done.Take();
+
+    std::array&lt;rt::os::ThreadUsage, Limits::MostThreads&gt; usage;
+    const std::size_t count{threads.Read(usage)};
+    std::printf("listede %zu thread var\n", count);
+    for (std::size_t index = 0; index &lt; count; ++index)
+    {
+        const rt::os::ThreadUsage&amp; one{usage.at(index)};
+        const bool isBusy{one.CpuTime.GetValueOr(rt::Duration::Zero()) &gt; Limits::SomeWork};
+        const bool hasRoom{one.StackPeak.GetValueOr(one.StackSize) &lt; one.StackSize / 2};
+        std::printf("%s: işlemciyi %s, stack'i %s\n", one.Name.GetCString(), isBusy ? "çok kullandı" : "az kullandı",
+                    hasRoom ? "yarıdan çok boş" : "yarıdan çok dolu");
+    }
+
+    RT_TRY_ASSIGN(const rt::Duration total, rt::os::ThisProcess::GetCpuTime());
+    std::printf("programın tümü: %s\n", total &gt; Limits::SomeWork ? "5 ms'den çok işlemci zamanı" : "?");
+
+    signals.MayEnd.Give();
+    signals.MayEnd.Give();
+    compute.Join();
+    watch.Join();
+    std::printf("şimdi listede %zu thread var\n", threads.Read(usage));
+    return rt::Ok();
+}
+
+int main()
+{
+    const rt::Status status{Run()};
+    if (status.HasFailed())
+    {
+        std::printf("hata: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>listede 2 thread var
+hesap: işlemciyi çok kullandı, stack'i yarıdan çok boş
+bekci: işlemciyi az kullandı, stack'i yarıdan çok boş
+programın tümü: 5 ms'den çok işlemci zamanı
+şimdi listede 0 thread var</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Sayılar makineye göre değiştiği için örnek yalnızca çok mu az mı olduğunu yazar. Thread'ler bitince listeden kendileri çıkar.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · ThreadList · ThisProcess · kod: <code>Src/RtOs/include/rt/os/ThreadList.h</code>, <code>ThisProcess.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+</body>
+</html>
