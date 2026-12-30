@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-30">
+<title>RtFramework · StaticHashMap</title>
+<link rel="alternate" hreflang="en" href="en/StaticHashMap.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code, footer code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.seg { flex-wrap: wrap }
+.rows { display: grid; gap: 6px; margin: 12px 0 }
+.row { display: flex; align-items: center; gap: 8px; min-height: 36px; flex-wrap: wrap; border-radius: 8px; padding: 2px 6px }
+.row.hit { outline: 2px solid var(--busy-line) }
+.row .no { flex: 0 0 24px; font: 600 12px var(--mono); color: var(--dim); text-align: right }
+.node { border: 1px solid var(--ok-line); background: var(--ok-bg); color: var(--ok-ink); border-radius: 8px; padding: 4px 9px; font: 600 12.5px var(--mono) }
+.node small { font: 500 10px var(--mono) }
+.row .none { color: var(--dim); font: 500 12.5px var(--mono) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>StaticHashMap<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · STATICHASHMAP</div>
+  <h1>Binlerce kayıt,<br><span class="grad">tek adımda bul</span></h1>
+  <p class="lead"><code>rt::StaticHashMap&lt;K, V, N&gt;</code> değeri key'i ile bulur ve kaç kayıt olursa olsun ortalamada aynı sürede bulur. Çalışırken sürekli eklenip silinen tablolar içindir: radar izleri, açılıp kapanan bağlantılar. Kapasite sabittir, bellek nesnenin içindedir ve kayıtlar hiç yer değiştirmez.</p>
+  <div class="stats">
+    <div class="stat"><b>O(1)</b><span>ortalama arama, ekleme, silme</span></div>
+    <div class="stat"><b>O(n)</b><span>en kötü durum</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap belleği (startup'tan sonra)</span></div>
+    <div class="stat"><b data-count="0">0</b><span>yer değiştiren kayıt</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/container/StaticHashMap.hpp</code>, <code>Hash.hpp</code>; testler: <code>Src/RtBase/tests/container/StaticHashMapTest.cpp</code>, <code>HashTest.cpp</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub"><a href="StaticFlatMap.html"><code>rt::StaticFlatMap</code></a> sıralı bir dizidir: açılışta doldurulup sonra yalnızca aranan tablolar için en iyisidir. Ama çalışırken sık ekleyip siliyorsan her seferinde kayıtları kaydırır ve elindeki pointer'lar geçersiz olur.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ rt::StaticFlatMap</span><span>sık ekleme ve silme</span></div>
+<pre class="hl">// Sıralı tablo: her ekleme ve silme, arkadaki
+// bütün kayıtları birer yer kaydırır.
+rt::StaticFlatMap&lt;TrackId, Track, 2000&gt; tracks;
+
+Track* const target{tracks.Find(id)};
+tracks.Remove(otherId);      // ilgisiz bir kayıt silindi
+target-&gt;DistanceMeters = 0;  // artık başka bir iz olabilir!</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::StaticHashMap</span><span>pointer geçerli kalır</span></div>
+<pre class="hl">#include &lt;rt/container/StaticHashMap.hpp&gt;
+
+rt::StaticHashMap&lt;TrackId, Track, 2000&gt; tracks;
+
+Track* const target{tracks.Find(id)};
+tracks.Remove(otherId);      // hiçbir kayıt yer değiştirmez
+target-&gt;DistanceMeters = 0;  // hâlâ aynı iz</pre></div>
+  </div>
+  <h3 style="margin-top:22px">Hangisini kullanmalı?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İhtiyaç</th><th>Kullan</th></tr></thead>
+    <tbody>
+      <tr><td>Büyük tablo, çalışırken sık ekleme ve silme</td><td><code>rt::StaticHashMap</code></td></tr>
+      <tr><td>Açılışta dolan ya da küçük tablo; en kötü süre belli olmalı; sırayla gezmek</td><td><a href="StaticFlatMap.html"><code>rt::StaticFlatMap</code></a></td></tr>
+      <tr><td>ID'yi sen değil kapsayıcı verebilir</td><td><a href="SlotMap.html"><code>rt::SlotMap</code></a>: hash'siz, her zaman O(1)</td></tr>
+      <tr><td>ID'ler 0, 1, 2 … gibi sık ve küçük</td><td>düz bir dizi, ID ile indekslenir</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Ekle, bul, sil</button><button>Struct key</button><button>Metin key</button><button>Gez ve ayıkla</button><button>Kapasite startup'ta</button></div>
+    <div class="tab on">
+<pre class="hl">RT_TRY(tracks.Insert(id, track));          // id varsa AlreadyExists, dolu ise NoResources
+RT_TRY(tracks.InsertOrAssign(id, track));  // varsa değerini değiştirir
+
+if (Track* const track{tracks.Find(id)})   // yoksa nullptr
+{
+    track-&gt;DistanceMeters = distance;
+}
+tracks.Remove(id);                         // yoksa false</pre></div>
+    <div class="tab">
+<pre class="hl">struct Endpoint
+{
+    std::uint32_t Address{0};
+    std::uint16_t Port{0};
+
+    bool operator==(const Endpoint&amp; other) const = default;
+};
+
+struct EndpointHash
+{
+    std::uint64_t operator()(const Endpoint&amp; endpoint) const
+    {
+        return rt::CombineHash(endpoint.Address, endpoint.Port);
+    }
+};
+
+rt::StaticHashMap&lt;Endpoint, Session, 200, EndpointHash&gt; sessions;</pre></div>
+    <div class="tab">
+<pre class="hl">rt::StaticHashMap&lt;rt::FixedString&lt;16&gt;, Command, 64&gt; commands;
+
+RT_TRY(commands.Insert("start", command));
+
+const Command* const found{commands.Find(word)};   // word bir StringView: kopya string yok</pre></div>
+    <div class="tab">
+<pre class="hl">for (const auto&amp; [id, track] : tracks)     // belirli bir sıra yok
+{
+    Draw(id, track);
+}
+
+// Gezerken silmek için: döngüde Remove() çağırma.
+tracks.RemoveIf([&amp;](TrackId, const Track&amp; track) { return track.LastSeen &lt; oldest; });</pre></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicHashMap&lt;TrackId, Track&gt; tracks;
+
+rt::Status Tracker::StartUp(const Config&amp; config)
+{
+    RT_TRY(tracks.StartUp(config.TrackCount));  // bellek yalnızca burada ayrılır
+    return rt::Ok();
+}</pre></div>
+  </div>
+  <p class="sub" style="margin-top:14px">Tam sayılar, <code>enum</code>'lar ve metin (<code>FixedString</code>, <code>StringView</code>) için hash hazırdır. Başka bir tipte hash vermezsen kod derlenmez.</p>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Hash fonksiyonu key'den bir sayı üretir, map bu sayının bitlerini karıştırır ve kaydı bir bucket'a koyar. Aynı bucket'a düşen kayıtlar bir zincir oluşturur. Aramada yalnızca o zincire bakılır. Bucket sayısı en az kapasite kadar olduğu için zincirler çoğunlukla bir iki kayıttır; hash kötüyse uzarlar.</p>
+  <div class="card try">
+    <p class="cap"><b>DENE</b><span>Kayıt ekle, birini ara, sonra hash'i kötüsüyle değiştir ve zincire bak. Küçük yazı, kaydın bellekteki yeridir: hiç değişmez.</span></p>
+    <div class="controls"><button class="btn pri" id="hAdd">Insert</button><button class="btn" id="hFind">Find</button><button class="btn" id="hMiss">Find(999)</button><button class="btn" id="hCut">Remove</button><button class="btn" id="hBad">Kötü hash'e geç</button><button class="btn" id="hReset">Sıfırla</button></div>
+    <div class="rows" id="hRows"></div>
+    <div class="out" id="hOut"></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>En kötü süreyi hesaba kat</h3><p class="sub" style="margin:0">Arama ortalamada O(1)'dir, ama çok sayıda key aynı bucket'a düşerse O(n)'e çıkar. Key'leri dışarıdan biri seçebiliyorsa bunu bilerek de yapabilir. Süresi kesin bilinmesi gereken yerde <a href="StaticFlatMap.html"><code>rt::StaticFlatMap</code></a> kullan.</p></div></div>
+    <div class="step"><div><h3>Eşit key'lerin hash'i de eşit olmalı</h3><p class="sub" style="margin:0">Hash'e, <code>operator==</code>'in karşılaştırdığı üyeleri ver; başkasını verme. Yoksa eklediğin key bulunamaz.</p></div></div>
+    <div class="step"><div><h3>Kendi hash'ini testte ölç</h3><p class="sub" style="margin:0">Gerçek key'lerle doldur ve <code>GetLongestChain()</code>'e bak: 10'un altında kalmalıdır.</p></div></div>
+    <div class="step"><div><h3>Gezerken ekleme, silme</h3><p class="sub" style="margin:0">Silmek için <code>RemoveIf()</code> kullan. Değerleri değiştirmek serbesttir.</p></div></div>
+    <div class="step"><div><h3>Tek thread</h3><p class="sub" style="margin:0">İki thread kullanacaksa yanına bir <a href="Mutex.html"><code>Mutex</code></a> koy. <code>Find()</code>'ın verdiği pointer'ı kullanırken de kilit sende olmalı.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>Find</code>, <code>Contains</code></td><td class="mid">~</td><td>Ortalama O(1), en kötü O(n). Key'leri sen belirliyorsan ve zinciri testte ölçtüysen uygundur.</td></tr>
+      <tr><td><code>Insert</code>, <code>InsertOrAssign</code>, <code>Emplace</code>, <code>Remove</code></td><td class="mid">~</td><td>Aynı süre. Bellek almaz, başka kaydı taşımaz.</td></tr>
+      <tr><td><code>size</code>, <code>IsFull</code></td><td class="yes">✓</td><td>Tek okuma.</td></tr>
+      <tr><td><code>RemoveIf</code>, <code>Clear</code>, <code>GetLongestChain</code>, gezinme</td><td class="mid">~</td><td>O(kapasite): az kayıt olsa da bütün bucket'lara bakar.</td></tr>
+      <tr><td><code>DynamicHashMap::StartUp</code></td><td class="no">✗</td><td>Heap'ten yer alır: yalnızca startup'ta.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden kayıtlar hiç yer değiştirmiyor?</h3><div class="why"><p>Birçok hash map kayıtları tek dizide sıkışık tutar ve silerken başka bir kaydı kaydırabilir. Elindeki pointer o zaman sessizce başka bir kaydı gösterir. Burada her kayıt doğduğu yerde kalır; bedeli kayıt başına 8-12 byte'tır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden struct'ın hash'i kendiliğinden gelmiyor?</h3><div class="why"><p>Üyelerin arasındaki dolgu byte'larının değeri belirsizdir: byte'lar hash'lenseydi eşit iki key farklı sonuç verebilirdi. Hangi üyelerin sayılacağını sen söylersin.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden büyümüyor?</h3><div class="why"><p>Büyümek yeni bellek almak ve bütün kayıtları yeniden dağıtmak demektir: çalışırken bir kez gelen, uzun bir duraklama. Kapasite baştan bellidir, dolunca <code>Insert()</code> bunu söyler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>map[key]</code> yok?</h3><div class="why"><p>Olmayan bir key'i sessizce eklerdi. <code>Find()</code> yokluğu <code>nullptr</code> ile söyler.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">İki radarın izleri tek tabloda durur; key, radar ve iz numarasından oluşan bir struct'tır. Bilinen iz güncellenir, uzun süre görülmeyenler çıkarılır.</p>
+  <div class="codehead"><span>StaticHashMapExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Radarda izler belirir ve kaybolur; her ölçüm kendi izini ID ile bulur.
+#include &lt;rt/container/StaticHashMap.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+struct TrackId
+{
+    std::uint8_t Radar{0};
+    std::uint16_t Number{0};
+
+    bool operator==(const TrackId&amp; other) const = default;
+};
+
+// Struct key: hash'e operator=='in karşılaştırdığı üyeler girer.
+struct TrackIdHash
+{
+    std::uint64_t operator()(const TrackId&amp; id) const { return rt::CombineHash(id.Radar, id.Number); }
+};
+
+struct Track
+{
+    int DistanceMeters{0};
+    int LastSeenMs{0};
+};
+
+using TrackMap = rt::StaticHashMap&lt;TrackId, Track, 4, TrackIdHash&gt;;
+
+void OnMeasurement(TrackMap&amp; tracks, TrackId id, int distanceMeters, int nowMs)
+{
+    if (Track* const track{tracks.Find(id)})
+    {
+        track-&gt;DistanceMeters = distanceMeters; // bilinen iz: yerinde güncellenir
+        track-&gt;LastSeenMs = nowMs;
+        return;
+    }
+    if (!tracks.Insert(id, {.DistanceMeters = distanceMeters, .LastSeenMs = nowMs}).IsOk())
+    {
+        std::printf("yeni iz %d/%d: yer yok\n", id.Radar, id.Number);
+    }
+}
+
+int main()
+{
+    TrackMap tracks;
+    OnMeasurement(tracks, {.Radar = 1, .Number = 7}, 5200, 0);
+    OnMeasurement(tracks, {.Radar = 2, .Number = 7}, 900, 0); // aynı numara, başka radar: başka iz
+    OnMeasurement(tracks, {.Radar = 1, .Number = 8}, 3100, 0);
+    OnMeasurement(tracks, {.Radar = 1, .Number = 9}, 4400, 0);
+    OnMeasurement(tracks, {.Radar = 1, .Number = 10}, 7000, 100); // dolu
+
+    const Track* const target{tracks.Find({.Radar = 1, .Number = 7})}; // iz silinene kadar geçerli
+    OnMeasurement(tracks, {.Radar = 1, .Number = 7}, 5100, 200);
+
+    // 150 ms'dir görülmeyenleri çıkar.
+    const std::size_t lostCount{tracks.RemoveIf([](TrackId, const Track&amp; track) { return track.LastSeenMs &lt; 50; })};
+    std::printf("kaybolan: %zu, kalan: %zu\n", lostCount, tracks.size());
+
+    OnMeasurement(tracks, {.Radar = 1, .Number = 10}, 6900, 300); // artık yer var
+    std::printf("hedef: %d m\n", target-&gt;DistanceMeters);
+    std::printf("iz 2/7 duruyor mu: %s\n", tracks.Contains({.Radar = 2, .Number = 7}) ? "evet" : "hayır");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>yeni iz 1/10: yer yok
+kaybolan: 3, kalan: 1
+hedef: 5100 m
+iz 2/7 duruyor mu: hayır</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>target</code> bir kez alındı. Arada üç kayıt silindi, bir kayıt eklendi; pointer yine aynı izi gösterdi. Beşinci iz ilk seferinde giremedi ve bunu <code>Status</code> söyledi.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · StaticHashMap · kod: <code>Src/RtBase/include/rt/container/StaticHashMap.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: rt::StaticHashMap<int, …, 8>. Bucket seçimi StaticHashMap.hpp ile aynıdır: MixHash(hash) & 7; yeni kayıt zincirin başına girer.
+(function () {
+  const CAPACITY = 8, MASK = (1n << 64n) - 1n;
+  let buckets, free, count, nextId, isBad, note, hit;
+  function mix(value) {
+    let v = BigInt(value);
+    v ^= v >> 30n; v = (v * 0xBF58476D1CE4E5B9n) & MASK;
+    v ^= v >> 27n; v = (v * 0x94D049BB133111EBn) & MASK;
+    return v ^ (v >> 31n);
+  }
+  function bucketOf(id) { return Number(mix(isBad ? 7 : id) & 7n); }
+  function insert(id) {
+    if (count === CAPACITY) { hit = -1; note = "Insert(" + id + ") → NoResources (dolu)"; return; }
+    hit = bucketOf(id); buckets[hit].unshift({ id: id, place: free.shift() }); ++count; note = "Insert(" + id + ") → Ok";
+  }
+  function find(id) {
+    hit = bucketOf(id); const at = buckets[hit].findIndex(function (entry) { return entry.id === id; });
+    const compared = at < 0 ? buckets[hit].length : at + 1;
+    note = "Find(" + id + ") → " + (at < 0 ? "nullptr" : "kayıt") + ", karşılaştırılan key: " + compared;
+  }
+  function all() { return [].concat.apply([], buckets).sort(function (a, b) { return a.id - b.id; }); }
+  function oldest() { const list = all(); return list.length ? list[0].id : 0; }
+  function cut() {
+    if (count === 0) { hit = -1; note = "Remove → false (boş)"; return; }
+    const id = oldest(); hit = bucketOf(id);
+    const at = buckets[hit].findIndex(function (entry) { return entry.id === id; });
+    free.unshift(buckets[hit].splice(at, 1)[0].place); --count; note = "Remove(" + id + ") → true";
+  }
+  function add() { insert(nextId); if (note.endsWith("Ok")) { nextId += 100; } }
+  function reset(bad) {
+    isBad = bad; buckets = Array.from({ length: CAPACITY }, function () { return []; }); free = Array.from({ length: CAPACITY }, function (_, at) { return at; }); count = 0; nextId = 100;
+    for (let n = 0; n < 5; ++n) { add(); }
+    hit = -1; note = "beş kayıt eklendi" + (bad ? ", hash hep 7" : "");
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    document.getElementById("hRows").innerHTML = buckets.map(function (chain, at) {
+      return '<div class="row' + (at === hit ? " hit" : "") + '"><span class="no">' + at + "</span>" + (chain.length ? chain.map(function (entry) { return '<span class="node">' + entry.id + " <small>[" + entry.place + "]</small></span>"; }).join("→") : '<span class="none">–</span>') + "</div>";
+    }).join("");
+    document.getElementById("hOut").innerHTML = row("son işlem", note) + row("size · GetCapacity", count + " · " + CAPACITY) + row("GetLongestChain", Math.max.apply(null, buckets.map(function (chain) { return chain.length; })));
+    document.getElementById("hBad").textContent = isBad ? "İyi hash'e dön" : "Kötü hash'e geç";
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("hAdd", add); on("hFind", function () { find(oldest()); }); on("hMiss", function () { find(999); }); on("hCut", cut);
+  on("hBad", function () { reset(!isBad); }); on("hReset", function () { reset(false); });
+  reset(false); render();
+})();
+</script>
+</body>
+</html>
