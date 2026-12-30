@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-30">
+<title>RtFramework · StaticPriorityQueue</title>
+<link rel="alternate" hreflang="tr" href="../StaticPriorityQueue.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code, footer code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.seg { flex-wrap: wrap }
+.tree { position: relative; height: 210px; margin: 8px 0 4px }
+.tree svg { position: absolute; inset: 0; width: 100%; height: 100% }
+.tree line { stroke: var(--line); stroke-width: 2 }
+.knot { position: absolute; transform: translate(-50%, -50%); width: 58px; height: 44px; display: grid; place-content: center; text-align: center; border: 1px dashed var(--line); border-radius: 10px; background: var(--card); font: 600 13px/1.2 var(--mono); color: var(--dim) }
+.knot small { font: 500 10px var(--mono); color: var(--dim) }
+.knot.used { border: 1px solid var(--ok-line); background: var(--ok-bg); color: var(--ok-ink) }
+.knot.used small { color: var(--ok-ink) }
+.knot.first { outline: 2px solid var(--busy-line); outline-offset: 2px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>StaticPriorityQueue<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · STATICPRIORITYQUEUE</div>
+  <h1>Not the next in line,<br><span class="grad">the most urgent first</span></h1>
+  <p class="lead">From an <code>rt::StaticPriorityQueue&lt;T, N&gt;</code> the element that matters most comes out, not the one that came first: the job with the earliest deadline or the most urgent command. Equal ones come out in the order of arrival. The capacity is fixed and the memory is inside the object.</p>
+  <div class="stats">
+    <div class="stat"><b>O(log n)</b><span>adding and taking</span></div>
+    <div class="stat"><b data-count="8">0</b><span>bytes more per element</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap memory (after start-up)</span></div>
+    <div class="stat"><b data-count="0">0</b><span>elements dropped without a word</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/container/StaticPriorityQueue.hpp</code>, tests: <code>Src/RtBase/tests/container/StaticPriorityQueueTest.cpp</code>. When the order of arrival is enough: <a href="StaticQueue.html"><code>rt::StaticQueue</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Work that waits is not all of the same weight: a "stop" command must not wait for ten commands before it. With a plain list you have to search for the most important one each time and remove it from the middle; written by hand, the order between equals easily gets mixed up too.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ plain list</span><span>a search each time</span></div>
+<pre class="hl">// Look at all jobs in each round to find the earliest.
+std::size_t next{0};
+for (std::size_t index = 1; index &lt; jobs.size(); ++index)
+{
+    if (jobs[index].Deadline &lt; jobs[next].Deadline)
+    {
+        next = index;
+    }
+}
+// And then remove it from the middle and keep
+// the order of equal ones.</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::StaticPriorityQueue</span><span>order kept for you</span></div>
+<pre class="hl">#include &lt;rt/container/StaticPriorityQueue.hpp&gt;
+
+rt::StaticPriorityQueue&lt;Job, 32, EarlierDeadline&gt; jobs;
+
+RT_TRY(jobs.Push(job));
+
+Job next;
+if (jobs.TryPopFront(next))   // the one with the earliest deadline
+{
+    Run(next);
+}</pre></div>
+  </div>
+  <h3 style="margin-top:22px">Which one to use?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Need</th><th>Use</th></tr></thead>
+    <tbody>
+      <tr><td>Many different priorities, or deadlines</td><td><code>rt::StaticPriorityQueue</code></td></tr>
+      <tr><td>Only two classes: urgent and normal</td><td>two <a href="StaticQueue.html"><code>rt::StaticQueue</code></a>, the urgent one is emptied first</td></tr>
+      <tr><td>The timers of a component</td><td>the timers of <a href="ActiveObject.html"><code>ActiveObject</code></a></td></tr>
+      <tr><td>Find by key, or walk through in order</td><td><a href="StaticFlatMap.html"><code>rt::StaticFlatMap</code></a></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Set the order</button><button>Add and take</button><button>When it is due</button><button>Cancel</button><button>Capacity at start-up</button></div>
+    <div class="tab on">
+<pre class="hl">// The call (a, b): "does a come out before b?" False for equal ones.
+struct EarlierDeadline
+{
+    bool operator()(const Job&amp; left, const Job&amp; right) const { return left.Deadline &lt; right.Deadline; }
+};
+
+rt::StaticPriorityQueue&lt;Job, 32, EarlierDeadline&gt; jobs;
+
+rt::StaticPriorityQueue&lt;int, 32&gt; numbers;      // no order given: operator&lt;, the smaller first</pre></div>
+    <div class="tab">
+<pre class="hl">RT_TRY(jobs.Push(job));                        // full: NoResources, nothing changes
+RT_TRY(jobs.Emplace(deadline, id));            // built from constructor arguments
+
+Job next;
+while (jobs.TryPopFront(next))                 // empty: false, not an error
+{
+    Run(next);
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Do not take it out before its time: look first, then remove.
+while (!jobs.empty() &amp;&amp; jobs.GetFront().Deadline &lt;= now)
+{
+    Run(jobs.GetFront());
+    jobs.PopFront();
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Cancel a job that waits.
+const std::size_t removed{jobs.RemoveIf([&amp;](const Job&amp; job) { return job.Id == id; })};
+
+// Change its priority: take it out, add it again.
+if (removed == 1)
+{
+    RT_TRY(jobs.Push(Job{.Deadline = later, .Id = id}));
+}</pre></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicPriorityQueue&lt;Job, EarlierDeadline&gt; jobs;
+
+rt::Status Scheduler::StartUp(const Config&amp; config)
+{
+    RT_TRY(jobs.StartUp(config.JobCount));     // the one allocation
+    return rt::Ok();
+}</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The elements stand in an array, but the array is read as a tree (a binary heap; it has nothing to do with heap memory). There is one rule: the upper one comes out before those below it. A new element is added at the bottom and climbs until it finds its place. When the top is taken, the last one moves there and sinks. Each step is one level, and even 1000 elements need only about 10 levels.</p>
+  <div class="card try">
+    <p class="cap"><b>TRY</b><span>Add a few of the same priority, then take them all. The small print is the number of arrival.</span></p>
+    <div class="controls"><button class="btn pri" id="q0">Push priority 0</button><button class="btn" id="q1">Push 1</button><button class="btn" id="q2">Push 2</button><button class="btn" id="qPop">TryPopFront</button><button class="btn" id="qCut">RemoveIf(priority == 1)</button><button class="btn" id="qReset">Reset</button></div>
+    <div class="tree" id="qTree"></div>
+    <div class="out" id="qOut"></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What to keep to</h2>
+  <div class="steps">
+    <div class="step"><div><h3>The smaller comes out first</h3><p class="sub" style="margin:0">With priority numbers, 0 is the most urgent. <code>std::priority_queue</code> does the opposite: turn the order round when you move code from there.</p></div></div>
+    <div class="step"><div><h3>The order must be like <code>&lt;</code>, not like <code>&lt;=</code></h3><p class="sub" style="margin:0">For two equal elements the comparison must give <code>false</code> both ways. With <code>&lt;=</code> the order between equals breaks.</p></div></div>
+    <div class="step"><div><h3>A full queue refuses an urgent one too</h3><p class="sub" style="margin:0">The queue does not decide whom to throw out. Choose the capacity for the busiest moment, and look at the <code>Status</code>.</p></div></div>
+    <div class="step"><div><h3>Keep the element small</h3><p class="sub" style="margin:0">Each time something is added or taken, a few elements move. For large data hold an <a href="Owned.html"><code>rt::Owned&lt;T&gt;</code></a> or a handle.</p></div></div>
+    <div class="step"><div><h3>One thread</h3><p class="sub" style="margin:0">When two threads use it, put a <a href="Mutex.html"><code>Mutex</code></a> beside it and take it for each call.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which calls are safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Push</code>, <code>Emplace</code></td><td class="yes">✓</td><td>O(log n): moves elements along one path only, from the bottom up.</td></tr>
+      <tr><td><code>TryPopFront</code>, <code>PopFront</code></td><td class="yes">✓</td><td>O(log n): moves elements along one path only, from the top down.</td></tr>
+      <tr><td><code>GetFront</code>, <code>size</code>, <code>IsFull</code></td><td class="yes">✓</td><td>A single read.</td></tr>
+      <tr><td><code>RemoveIf</code>, <code>Clear</code></td><td class="mid">~</td><td>O(n): looks at all elements. No problem when the capacity is small; the worst time is known.</td></tr>
+      <tr><td><code>DynamicPriorityQueue::StartUp</code></td><td class="no">✗</td><td>Takes heap memory: at start-up only.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why like this?</h2>
+  <p class="sub">Short reasons: why like this, why not another way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why do equal ones come out in the order of arrival?</h3><div class="why"><p>When two commands have the same priority, the one given first should be done first. A heap does not do that by itself, and <code>std::priority_queue</code> does not promise it; the result is a rare bug that is hard to find. The price is a number of 8 bytes per element.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>GetFront()</code> return <code>const</code>?</h3><div class="why"><p>If the priority of an element changes where it stands, it is left at the wrong place and the order breaks without a word. Taking it out and adding it again makes that impossible.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does cancelling search?</h3><div class="why"><p>The search looks at each element once; with a fixed capacity the worst time is known. Removing by handle would mean keeping track of where each element is, which would make every push and pop more costly.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why not a sorted array?</h3><div class="why"><p>Adding to a sorted array moves O(n) elements. In a heap about 10 steps are enough even for 1000 elements.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>One complete example</h2>
+  <p class="sub">Five jobs are added in mixed order. Those that are due are done by deadline, and one is cancelled before its turn.</p>
+  <div class="codehead"><span>StaticPriorityQueueExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A list of jobs: the one with the earliest deadline is done first, a cancelled one never.
+#include &lt;rt/container/StaticPriorityQueue.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+
+#include &lt;cstdio&gt;
+
+struct Job
+{
+    int DeadlineMs{0};
+    int Id{0};
+    const char* Name{""};
+};
+
+struct EarlierDeadline // which one comes out first?
+{
+    bool operator()(const Job&amp; left, const Job&amp; right) const { return left.DeadlineMs &lt; right.DeadlineMs; }
+};
+
+using JobQueue = rt::StaticPriorityQueue&lt;Job, 5, EarlierDeadline&gt;;
+
+void RunUntil(JobQueue&amp; jobs, int nowMs) // does those that are due, in order
+{
+    while (!jobs.empty() &amp;&amp; jobs.GetFront().DeadlineMs &lt;= nowMs)
+    {
+        std::printf("%3d ms: %s\n", jobs.GetFront().DeadlineMs, jobs.GetFront().Name);
+        jobs.PopFront();
+    }
+}
+
+rt::Status Run()
+{
+    JobQueue jobs;
+    RT_TRY(jobs.Push({.DeadlineMs = 300, .Id = 1, .Name = "send the report"}));
+    RT_TRY(jobs.Push({.DeadlineMs = 100, .Id = 2, .Name = "open the valve"}));
+    RT_TRY(jobs.Push({.DeadlineMs = 200, .Id = 3, .Name = "switch the heater on"}));
+    RT_TRY(jobs.Push({.DeadlineMs = 100, .Id = 4, .Name = "measure the pressure"})); // same time as 2: comes out after it
+    RT_TRY(jobs.Push({.DeadlineMs = 250, .Id = 5, .Name = "close the valve"}));
+
+    const rt::Status refused{jobs.Push({.DeadlineMs = 50, .Id = 6, .Name = "late job"})};
+    std::printf("sixth job: %s\n", refused.IsOk() ? "added" : "no room");
+
+    RunUntil(jobs, 150);
+
+    const std::size_t cancelled{jobs.RemoveIf([](const Job&amp; job) { return job.Id == 3; })}; // no heating after all
+    std::printf("cancelled: %zu, waiting: %zu\n", cancelled, jobs.size());
+
+    RunUntil(jobs, 1000);
+    return rt::Ok();
+}
+
+int main()
+{
+    return Run().IsOk() ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>sixth job: no room
+100 ms: open the valve
+100 ms: measure the pressure
+cancelled: 1, waiting: 2
+250 ms: close the valve
+300 ms: send the report</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> The job added first was done last, because its deadline was the furthest away. The two jobs with a deadline of 100 ms came out in the order they were added. The sixth job did not get in although it was the most urgent: the queue was full and said so with a <code>Status</code>.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · StaticPriorityQueue · code: <code>Src/RtBase/include/rt/container/StaticPriorityQueue.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: rt::StaticPriorityQueue<Job, 7>. The order is that of StaticPriorityQueue.hpp: the priority first, the number of arrival between equals.
+(function () {
+  const CAPACITY = 7;
+  const SPOT = [[50, 14], [26, 50], [74, 50], [12, 86], [38, 86], [62, 86], [88, 86]];
+  let items, arrival, note, taken;
+  function before(a, b) { return a.priority !== b.priority ? a.priority < b.priority : a.arrival < b.arrival; }
+  function swap(a, b) { const kept = items[a]; items[a] = items[b]; items[b] = kept; }
+  function climb(at) { while (at > 0) { const above = Math.floor((at - 1) / 2); if (!before(items[at], items[above])) { return; } swap(at, above); at = above; } }
+  function sink(at) {
+    for (;;) {
+      let first = at;
+      [2 * at + 1, 2 * at + 2].forEach(function (below) { if (below < items.length && before(items[below], items[first])) { first = below; } });
+      if (first === at) { return; }
+      swap(at, first); at = first;
+    }
+  }
+  function name(item) { return item.priority + " (#" + item.arrival + ")"; }
+  function push(priority) {
+    if (items.length === CAPACITY) { note = "Push(" + priority + ") → NoResources (full)"; return; }
+    items.push({ priority: priority, arrival: ++arrival }); climb(items.length - 1); note = "Push(" + priority + ") → Ok";
+  }
+  function pop() {
+    if (items.length === 0) { note = "TryPopFront → false (empty)"; return; }
+    const front = items[0]; const last = items.pop();
+    if (items.length > 0) { items[0] = last; sink(0); }
+    taken.push(name(front)); note = "TryPopFront → true, " + name(front);
+  }
+  function cut() {
+    const count = items.length; items = items.filter(function (item) { return item.priority !== 1; });
+    for (let at = Math.floor(items.length / 2) - 1; at >= 0; --at) { sink(at); }
+    note = "RemoveIf → " + (count - items.length);
+  }
+  function reset() { items = []; arrival = 0; taken = []; [2, 1, 1, 2].forEach(push); note = "four elements added: 2, 1, 1, 2"; }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    let lines = "", knots = "";
+    SPOT.forEach(function (spot, at) {
+      if (at > 0) { const above = SPOT[Math.floor((at - 1) / 2)]; lines += '<line x1="' + spot[0] + '%" y1="' + spot[1] + '%" x2="' + above[0] + '%" y2="' + above[1] + '%"/>'; }
+      const item = items[at];
+      knots += '<div class="knot' + (item ? " used" : "") + (item && at === 0 ? " first" : "") + '" style="left:' + spot[0] + "%;top:" + spot[1] + '%">' + (item ? item.priority + "<small>#" + item.arrival + "</small>" : "·") + "</div>";
+    });
+    document.getElementById("qTree").innerHTML = "<svg>" + lines + "</svg>" + knots;
+    document.getElementById("qOut").innerHTML = row("last call", note) + row("size · GetCapacity", items.length + " · " + CAPACITY) + row("taken", taken.length ? taken.join(", ") : "–");
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("q0", function () { push(0); }); on("q1", function () { push(1); }); on("q2", function () { push(2); });
+  on("qPop", pop); on("qCut", cut); on("qReset", reset);
+  reset(); render();
+})();
+</script>
+</body>
+</html>
