@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-30">
+<title>RtFramework · ThreadList · ThisProcess</title>
+<link rel="alternate" hreflang="tr" href="../ThreadList.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>ThreadList<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS</div>
+  <h1>Threads and the process,<br><span class="grad">how much have they used?</span></h1>
+  <p class="lead"><code>rt::os::ThreadList</code> knows the threads of the program that run: the name, the processor time used, the deepest place reached in the stack. <code>rt::os::ThisProcess</code> answers the same question for the whole program: processor time, memory, open files. Both only give the number of the moment; what watches all the time and warns is the <a href="ResourceMonitor.html">ResourceMonitor</a>.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>list for a program</span></div>
+    <div class="stat"><b data-count="0">0</b><span>entries and locks in a program that opens no list</span></div>
+    <div class="stat"><b data-count="3">0</b><span>numbers: CPU time, memory, open files</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use after <code>StartUp()</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/</code>, tests: <code>ThreadListTest.cpp</code>, <code>ThisProcessTest.cpp</code>, CMake: <code>Rt::Os</code>. Tested on Linux; not yet run on Windows.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">The size of a thread's stack is mostly a guess: too small and the program crashes without a word, too large and memory is wasted. The running program can say how much was used.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ a guess</span></div>
+<pre class="hl">settings.StackSize = 256 * 1024;
+// should be enough</pre></div>
+    <div class="good"><div class="codehead"><span>✓ ThreadList</span></div>
+<pre class="hl">// motor: 21 KB used, 256 KB there
+settings.StackSize = 64 * 1024;</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Threads</button><button>The whole program</button><button>CPU percentage</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/ThreadList.h&gt;
+
+// at the start of main(), before the first rt::os::Thread
+static rt::os::ThreadList threads;
+RT_TRY(threads.StartUp({.Capacity = 16, .MeasureStacks = true}));
+
+// later, any thread
+std::array&lt;rt::os::ThreadUsage, 16&gt; usage;
+const std::size_t count{threads.Read(usage)};
+for (std::size_t index = 0; index &lt; count; ++index)
+{
+    const rt::os::ThreadUsage& one{usage.at(index)};
+    // one.Name, one.Number, one.CpuTime (Result&lt;Duration&gt;), one.StackPeak (Result&lt;std::size_t&gt;), one.StackSize
+}</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/ThisProcess.h&gt;
+
+const rt::Result&lt;rt::Duration&gt; cpu{rt::os::ThisProcess::GetCpuTime()};         // since the start
+const rt::Result&lt;std::uint64_t&gt; memory{rt::os::ThisProcess::GetMemorySize()};  // byte
+const rt::Result&lt;std::size_t&gt; files{rt::os::ThisProcess::GetOpenFileCount()};</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::TimePoint begin{rt::os::MonotonicClock::Now()};
+RT_TRY_ASSIGN(const rt::Duration before, rt::os::ThisProcess::GetCpuTime());
+DoWork();
+RT_TRY_ASSIGN(const rt::Duration after, rt::os::ThisProcess::GetCpuTime());
+const rt::Duration elapsed{rt::os::MonotonicClock::Now() - begin};
+const double percent{100.0 * (after - before).GetSecondsAsDouble() / elapsed.GetSecondsAsDouble()};
+// 100: one core fully busy; several threads can exceed it</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>The life of a thread in the list</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Enters</h3><p class="sub" style="margin:0">Before the new thread begins its own work it takes a free place in the list and a number. With <code>MeasureStacks</code> it fills the unused part of its stack with a pattern.</p></div></div>
+    <div class="step"><div><h3>Runs</h3><p class="sub" style="margin:0"><code>Read()</code> asks the operating system for the processor time of the thread and looks for the first place in the stack where the pattern is broken. The thread is not affected.</p></div></div>
+    <div class="step"><div><h3>Leaves</h3><p class="sub" style="margin:0">When its work is over it gives the place back. When a <code>Read()</code> is under way it waits for that.</p></div></div>
+  </div>
+  <h2 style="margin-top:28px">By operating system</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Number</th><th>Linux</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td>CPU time of a thread</td><td>in steps of nanoseconds</td><td>in steps of about 15 ms</td></tr>
+      <tr><td>Deepest place of the stack</td><td>by painting</td><td>the number of the operating system, in steps of 4 KB</td></tr>
+      <tr><td>Memory</td><td>what is in RAM, with shared libraries</td><td>what only this program has (private bytes)</td></tr>
+      <tr><td>Open files</td><td>files, sockets, pipes, queues</td><td>all handles: threads and events too</td></tr>
+    </tbody></table></div>
+  <p class="sub">A number that the operating system does not tell is <code>ErrKind::NotSupported</code>; the others still come.</p>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Open it before the first thread</h3><p class="sub" style="margin:0">While an <code>rt::os::Thread</code> runs, <code>StartUp()</code> returns <code>InvalidState</code>. The Logger starts a thread too: open the list before it.</p></div></div>
+    <div class="step"><div><h3>The list outlives the threads</h3><p class="sub" style="margin:0">Make it <code>static</code>. A list destroyed with threads in it stops the program (<code>RT_ASSERT</code>).</p></div></div>
+    <div class="step"><div><h3>What is not in the list</h3><p class="sub" style="margin:0">The thread of <code>main()</code> and threads created by other libraries are not in it. When the list is full a new thread still runs, but does not show: <code>GetMissedCount()</code>.</p></div></div>
+    <div class="step"><div><h3>Leave room beside the stack number</h3><p class="sub" style="margin:0">What shows is the deepest place written so far. A large array that was never written leaves no trace, and a path that has not run yet can go deeper.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe in an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Call</th><th>RT thread</th><th>Note</th></tr></thead>
+    <tbody>
+      <tr><td>The work of a thread in the list</td><td class="yes">✓</td><td>Something is done only when it starts and ends.</td></tr>
+      <tr><td><code>ThisProcess::GetCpuTime()</code></td><td class="yes">✓</td><td>A single system call.</td></tr>
+      <tr><td><code>ThreadList::Read()</code></td><td class="no">✗</td><td>Looks through the stacks; the time depends on their size.</td></tr>
+      <tr><td><code>ThisProcess::GetMemorySize()</code>, <code>GetOpenFileCount()</code></td><td class="no">✗</td><td>Read a file of the operating system on Linux, about 20 µs.</td></tr>
+      <tr><td><code>ThreadList::StartUp()</code></td><td class="no">✗</td><td>Startup only: allocates memory.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">Short reasons: why like this, and why not another way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why does not every thread enter by itself?</h3><div class="why"><p>It does, but only in a program that opens the list. In one that does not, the threads look at a single pointer and go on.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why must it be opened at the start?</h3><div class="why"><p>A list opened later would silently leave out the threads that started before. A list with gaps is worse than none.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there a <code>Number</code>?</h3><div class="why"><p>Two threads can have the same name, and so can a thread that is started again. A number never repeats; it tells that two readings are of the same thread.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a time and not a percentage?</h3><div class="why"><p>A percentage is the difference of two readings, and only the caller knows how far to look back. The <code>ResourceMonitor</code> does it with each measurement.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to end</h2>
+  <p class="sub">Two threads, one that works and one that waits; <code>main()</code> looks at both.</p>
+  <div class="codehead"><span>ThreadListExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Example: what do the program's own threads use?
+//
+//   hesap   keeps the processor busy for 60 ms
+//   bekci   only waits
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThisProcess.h&gt;
+#include &lt;rt/os/Thread.h&gt;
+#include &lt;rt/os/ThreadList.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+struct Limits
+{
+    static constexpr std::size_t MostThreads{4};
+    static constexpr rt::Duration WorkTime{60_ms};
+    static constexpr rt::Duration SomeWork{5_ms};
+};
+
+struct Signals
+{
+    rt::os::Semaphore Done;   // a thread is ready to be measured
+    rt::os::Semaphore MayEnd; // the measurement is over
+};
+
+void Compute(void* context)
+{
+    auto&amp; signals{*static_cast&lt;Signals*&gt;(context)};
+    const rt::TimePoint end{rt::os::MonotonicClock::Now() + Limits::WorkTime};
+    while (rt::os::MonotonicClock::Now() &lt; end)
+    {
+        // an empty loop uses the processor too
+    }
+    signals.Done.Give();
+    signals.MayEnd.Take();
+}
+
+void Watch(void* context)
+{
+    auto&amp; signals{*static_cast&lt;Signals*&gt;(context)};
+    signals.Done.Give();
+    signals.MayEnd.Take();
+}
+
+rt::Status Run()
+{
+    // Opened before the first thread; each thread that starts later enters itself.
+    static rt::os::ThreadList threads;
+    RT_TRY(threads.StartUp({.Capacity = Limits::MostThreads, .MeasureStacks = true}));
+
+    static Signals signals;
+    RT_TRY(signals.Done.StartUp(0, 2));
+    RT_TRY(signals.MayEnd.StartUp(0, 2));
+    static rt::os::Thread compute;
+    static rt::os::Thread watch;
+    RT_TRY(compute.StartUp({.Name = "hesap", .Priority = rt::os::ThreadPriority::Normal()}, &amp;Compute, &amp;signals));
+    signals.Done.Take();
+    RT_TRY(watch.StartUp({.Name = "bekci", .Priority = rt::os::ThreadPriority::Normal()}, &amp;Watch, &amp;signals));
+    signals.Done.Take();
+
+    std::array&lt;rt::os::ThreadUsage, Limits::MostThreads&gt; usage;
+    const std::size_t count{threads.Read(usage)};
+    std::printf("%zu threads in the list\n", count);
+    for (std::size_t index = 0; index &lt; count; ++index)
+    {
+        const rt::os::ThreadUsage&amp; one{usage.at(index)};
+        const bool isBusy{one.CpuTime.GetValueOr(rt::Duration::Zero()) &gt; Limits::SomeWork};
+        const bool hasRoom{one.StackPeak.GetValueOr(one.StackSize) &lt; one.StackSize / 2};
+        std::printf("%s: processor time %s, stack %s\n", one.Name.GetCString(), isBusy ? "high" : "low",
+                    hasRoom ? "more than half free" : "more than half full");
+    }
+
+    RT_TRY_ASSIGN(const rt::Duration total, rt::os::ThisProcess::GetCpuTime());
+    std::printf("the whole program: %s\n", total &gt; Limits::SomeWork ? "more than 5 ms of processor time" : "?");
+
+    signals.MayEnd.Give();
+    signals.MayEnd.Give();
+    compute.Join();
+    watch.Join();
+    std::printf("now %zu threads in the list\n", threads.Read(usage));
+    return rt::Ok();
+}
+
+int main()
+{
+    const rt::Status status{Run()};
+    if (status.HasFailed())
+    {
+        std::printf("error: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>2 threads in the list
+hesap: processor time high, stack more than half free
+bekci: processor time low, stack more than half free
+the whole program: more than 5 ms of processor time
+now 0 threads in the list</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> The numbers differ from machine to machine, so the example only says high or low. The threads leave the list by themselves when they end.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · ThreadList · ThisProcess · code: <code>Src/RtOs/include/rt/os/ThreadList.h</code>, <code>ThisProcess.h</code> · <a href="index.html">All components</a></footer>
+</body>
+</html>

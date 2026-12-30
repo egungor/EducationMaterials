@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.1" data-date="2026-12-30">
+<title>RtFramework · ResourceMonitor · ThreadList · ThisProcess</title>
+<link rel="alternate" hreflang="tr" href="../ResourceMonitor.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ext<span>::</span>ResourceMonitor<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT</div>
+  <h1>What does the program use?<br><span class="grad">It tells you before it runs out</span></h1>
+  <p class="lead"><code>rt::ext::resourcemonitor::ResourceMonitor</code> is an Active Object that measures the program's own resources once a second: CPU, memory, open files, the CPU and the stack of each thread, how full pools, mailboxes and queues are. It keeps the last and the highest of each value and warns when one reaches its limit.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="11">0</b><span>kinds of values</span></div>
+    <div class="stat"><b data-count="1">0</b><span>second between measurements; can be set</span></div>
+    <div class="stat"><b data-count="3">0</b><span>measurements in a row at the limit: a warning</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use after <code>StartUp()</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtExt/ResourceMonitor/</code>, the measuring functions: <a href="ThreadList.html">ThreadList, ThisProcess</a>, CMake: <code>Rt::Ext::ResourceMonitor</code>. Tested on Linux; not yet run on Windows. It does not watch the whole machine (total CPU, free memory, disk).</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">A program that crashes after days has often been telling so for days: the memory grows slowly, a mailbox is a little fuller every hour, a stack has a few hundred bytes left. Nobody looks, so nobody sees it.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ from outside</span><span>top, Task Manager</span></div>
+<pre>  PID COMMAND   %CPU    RES
+ 1423 tracker   38.0   212M
+
+which thread? which mailbox is full?
+how much of the stack is left?
+what was it last night?</pre></div>
+    <div class="good"><div class="codehead"><span>✓ ResourceMonitor</span><span>in the log of the program</span></div>
+<pre>WARNING mailbox motor: 85.0 % (limit 80.0 %)
+INFO    mailbox motor: back to normal, 10.0 %
+...
+INFO    summary: thread cpu motor: 12.5 %,
+        highest 61.0 %
+INFO    summary: thread stack motor: 34.2 %,
+        highest 34.2 % of 64 KB</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Set-up</button><button>Getting warnings</button><button>Reading a value</button><button>Built-In Test</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/resourcemonitor/ResourceMonitor.h&gt;
+
+// at the start of main(), before the first thread (before the Logger too)
+static rt::os::ThreadList threads;
+RT_TRY(threads.StartUp({.Capacity = 16, .MeasureStacks = true}));
+
+static ResourceMonitor monitor{{.Threads = &threads,
+                                .MemoryGrowthWarnBytes = 20.0 * 1024 * 1024,
+                                .EveryThread = {.CpuPercent = 90.0}}};
+RT_TRY(monitor.StartUp({.Thread = {.Name = "monitor", .Priority = rt::os::ThreadPriority::Background()},
+                        .MailboxCapacity = 4,
+                        .UrgentMailboxCapacity = 1,
+                        .TimerCapacity = 1,          // the timer of the measurement
+                        .PendingRequestCapacity = 0}, pool));
+
+RT_TRY(monitor.WatchPool("messages", pool));       // each block size on its own: messages/64, ...
+RT_TRY(monitor.WatchComponent("motor", motor));    // its two mailboxes
+RT_TRY(monitor.WatchQueue("frames", frames, {.WarnPercent = 50.0}));
+RT_TRY(monitor.SetThreadLimit("motor", {.CpuPercent = 40.0, .StackPercent = 70.0}));
+RT_TRY(monitor.Start());                           // after the StartUp() of what it watches</pre></div>
+    <div class="tab">
+<pre class="hl">// a component: on its own thread
+class Panel final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;ResourceWarning&gt;&gt;
+{
+    void OnMessage(const ResourceWarning& warning) override
+    {
+        // warning.Kind, warning.Name, warning.IsRaised, warning.Value, warning.Limit
+    }
+};
+monitor.Warnings.Subscribe(panel);                 // before Start()
+
+// or a listener: on the thread of the monitor, must return at once
+class Lamp final : public IResourceListener
+{
+    void OnWarningChanged(const ResourceWarning& warning) override;
+};</pre></div>
+    <div class="tab">
+<pre class="hl">// any thread
+const auto stack{monitor.GetReading(ResourceKind::ThreadStack, "motor")};
+if (stack.IsOk() && stack-&gt;HasValue)
+{
+    RT_LOG_INFO(*stack);      // thread stack motor: 34.2 %, highest 34.2 % of 64 KB
+}
+
+const auto memory{monitor.GetReading(ResourceKind::ProcessMemory)};   // no name: the whole program
+
+// all of them, for a display
+std::array&lt;ResourceReading, 64&gt; all;
+const std::size_t count{monitor.GetReadings(all)};</pre></div>
+    <div class="tab">
+<pre class="hl">// An ordinary limit test in the table:
+//   MakeLimitTest(Device::Memory, "Memory", {.WarnAbove = 200.0F, .FailAbove = 400.0F}, {.Unit = "MB"})
+
+void Devices::RequestMeasurement(const MeasurementRequest& request)
+{
+    if (request.IsFor(Device::Memory))
+    {
+        const auto memory{resources.GetReading(ResourceKind::ProcessMemory)};
+        if (memory.IsOk() && memory-&gt;HasValue)
+        {
+            static_cast&lt;void&gt;(builtInTest.Report(Device::Memory, static_cast&lt;float&gt;(memory-&gt;Last / 1048576.0)));
+        }
+    }
+}</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>What does it measure, and how?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th><code>ResourceKind</code></th><th>Unit</th><th>Where from?</th><th>Default limit</th></tr></thead>
+    <tbody>
+      <tr><td><code>ProcessCpu</code></td><td>%; 100 = one core</td><td>CPU time of the process, average between two measurements</td><td>none</td></tr>
+      <tr><td><code>OtherCpu</code></td><td>%</td><td>The part that no listed thread used: <code>main()</code>, other libraries</td><td>–</td></tr>
+      <tr><td><code>ProcessMemory</code></td><td>byte</td><td>On Linux what is in RAM (resident), on Windows the private bytes</td><td>none</td></tr>
+      <tr><td><code>MemoryGrowth</code></td><td>byte</td><td>Growth since <code>StartupTime</code> (30 s) was over</td><td>none</td></tr>
+      <tr><td><code>OpenFiles</code></td><td>count</td><td>Files, sockets, pipes, queues; on Windows all handles</td><td>none</td></tr>
+      <tr><td><code>ThreadCpu</code></td><td>%; 100 = one core</td><td>CPU time of the thread, from the <code>ThreadList</code></td><td>none</td></tr>
+      <tr><td><code>ThreadStack</code></td><td>% of the stack</td><td>The deepest place reached so far</td><td>80 %</td></tr>
+      <tr><td><code>Pool</code>, <code>Mailbox</code>, <code>UrgentMailbox</code>, <code>Queue</code></td><td>% of the capacity</td><td>The counter of the object; its highest also counts between measurements</td><td>80 %</td></tr>
+    </tbody></table></div>
+  <h2 style="margin-top:28px">When does a warning begin and end?</h2>
+  <p class="sub">A warning begins when the value is at or above the limit in three measurements in a row. For percentages it ends 5 points below the limit; for memory and files (and for small limits) the distance is a tenth of the limit. The stack is different: it warns at the first measurement and does not go back, because a depth reached once will be reached again.</p>
+  <div class="card">
+    <div class="grid g2 fields">
+      <label>measurements, %<input id="rValues" spellcheck="false" autocomplete="off"></label>
+      <label>limit, %<input id="rLimit" inputmode="decimal" autocomplete="off"></label>
+    </div>
+    <div class="controls" id="rCases"></div>
+    <div id="rOut"></div>
+  </div>
+  <h2 style="margin-top:28px">How is the stack measured?</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Painted when the thread starts</h3><p class="sub" style="margin:0">With <code>MeasureStacks</code> each thread fills the unused part of its stack with a pattern before it begins its work. The whole stack takes up memory from then on.</p></div></div>
+    <div class="step"><div><h3>The monitor looks for the end of the pattern</h3><p class="sub" style="margin:0">It looks from the bottom up; the first place where the pattern is broken is the deepest place reached. The thread does not stop and notices nothing.</p></div></div>
+    <div class="step"><div><h3>On Windows the operating system counts</h3><p class="sub" style="margin:0">There a stack grows page by page; the number comes in steps of 4 KB and nothing is painted.</p></div></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What you must follow</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Open the list before the first thread</h3><p class="sub" style="margin:0">Call <code>ThreadList::StartUp()</code> at the start of <code>main()</code> and before the Logger; when an <code>rt::os::Thread</code> already runs it returns <code>InvalidState</code>. Make the list <code>static</code>: it must outlive the threads in it.</p></div></div>
+    <div class="step"><div><h3>Do nothing when you do not use it</h3><p class="sub" style="margin:0">In a program that opens no list the threads only look at one pointer: no entry, no lock, no painting. The monitor is a CMake target of its own.</p></div></div>
+    <div class="step"><div><h3>Say what to watch before <code>Start()</code></h3><p class="sub" style="margin:0"><code>WatchPool()</code>, <code>WatchQueue()</code>, <code>WatchComponent()</code> and <code>SetThreadLimit()</code> are called between the monitor's <code>StartUp()</code> and <code>Start()</code>. The monitor starts after what it watches and stops before it; added last to an <code>rt::core::System</code>, that happens by itself.</p></div></div>
+    <div class="step"><div><h3>Give the threads different names</h3><p class="sub" style="margin:0">Threads of one name keep separate values, but a search by the name finds one of those that run; <code>SetThreadLimit()</code> applies to all of them.</p></div></div>
+    <div class="step"><div><h3>Do not have a pool of one thread watched</h3><p class="sub" style="margin:0">Only their owner may read the counters of an <code>ObjectPool</code> or a <code>ResourcePool</code>; <code>WatchPool()</code> does not compile with them. <code>MessagePool</code>, <code>SharedPool</code> and <code>DynamicSharedPool</code> can be watched.</p></div></div>
+    <div class="step"><div><h3>Look at <code>HasValue</code></h3><p class="sub" style="margin:0">It is <code>false</code> for what the operating system does not tell, what was not measured yet and a thread that has ended; the rest goes on. <code>Highest</code> stays.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe in an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Call</th><th>RT thread</th><th>Note</th></tr></thead>
+    <tbody>
+      <tr><td>The watched threads, pools and components</td><td class="yes">✓</td><td>They notice nothing: the monitor measures on its own thread and reads their counters without a lock.</td></tr>
+      <tr><td><code>GetReading()</code></td><td class="mid">~</td><td>A short mutex: held while it computes, never while it asks the operating system.</td></tr>
+      <tr><td><code>GetReadings()</code></td><td class="mid">~</td><td>The same mutex; all rows are copied.</td></tr>
+      <tr><td><code>IResourceListener::OnWarningChanged()</code></td><td class="mid">~</td><td>Called on the thread of the monitor; must not wait.</td></tr>
+      <tr><td><code>ThreadList::Read()</code></td><td class="no">✗</td><td>Looks through the stacks; a thread that ends meanwhile waits for it. Only from a low-priority thread such as the monitor.</td></tr>
+      <tr><td><code>ThisProcess::GetMemorySize()</code>, <code>GetOpenFileCount()</code></td><td class="no">✗</td><td>Read a file of the operating system on Linux.</td></tr>
+      <tr><td><code>StartUp()</code>, <code>Watch...()</code></td><td class="no">✗</td><td>Startup only.</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Nobody waits for this work: give the monitor a low priority. When a measurement comes late, the CPU percentage is divided by the time that really passed.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why is it like this?</h2>
+  <p class="sub">Short reasons: why like this, and why not another way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why does it not act itself?</h3><div class="why"><p>Only the project knows what to do about a full mailbox (wait, go to a safe mode, restart). The monitor tells; for serious reactions the value goes to Built-In Test as a measurement.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why three measurements?</h3><div class="why"><p>One busy second is no fault. A log that warns of every short peak is soon not read any more. The peaks still show, in <code>Highest</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why no default limit for CPU and memory?</h3><div class="why"><p>100 % CPU is normal for one program and a fault for another; the right number is found only by measuring. For a stack, a pool or a mailbox 80 % is tight in any project.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the list opened by hand?</h3><div class="why"><p>So that a program without it pays nothing. Once it is open the threads enter themselves; a thread added later is not forgotten.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is measuring the stack optional?</h3><div class="why"><p>A painted stack takes up memory as a whole, and each thread starts a little later. In a program that uses <code>mlockall()</code> the whole stack is in memory anyway.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>GetReading()</code> want a kind too?</h3><div class="why"><p>One name stands for several things: "motor" has a CPU value, a stack and a mailbox.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to end</h2>
+  <p class="sub">The mailbox of a slow component fills up; another component learns of it by a message. When the mailbox is empty again the warning ends.</p>
+  <div class="codehead"><span>ResourceMonitorExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Example: a component that is too slow is noticed before its mailbox overflows.
+//
+//   motor     handles commands; slow on purpose here, so its mailbox fills up
+//   monitor   measures the threads, the pool and the mailbox of motor every 10 ms (1 s is enough in practice)
+//   panel     is subscribed to the warnings of the monitor and prints them on its own thread
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/System.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/resourcemonitor/ResourceMonitor.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/os/ThreadList.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::resourcemonitor;
+
+struct Limits
+{
+    static constexpr std::size_t MostThreads{8};
+    static constexpr std::size_t ComponentCount{3};
+    static constexpr int CommandCount{10};
+    static constexpr double MailboxWarnPercent{50.0};
+    static constexpr double MotorCpuPercent{60.0};
+    static constexpr double MotorStackPercent{70.0};
+    static constexpr rt::Duration Period{10_ms};
+    static constexpr rt::Duration WorkTime{50_ms};
+    static constexpr rt::Duration LongestWait{10_s};
+};
+
+struct MoveCommand
+{
+};
+
+class Motor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;MoveCommand&gt;&gt;
+{
+public:
+    [[nodiscard]] rt::Status Move() { return Post(MoveCommand{}); }
+
+private:
+    virtual void OnMessage(const MoveCommand&amp; /*message*/) override
+    {
+        rt::os::ThisThread::SleepFor(Limits::WorkTime); // slow work; a real handler does not wait
+    }
+};
+
+class Panel final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;ResourceWarning&gt;&gt;
+{
+public:
+    [[nodiscard]] bool WaitForNormal() { return isNormal.TryTakeFor(Limits::LongestWait); }
+
+private:
+    [[nodiscard]] virtual rt::Status OnInit() override { return isNormal.StartUp(0, 1); }
+
+    virtual void OnMessage(const ResourceWarning&amp; warning) override
+    {
+        std::printf("%s %s: %s\n", GetKindName(warning.Kind).data(), warning.Name.GetCString(),
+                    warning.IsRaised ? "reached the limit" : "back to normal");
+        if (!warning.IsRaised)
+        {
+            isNormal.Give();
+        }
+    }
+
+    rt::os::Semaphore isNormal;
+};
+
+rt::core::ActiveObjectSettings MakeSettings(rt::StringView name, std::size_t timerCapacity)
+{
+    return {.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+            .MailboxCapacity = Limits::CommandCount,
+            .UrgentMailboxCapacity = 1,
+            .TimerCapacity = timerCapacity,
+            .PendingRequestCapacity = 0};
+}
+
+void PrintReading(const ResourceMonitor&amp; monitor, ResourceKind kind, rt::StringView name)
+{
+    const rt::Result&lt;ResourceReading&gt; reading{monitor.GetReading(kind, name)};
+    const bool isBelow{reading.IsOk() &amp;&amp; reading-&gt;HasValue &amp;&amp; reading-&gt;Highest &lt; reading-&gt;Limit};
+    std::printf("%s %s: %s\n", GetKindName(kind).data(), name.data(), isBelow ? "below the limit" : "?");
+}
+
+rt::Status Run()
+{
+    // Before the first thread: each thread that starts while the list is open enters itself (the Logger's too).
+    static rt::os::ThreadList threads;
+    RT_TRY(threads.StartUp({.Capacity = Limits::MostThreads, .MeasureStacks = true}));
+
+    // The warnings and the summary at the stop go to the log too. This example has no adapter: the lines go nowhere.
+    static rt::core::Logger logger;
+    RT_TRY(logger.StartUp(rt::core::LoggerSettings{}));
+    RT_TRY(logger.Start());
+
+    static rt::core::MessagePool pool;
+    RT_TRY(pool.StartUp({64, 0, 0, 0}));
+    static Motor motor;
+    static Panel panel;
+    static ResourceMonitor monitor{{.Threads = &amp;threads, .Period = Limits::Period}};
+
+    static rt::core::System&lt;Limits::ComponentCount&gt; system;
+    system.Add(panel, MakeSettings("panel", 0));
+    system.Add(motor, MakeSettings("motor", 0));
+    system.Add(monitor, MakeSettings("monitor", 1)); // starts after what it watches, stops before it
+    RT_TRY(system.StartUp(pool));
+
+    monitor.Warnings.Subscribe(panel);
+    RT_TRY(monitor.WatchPool("messages", pool));
+    RT_TRY(monitor.WatchComponent("motor", motor, {.WarnPercent = Limits::MailboxWarnPercent}));
+    RT_TRY(monitor.SetThreadLimit("motor",
+                                  {.CpuPercent = Limits::MotorCpuPercent, .StackPercent = Limits::MotorStackPercent}));
+    RT_TRY(system.Start());
+
+    for (int index = 0; index &lt; Limits::CommandCount; ++index)
+    {
+        RT_TRY(motor.Move());
+    }
+    const bool isNormal{panel.WaitForNormal()};
+
+    PrintReading(monitor, ResourceKind::ThreadCpu, "motor");
+    PrintReading(monitor, ResourceKind::ThreadStack, "motor");
+    PrintReading(monitor, ResourceKind::Pool, "messages/64");
+    system.Stop();
+    logger.RequestStop();
+    logger.Join();
+    return isNormal ? rt::Ok() : rt::Status{rt::ErrKind::Timeout};
+}
+
+int main()
+{
+    const rt::Status status{Run()};
+    if (status.HasFailed())
+    {
+        std::printf("error: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>mailbox motor: reached the limit
+mailbox motor: back to normal
+thread cpu motor: below the limit
+thread stack motor: below the limit
+pool messages/64: below the limit</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> <code>motor</code> knows nothing of the monitor: its thread enters itself into the list, and <code>WatchComponent()</code> has its mailbox watched. The monitor is added to the system last, so it stops first.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · ResourceMonitor · ThreadList · ThisProcess · code: <code>Src/RtExt/ResourceMonitor/</code>, <code>rt/os/ThreadList.h</code>, <code>rt/os/ThisProcess.h</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: the same rule as ResourceTable (WarnAfterCount 3, ReturnPoints 5, ReturnShare 0.1).
+(function () {
+  const el = function (id) { return document.getElementById(id); };
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const values = el("rValues").value.trim().split(/[\s,;]+/).filter(Boolean).slice(0, 14).map(Number);
+    const limit = Number(el("rLimit").value.trim().replace(",", "."));
+    if (values.length === 0 || values.some(function (value) { return !(value >= 0 && value <= 100); }) || !(limit > 0 && limit <= 100)) {
+      el("rOut").innerHTML = row("?", "expected: numbers from 0 to 100"); return;
+    }
+    const back = limit - Math.min(5, limit * 0.1);
+    let count = 0; let warns = false; let out = row("the warning ends at", back.toFixed(1) + " %");
+    values.forEach(function (value, index) {
+      count = value >= limit ? count + 1 : 0;
+      let text = warns ? "the warning goes on" : (count > 0 ? "at the limit: " + count + " / 3" : "normal");
+      if (!warns && count >= 3) { warns = true; text = "⚠ the warning begins"; }
+      else if (warns && value <= back) { warns = false; text = "✓ back to normal"; }
+      out += row((index + 1) + ". measurement: " + value + " %", text);
+    });
+    el("rOut").innerHTML = out;
+  }
+  const cases = [["short peak", "20 90 95 30 20", "80"], ["a mailbox fills up", "60 82 88 94 90 78 74", "80"], ["around the limit", "81 80 82 79 81 77 80 75", "80"], ["small limit", "11 12 11 9.5 9", "10"]];
+  for (const item of cases) {
+    const button = document.createElement("button");
+    button.type = "button"; button.className = "btn"; button.textContent = item[0];
+    button.addEventListener("click", function () { el("rValues").value = item[1]; el("rLimit").value = item[2]; render(); });
+    el("rCases").appendChild(button);
+  }
+  el("rValues").value = cases[1][1]; el("rLimit").value = cases[1][2];
+  el("rValues").addEventListener("input", render); el("rLimit").addEventListener("input", render);
+  render();
+})();
+</script>
+</body>
+</html>
