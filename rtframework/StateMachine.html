@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-30">
+<title>RtFramework · StateMachine</title>
+<link rel="alternate" hreflang="en" href="en/StateMachine.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code, footer code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.seg { flex-wrap: wrap }
+.states { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 }
+.state { border: 1px solid var(--line); border-radius: 10px; padding: 8px 16px; font: 600 13px var(--mono); color: var(--dim) }
+.state.on { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ok-ink) }
+.state.on.bad { border-color: var(--err-line, var(--busy-line)); background: var(--err-bg, var(--busy-bg)); color: var(--err-ink, var(--busy-ink)) }
+.rules { overflow-x: auto }
+.rules tr.hit td { background: var(--ok-bg); color: var(--ok-ink) }
+.rules td { font: 500 12.5px var(--mono); white-space: nowrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>StateMachine<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · STATEMACHINE</div>
+  <h1>Bütün davranış<br><span class="grad">tek tabloda</span></h1>
+  <p class="lead"><code>rt::StateMachine</code>, tek bir component'in durum makinesidir: hangi state'te hangi event'in nereye götürdüğü sabit bir tabloda durur. Makine satırı bulur, component'in kendi fonksiyonlarını doğru sırayla çağırır ve bir iş başarısız olursa hata state'ine geçer.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>tablo: davranışın tamamı</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap belleği</span></div>
+    <div class="stat"><b data-count="0">0</b><span>görülmeyen hata</span></div>
+    <div class="stat"><b>✓</b><span>tablo derlemede denetlenir</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/state/StateMachine.hpp</code>, testler: <code>Src/RtBase/tests/state/StateMachineTest.cpp</code>. Bütün sistemin modları için: <a href="SysMode.html"><code>SysMode</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bir pompa durur, başlar, çalışır, arızalanır. Bunu bir <code>enum</code> ve <code>switch</code>'lerle yazınca davranış bütün event fonksiyonlarına dağılır. Hangi event'in nerede geçerli olduğunu görmek için hepsini okumak gerekir ve unutulan bir durum fark edilmez.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ elle switch</span><span>dağınık</span></div>
+<pre class="hl">void Pump::OnStartRequested()
+{
+    switch (state)
+    {
+    case State::Idle:
+        if (IsTankFull())
+        {
+            valve.Open();              // hata döndü mü? kimse bakmadı
+            state = State::Starting;
+        }
+        break;
+    // Starting ve Running unutuldu mu, yoksa bilerek mi yok?
+    default: break;
+    }
+}
+// ... ve her event için bir tane daha</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::StateMachine</span><span>bir bakışta</span></div>
+<pre class="hl">#include &lt;rt/state/StateMachine.hpp&gt;
+
+// state     event           yeni state  koşul            iş
+{Idle,     StartRequested, Starting, &amp;Pump::CanStart, &amp;Pump::OpenValve},
+{Starting, PressureOk,     Running},
+{Starting, TimedOut,       Fault},
+{Running,  StopRequested,  Idle,     nullptr,         &amp;Pump::CloseValve},
+{Fault,    ResetRequested, Idle},
+{AnyState, EmergencyStop,  Fault},   // her state'ten</pre></div>
+  </div>
+  <h3 style="margin-top:22px">Hangisini kullanmalı?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İhtiyaç</th><th>Kullan</th></tr></thead>
+    <tbody>
+      <tr><td>Bir component'in dört ya da daha çok state'i var</td><td><code>rt::StateMachine</code></td></tr>
+      <tr><td>İki üç state, birkaç event</td><td>bir <code>enum class</code> ve <code>switch</code> yeterlidir</td></tr>
+      <tr><td>Bütün sistemin modları, health, kalıcı kayıt</td><td><a href="SysMode.html"><code>SysMode</code></a></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>Adım adım</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">1. Sınıf</button><button>2. Tablo</button><button>3. Event ver</button><button>4. ActiveObject ile</button></div>
+    <div class="tab on">
+<pre class="hl">// Header: tablo yok, yalnızca adı var.
+class Pump
+{
+public:
+    Pump();
+
+private:
+    enum class State : std::uint8_t { Idle, Starting, Running, Fault };
+    enum class Event : std::uint8_t { StartRequested, PressureOk, StopRequested, EmergencyStop };
+    struct Rules;                  // iç içe struct: private fonksiyonları görür
+
+    bool CanStart() const;         // koşul: yalnızca bakar
+    rt::Status OpenValve();        // iş: başarısız olabilir
+
+    rt::StateMachine&lt;Pump, State, Event&gt; machine;
+};</pre></div>
+    <div class="tab">
+<pre class="hl">// .cpp: bütün davranış burada.
+struct Pump::Rules
+{
+    using enum State;
+    using enum Event;
+    using enum rt::StateMark;      // AnyState, SameState
+    using Table = rt::StateTable&lt;Pump, State, Event&gt;;
+
+    static constexpr auto States = std::to_array&lt;Table::State&gt;({
+        {Idle, "Idle"},
+        {Starting, "Starting"},
+        {Running, "Running", &amp;Pump::StartMotor, &amp;Pump::StopMotor},   // girişte, çıkışta
+        {Fault, "Fault"},
+    });
+    static constexpr auto Transitions = std::to_array&lt;Table::Transition&gt;({
+        {Idle, StartRequested, Starting, &amp;Pump::CanStart, &amp;Pump::OpenValve},
+        {Starting, PressureOk, Running},
+        {Running, StopRequested, Idle},
+        {AnyState, EmergencyStop, Fault},
+    });
+    static constexpr Table Definition{States, Transitions, Idle, Fault};   // ilk state, hata state'i
+};
+
+Pump::Pump() :
+    machine(*this, Rules::Definition)
+{ }</pre></div>
+    <div class="tab">
+<pre class="hl">const auto change{machine.Dispatch(Event::StartRequested)};
+
+switch (change.Outcome)
+{
+case rt::StateOutcome::Changed:    break;   // geçti: change.From -&gt; change.To
+case rt::StateOutcome::Stayed:     break;   // SameState satırı: işi yapıldı
+case rt::StateOutcome::Refused:    break;   // koşul tutmadı
+case rt::StateOutcome::Unexpected: break;   // bu state'te tanımsız
+case rt::StateOutcome::Failed:     break;   // bir iş başarısız: change.Error
+}</pre></div>
+    <div class="tab">
+<pre class="hl">class PumpControl final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;StartCommand, StartTimeout&gt;&gt;
+{
+    virtual void OnStart() override { Report(machine.Start()); }
+    virtual void OnMessage(const StartCommand&amp; command) override
+    {
+        targetPressure = command.Pressure;           // event'in verisi member'da durur
+        Report(machine.Dispatch(Event::StartRequested));
+    }
+    virtual void OnMessage(const StartTimeout&amp;) override { Report(machine.Dispatch(Event::TimedOut)); }
+
+    // Starting'e girişte ve çıkışta: timeout component'in timer'ıdır.
+    rt::Status StartTimeoutTimer()
+    {
+        timeout = StartOneShotTimer(5_s, StartTimeout{});
+        return timeout.IsValid() ? rt::Ok() : rt::Status{rt::ErrKind::NoResources};
+    }
+    rt::Status CancelTimeoutTimer()
+    {
+        CancelTimer(timeout);
+        return rt::Ok();
+    }
+    ...
+};</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">Önce bulunulan state'in satırlarına tablo sırasıyla, sonra <code>AnyState</code> satırlarına bakılır. Event'i uyan ve koşulu tutan ilk satır seçilir. Sonra sırayla: eski state'in çıkış işi, geçişin işi, yeni state'in giriş işi. Biri hata dönerse kalanlar atlanır ve makine hata state'ine girer.</p>
+  <div class="card try">
+    <p class="cap"><b>DENE</b><span>Pompayı çalıştır. Sonra vanayı sıkıştırıp yeniden dene.</span></p>
+    <div class="controls" id="sEvents"></div>
+    <div class="controls"><button class="btn" id="sTank"></button><button class="btn" id="sValve"></button><button class="btn" id="sReset">Sıfırla</button></div>
+    <div class="states" id="sStates"></div>
+    <div class="rules"><table class="tbl" id="sTable"></table></div>
+    <div class="out" id="sOut"></div>
+  </div>
+  <h3 style="margin-top:22px">Bir iş başarısız olursa</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Başarısız olan</th><th>Sonra çalışan</th></tr></thead>
+    <tbody>
+      <tr><td>eski state'in çıkış işi ya da geçişin işi</td><td>hata state'inin giriş işi</td></tr>
+      <tr><td>yeni state'in giriş işi</td><td>hata state'inin giriş işi; yeni state'e girilmiş sayılmaz, çıkış işi çalışmaz</td></tr>
+      <tr><td><code>SameState</code> satırının işi</td><td>bulunulan state'in çıkış işi, sonra hata state'inin giriş işi</td></tr>
+      <tr><td>hata state'inin kendi giriş işi</td><td>hiçbiri; makine yine hata state'indedir, hata sonuçta yazar</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Sonuca her zaman bak</h3><p class="sub" style="margin:0"><code>Dispatch()</code> hatayı ve beklenmeyen event'i döndürür; sonucu atarsan kod derlenmez. En azından log'a bir satır yaz.</p></div></div>
+    <div class="step"><div><h3>İşler beklemez</h3><p class="sub" style="margin:0">Uzun süren işi başlat ve dön; bitince bir event gelsin.</p></div></div>
+    <div class="step"><div><h3>İş içinden <code>Dispatch()</code> çağırma</h3><p class="sub" style="margin:0">Makine o anda iki state'in arasındadır (<code>RT_ASSERT</code>). Hemen devam etmek istiyorsan component kendine bir message göndersin.</p></div></div>
+    <div class="step"><div><h3>Hata state'inin giriş işi güvenli olsun</h3><p class="sub" style="margin:0">Yarım kalmış bir geçişten sonra da çalışır: hangi iş yapıldıysa yapılmış olsun, sistemi güvenli hâle getirmelidir.</p></div></div>
+    <div class="step"><div><h3>Tek thread</h3><p class="sub" style="margin:0">Makineyi yalnızca component'in kendi thread'i kullanır.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>Dispatch</code>, <code>Start</code></td><td class="yes">✓</td><td>Tabloyu en çok iki kez gezer; heap ve kilit yok. Süreyi senin işlerin belirler.</td></tr>
+      <tr><td><code>GetState</code>, <code>IsIn</code></td><td class="yes">✓</td><td>Tek okuma.</td></tr>
+      <tr><td><code>StateTable</code></td><td class="yes">✓</td><td>Derlemede kurulur, çalışırken yalnızca okunur.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden tablo?</h3><div class="why"><p>Davranışın tamamı bir ekrana sığar ve gözden geçirilebilir. Derleyici de okuyabilir: ulaşılamayan bir state, hiç seçilemeyecek bir satır ya da listede olmayan bir state derlemeyi durdurur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden hata olunca makine kendisi geçiyor?</h3><div class="why"><p>Vana açılmadıysa <code>Starting</code>'de beklemenin anlamı yoktur. Bunu her işte elle yapmak gerekseydi bir yerde unutulurdu. Bir hatada başka bir yol istiyorsan onu iş içinde ele al ve <code>Ok</code> dön.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden iç içe state yok?</h3><div class="why"><p>Bir component'te genelde 5-10 state olur. Ortak davranışı tek bir <code>AnyState</code> satırı karşılar; iç içe state'lerde hangi giriş ve çıkış işinin ne zaman çalışacağını kestirmek zordur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden event'in verisi yok?</h3><div class="why"><p>Tabloda bütün event'ler aynı tipte olmalıdır. Veri zaten component'in message'ında gelir; onu bir member'a koymak yeterlidir, çünkü iş aynı thread'de hemen çalışır.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Pompa önce boş depo, sonra sıkışmış vana yüzünden başlayamıyor. Üçüncü denemede çalışıyor ve acil durdurmayla güvenli hâle geçiyor.</p>
+  <div class="codehead"><span>StateMachineExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir pompa: davranışın tamamı tek tabloda. Vana açılmazsa makine kendisi Fault'a geçer.
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/state/StateMachine.hpp&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+class Pump
+{
+public:
+    enum class Event : std::uint8_t
+    {
+        StartRequested,
+        PressureOk,
+        TimedOut,
+        StopRequested,
+        EmergencyStop,
+        ResetRequested,
+    };
+
+    Pump();
+
+    void Handle(const char* name, Event event) { Print(name, machine.Dispatch(event)); }
+
+    bool IsTankFull{false};  // NOLINT(*-non-private-member-variables-in-classes): örnekte main() değiştirir
+    bool IsValveStuck{true}; // NOLINT(*-non-private-member-variables-in-classes)
+
+private:
+    enum class State : std::uint8_t
+    {
+        Idle,
+        Starting,
+        Running,
+        Fault,
+    };
+    using Machine = rt::StateMachine&lt;Pump, State, Event&gt;;
+    struct Rules; // tablo aşağıda, .cpp'de
+
+    bool CanStart() const { return IsTankFull; }
+
+    rt::Status OpenValve()
+    {
+        if (IsValveStuck)
+        {
+            return rt::ErrKind::IoError; // makine Fault'a geçer
+        }
+        isValveOpen = true;
+        std::printf("    vana açıldı\n");
+        return rt::Ok();
+    }
+    rt::Status CloseValve()
+    {
+        if (isValveOpen)
+        {
+            isValveOpen = false;
+            std::printf("    vana kapandı\n");
+        }
+        return rt::Ok();
+    }
+    rt::Status StartMotor()
+    {
+        std::printf("    motor çalışıyor\n");
+        return rt::Ok();
+    }
+    rt::Status StopMotor()
+    {
+        std::printf("    motor durdu\n");
+        return rt::Ok();
+    }
+
+    static void Print(const char* name, const Machine::Change&amp; change);
+
+    bool isValveOpen{false};
+    Machine machine;
+};
+
+struct Pump::Rules
+{
+    using enum State;
+    using enum Event;
+    using enum rt::StateMark;
+    using Table = rt::StateTable&lt;Pump, State, Event&gt;;
+
+    static constexpr auto States = std::to_array&lt;Table::State&gt;({
+        // state   ad          girişte            çıkışta
+        {Idle, "Idle"},
+        {Starting, "Starting"},
+        {Running, "Running", &amp;Pump::StartMotor, &amp;Pump::StopMotor},
+        {Fault, "Fault", &amp;Pump::CloseValve},
+    });
+
+    static constexpr auto Transitions = std::to_array&lt;Table::Transition&gt;({
+        // state   event           yeni state  koşul            iş
+        {Idle, StartRequested, Starting, &amp;Pump::CanStart, &amp;Pump::OpenValve},
+        {Starting, PressureOk, Running},
+        {Starting, TimedOut, Fault},
+        {Running, StopRequested, Idle, nullptr, &amp;Pump::CloseValve},
+        {Fault, ResetRequested, Idle},
+        {AnyState, EmergencyStop, Fault},
+    });
+
+    static constexpr Table Definition{States, Transitions, Idle, Fault}; // ilk state, hata state'i
+};
+
+Pump::Pump() :
+    machine(*this, Rules::Definition)
+{
+    Print("başlangıç", machine.Start());
+}
+
+void Pump::Print(const char* name, const Machine::Change&amp; change)
+{
+    static constexpr std::array Outcomes{"geçti", "state'te kaldı", "koşul tutmadı", "bu state'te tanımsız", "HATA"};
+    const rt::StringView from{Rules::Definition.GetName(change.From)};
+    const rt::StringView to{Rules::Definition.GetName(change.To)};
+    std::printf("%s: %.*s -&gt; %.*s, %s\n", name, static_cast&lt;int&gt;(from.size()), from.data(), static_cast&lt;int&gt;(to.size()),
+                to.data(), Outcomes[static_cast&lt;std::size_t&gt;(change.Outcome)]);
+}
+
+int main()
+{
+    Pump pump;
+    pump.Handle("StartRequested", Pump::Event::StartRequested); // depo boş
+    pump.IsTankFull = true;
+    pump.Handle("StartRequested", Pump::Event::StartRequested); // vana sıkışmış
+    pump.IsValveStuck = false;
+    pump.Handle("ResetRequested", Pump::Event::ResetRequested);
+    pump.Handle("StartRequested", Pump::Event::StartRequested);
+    pump.Handle("StopRequested", Pump::Event::StopRequested); // henüz Running değil
+    pump.Handle("PressureOk", Pump::Event::PressureOk);
+    pump.Handle("EmergencyStop", Pump::Event::EmergencyStop); // her state'ten
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>başlangıç: Idle -&gt; Idle, geçti
+StartRequested: Idle -&gt; Idle, koşul tutmadı
+StartRequested: Idle -&gt; Fault, HATA
+ResetRequested: Fault -&gt; Idle, geçti
+    vana açıldı
+StartRequested: Idle -&gt; Starting, geçti
+StopRequested: Starting -&gt; Starting, bu state'te tanımsız
+    motor çalışıyor
+PressureOk: Starting -&gt; Running, geçti
+    motor durdu
+    vana kapandı
+EmergencyStop: Running -&gt; Fault, geçti</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Vana sıkışınca <code>Fault</code>'a geçişi hiçbir satır söylemedi: <code>OpenValve()</code> hata döndü, gerisini makine yaptı. <code>EmergencyStop</code>'ta motoru durduran da <code>Running</code>'in çıkış işidir; acil durum için ayrı kod yazılmadı.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · StateMachine · kod: <code>Src/RtBase/include/rt/state/StateMachine.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: örnekteki pompa. Satır seçimi ve işlerin sırası StateMachine.hpp ile aynıdır.
+(function () {
+  const STATES = { Idle: {}, Starting: {}, Running: { entry: "StartMotor", exit: "StopMotor" }, Fault: { entry: "CloseValve" } };
+  const RULES = [
+    ["Idle", "StartRequested", "Starting", "CanStart", "OpenValve"],
+    ["Starting", "PressureOk", "Running", "", ""],
+    ["Starting", "TimedOut", "Fault", "", ""],
+    ["Running", "StopRequested", "Idle", "", "CloseValve"],
+    ["Fault", "ResetRequested", "Idle", "", ""],
+    ["AnyState", "EmergencyStop", "Fault", "", ""]
+  ];
+  let state, isFull, isStuck, calls, note, hit;
+  function run(name) {
+    if (!name) { return true; }
+    const isOk = !(name === "OpenValve" && isStuck);
+    calls.push(name + (isOk ? "" : " ✗")); return isOk;
+  }
+  function find(event) {
+    let outcome = "Unexpected";
+    for (const from of [state, "AnyState"]) {
+      for (let at = 0; at < RULES.length; ++at) {
+        if (RULES[at][0] !== from || RULES[at][1] !== event) { continue; }
+        if (!RULES[at][3] || isFull) { return { at: at }; }
+        outcome = "Refused";
+      }
+    }
+    return { at: -1, outcome: outcome };
+  }
+  function dispatch(event) {
+    const before = state; calls = []; const found = find(event); hit = found.at;
+    if (hit < 0) { note = event + ": " + before + " → " + state + ", " + found.outcome; return; }
+    const rule = RULES[hit]; let isOk = run(STATES[state].exit) && run(rule[4]);
+    if (isOk) { state = rule[2]; isOk = run(STATES[state].entry); }
+    if (!isOk) { state = "Fault"; run(STATES.Fault.entry); }
+    note = event + ": " + before + " → " + state + ", " + (isOk ? "Changed" : "Failed");
+  }
+  function reset() { state = "Idle"; isFull = true; isStuck = false; calls = []; hit = -1; note = "–"; }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    document.getElementById("sStates").innerHTML = Object.keys(STATES).map(function (name) { return '<span class="state' + (name === state ? " on" : "") + (name === "Fault" ? " bad" : "") + '">' + name + "</span>"; }).join("");
+    document.getElementById("sTable").innerHTML = "<thead><tr><th>state</th><th>event</th><th>yeni state</th><th>koşul</th><th>iş</th></tr></thead><tbody>" + RULES.map(function (rule, at) { return "<tr" + (at === hit ? ' class="hit"' : "") + "><td>" + rule.map(function (cell) { return cell || "–"; }).join("</td><td>") + "</td></tr>"; }).join("") + "</tbody>";
+    document.getElementById("sTank").textContent = isFull ? "Depo: dolu" : "Depo: boş";
+    document.getElementById("sValve").textContent = isStuck ? "Vana: sıkışmış" : "Vana: sağlam";
+    document.getElementById("sOut").innerHTML = row("son event", note) + row("çağrılanlar", calls.length ? calls.join(" → ") : "–");
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  document.getElementById("sEvents").innerHTML = RULES.map(function (rule, at) { return '<button class="btn' + (at === 0 ? " pri" : "") + '" id="s' + rule[1] + '">' + rule[1] + "</button>"; }).join("");
+  RULES.forEach(function (rule) { on("s" + rule[1], function () { dispatch(rule[1]); }); });
+  on("sTank", function () { isFull = !isFull; }); on("sValve", function () { isStuck = !isStuck; }); on("sReset", reset);
+  reset(); render();
+})();
+</script>
+</body>
+</html>

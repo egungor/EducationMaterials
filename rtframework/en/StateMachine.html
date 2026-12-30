@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-30">
+<title>RtFramework · StateMachine</title>
+<link rel="alternate" hreflang="tr" href="../StateMachine.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code, footer code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.seg { flex-wrap: wrap }
+.states { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 }
+.state { border: 1px solid var(--line); border-radius: 10px; padding: 8px 16px; font: 600 13px var(--mono); color: var(--dim) }
+.state.on { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ok-ink) }
+.state.on.bad { border-color: var(--err-line, var(--busy-line)); background: var(--err-bg, var(--busy-bg)); color: var(--err-ink, var(--busy-ink)) }
+.rules { overflow-x: auto }
+.rules tr.hit td { background: var(--ok-bg); color: var(--ok-ink) }
+.rules td { font: 500 12.5px var(--mono); white-space: nowrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>StateMachine<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · STATEMACHINE</div>
+  <h1>All the behaviour<br><span class="grad">in one table</span></h1>
+  <p class="lead"><code>rt::StateMachine</code> is the state machine of a single component: which event leads where in which state stands in a constant table. The machine finds the row, calls the component's own functions in the right order, and goes to the failure state when an action fails.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>table: all of the behaviour</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap memory</span></div>
+    <div class="stat"><b data-count="0">0</b><span>errors that go unseen</span></div>
+    <div class="stat"><b>✓</b><span>the table is checked by the compiler</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/state/StateMachine.hpp</code>, tests: <code>Src/RtBase/tests/state/StateMachineTest.cpp</code>. For the modes of the whole system: <a href="SysMode.html"><code>SysMode</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">A pump stands still, starts, runs, breaks down. Written with an <code>enum</code> and <code>switch</code>es, the behaviour is spread over all event functions. To see which event counts where you have to read them all, and nobody notices a case that was forgotten.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ a switch by hand</span><span>spread out</span></div>
+<pre class="hl">void Pump::OnStartRequested()
+{
+    switch (state)
+    {
+    case State::Idle:
+        if (IsTankFull())
+        {
+            valve.Open();              // did it fail? nobody looked
+            state = State::Starting;
+        }
+        break;
+    // Starting and Running: forgotten, or left out on purpose?
+    default: break;
+    }
+}
+// ... and one more of these for each event</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::StateMachine</span><span>at a glance</span></div>
+<pre class="hl">#include &lt;rt/state/StateMachine.hpp&gt;
+
+// state     event           new state   guard            action
+{Idle,     StartRequested, Starting, &amp;Pump::CanStart, &amp;Pump::OpenValve},
+{Starting, PressureOk,     Running},
+{Starting, TimedOut,       Fault},
+{Running,  StopRequested,  Idle,     nullptr,         &amp;Pump::CloseValve},
+{Fault,    ResetRequested, Idle},
+{AnyState, EmergencyStop,  Fault},   // from every state</pre></div>
+  </div>
+  <h3 style="margin-top:22px">Which one to use?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Need</th><th>Use</th></tr></thead>
+    <tbody>
+      <tr><td>A component has four states or more</td><td><code>rt::StateMachine</code></td></tr>
+      <tr><td>Two or three states, a few events</td><td>an <code>enum class</code> and a <code>switch</code> are enough</td></tr>
+      <tr><td>The modes of the whole system, health, a state that survives a restart</td><td><a href="SysMode.html"><code>SysMode</code></a></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>Step by step</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">1. The class</button><button>2. The table</button><button>3. Give it an event</button><button>4. With ActiveObject</button></div>
+    <div class="tab on">
+<pre class="hl">// The header: no table, only its name.
+class Pump
+{
+public:
+    Pump();
+
+private:
+    enum class State : std::uint8_t { Idle, Starting, Running, Fault };
+    enum class Event : std::uint8_t { StartRequested, PressureOk, StopRequested, EmergencyStop };
+    struct Rules;                  // a nested struct sees the private functions
+
+    bool CanStart() const;         // a guard only looks
+    rt::Status OpenValve();        // an action may fail
+
+    rt::StateMachine&lt;Pump, State, Event&gt; machine;
+};</pre></div>
+    <div class="tab">
+<pre class="hl">// The .cpp: all of the behaviour is here.
+struct Pump::Rules
+{
+    using enum State;
+    using enum Event;
+    using enum rt::StateMark;      // AnyState, SameState
+    using Table = rt::StateTable&lt;Pump, State, Event&gt;;
+
+    static constexpr auto States = std::to_array&lt;Table::State&gt;({
+        {Idle, "Idle"},
+        {Starting, "Starting"},
+        {Running, "Running", &amp;Pump::StartMotor, &amp;Pump::StopMotor},   // on entry, on exit
+        {Fault, "Fault"},
+    });
+    static constexpr auto Transitions = std::to_array&lt;Table::Transition&gt;({
+        {Idle, StartRequested, Starting, &amp;Pump::CanStart, &amp;Pump::OpenValve},
+        {Starting, PressureOk, Running},
+        {Running, StopRequested, Idle},
+        {AnyState, EmergencyStop, Fault},
+    });
+    static constexpr Table Definition{States, Transitions, Idle, Fault};   // initial, failure state
+};
+
+Pump::Pump() :
+    machine(*this, Rules::Definition)
+{ }</pre></div>
+    <div class="tab">
+<pre class="hl">const auto change{machine.Dispatch(Event::StartRequested)};
+
+switch (change.Outcome)
+{
+case rt::StateOutcome::Changed:    break;   // moved: change.From -&gt; change.To
+case rt::StateOutcome::Stayed:     break;   // a SameState row: its action ran
+case rt::StateOutcome::Refused:    break;   // every guard said no
+case rt::StateOutcome::Unexpected: break;   // the state has no row for it
+case rt::StateOutcome::Failed:     break;   // an action failed: change.Error
+}</pre></div>
+    <div class="tab">
+<pre class="hl">class PumpControl final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;StartCommand, StartTimeout&gt;&gt;
+{
+    virtual void OnStart() override { Report(machine.Start()); }
+    virtual void OnMessage(const StartCommand&amp; command) override
+    {
+        targetPressure = command.Pressure;           // the data of an event stays in a member
+        Report(machine.Dispatch(Event::StartRequested));
+    }
+    virtual void OnMessage(const StartTimeout&amp;) override { Report(machine.Dispatch(Event::TimedOut)); }
+
+    // On entry to Starting and on exit: the time limit is a timer of the component.
+    rt::Status StartTimeoutTimer()
+    {
+        timeout = StartOneShotTimer(5_s, StartTimeout{});
+        return timeout.IsValid() ? rt::Ok() : rt::Status{rt::ErrKind::NoResources};
+    }
+    rt::Status CancelTimeoutTimer()
+    {
+        CancelTimer(timeout);
+        return rt::Ok();
+    }
+    ...
+};</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The rows of the present state are looked at first, in the order of the table, then those of <code>AnyState</code>. The first one whose event fits and whose guard agrees is taken. Then, in this order: the exit action of the old state, the action of the transition, the entry action of the new state. If one returns an error, the rest is skipped and the machine enters the failure state.</p>
+  <div class="card try">
+    <p class="cap"><b>TRY</b><span>Get the pump running. Then make the valve stick and try again.</span></p>
+    <div class="controls" id="sEvents"></div>
+    <div class="controls"><button class="btn" id="sTank"></button><button class="btn" id="sValve"></button><button class="btn" id="sReset">Reset</button></div>
+    <div class="states" id="sStates"></div>
+    <div class="rules"><table class="tbl" id="sTable"></table></div>
+    <div class="out" id="sOut"></div>
+  </div>
+  <h3 style="margin-top:22px">When an action fails</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>What failed</th><th>What runs next</th></tr></thead>
+    <tbody>
+      <tr><td>the exit action of the old state, or the action of the transition</td><td>the entry action of the failure state</td></tr>
+      <tr><td>the entry action of the new state</td><td>the entry action of the failure state; the new state was not entered, so its exit action does not run</td></tr>
+      <tr><td>the action of a <code>SameState</code> row</td><td>the exit action of the present state, then the entry action of the failure state</td></tr>
+      <tr><td>the entry action of the failure state itself</td><td>nothing; the machine is in the failure state all the same, and the result holds the error</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What to keep to</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Always look at the result</h3><p class="sub" style="margin:0"><code>Dispatch()</code> returns errors and unexpected events; the code does not compile when you drop the result. Write at least one line to the log.</p></div></div>
+    <div class="step"><div><h3>Actions do not wait</h3><p class="sub" style="margin:0">Start the long work and return; let its end arrive as an event.</p></div></div>
+    <div class="step"><div><h3>Do not call <code>Dispatch()</code> from an action</h3><p class="sub" style="margin:0">The machine is between two states then (<code>RT_ASSERT</code>). To go on at once, let the component send itself a message.</p></div></div>
+    <div class="step"><div><h3>Make the entry action of the failure state safe</h3><p class="sub" style="margin:0">It runs after a half-done transition too: whatever was done before, it must bring things to safety.</p></div></div>
+    <div class="step"><div><h3>One thread</h3><p class="sub" style="margin:0">Only the component's own thread uses the machine.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which calls are safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Dispatch</code>, <code>Start</code></td><td class="yes">✓</td><td>Goes through the table twice at most; no heap, no lock. Your actions decide how long it takes.</td></tr>
+      <tr><td><code>GetState</code>, <code>IsIn</code></td><td class="yes">✓</td><td>A single read.</td></tr>
+      <tr><td><code>StateTable</code></td><td class="yes">✓</td><td>Built by the compiler, only read while running.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why like this?</h2>
+  <p class="sub">Short reasons: why like this, why not another way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why a table?</h3><div class="why"><p>All of the behaviour fits on one screen and can be reviewed. The compiler can read it too: a state that can never be reached, a row that can never be chosen or a state missing from the list stops the build.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the machine go to failure by itself?</h3><div class="why"><p>When the valve did not open there is no point in waiting in <code>Starting</code>. If each action had to see to it, one would forget. To take another path after some error, deal with it in the action and return <code>Ok</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why no nested states?</h3><div class="why"><p>A component mostly has 5 to 10 states. One <code>AnyState</code> row covers what they share; with nested states it is hard to foresee which entry and exit actions run when.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does an event carry no data?</h3><div class="why"><p>All events in a table must be of one type. The data comes in the message to the component anyway; putting it into a member is enough, because the action runs at once and on the same thread.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>One complete example</h2>
+  <p class="sub">The pump cannot start at first because the tank is empty, then because the valve is stuck. The third time it runs, and an emergency stop brings it to safety.</p>
+  <div class="codehead"><span>StateMachineExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A pump: all of its behaviour in one table. When the valve does not open, the machine goes to Fault by itself.
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/state/StateMachine.hpp&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+class Pump
+{
+public:
+    enum class Event : std::uint8_t
+    {
+        StartRequested,
+        PressureOk,
+        TimedOut,
+        StopRequested,
+        EmergencyStop,
+        ResetRequested,
+    };
+
+    Pump();
+
+    void Handle(const char* name, Event event) { Print(name, machine.Dispatch(event)); }
+
+    bool IsTankFull{false};  // NOLINT(*-non-private-member-variables-in-classes): main() changes it in the example
+    bool IsValveStuck{true}; // NOLINT(*-non-private-member-variables-in-classes)
+
+private:
+    enum class State : std::uint8_t
+    {
+        Idle,
+        Starting,
+        Running,
+        Fault,
+    };
+    using Machine = rt::StateMachine&lt;Pump, State, Event&gt;;
+    struct Rules; // the table is below, in the .cpp
+
+    bool CanStart() const { return IsTankFull; }
+
+    rt::Status OpenValve()
+    {
+        if (IsValveStuck)
+        {
+            return rt::ErrKind::IoError; // the machine goes to Fault
+        }
+        isValveOpen = true;
+        std::printf("    valve opened\n");
+        return rt::Ok();
+    }
+    rt::Status CloseValve()
+    {
+        if (isValveOpen)
+        {
+            isValveOpen = false;
+            std::printf("    valve closed\n");
+        }
+        return rt::Ok();
+    }
+    rt::Status StartMotor()
+    {
+        std::printf("    motor running\n");
+        return rt::Ok();
+    }
+    rt::Status StopMotor()
+    {
+        std::printf("    motor stopped\n");
+        return rt::Ok();
+    }
+
+    static void Print(const char* name, const Machine::Change&amp; change);
+
+    bool isValveOpen{false};
+    Machine machine;
+};
+
+struct Pump::Rules
+{
+    using enum State;
+    using enum Event;
+    using enum rt::StateMark;
+    using Table = rt::StateTable&lt;Pump, State, Event&gt;;
+
+    static constexpr auto States = std::to_array&lt;Table::State&gt;({
+        // state   name        on entry           on exit
+        {Idle, "Idle"},
+        {Starting, "Starting"},
+        {Running, "Running", &amp;Pump::StartMotor, &amp;Pump::StopMotor},
+        {Fault, "Fault", &amp;Pump::CloseValve},
+    });
+
+    static constexpr auto Transitions = std::to_array&lt;Table::Transition&gt;({
+        // state   event           new state   guard            action
+        {Idle, StartRequested, Starting, &amp;Pump::CanStart, &amp;Pump::OpenValve},
+        {Starting, PressureOk, Running},
+        {Starting, TimedOut, Fault},
+        {Running, StopRequested, Idle, nullptr, &amp;Pump::CloseValve},
+        {Fault, ResetRequested, Idle},
+        {AnyState, EmergencyStop, Fault},
+    });
+
+    static constexpr Table Definition{States, Transitions, Idle, Fault}; // initial state, failure state
+};
+
+Pump::Pump() :
+    machine(*this, Rules::Definition)
+{
+    Print("start", machine.Start());
+}
+
+void Pump::Print(const char* name, const Machine::Change&amp; change)
+{
+    static constexpr std::array Outcomes{"changed", "stayed", "refused by the guard", "not expected in this state", "ERROR"};
+    const rt::StringView from{Rules::Definition.GetName(change.From)};
+    const rt::StringView to{Rules::Definition.GetName(change.To)};
+    std::printf("%s: %.*s -&gt; %.*s, %s\n", name, static_cast&lt;int&gt;(from.size()), from.data(), static_cast&lt;int&gt;(to.size()),
+                to.data(), Outcomes[static_cast&lt;std::size_t&gt;(change.Outcome)]);
+}
+
+int main()
+{
+    Pump pump;
+    pump.Handle("StartRequested", Pump::Event::StartRequested); // the tank is empty
+    pump.IsTankFull = true;
+    pump.Handle("StartRequested", Pump::Event::StartRequested); // the valve is stuck
+    pump.IsValveStuck = false;
+    pump.Handle("ResetRequested", Pump::Event::ResetRequested);
+    pump.Handle("StartRequested", Pump::Event::StartRequested);
+    pump.Handle("StopRequested", Pump::Event::StopRequested); // not Running yet
+    pump.Handle("PressureOk", Pump::Event::PressureOk);
+    pump.Handle("EmergencyStop", Pump::Event::EmergencyStop); // from every state
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>start: Idle -&gt; Idle, changed
+StartRequested: Idle -&gt; Idle, refused by the guard
+StartRequested: Idle -&gt; Fault, ERROR
+ResetRequested: Fault -&gt; Idle, changed
+    valve opened
+StartRequested: Idle -&gt; Starting, changed
+StopRequested: Starting -&gt; Starting, not expected in this state
+    motor running
+PressureOk: Starting -&gt; Running, changed
+    motor stopped
+    valve closed
+EmergencyStop: Running -&gt; Fault, changed</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> No row led to <code>Fault</code> when the valve was stuck: <code>OpenValve()</code> returned an error and the machine did the rest. At the <code>EmergencyStop</code> it is the exit action of <code>Running</code> that stops the motor; no separate code was written for the emergency.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · StateMachine · code: <code>Src/RtBase/include/rt/state/StateMachine.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: the pump of the example. Choosing the row and the order of the actions are those of StateMachine.hpp.
+(function () {
+  const STATES = { Idle: {}, Starting: {}, Running: { entry: "StartMotor", exit: "StopMotor" }, Fault: { entry: "CloseValve" } };
+  const RULES = [
+    ["Idle", "StartRequested", "Starting", "CanStart", "OpenValve"],
+    ["Starting", "PressureOk", "Running", "", ""],
+    ["Starting", "TimedOut", "Fault", "", ""],
+    ["Running", "StopRequested", "Idle", "", "CloseValve"],
+    ["Fault", "ResetRequested", "Idle", "", ""],
+    ["AnyState", "EmergencyStop", "Fault", "", ""]
+  ];
+  let state, isFull, isStuck, calls, note, hit;
+  function run(name) {
+    if (!name) { return true; }
+    const isOk = !(name === "OpenValve" && isStuck);
+    calls.push(name + (isOk ? "" : " ✗")); return isOk;
+  }
+  function find(event) {
+    let outcome = "Unexpected";
+    for (const from of [state, "AnyState"]) {
+      for (let at = 0; at < RULES.length; ++at) {
+        if (RULES[at][0] !== from || RULES[at][1] !== event) { continue; }
+        if (!RULES[at][3] || isFull) { return { at: at }; }
+        outcome = "Refused";
+      }
+    }
+    return { at: -1, outcome: outcome };
+  }
+  function dispatch(event) {
+    const before = state; calls = []; const found = find(event); hit = found.at;
+    if (hit < 0) { note = event + ": " + before + " → " + state + ", " + found.outcome; return; }
+    const rule = RULES[hit]; let isOk = run(STATES[state].exit) && run(rule[4]);
+    if (isOk) { state = rule[2]; isOk = run(STATES[state].entry); }
+    if (!isOk) { state = "Fault"; run(STATES.Fault.entry); }
+    note = event + ": " + before + " → " + state + ", " + (isOk ? "Changed" : "Failed");
+  }
+  function reset() { state = "Idle"; isFull = true; isStuck = false; calls = []; hit = -1; note = "–"; }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    document.getElementById("sStates").innerHTML = Object.keys(STATES).map(function (name) { return '<span class="state' + (name === state ? " on" : "") + (name === "Fault" ? " bad" : "") + '">' + name + "</span>"; }).join("");
+    document.getElementById("sTable").innerHTML = "<thead><tr><th>state</th><th>event</th><th>new state</th><th>guard</th><th>action</th></tr></thead><tbody>" + RULES.map(function (rule, at) { return "<tr" + (at === hit ? ' class="hit"' : "") + "><td>" + rule.map(function (cell) { return cell || "–"; }).join("</td><td>") + "</td></tr>"; }).join("") + "</tbody>";
+    document.getElementById("sTank").textContent = isFull ? "Tank: full" : "Tank: empty";
+    document.getElementById("sValve").textContent = isStuck ? "Valve: stuck" : "Valve: fine";
+    document.getElementById("sOut").innerHTML = row("last event", note) + row("called", calls.length ? calls.join(" → ") : "–");
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  document.getElementById("sEvents").innerHTML = RULES.map(function (rule, at) { return '<button class="btn' + (at === 0 ? " pri" : "") + '" id="s' + rule[1] + '">' + rule[1] + "</button>"; }).join("");
+  RULES.forEach(function (rule) { on("s" + rule[1], function () { dispatch(rule[1]); }); });
+  on("sTank", function () { isFull = !isFull; }); on("sValve", function () { isStuck = !isStuck; }); on("sReset", reset);
+  reset(); render();
+})();
+</script>
+</body>
+</html>
