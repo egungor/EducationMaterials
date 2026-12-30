@@ -28,7 +28,7 @@ const Ucur = (() => {
     if (d.evre === 'kayip' || d.evre === 'ara' || d.evre === 'aday') { if (!S.kayip) S.kayip = t; } else if (S.kayip) { S.kayip = 0; if (S.uyari) { S.uyari = false; Oyun.arat(ayna, false); if (S.evre === 'tur') mesaj('Buldum, devam!', 1200); else mesaj('Buldum, hazırsan üfle!', 0); } }
     const h = d.havada && !S.uyari;
     if (h && !S.havada) kalkti(t); else if (!h && S.havada) indi(t);
-    if (S.havada) S.sure = t - S.bas;
+    if (S.havada) S.sure = Math.max(0, t - S.bas - (d.inik || 0)); // kısa inişler üflemeye katılmaz ama onu bölmez de
   }
   function kalkti(t) { S.havada = true; S.bas = t; S.sure = 0; if (S.evre === 'mola' && S.an > S.mola) yeniTur(); if (S.evre === 'hazir') S.evre = 'tur'; if (S.evre === 'tur') { mesaj(''); S.soylendi = 0; Ses.tin(330, .16); } }
   function indi(t) {
@@ -59,7 +59,7 @@ const Ucur = (() => {
     S.t += dt; S.an += dt; const h = S.havada && S.evre === 'tur' && S.sayi < UFLEME;
     if (S.uyari && !araNe()) { S.uyari = false; Oyun.arat(ayna, false); } if (S.kayip && !S.uyari && araNe() && performance.now() / 1000 - S.kayip > 2.2) uyar();
     if (S.evre === 'tur') {
-      if (h) { S.p += dt / S.hedef * (.8 + .4 * sik(S.sure / 2)); S.taban = Math.max(S.taban, S.p - .05); S.cek[S.sayi] = sik(S.sure / S.cicekSn); if (S.sure > 1.8 && !S.soylendi) { S.soylendi = 1; Ses.soyle(['gungun', 'dusmedim', 'vaycanina'][S.uf.length % 3]); } }
+      if (h) { if (!(S.d && S.d.inik)) S.p += dt / S.hedef * (.8 + .4 * sik(S.sure / 2)); S.taban = Math.max(S.taban, S.p - .05); S.cek[S.sayi] = sik(S.sure / S.cicekSn); if (S.sure > 1.8 && !S.soylendi) { S.soylendi = 1; Ses.soyle(['gungun', 'dusmedim', 'vaycanina'][S.uf.length % 3]); } }
       else { S.p = Math.max(S.taban, S.p - dt * .05); if (S.cek[S.sayi] && S.sayi < UFLEME) S.cek[S.sayi] = Math.max(0, S.cek[S.sayi] - dt * 1.5); }
       if (S.p >= 1 && !h || S.p >= 1.12) varis(); else if (S.sayi >= UFLEME && S.t - S.sonHava > .9) varis();
     } else if (S.evre === 'varis') { // yol dört üflemeden önce bittiyse kalan çiçekleri rüzgâr sırayla açtırır

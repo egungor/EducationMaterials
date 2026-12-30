@@ -26,7 +26,7 @@ const CanliTop = (() => {
   function top_(d, t) {
     if (!S || !calis) return; S.d = d;
     if (d.evre === 'kayip' || d.evre === 'ara' || d.evre === 'aday') { if (!S.kayip) S.kayip = t; } else if (S.kayip) { S.kayip = 0; if (S.uyari) { S.uyari = false; Oyun.arat(ayna, false); if (S.evre === 'tur') mesaj('Buldum, devam!', 1200); else mesaj('Buldum, hazırsan üfle!', 0); } }
-    const h = d.havada && !S.uyari; if (h && !S.havada) kalkti(t); else if (!h && S.havada) indi(t); if (S.havada) S.sure = t - S.bas;
+    const h = d.havada && !S.uyari; if (h && !S.havada) kalkti(t); else if (!h && S.havada) indi(t); if (S.havada) S.sure = Math.max(0, t - S.bas - (d.inik || 0)); // kısa inişler üflemeye katılmaz ama onu bölmez de
   }
   function kalkti(t) {
     S.havada = true; S.bas = t; S.sure = 0; if (S.evre === 'mola' && S.an > S.mola) yeniTur(); if (S.evre === 'hazir') S.evre = 'tur'; if (S.evre !== 'tur' || S.sayi >= UFLEME) return;

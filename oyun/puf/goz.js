@@ -5,7 +5,7 @@
    Kullanım: const g = new Goz(240, 320, haf); g.kare(rgba, saniye) -> g.d ; g.dokun(x, y) topu elle seçer. */
 (function (kok) {
 'use strict';
-const N1 = 40, N2 = 48, NB = N1 * N2;
+const KON = .6, N1 = 40, N2 = 48, NB = N1 * N2;
 // renk -> (kırmızı-yeşil, sarı-mavi) kutusu; parlaklıktan büyük ölçüde bağımsız
 const KUTU = new Uint16Array(32768), DOY = new Float32Array(32768), TON = new Float32Array(32768), PAR = new Float32Array(32768);
 for (let i = 0; i < 32768; i++) {
@@ -41,6 +41,19 @@ class Goz {
     const R = r * 1.75, q = r * 1.18, dis = this.kutu(x - R, y - R, x + R + 1, y + R + 1) - this.kutu(x - q, y - q, x + q + 1, y + q + 1), D = 4 * (R * R - q * q);
     return Math.min(1, ic / A) - 1.15 * dis / D;
   }
+  // Topun gerçek boyu: P haritasında (x, y) çevresindeki lekeyi bütün olarak toplar (sepet telleri ve parlama boşluk açabilir, atlanır),
+  // tepesinden ve en geniş yerinden çemberi oturtur. Üst yarısı çembere benzemiyorsa null.
+  govde(x, y, r, esik = .35) {
+    const { W, H, P } = this, G = this.gz || (this.gz = new Uint8Array(W * H)), Q = this.gq || (this.gq = new Int32Array(W * H)), at = Math.max(2, Math.min(6, Math.round(r * .55))); let n = 0, son = 0, tamam = true;
+    for (let v = Math.max(0, Math.floor(y - r * .8)); v <= Math.min(H - 1, y + r * .8); v++) for (let u = Math.max(0, Math.floor(x - r * .8)); u <= Math.min(W - 1, x + r * .8); u++) { const i = v * W + u; if (P[i] > esik && !G[i]) { G[i] = 1; Q[n++] = i; } }
+    const sol = new Int16Array(H).fill(9999), sag = new Int16Array(H).fill(-1), top = new Int16Array(H); let y0 = H, y1 = -1, x0 = W, x1 = -1;
+    while (son < n) { const i = Q[son++], u = i % W, v = i / W | 0; if (u < sol[v]) sol[v] = u; if (u > sag[v]) sag[v] = u; top[v]++; if (v < y0) y0 = v; if (v > y1) y1 = v; if (u < x0) x0 = u; if (u > x1) x1 = u; if (x1 - x0 > 100 || y1 - y0 > 110) { tamam = false; break; }
+      for (let k = 1; k <= at; k++) { let j; if (u + k < W && P[j = i + k] > esik && !G[j]) { G[j] = 1; Q[n++] = j; } if (u - k >= 0 && P[j = i - k] > esik && !G[j]) { G[j] = 1; Q[n++] = j; } if (v + k < H && P[j = i + k * W] > esik && !G[j]) { G[j] = 1; Q[n++] = j; } if (v - k >= 0 && P[j = i - k * W] > esik && !G[j]) { G[j] = 1; Q[n++] = j; } } }
+    for (let k = 0; k < n; k++) G[Q[k]] = 0; if (!tamam || n < 20) return null;
+    let bas = y0; while (bas < y1 && top[bas] < 2) bas++; let R = 0, cx = 0; for (let v = bas; v <= y1; v++) if (sag[v] - sol[v] + 1 > R * 2 && v - bas <= (sag[v] - sol[v] + 1) * .75) { R = (sag[v] - sol[v] + 1) / 2; cx = (sag[v] + sol[v]) / 2; } if (R < 3.5) return null;
+    const cy = bas + R; let sap = 0, dolu = 0, m = 0, alan = 0; for (let v = bas; v < Math.min(cy, y1 + 1); v++) { const e = Math.sqrt(Math.max(0, R * R - (v - cy) ** 2)); if (sag[v] >= 0) sap += Math.abs(sag[v] - cx - e) + Math.abs(cx - sol[v] - e); else sap += 2 * e; m += 2 * e; dolu += top[v]; alan += 2 * e; }
+    return y1 - bas > R * .8 && sap / m < .24 && dolu / alan > .55 ? { x: cx, y: cy, r: R } : null;
+  }
   hist(x0, y0, x1, y1, f) { const h = new Float32Array(NB), { W, H, ix } = this; let n = 0; for (let y = Math.max(0, y0 | 0); y < Math.min(H, y1); y++) for (let x = Math.max(0, x0 | 0); x < Math.min(W, x1); x++) { const w = f(x, y); if (w) { h[KUTU[ix[y * W + x]]] += w; n += w; } } h.n = n; return h; }
   // top ilk aramada ekrandaki kılavuzun içinde beklenir
   disari(x, y) { const u = Math.abs(x / this.W - .5) - .24, v = Math.abs(y / this.H - .58) - .24; return 2.5 * (Math.max(0, u) + Math.max(0, v)); }
@@ -50,13 +63,17 @@ class Goz {
     const { W, H, ix } = this;
     this.toplam(i => { const t = TON[i]; if (DOY[i] < .34 || PAR[i] < .2) return 0; return t > 44 && t < 94 ? 1 : t > 38 && t < 102 ? .4 : 0; });
     let e = null, liste = [];
-    for (const r of [5, 6.2, 7.7, 9.6, 12, 15, 18.7, 23]) { const s = Math.max(2, r * .3 | 0); for (let y = r; y < H - r * 2; y += s) for (let x = r; x < W - r; x += s) { const p = this.disk(x, y, r); if (p > .34) liste.push([p - this.disari(x, y), x, y, r]); } }
+    for (const r of [5, 6.2, 7.7, 9.6, 12, 15, 18.7, 23, 28.5, 35]) { const s = Math.max(2, r * .3 | 0); for (let y = r; y < H - r * 2; y += s) for (let x = r; x < W - r; x += s) { const p = this.disk(x, y, r); if (p > .34) liste.push([p - this.disari(x, y), x, y, r]); } }
     liste.sort((a, b) => b[0] - a[0]); const sec = [];
     for (const c of liste) { if (sec.length > 11) break; if (!sec.some(s => Math.hypot(s[1] - c[1], s[2] - c[2]) < Math.max(s[3], c[3]))) sec.push(c); }
-    for (const [p, x, y, r] of sec) { // altındaki boru
+    for (let [p, x, y, r] of sec) { // altındaki boru
+      const q = this.govde(x, y, r, .5); if (q && q.y + q.r * 2 < H) { x = q.x; y = q.y; r = q.r; }
       let n = 0, m = 0; const h = new Map();
       for (let v = y + r * 1.5; v < y + r * 2.7; v += Math.max(1, r / 6)) for (let u = x - r * .8; u <= x + r * .8; u += Math.max(1, r / 6)) { const X = u | 0, Y = v | 0; if (Y >= H || X < 0 || X >= W) continue; n++; const i = ix[Y * W + X], t = TON[i], d = DOY[i]; if (d > .42 && (t > 95 && t < 265 || (d > .62 && (t > 335 || t < 14)) || t > 265 && t < 335)) { const k = t / 30 | 0; h.set(k, (h.get(k) || 0) + 1); } }
-      for (const [k, v] of h) m = Math.max(m, v + (h.get(k + 1) || 0)); const boru = n ? m / n : 0, puan = p * .55 + boru * .9 + .3 * this.kipirti(x, y + r, r) + (this.aday && Math.hypot(this.aday.x - x, this.aday.y - y) < r * 1.3 ? .15 : 0);
+      let ka = 0; for (const [k, v] of h) { const q = v + (h.get(k + 1) || 0); if (q > m) { m = q; ka = k; } } let boru = n ? m / n : 0;
+      // sarı ışıkta yüz de "sarı ve yuvarlak"tır, altındaki kıyafet de boruya benzer: iki yana da yayılan renk boru değil kıyafettir
+      if (r > 20) { const yan = [0, 0]; let c = 0; for (let v = y + r * 1.6; v < y + r * 2.6; v += r / 5) for (let u = 1.3; u < 1.85; u += .1) { c++; for (const [q, z] of [[0, -1], [1, 1]]) { const X = x + z * u * r | 0, Y = v | 0; if (Y >= H || X < 0 || X >= W) { yan[q]++; continue; } const i = ix[Y * W + X], K = TON[i] / 30 | 0; if (DOY[i] > .3 && (K === ka || K === ka + 1)) yan[q]++; } } if (Math.min(...yan) / c > .5) boru = 0; }
+      const puan = p * .55 + boru * .9 + .3 * this.kipirti(x, y + r, r) + (this.aday && Math.hypot(this.aday.x - x, this.aday.y - y) < r * 1.3 ? .15 : 0);
       if (!e || puan > e.puan) e = { puan, p, boru, x, y, r };
     }
     return e && e.p > .34 && e.boru > .45 ? e : null;
@@ -68,7 +85,7 @@ class Goz {
     this.toplam(i => lutH[KUTU[i]]); const liste = [];
     for (const k of [.55, .7, .87, 1.08, 1.35, 1.7]) { const r = Math.max(4, Math.min(40, h.r * k)), s = Math.max(2, r * .3 | 0); for (let y = r; y < H - r * 1.8; y += s) for (let x = r; x < W - r; x += s) { const p = this.disk(x, y, r); if (p > .36) liste.push([p, x, y, r]); } }
     liste.sort((a, b) => b[0] - a[0]); const sec = []; for (const c of liste) { if (sec.length > 7) break; if (!sec.some(s => Math.hypot(s[1] - c[1], s[2] - c[2]) < Math.max(s[3], c[3]))) sec.push(c); }
-    let e = null; const hep = []; for (const [p, x, y, r] of sec) { let n = 0, m = 0; for (let v = y + r * 1.5; v < y + r * 2.7; v += Math.max(1, r / 6)) for (let u = x - r * .8; u <= x + r * .8; u += Math.max(1, r / 6)) { const X = u | 0, Y = v | 0; if (Y >= H || X < 0 || X >= W) continue; n++; m += h.boru[KUTU[ix[Y * W + X]]]; }
+    let e = null; const hep = []; for (let [p, x, y, r] of sec) { const g = this.govde(x, y, r, .4); if (g && g.y + g.r * 1.8 < H && g.r < h.r * 2.6) { x = g.x; y = g.y; r = g.r; } if (h.tamam && (r > h.r * 2 || r < h.r * .45)) continue; let n = 0, m = 0; for (let v = y + r * 1.5; v < y + r * 2.7; v += Math.max(1, r / 6)) for (let u = x - r * .8; u <= x + r * .8; u += Math.max(1, r / 6)) { const X = u | 0, Y = v | 0; if (Y >= H || X < 0 || X >= W) continue; n++; m += h.boru[KUTU[ix[Y * W + X]]]; }
       const boru = n > 8 ? Math.min(1, m / n / h.ref) : 0, puan = p * .6 + boru * .6 + .1 * this.kipirti(x, y + r, r); if (boru > .5) { const q = { puan, p, boru, x, y, r, h }; hep.push(q); if (!e || puan > e.puan) e = q; } }
     if (e) e.hep = hep; return e;
   }
@@ -79,7 +96,7 @@ class Goz {
     // sepet telleri karışmasın: en yoğun kutunun çevresini tut
     const ys = yumusat(hb); let en = 0; for (let i = 0; i < NB; i++) if (ys[i] > ys[en]) en = i; const ei = en / N2 | 0, ej = en % N2;
     for (let i = 0; i < NB; i++) if (Math.hypot((i / N2 | 0) - ei, i % N2 - ej) > 5.5) hb[i] = 0;
-    this.hb = yumusat(hb); if (haf) for (let i = 0; i < NB; i++) this.hb[i] = (this.hb[i] + this.haf.son[i]) / 2; this.arka(x, y, r); this.tablo(); this.r = r;
+    this.hb = yumusat(hb); if (haf) for (let i = 0; i < NB; i++) this.hb[i] = (this.hb[i] + this.haf.son[i]) / 2; this.arka(x, y, r); this.cevre(x, y, r); this.tablo(); this.r = r;
     this.boruOgren(x, y, r);
     if (!haf) { // renk belleği yalnız ilk bulunuşta ya da dokunuşta baştan yazılır
       let n = 0, m = 0; for (let v = y + r * 1.5; v < y + r * 2.7; v += Math.max(1, r / 6)) for (let u = x - r * .8; u <= x + r * .8; u += Math.max(1, r / 6)) { const X = u | 0, Y = v | 0; if (Y >= H || X < 0 || X >= W) continue; n++; m += this.boruL[KUTU[ix[Y * W + X]]]; }
@@ -88,12 +105,20 @@ class Goz {
     return true;
   }
   arka(x, y, r) { const h = new Float32Array(NB), { W, H, ix } = this; for (let v = 1; v < H; v += 3) for (let u = v % 3; u < W; u += 3) if (Math.abs(u - x) > r * 1.5 || Math.abs(v - y) > r * 1.5) h[KUTU[ix[v * W + u]]]++; const s = yumusat(h); if (!this.ha) this.ha = s; else for (let i = 0; i < NB; i++) this.ha[i] += (s[i] - this.ha[i]) * .3; }
-  tablo() { const { hb, ha, lut } = this; let m = 0; for (let i = 0; i < NB; i++) m = Math.max(m, hb[i]); for (let i = 0; i < NB; i++) { const b = hb[i]; lut[i] = b < m * .02 ? 0 : b / (b + .35 * ha[i] + m * .06); } }
+  // topun hemen çevresi (yüz, duvar): topa benzeyen ten rengi topa sayılmasın
+  cevre(x, y, r) { const h = this.hist(x - r * 3, y - r * 3, x + r * 3, y + r * .4, (u, v) => { const q = Math.hypot(u - x, v - y) / r; return q > 1.35 && q < 3 ? 1 : 0; }); this.hl = h.n > 30 ? yumusat(h) : null; }
+  tablo() { const { hb, ha, hl, lut } = this; let m = 0; for (let i = 0; i < NB; i++) m = Math.max(m, hb[i]); for (let i = 0; i < NB; i++) { const b = hb[i]; lut[i] = b < m * .02 ? 0 : b / (b + .35 * ha[i] + (hl ? .3 * hl[i] : 0) + m * .06); } }
   // boru şablonu: topun altındaki kürenin görüntüsü; el hareket edince onunla gider
   boruOgren(x, y, r) {
     const { W, H, px } = this, hp = this.hist(x - r, y + r * 1.35, x + r + 1, y + r * 2.7, () => 1), s = yumusat(hp), a = this.ha; const L = new Float32Array(NB); for (let i = 0; i < NB; i++) L[i] = s[i] / (s[i] + .3 * a[i] + 1e-4); this.boruL = L;
     const ad = Math.max(1, r / 5), P = []; for (let v = r * 1.05; v < r * 3.6; v += ad) for (let u = -r * 2; u <= r * 2; u += ad) { const X = Math.round(x + u), Y = Math.round(y + v); if (X < 0 || Y < 0 || X >= W || Y >= H) continue; const j = (Y * W + X) * 4, w = .12 + L[KUTU[this.ix[Y * W + X]]]; P.push([X - Math.round(x), Y - Math.round(y), px[j], px[j + 1], px[j + 2], w]); }
     this.sb = P; this.bx = Math.round(x); this.by = Math.round(y); this.bvx = this.bvy = 0; let g = 0, w = 0; for (const p of P) { g += (p[2] + p[3] + p[4]) * p[5]; w += p[5]; } this.sbg = w && g ? g / w : 1; this.kaz = 1; this.bm = P.length > 20 ? null : 0;
+  }
+  // boru şablonunun (x, y)'deki uyumu, izlenen yerdekinden iyi ya da ona yakınsa oyuncak oraya taşınmıştır
+  birlikte(x, y) {
+    const { W, H, px, sb } = this, k = 1 / this.kaz, mal = (X0, Y0) => { let s = 0, w = 0; for (const p of sb) { const X = X0 + p[0], Y = Y0 + p[1]; if (X < 0 || Y < 0 || X >= W || Y >= H) { s += 60 * p[5]; w += p[5]; continue; } const j = (Y * W + X) * 4; s += Math.min(110, (Math.abs(px[j] * k - p[2]) + Math.abs(px[j + 1] * k - p[3]) + Math.abs(px[j + 2] * k - p[4])) * .5) * p[5]; w += p[5]; } return s / w; };
+    let en = 1e9, ex = 0, ey = 0; const a = Math.max(2, Math.round(this.r * .3)), ad = Math.max(1, a / 3 | 0), x0 = Math.round(x), y0 = Math.round(y); for (let v = -a; v <= a; v += ad) for (let u = -a; u <= a; u += ad) { const m = mal(x0 + u, y0 + v); if (m < en) { en = m; ex = x0 + u; ey = y0 + v; } }
+    if (en > mal(this.bx, this.by) * 1.1 || Math.hypot(ex - this.bx, ey - this.by) < this.r * .4) return false; this.bx = this.bfx = ex; this.by = this.bfy = ey; this.bvx = this.bvy = 0; return true;
   }
   boruIzle(alan) {
     const { W, H, px, sb } = this, k = 1 / this.kaz; let en = 1e9, ex = 0, ey = 0; const cx = Math.round(this.bx + this.bvx), cy = Math.round(this.by + this.bvy);
@@ -113,7 +138,13 @@ class Goz {
     this.bk = iyi ? 0 : (this.bk || 0) + 1; return iyi;
   }
   // ---- her kare ----
+  // Havadaki top hafifçe inip yeniden kalkarsa tek üfleme sayılır: "indi" demek için sepette KON saniye durmalı. d.inik: ne kadardır inik.
   kare(px, t) {
+    const o = this.hamHava, d0 = this.d, once = d0.t; d0.havada = !!o; const d = this.kare_(px, t), ham = this.hamHava = d.havada, dt = Math.min(.2, Math.max(0, t - once));
+    if (ham) { this.hava = true; d.inik = 0; } else if (this.hava) { d.inik = (d.inik || 0) + dt; if (d.inik > KON || d.evre !== 'izle' && d.inik > .3) this.hava = false; }
+    d.havada = !!this.hava; return d;
+  }
+  kare_(px, t) {
     this.px = px; this.renkler(px); const d = this.d, dt = Math.min(.2, Math.max(.001, t - d.t)); d.t = t; this.n++;
     if (!this.kilit) {
       // iki arama yan yana yürür: öğrenilen renkle (varsa) ve baştan; ışık değişip bellek yanılırsa öbürü yetişir. Adayları karışmaz.
@@ -142,7 +173,8 @@ class Goz {
       // ağırlık merkeziyle inceltme
       let { x, y, r } = en; for (let k = 0; k < 2; k++) { let s = 0, a = 0, b = 0; const q = r * 1.15; for (let v = Math.max(0, Math.ceil(y - q)); v <= Math.min(H - 1, y + q); v++) for (let w = Math.max(0, Math.ceil(x - q)); w <= Math.min(W - 1, x + q); w++) { if ((w - x) ** 2 + (v - y) ** 2 > q * q) continue; const p = this.P[v * W + w]; s += p; a += p * w; b += p * v; } if (s > 1) { x = a / s; y = b / s; } }
       const g = Math.min(1, dt * 18); this.vx = u ? .5 * this.vx + .5 * Math.max(-900, Math.min(900, (x - this.x) / dt)) : 0; this.vy = u ? .5 * this.vy + .5 * Math.max(-900, Math.min(900, (y - this.y) / dt)) : 0; this.x = x; this.y = y; this.gor = t;
-      if (yer === 'ust' && d.havada && en.p > .7 && y > this.r * 2) { let s = 0; const q = this.r * 1.6; for (let v = Math.max(0, Math.ceil(y - q)); v <= Math.min(H - 1, y + q); v++) for (let w = Math.max(0, Math.ceil(x - q)); w <= Math.min(W - 1, x + q); w++) if ((w - x) ** 2 + (v - y) ** 2 <= q * q && this.P[v * W + w] > .4) s++; const o = Math.sqrt(s / Math.PI); if (o > this.r * .75 && o < this.r * 1.35) this.r += (o - this.r) * (this.boy++ < 10 ? .15 : .02); }
+      // boy sürekli denetlenir: havadaki top bütün göründüğü için en iyi ölçü odur
+      if (yer === 'ust' && en.p > .45 && (d.havada || this.n % 6 === 0)) { const q = this.govde(x, y, this.r); if (q && Math.hypot(q.x - x, q.y - y) < Math.max(q.r, this.r) * 1.3) { const k = q.r / this.r; if (k > .72 && k < 1.4) { this.r += (q.r - this.r) * (d.havada ? .15 : .06); this.boyHata = 0; if (d.havada && this.haf && ++this.boyIyi > 5) this.haf.tamam = true; } else if (!(this.haf && this.haf.tamam) && ++this.boyHata > 3 && k < 5 && q.y + q.r * 2 < H && (!d.havada || Math.abs(q.y - by) < q.r * .7)) { this.kilitle(q.x, q.y, q.r, false); return d; } } }
       d.x = x; d.y = y; d.r = this.r; d.guven = Math.max(0, Math.min(1, en.p)); d.gorunur = true; d.yer = yer;
       if (yer === 'ust') {
         const m = (by - y); if (this.d0 === undefined) this.d0 = m; let h = (m - this.d0) / this.r; if (this.d0n < 12) { this.d0 += (m - this.d0) / ++this.d0n; h = 0; }
@@ -150,6 +182,8 @@ class Goz {
         d.yukseklik = h;
         // üflenen top hep kıpırdar: "havada" görünen leke dört saniye yerinden oynamıyorsa odadaki bir eşyadır
         if (!d.havada || !this.dem || Math.hypot(x - this.dem[0], y - this.dem[1]) > this.r * .2) this.dem = [x, y, t]; else if (t - this.dem[2] > 4) { const q = this.r * 1.6; for (let v = Math.max(0, Math.ceil(y - q)); v <= Math.min(H - 1, y + q); v++) for (let w = Math.max(0, Math.ceil(x - q)); w <= Math.min(W - 1, x + q); w++) this.B[v * W + w] = 1; this.dem = null; this.ust = 0; h = 0; d.havada = false; }
+        // "uçtu" demeden önce boru gerçekten yerinde mi: oyuncak topla birlikte kalktıysa boru izi topun altına da uyar, o zaman uçan bir şey yoktur
+        if (h > .5 && !d.havada && boru && this.birlikte(x, y)) { this.d0 = this.by - y; h = d.yukseklik = 0; }
         // kaybolup elle geri konan top, sepete oturmadan üflenmiş sayılmaz
         if (this.oturmali) this.oturdu = Math.abs(h) < .35 && boru ? (this.oturdu || 0) + dt : 0; if (this.oturdu > .25) this.oturmali = false;
         if (h > .55) { if (this.bk <= 8 && !this.oturmali && ++this.ust >= 2) d.havada = true; } else { this.ust = 0; if (h < .35) d.havada = false; }
@@ -160,13 +194,13 @@ class Goz {
     } else {
       this.kayip += dt; d.gorunur = false; d.guven = 0;
       // karenin üstünden çıktıysa bir süre havada say, yoksa kısa kopmaları geçiştir
-      const yukari = this.y < this.r * 2.5; if (this.kayip > (yukari ? 3 : .3)) { d.havada = false; d.yukseklik = 0; this.oturmali = true; this.oturdu = 0; }
+      const yukari = this.y < this.r * 2.5 || d.havada && this.vy < 0 && this.y + this.vy * .2 < this.r; if (this.kayip > (yukari ? 3 : .3)) { d.havada = false; d.yukseklik = 0; this.oturmali = true; this.oturdu = 0; }
     }
     d.kayip = this.kayip; d.evre = this.kayip > (this.y < this.r * 2.5 ? 3.2 : 1.2) || (en && yer === 'uzak') ? 'kayip' : 'izle';
     // top izlenen borudan uzakta ya da boru izi koptu: oyuncak başka yerde duruyor olabilir, bellekle ara ve oradan sürdür
     this.uzakta = en && yer === 'uzak' ? this.uzakta + dt : 0;
     // sepette duran top arada bellekle sınanır: aynı renkte ve borulu daha iyi bir yer varsa yanlış şeye bakıyoruz demektir
-    const sina = this.n % 6 === 0 && !d.havada && d.evre === 'izle' && en && d.yukseklik < .35;
+    const sina = this.boyIyi < 6 && this.n % 6 === 0 && !d.havada && d.evre === 'izle' && en && d.yukseklik < .35;
     const sorun = this.uzakta || this.bk > 8 || this.kayip > .4;
     if (sorun ? this.n % 3 === 0 : sina) {
       let a = this.hafizaBul(); if (!a || !sorun) { const b = this.hafizaBul(this.haf && this.haf.yedek); if (b && (!a || b.puan > a.puan)) a = b; }
@@ -180,12 +214,17 @@ class Goz {
   }
   // kare boyu değişince (telefon dönünce) öğrenilen renk yeni göze taşınır
   tasi(eski) { if (eski && eski.haf) this.haf = { ...eski.haf, yedek: null, r: eski.haf.r * Math.min(this.W, this.H) / Math.min(eski.W, eski.H) }; return this; }
-  kilitle(x, y, r, haf) { this.ha = null; this.ogren(x, y, r, haf); this.kilit = true; this.aday2 = null; this.uzakta = 0; this.dem = null; this.oturmali = false; this.kilitT = this.d.t; this.x = x; this.y = y; this.vx = this.vy = 0; this.gor = this.d.t; this.d0 = undefined; this.d0n = 0; this.bfx = this.bx; this.bfy = this.by; this.bk = 0; this.ust = 0; this.kayip = 0; Object.assign(this.d, { evre: 'izle', havada: false, gorunur: true, yukseklik: 0, x, y, r }); this.boy = 0; this.duranOgren(1); }
+  kilitle(x, y, r, haf) {
+    this.ha = null; this.ogren(x, y, r, haf);
+    // öğrenilen renkle boyu bir kez daha ölç: sepetin gözünden görünen parçaya değil topun bütününe kilitlen
+    { const lut = this.lut; this.toplam(i => lut[KUTU[i]]); const q = this.govde(x, y, r), eski = this.haf; if (q && q.y + q.r * 1.8 < this.H && (Math.abs(q.r / r - 1) > .1 || Math.hypot(q.x - x, q.y - y) > r * .2)) { if (!haf && eski) this.haf = eski.yedek; ({ x, y, r } = q); this.ha = null; this.ogren(x, y, r, haf && this.haf); } }
+    this.kilit = true; this.boyHata = this.boyIyi = 0; this.aday2 = null; this.uzakta = 0; this.dem = null; this.oturmali = false; this.kilitT = this.d.t; this.x = x; this.y = y; this.vx = this.vy = 0; this.gor = this.d.t; this.d0 = undefined; this.d0n = 0; this.bfx = this.bx; this.bfy = this.by; this.bk = 0; this.ust = 0; this.kayip = 0; Object.assign(this.d, { evre: 'izle', havada: false, gorunur: true, yukseklik: 0, x, y, r }); this.boy = 0; this.duranOgren(1); }
   // kullanıcı topa dokundu: renk oradan öğrenilir, boyu denenir
   dokun(x, y) {
-    if (!this.px) return false; const { W, H, ix } = this, esk = [this.hb, this.ha, this.lut.slice()]; let en = null; const h = this.hist(x - 3, y - 3, x + 4, y + 4, () => 1); this.hb = yumusat(h); this.ha = null; this.arka(x, y, 14); this.tablo(); const lut = this.lut; this.toplam(i => lut[KUTU[i]]);
-    for (let r = 4.5; r < 34; r *= 1.12) for (let dy = -r * .9; dy <= r * .9; dy += Math.max(1, r * .2)) for (let dx = -r * .9; dx <= r * .9; dx += Math.max(1, r * .2)) { const p = this.disk(x + dx, y + dy, r) + .004 * r; if (!en || p > en.p) en = { p, x: x + dx, y: y + dy, r }; }
-    if (!en || en.p < .25) { [this.hb, this.ha] = esk; this.lut.set(esk[2]); return false; } this.sifirlaKilit(); this.haf = null; this.kilitle(en.x, en.y, en.r);  Object.assign(this.d, { x: en.x, y: en.y, r: en.r }); return true;
+    if (!this.px) return false; const { W, H, ix } = this, esk = [this.hb, this.ha, this.lut.slice(), this.hl]; let en = null; const h = this.hist(x - 3, y - 3, x + 4, y + 4, () => 1), lut = this.lut; { const y_ = yumusat(h); let e = 0; for (let i = 0; i < NB; i++) if (y_[i] > y_[e]) e = i; for (let i = 0; i < NB; i++) if (Math.hypot((i / N2 | 0) - (e / N2 | 0), i % N2 - e % N2) > 3) h[i] = 0; } /* dokunulan yerin asıl rengi; parlama ve sepet teli karışmaz */ this.hb = yumusat(h); this.ha = null; this.arka(x, y, 14);
+    for (const R of [12, 20, 7, 30]) { this.cevre(x, y, R); this.tablo(); this.toplam(i => lut[KUTU[i]]); const q = this.govde(x, y, Math.min(R * .5, 8)); if (q && q.r > R * .4 && q.r < R * 1.9 && Math.hypot(q.x - x, q.y - y) < q.r * 1.3) { en = { ...q, p: 1 }; break; } }
+    if (!en) { this.cevre(x, y, 12); this.tablo(); this.toplam(i => lut[KUTU[i]]); for (let r = 4.5; r < 34; r *= 1.12) for (let dy = -r * .9; dy <= r * .9; dy += Math.max(1, r * .2)) for (let dx = -r * .9; dx <= r * .9; dx += Math.max(1, r * .2)) { const p = this.disk(x + dx, y + dy, r); if (!en || p > en.p) en = { p, x: x + dx, y: y + dy, r }; } }
+    if (!en || en.p < .25) { [this.hb, this.ha] = esk; this.hl = esk[3]; this.lut.set(esk[2]); return false; } this.sifirlaKilit(); this.haf = null; this.kilitle(en.x, en.y, en.r);  Object.assign(this.d, { x: en.x, y: en.y, r: en.r }); return true;
   }
   sifirlaKilit() { this.aday = this.adayH = null; this.n = 0; }
 }

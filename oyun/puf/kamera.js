@@ -7,7 +7,7 @@ const Kamera = (() => {
   let akis = null, goz = null, acik = false, parmak = false, kilitEkran = null, kareNo = 0, son = 0, dn = 0, sonKare = 0, acildi = 0, bekci = 0, vfc = true, basili = false, basAn = 0;
   const bos = { evre: 'ara', x: 0, y: 0, r: 0, guven: 0, yukseklik: 0, havada: false, gorunur: false };
   const K = {
-    video: v, get d() { return parmak ? parmakD() : goz ? goz.d : bos; }, get acik() { return acik; }, get parmak() { return parmak; }, get goz() { return goz; }, dinle: null,
+    video: v, get d() { return parmak ? parmakD() : goz && performance.now() - sonKare < 700 ? goz.d : bos; }, get acik() { return acik; }, get parmak() { return parmak; }, get goz() { return goz; }, dinle: null,
     async ac() {
       if (acik) return; parmak = false;
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error('yok'), { name: 'KameraYok' });
@@ -26,7 +26,7 @@ const Kamera = (() => {
       const d = K.d; if (d.evre === 'ara' || !d.r || (d.evre === 'kayip' && !d.gorunur)) return;
       const s = w / k.w, X = w - (d.x / goz.W * v.videoWidth - k.x) * s, Y = (d.y / goz.H * v.videoHeight - k.y) * s, R = d.r / goz.W * v.videoWidth * s * 1.06;
       if (d.evre === 'aday') { c.lineWidth = Math.max(4, R * .28); c.lineCap = 'round'; c.strokeStyle = '#faf7f0'; c.beginPath(); c.arc(X, Y, R * 1.5, 0, 7); c.stroke(); c.strokeStyle = '#d43a33'; c.beginPath(); c.arc(X, Y, R * 1.5, -1.57, -1.57 + 6.283 * d.guven); c.stroke(); return; }
-      if (d.gorunur) topYuzu(c, X, Y, R, d.havada ? (d.sure > 1.6 ? 'vay' : 'mutlu') : 'acik', t);
+      if (d.gorunur) topYuzu(c, X, Y, R, d.havada && !d.inik ? (d.sure > 1.6 ? 'vay' : 'mutlu') : 'acik', t);
     }
   };
   // topun beklendiği yeri gösteren halka
@@ -67,22 +67,24 @@ const Kamera = (() => {
     }
     c.fillStyle = '#7a2030'; c.lineWidth = r * .07; c.beginPath(); if (ifade === 'mutlu') { c.moveTo(-r * .3, r * .26); c.quadraticCurveTo(0, r * .38, r * .3, r * .26); c.quadraticCurveTo(0, r * .92, -r * .3, r * .26); } else c.ellipse(0, r * .42, r * (ifade === 'vay' ? .16 : .11), r * (ifade === 'vay' ? .22 : .12), 0, 0, 7); c.fill(); c.stroke(); c.restore();
   }
-  let havaBas = 0;
+  let havaBas = 0, ozet = 0;
   function isle(ms) {
     if (!acik) return; const t = ms / 1000;
     if (!parmak) {
       const V = v.videoWidth, H = v.videoHeight; if (!V || v.readyState < 2) return;
       const kisa = 240, W = V < H ? kisa : Math.min(430, Math.round(kisa * V / H)), Y = V < H ? Math.min(430, Math.round(kisa * H / V)) : kisa;
       if (!goz || goz.W !== W || goz.H !== Y) { goz = new Goz(W, Y).tasi(goz); kucuk.width = W; kucuk.height = Y; od = null; }
-      const a = performance.now(); kc.drawImage(v, 0, 0, W, Y); try { goz.kare(kc.getImageData(0, 0, W, Y).data, t); } catch (e) { goz = new Goz(W, Y).tasi(goz); } sonKare = a; kareNo++; K.sure = (K.sure || 5) * .95 + (performance.now() - a) * .05;
-      if (goz.d.havada) { if (!havaBas) havaBas = t; goz.d.sure = t - havaBas; } else { havaBas = 0; goz.d.sure = 0; }
+      const a = performance.now(); kc.drawImage(v, 0, 0, W, Y); const px = kc.getImageData(0, 0, W, Y).data;
+      let oz = 0; for (let i = 1; i < px.length; i += 1372) oz = (oz * 31 + px[i]) | 0; if (oz === ozet) return; ozet = oz; // aynı kare: canlı kamerada iki kare hiç tıpatıp aynı olmaz, görüntü donmuştur; bekçi bakar
+      try { goz.kare(px, t); } catch (e) { goz = new Goz(W, Y).tasi(goz); } sonKare = a; kareNo++; K.sure = (K.sure || 5) * .95 + (performance.now() - a) * .05;
+      if (goz.d.havada) { if (!havaBas) havaBas = t; goz.d.sure = t - havaBas - goz.d.inik; } else { havaBas = 0; goz.d.sure = 0; }
     }
     if (K.dinle) K.dinle(K.d, t);
   }
   function dongu(no = ++dn) { // aynı anda tek döngü yürür: yenisi başlayınca eskisi durur
     if (!acik || no !== dn) return;
     if (!parmak && vfc && v.requestVideoFrameCallback) { v.requestVideoFrameCallback(() => { if (no !== dn) return; isle(performance.now()); dongu(no); }); return; }
-    requestAnimationFrame(ms => { if (no !== dn) return; if (parmak || v.currentTime !== son) { son = v.currentTime; isle(ms); } dongu(no); });
+    requestAnimationFrame(ms => { if (no !== dn) return; if (parmak || v.currentTime !== son || ms - sonKare > 45) { son = v.currentTime; isle(ms); } dongu(no); });
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && acik) { K.uyanikTut(); if (!parmak) v.play().catch(() => {}); } });
   return K;
