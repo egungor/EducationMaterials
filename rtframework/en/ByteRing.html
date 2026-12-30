@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-30">
+<title>RtFramework · ByteRing</title>
+<link rel="alternate" hreflang="tr" href="../ByteRing.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.seg { flex-wrap: wrap }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 14px }
+.side { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0 }
+.side h4 { margin: 0 0 8px; font: 600 13px var(--mono); color: var(--strong) }
+.places { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 5px; margin: 10px 0 }
+.place { min-width: 0; text-align: center }
+.place b { display: grid; place-items: center; height: 38px; border: 1px dashed var(--line); border-radius: 8px; font: 500 13px var(--mono); color: var(--dim) }
+.place.used b { border: 1px solid var(--ok-line); background: var(--ok-bg, transparent); color: var(--strong) }
+.place.span b { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.place span { display: block; min-height: 28px; font: 500 10.5px/1.3 var(--mono); color: var(--dim); margin-top: 5px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ByteRing<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · BYTERING</div>
+  <h1>A stream of bytes,<br><span class="grad">moved in blocks</span></h1>
+  <p class="lead"><code>rt::ByteRing&lt;N&gt;</code> passes the bytes that one thread writes to another thread. They move in blocks, not one by one, and need not be copied at all if you do not want it. No lock, no heap, no waiting.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>writing and 1 reading thread</span></div>
+    <div class="stat"><b data-count="0">0</b><span>lock</span></div>
+    <div class="stat"><b data-count="0">0</b><span>copies when used through a <code>Span</code></span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use (after start-up)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/container/ByteRing.hpp</code>, tests: <code>Src/RtBase/tests/container/ByteRingTest.cpp</code> (with a load test of two threads). For elements of a fixed size: <a href="SpscQueue.html"><code>rt::SpscQueue</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">A serial port or TCP gives bytes in blocks: 3 now, 200 next time. When another thread works on them, they have to be put somewhere in between. The queues move one element per call; for bytes that means hundreds of calls per block.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ rt::SpscQueue&lt;std::byte, N&gt;</span><span>byte by byte</span></div>
+<pre class="hl">// The serial port gave 200 bytes: 200 times TryPush.
+for (const std::byte byte : received)
+{
+    static_cast&lt;void&gt;(bytes.TryPush(byte));
+}
+// The reader has to collect the bytes
+// into an array again for the CRC.</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::ByteRing&lt;N&gt;</span><span>in blocks</span></div>
+<pre class="hl">#include &lt;rt/container/ByteRing.hpp&gt;
+
+rt::ByteRing&lt;4096&gt; ring;
+
+const std::size_t written{ring.Write(received)};
+// The reader
+const std::size_t count{ring.Read(block)};
+const std::uint32_t crc{rt::Crc32(block.GetFirst(count))};</pre></div>
+  </div>
+  <h3 style="margin-top:22px">Which one to use?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Need</th><th>Use</th></tr></thead>
+    <tbody>
+      <tr><td>A stream of bytes without borders: serial port, TCP, data for a file</td><td><code>rt::ByteRing</code></td></tr>
+      <tr><td>Messages of one type</td><td><a href="SpscQueue.html"><code>rt::SpscQueue</code></a></td></tr>
+      <tr><td>Several writing threads</td><td><a href="MpscQueue.html"><code>rt::MpscQueue</code></a></td></tr>
+      <tr><td>A history of the last N values, writing over the oldest</td><td><a href="RingBuffer.html"><code>rt::RingBuffer</code></a></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Write</button><button>Read</button><button>Receive without a copy</button><button>Hand on without a copy</button><button>Block in one piece</button><button>Capacity at start-up</button></div>
+    <div class="tab on">
+<pre class="hl">// The writing thread only.
+const std::size_t written{ring.Write(bytes)};
+if (written &lt; bytes.size())
+{
+    // The ring is full: the first "written" bytes went in, the rest did not.
+    // The rest is added to GetRejectedCount(). Drop it or try again later: your choice.
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// The reading thread only.
+std::array&lt;std::byte, 256&gt; block;
+const std::size_t count{ring.Read(block)};            // 0: empty, not an error
+Process(rt::Span&lt;const std::byte&gt;{block}.GetFirst(count));
+
+// A reader that wants to wait has an rt::os::Semaphore beside the ring:
+// the writer calls Give() after CommitWrite().</pre></div>
+    <div class="tab">
+<pre class="hl">// The port writes straight into the ring.
+const rt::Span&lt;std::byte&gt; room{ring.GetWriteSpan()};
+if (!room.empty())                                    // empty: the ring is full
+{
+    RT_TRY_ASSIGN(const std::size_t count, port.Receive(room));
+    ring.CommitWrite(count);                          // now the reader sees them
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Write to the file straight out of the ring.
+const rt::Span&lt;const std::byte&gt; waiting{ring.GetReadSpan()};
+if (!waiting.empty())
+{
+    RT_TRY(file.Write(waiting));
+    ring.CommitRead(waiting.size());                  // the room may be used again
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// A block that is useless when cut: ask for room first.
+if (ring.GetFreeCount() &gt;= frame.size())
+{
+    const std::size_t written{ring.Write(frame)};     // all of it goes in: the reader can only make room
+}</pre></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicByteRing ring;
+
+rt::Status Receiver::StartUp(const Config&amp; config)
+{
+    RT_TRY(ring.StartUp(config.RingLength));          // the one allocation
+    return receiverThread.StartUp(settings, entry);   // the two sides start only now
+}</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">There are two positions. Only the writer moves <b>tail</b>, only the reader moves <b>head</b>. The writer first puts the bytes in place and then moves <code>tail</code>, so the reader sees only bytes that are ready. One place always stays empty, so that <code>head == tail</code> means "empty" and nothing else. Below is an <code>rt::ByteRing&lt;8&gt;</code>.</p>
+  <div class="card try">
+    <p class="cap"><b>TRY</b><span>Write and read a few times, then press GetWriteSpan: what happens at the end of the memory?</span></p>
+    <div class="sides">
+      <div class="side"><h4>Writing thread</h4>
+        <div class="controls"><button class="btn pri" id="bW3">Write(3 byte)</button><button class="btn" id="bW6">Write(6 byte)</button><button class="btn" id="bWS">GetWriteSpan</button><button class="btn" id="bWC">CommitWrite</button></div></div>
+      <div class="side"><h4>Reading thread</h4>
+        <div class="controls"><button class="btn pri" id="bR2">Read(2 byte)</button><button class="btn" id="bR6">Read(6 byte)</button><button class="btn" id="bRS">GetReadSpan</button><button class="btn" id="bRC">CommitRead</button></div></div>
+    </div>
+    <div class="places" id="bPlaces"></div>
+    <div class="out" id="bOut"></div>
+    <div class="controls" style="margin-top:12px"><button class="btn" id="bReset">Reset</button></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What to keep to</h2>
+  <div class="steps">
+    <div class="step"><div><h3>One writer, one reader</h3><p class="sub" style="margin:0"><code>Write</code>, <code>GetFreeCount</code>, <code>GetWriteSpan</code> and <code>CommitWrite</code> are always called by one thread; <code>Read</code>, <code>GetWaitingCount</code>, <code>GetReadSpan</code> and <code>CommitRead</code> always by one thread. Both may be the same thread. A second writer or reader corrupts the ring, and that cannot be checked.</p></div></div>
+    <div class="step"><div><h3>The ring knows no messages</h3><p class="sub" style="margin:0">Two blocks written one after the other can be read at once, and one block can come in two parts. The protocol says where a message ends (a length field, for example). For whole messages use <a href="SpscQueue.html"><code>rt::SpscQueue</code></a>.</p></div></div>
+    <div class="step"><div><h3>Look at the count</h3><p class="sub" style="margin:0"><code>Write</code> and <code>Read</code> may handle fewer bytes than you asked for. If you ignore the result of <code>Write</code>, the compiler warns (<code>[[nodiscard]]</code>).</p></div></div>
+    <div class="step"><div><h3>Do not pass on an empty <code>Span</code></h3><p class="sub" style="margin:0">When the ring is full, <code>GetWriteSpan()</code> is empty. Calling <code>Receive()</code> with an empty buffer is a programmer error: ask <code>empty()</code> first.</p></div></div>
+    <div class="step"><div><h3>Let go of the <code>Span</code> after the commit</h3><p class="sub" style="margin:0"><code>CommitRead()</code> gives the room back to the writer, <code>CommitWrite()</code> shows it to the reader. Committing more than you got is an <code>RT_ASSERT</code>.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which calls are safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Called by</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Write</code></td><td class="yes">✓</td><td>writer</td><td>Takes as long as copying the bytes takes, at most the capacity. No lock.</td></tr>
+      <tr><td><code>Read</code></td><td class="yes">✓</td><td>reader</td><td>The same.</td></tr>
+      <tr><td><code>GetWriteSpan</code>, <code>CommitWrite</code>, <code>GetFreeCount</code></td><td class="yes">✓</td><td>writer</td><td>A fixed number of steps, no copy.</td></tr>
+      <tr><td><code>GetReadSpan</code>, <code>CommitRead</code>, <code>GetWaitingCount</code></td><td class="yes">✓</td><td>reader</td><td>A fixed number of steps, no copy.</td></tr>
+      <tr><td><code>GetRejectedCount</code>, <code>GetApproximateSize</code>, <code>GetCapacity</code></td><td class="yes">✓</td><td>any thread</td><td>Only reads. For monitoring; <code>GetApproximateSize</code> may be out of date when it returns.</td></tr>
+      <tr><td><code>DynamicByteRing::StartUp</code></td><td class="no">✗</td><td>one side</td><td>Takes heap memory: at start-up, before the two sides run.</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span>Choose the capacity by the longest delay of the reading thread. A line at 115200 baud (8N1) gives at most 11520 bytes per second; if the reader can be 100 ms late, at least 1152 bytes are needed. When <code>GetRejectedCount()</code> grows, the ring is too small or the reader cannot keep up.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why like this?</h2>
+  <p class="sub">Short reasons: why like this, why not another way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why does it write what fits?</h3><div class="why"><p>In a stream of bytes a part of a block is useful too: a serial port and TCP behave the same way. Whoever wants all or nothing asks <code>GetFreeCount()</code> first; the reader can only make room, so the answer cannot get worse in the meantime.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the <code>Span</code> sometimes short?</h3><div class="why"><p>The free room may be split at the end of the memory, but a <code>Span</code> has to be in one piece. The first call gives the part up to the end, the call after the commit gives the part at the start. <code>Write</code> and <code>Read</code> do this for you.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does it not wait?</h3><div class="why"><p>Waiting depends on the operating system, and not every user wants it: a periodic thread looks in its own step. Whoever wants it puts a <a href="Semaphore.html"><code>Semaphore</code></a> beside the ring.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why need the capacity not be a power of two?</h3><div class="why"><p>The next place is found with one comparison and one subtraction; there is no division. Write the number you want, and exactly that many bytes fit.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>One complete example</h2>
+  <p class="sub">One thread receives 1,000,000 bytes from a fake port, the main thread reads them and computes a CRC. The ring is only 1024 bytes.</p>
+  <div class="codehead"><span>ByteRingExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// One thread takes the bytes that arrive on a line, another works on them. They pass through the ring in blocks.
+#include &lt;rt/bytes/Crc32.h&gt;
+#include &lt;rt/container/ByteRing.hpp&gt;
+#include &lt;rt/container/Span.hpp&gt;
+
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+
+struct Limits
+{
+    static constexpr std::size_t StreamLength{1000000};
+    static constexpr std::size_t LongestReceive{120}; // the line gives at most this much at once
+    static constexpr std::size_t BlockLength{256};
+};
+
+// Stands in for a serial port: gives 1..LongestReceive bytes per call.
+class FakePort
+{
+public:
+    std::size_t Receive(rt::Span&lt;std::byte&gt; buffer)
+    {
+        const std::size_t arrived{std::min(callCount++ % Limits::LongestReceive + 1, Limits::StreamLength - position)};
+        const std::size_t count{std::min(arrived, buffer.size())};
+        for (std::byte&amp; byte : buffer.GetFirst(count))
+        {
+            byte = static_cast&lt;std::byte&gt;(position++ &amp; 0xFFU);
+        }
+        crcState = rt::Crc32Update(crcState, buffer.GetFirst(count));
+        return count;
+    }
+    bool IsFinished() const { return position == Limits::StreamLength; }
+    std::uint32_t GetCrc() const { return rt::Crc32Finish(crcState); }
+
+private:
+    std::size_t position{0};
+    std::size_t callCount{0};
+    std::uint32_t crcState{rt::Crc32Init};
+};
+
+rt::ByteRing&lt;1024&gt; ring; // only ONE writer and ONE reader
+
+int main()
+{
+    FakePort port;
+
+    std::thread receiver{[&amp;] { // the writer: the port writes straight into the ring, no copy
+        while (!port.IsFinished())
+        {
+            const rt::Span&lt;std::byte&gt; room{ring.GetWriteSpan()};
+            if (room.empty()) // full: wait until the reader makes room
+            {
+                std::this_thread::yield();
+                continue;
+            }
+            ring.CommitWrite(port.Receive(room));
+        }
+    }};
+
+    std::uint32_t crcState{rt::Crc32Init};
+    std::size_t total{0};
+    std::array&lt;std::byte, Limits::BlockLength&gt; block{};
+    while (total &lt; Limits::StreamLength) // the reader: takes what is there
+    {
+        const std::size_t count{ring.Read(block)};
+        if (count == 0) // empty: not an error, look again later
+        {
+            std::this_thread::yield();
+            continue;
+        }
+        crcState = rt::Crc32Update(crcState, rt::Span&lt;const std::byte&gt;{block}.GetFirst(count));
+        total += count;
+    }
+    receiver.join();
+
+    std::printf("processed: %zu bytes\n", total);
+    std::printf("same CRC: %s\n", rt::Crc32Finish(crcState) == port.GetCrc() ? "yes" : "no");
+    std::printf("left in the ring: %zu\n", ring.GetWaitingCount());
+
+    // A block that must not be split: ask for room first.
+    static constexpr std::array&lt;std::byte, 600&gt; frame{};
+    for (int number = 1; number &lt;= 2; ++number)
+    {
+        const bool hasRoom{ring.GetFreeCount() &gt;= frame.size()};
+        const std::size_t written{hasRoom ? ring.Write(frame) : 0};
+        std::printf("frame %d: %zu bytes written\n", number, written);
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>processed: 1000000 bytes
+same CRC: yes
+left in the ring: 0
+frame 1: 600 bytes written
+frame 2: 0 bytes written</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> The writer never copied a byte: the port wrote straight into the ring. The blocks the port gave and the blocks that were read differ in length, but the CRC is the same: no byte was lost and the order was kept. The second frame had 600 bytes and there was room for only 424; it was not cut, because the program asked for room first.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · ByteRing · code: <code>Src/RtBase/include/rt/container/ByteRing.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: rt::ByteRing<8>. The same behaviour as ByteRing.hpp: capacity + 1 places, head and tail.
+(function () {
+  const PLACES = 9;
+  let cells, head, tail, rejected, nextByte, note, span;
+  function reset() { cells = new Array(PLACES).fill(null); head = 0; tail = 0; rejected = 0; nextByte = 1; note = "ready"; span = null; }
+  function waiting() { return tail >= head ? tail - head : PLACES - head + tail; }
+  function free() { return PLACES - 1 - waiting(); }
+  function advance(index, count) { return (index + count) % PLACES; }
+  function fill(count) { for (let i = 0; i < count; ++i) { cells[advance(tail, i)] = nextByte++; } tail = advance(tail, count); }
+  function drop(count) { const taken = []; for (let i = 0; i < count; ++i) { const at = advance(head, i); taken.push(cells[at]); cells[at] = null; } head = advance(head, count); return taken; }
+  function write(length) { const count = Math.min(length, free()); fill(count); rejected += length - count; note = "Write(" + length + ") → " + count; }
+  function read(length) { const count = Math.min(length, waiting()); const taken = drop(count); note = "Read(" + length + ") → " + count + (count ? ": " + taken.join(" ") : ""); }
+  function writeSpan() { return { side: "w", at: tail, length: Math.min(free(), PLACES - tail) }; }
+  function readSpan() { return { side: "r", at: head, length: Math.min(waiting(), PLACES - head) }; }
+  function show(name, value) { span = value; note = name + "() → " + value.length + " byte" + (value.length ? " (place " + value.at + (value.length > 1 ? "-" + (value.at + value.length - 1) : "") + ")" : ""); }
+  function commit(side, name, act) {
+    if (span === null || span.side !== side) { note = "First " + (side === "w" ? "GetWriteSpan()" : "GetReadSpan()"); return; }
+    act(span.length); note = name + "(" + span.length + ")"; span = null;
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    document.getElementById("bPlaces").innerHTML = cells.map(function (value, index) {
+      const inSpan = span !== null && index >= span.at && index < span.at + span.length;
+      const marks = (index === head ? "head " : "") + (index === tail ? "tail" : "");
+      return '<div class="place' + (value !== null ? " used" : "") + (inSpan ? " span" : "") + '"><b>' + (value !== null ? value : "·") + "</b><span>" + marks + "</span></div>";
+    }).join("");
+    document.getElementById("bOut").innerHTML = row("last call", note) + row("GetWaitingCount · GetFreeCount", waiting() + " · " + free()) + row("GetRejectedCount", rejected);
+  }
+  function on(id, action, keepsSpan) { document.getElementById(id).onclick = function () { if (!keepsSpan) { span = null; } action(); render(); }; }
+  on("bW3", function () { write(3); });
+  on("bW6", function () { write(6); });
+  on("bWS", function () { show("GetWriteSpan", writeSpan()); });
+  on("bWC", function () { commit("w", "CommitWrite", fill); }, true);
+  on("bR2", function () { read(2); });
+  on("bR6", function () { read(6); });
+  on("bRS", function () { show("GetReadSpan", readSpan()); });
+  on("bRC", function () { commit("r", "CommitRead", drop); }, true);
+  on("bReset", reset);
+  reset(); write(6); read(2); render();
+})();
+</script>
+</body>
+</html>

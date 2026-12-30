@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-30">
+<title>RtFramework · ByteRing</title>
+<link rel="alternate" hreflang="en" href="en/ByteRing.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.seg { flex-wrap: wrap }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 14px }
+.side { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0 }
+.side h4 { margin: 0 0 8px; font: 600 13px var(--mono); color: var(--strong) }
+.places { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 5px; margin: 10px 0 }
+.place { min-width: 0; text-align: center }
+.place b { display: grid; place-items: center; height: 38px; border: 1px dashed var(--line); border-radius: 8px; font: 500 13px var(--mono); color: var(--dim) }
+.place.used b { border: 1px solid var(--ok-line); background: var(--ok-bg, transparent); color: var(--strong) }
+.place.span b { outline: 2px solid var(--busy-line); outline-offset: 1px }
+.place span { display: block; min-height: 28px; font: 500 10.5px/1.3 var(--mono); color: var(--dim); margin-top: 5px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>ByteRing<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · BYTERING</div>
+  <h1>Byte akışı,<br><span class="grad">bloklar halinde</span></h1>
+  <p class="lead"><code>rt::ByteRing&lt;N&gt;</code>, bir thread'in yazdığı byte'ları başka bir thread'e geçirir. Byte'lar tek tek değil, blok blok taşınır; istersen hiç kopyalanmaz. Lock, heap ve bekleme yoktur.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>yazan ve 1 okuyan thread</span></div>
+    <div class="stat"><b data-count="0">0</b><span>lock</span></div>
+    <div class="stat"><b data-count="0">0</b><span>kopya, <code>Span</code> ile kullanılırsa</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap kullanımı (startup'tan sonra)</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/container/ByteRing.hpp</code>, testler: <code>Src/RtBase/tests/container/ByteRingTest.cpp</code> (iki thread'li yük testi dahil). Boyutları belli elemanlar için: <a href="SpscQueue.html"><code>rt::SpscQueue</code></a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Seri port ya da TCP, byte'ları blok blok verir: bir seferde 3, bir seferde 200. Bunları başka bir thread işleyecekse arada bir yere konmaları gerekir. Queue'lar her çağrıda tek eleman taşır; byte'lar için bu, blok başına yüzlerce çağrı demektir.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ rt::SpscQueue&lt;std::byte, N&gt;</span><span>byte byte</span></div>
+<pre class="hl">// Seri port 200 byte verdi: 200 kez TryPush.
+for (const std::byte byte : received)
+{
+    static_cast&lt;void&gt;(bytes.TryPush(byte));
+}
+// Okuyan taraf da CRC için byte'ları
+// yeniden bir diziye toplamak zorunda.</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::ByteRing&lt;N&gt;</span><span>blok blok</span></div>
+<pre class="hl">#include &lt;rt/container/ByteRing.hpp&gt;
+
+rt::ByteRing&lt;4096&gt; ring;
+
+const std::size_t written{ring.Write(received)};
+// Okuyan taraf
+const std::size_t count{ring.Read(block)};
+const std::uint32_t crc{rt::Crc32(block.GetFirst(count))};</pre></div>
+  </div>
+  <h3 style="margin-top:22px">Hangisini kullanmalı?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İhtiyaç</th><th>Kullan</th></tr></thead>
+    <tbody>
+      <tr><td>Sınırı olmayan bir byte akışı: seri port, TCP, dosyaya yazılacak veri</td><td><code>rt::ByteRing</code></td></tr>
+      <tr><td>Hepsi aynı tipte mesajlar</td><td><a href="SpscQueue.html"><code>rt::SpscQueue</code></a></td></tr>
+      <tr><td>Birden çok yazan thread</td><td><a href="MpscQueue.html"><code>rt::MpscQueue</code></a></td></tr>
+      <tr><td>Son N değerin geçmişi, eskinin üzerine yazarak</td><td><a href="RingBuffer.html"><code>rt::RingBuffer</code></a></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Yaz</button><button>Oku</button><button>Kopyasız al</button><button>Kopyasız ver</button><button>Bölünmeyen blok</button><button>Kapasite startup'ta</button></div>
+    <div class="tab on">
+<pre class="hl">// Yalnızca yazan thread.
+const std::size_t written{ring.Write(bytes)};
+if (written &lt; bytes.size())
+{
+    // Ring doldu: ilk "written" byte girdi, kalanı girmedi.
+    // Kalan, GetRejectedCount()'a eklendi. Atmak mı, sonra denemek mi, sana kalmış.
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Yalnızca okuyan thread.
+std::array&lt;std::byte, 256&gt; block;
+const std::size_t count{ring.Read(block)};            // 0: boş, hata değil
+Process(rt::Span&lt;const std::byte&gt;{block}.GetFirst(count));
+
+// Beklemek isteyen okuyan taraf yanında bir rt::os::Semaphore kullanır:
+// yazan taraf CommitWrite()'tan sonra Give() çağırır.</pre></div>
+    <div class="tab">
+<pre class="hl">// Port doğrudan ring'in içine yazar.
+const rt::Span&lt;std::byte&gt; room{ring.GetWriteSpan()};
+if (!room.empty())                                    // boş: ring dolu
+{
+    RT_TRY_ASSIGN(const std::size_t count, port.Receive(room));
+    ring.CommitWrite(count);                          // okuyan taraf artık görür
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Dosyaya doğrudan ring'in içinden yaz.
+const rt::Span&lt;const std::byte&gt; waiting{ring.GetReadSpan()};
+if (!waiting.empty())
+{
+    RT_TRY(file.Write(waiting));
+    ring.CommitRead(waiting.size());                  // yer artık yeniden kullanılabilir
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Yarım giderse işe yaramayan bir blok: önce yer sor.
+if (ring.GetFreeCount() &gt;= frame.size())
+{
+    const std::size_t written{ring.Write(frame)};     // hepsi girer: okuyan yalnızca yer açabilir
+}</pre></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicByteRing ring;
+
+rt::Status Receiver::StartUp(const Config&amp; config)
+{
+    RT_TRY(ring.StartUp(config.RingLength));          // tek ayırma burada
+    return receiverThread.StartUp(settings, entry);   // iki taraf ancak şimdi başlar
+}</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">İki sıra numarası vardır. <b>tail</b>'i yalnızca yazan taraf ilerletir, <b>head</b>'i yalnızca okuyan taraf. Yazan taraf önce byte'ları koyar, sonra <code>tail</code>'i ilerletir: okuyan taraf ancak hazır byte'ları görür. Bir yer hep boş kalır, böylece <code>head == tail</code> yalnızca "boş" demektir. Aşağıda bir <code>rt::ByteRing&lt;8&gt;</code> var.</p>
+  <div class="card try">
+    <p class="cap"><b>DENE</b><span>Birkaç kez yazıp oku, sonra GetWriteSpan'e bas: bellek sonunda ne oluyor?</span></p>
+    <div class="sides">
+      <div class="side"><h4>Yazan thread</h4>
+        <div class="controls"><button class="btn pri" id="bW3">Write(3 byte)</button><button class="btn" id="bW6">Write(6 byte)</button><button class="btn" id="bWS">GetWriteSpan</button><button class="btn" id="bWC">CommitWrite</button></div></div>
+      <div class="side"><h4>Okuyan thread</h4>
+        <div class="controls"><button class="btn pri" id="bR2">Read(2 byte)</button><button class="btn" id="bR6">Read(6 byte)</button><button class="btn" id="bRS">GetReadSpan</button><button class="btn" id="bRC">CommitRead</button></div></div>
+    </div>
+    <div class="places" id="bPlaces"></div>
+    <div class="out" id="bOut"></div>
+    <div class="controls" style="margin-top:12px"><button class="btn" id="bReset">Sıfırla</button></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Bir yazan, bir okuyan</h3><p class="sub" style="margin:0"><code>Write</code>, <code>GetFreeCount</code>, <code>GetWriteSpan</code> ve <code>CommitWrite</code>'ı hep aynı thread, <code>Read</code>, <code>GetWaitingCount</code>, <code>GetReadSpan</code> ve <code>CommitRead</code>'i hep aynı thread çağırır. İkisi aynı thread de olabilir. İkinci bir yazan ya da okuyan ring'i bozar ve bu denetlenemez.</p></div></div>
+    <div class="step"><div><h3>Ring mesajların sınırını bilmez</h3><p class="sub" style="margin:0">Art arda yazılan iki blok tek seferde okunabilir, bir blok iki parça halinde de gelebilir. Mesajın nerede bittiğini protokol söyler (uzunluk alanı gibi). Hazır mesajlar için <a href="SpscQueue.html"><code>rt::SpscQueue</code></a> kullan.</p></div></div>
+    <div class="step"><div><h3>Dönen sayıya bak</h3><p class="sub" style="margin:0"><code>Write</code> ve <code>Read</code> istediğinden az byte işleyebilir. <code>Write</code>'ın sonucunu yok sayarsan compiler uyarır (<code>[[nodiscard]]</code>).</p></div></div>
+    <div class="step"><div><h3>Boş <code>Span</code>'i dış dünyaya verme</h3><p class="sub" style="margin:0">Ring doluysa <code>GetWriteSpan()</code> boştur. Boş buffer ile <code>Receive()</code> çağırmak programcı hatasıdır: önce <code>empty()</code> sor.</p></div></div>
+    <div class="step"><div><h3>Commit'ten sonra <code>Span</code>'i bırak</h3><p class="sub" style="margin:0"><code>CommitRead()</code> o yeri yazan tarafa geri verir, <code>CommitWrite()</code> okuyan tarafa gösterir. Aldığından fazlasını commit etmek <code>RT_ASSERT</code>'tir.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Kim çağırır</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>Write</code></td><td class="yes">✓</td><td>yazan</td><td>Süre, kopyalanan byte sayısı kadardır; en çok kapasite kadar. Lock yok.</td></tr>
+      <tr><td><code>Read</code></td><td class="yes">✓</td><td>okuyan</td><td>Aynı şekilde.</td></tr>
+      <tr><td><code>GetWriteSpan</code>, <code>CommitWrite</code>, <code>GetFreeCount</code></td><td class="yes">✓</td><td>yazan</td><td>Sabit adım, kopya yok.</td></tr>
+      <tr><td><code>GetReadSpan</code>, <code>CommitRead</code>, <code>GetWaitingCount</code></td><td class="yes">✓</td><td>okuyan</td><td>Sabit adım, kopya yok.</td></tr>
+      <tr><td><code>GetRejectedCount</code>, <code>GetApproximateSize</code>, <code>GetCapacity</code></td><td class="yes">✓</td><td>herkes</td><td>Yalnızca okur. İzleme içindir; <code>GetApproximateSize</code> döndüğünde eskimiş olabilir.</td></tr>
+      <tr><td><code>DynamicByteRing::StartUp</code></td><td class="no">✗</td><td>tek taraf</td><td>Heap'ten yer alır: startup'ta, iki taraf başlamadan önce.</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span>Kapasiteyi, okuyan thread'in en uzun gecikmesine göre seç. 115200 baud bir hat (8N1) saniyede en çok 11520 byte verir; okuyan thread 100 ms gecikebiliyorsa en az 1152 byte gerekir. <code>GetRejectedCount()</code> artıyorsa ring küçüktür ya da okuyan taraf yetişemiyordur.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden sığdığı kadarını yazıyor?</h3><div class="why"><p>Byte akışında yarım blok da işe yarar: seri port ve TCP de böyle davranır. "Ya hepsi ya hiçbiri" isteyen, <code>GetFreeCount()</code> ile önceden sorar; okuyan taraf yalnızca yer açabildiği için cevap o arada kötüleşmez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>Span</code> bazen kısa geliyor?</h3><div class="why"><p>Boş yer belleğin sonunda bölünmüş olabilir; <code>Span</code> ise bitişik olmak zorundadır. İlk çağrı sona kadar olan parçayı, commit'ten sonraki çağrı baştaki parçayı verir. <code>Write</code> ve <code>Read</code> bunu senin yerine yapar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden beklemiyor?</h3><div class="why"><p>Bekleme işletim sistemine bağlıdır ve her kullanıcı istemez: periyodik bir thread kendi adımında bakar. İsteyen, ring'in yanına bir <a href="Semaphore.html"><code>Semaphore</code></a> koyar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden kapasite 2'nin kuvveti olmak zorunda değil?</h3><div class="why"><p>Sıradaki yer bir karşılaştırma ve çıkarma ile bulunur, bölme yoktur. İstediğin sayıyı yazarsın, tam o kadar byte sığar.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir thread sahte bir porttan 1 000 000 byte alıyor, ana thread bunları okuyup CRC hesaplıyor. Ring yalnızca 1024 byte.</p>
+  <div class="codehead"><span>ByteRingExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir thread hattan gelen byte'ları alır, öteki işler. Aradaki akış ring'den bloklar halinde geçer.
+#include &lt;rt/bytes/Crc32.h&gt;
+#include &lt;rt/container/ByteRing.hpp&gt;
+#include &lt;rt/container/Span.hpp&gt;
+
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;thread&gt;
+
+struct Limits
+{
+    static constexpr std::size_t StreamLength{1000000};
+    static constexpr std::size_t LongestReceive{120}; // hat bir seferde en çok bu kadar verir
+    static constexpr std::size_t BlockLength{256};
+};
+
+// Seri portun yerine geçer: her çağrıda 1..LongestReceive byte verir.
+class FakePort
+{
+public:
+    std::size_t Receive(rt::Span&lt;std::byte&gt; buffer)
+    {
+        const std::size_t arrived{std::min(callCount++ % Limits::LongestReceive + 1, Limits::StreamLength - position)};
+        const std::size_t count{std::min(arrived, buffer.size())};
+        for (std::byte&amp; byte : buffer.GetFirst(count))
+        {
+            byte = static_cast&lt;std::byte&gt;(position++ &amp; 0xFFU);
+        }
+        crcState = rt::Crc32Update(crcState, buffer.GetFirst(count));
+        return count;
+    }
+    bool IsFinished() const { return position == Limits::StreamLength; }
+    std::uint32_t GetCrc() const { return rt::Crc32Finish(crcState); }
+
+private:
+    std::size_t position{0};
+    std::size_t callCount{0};
+    std::uint32_t crcState{rt::Crc32Init};
+};
+
+rt::ByteRing&lt;1024&gt; ring; // yalnızca BİR yazan ve BİR okuyan
+
+int main()
+{
+    FakePort port;
+
+    std::thread receiver{[&amp;] { // yazan taraf: port doğrudan ring'in içine yazar, kopya yok
+        while (!port.IsFinished())
+        {
+            const rt::Span&lt;std::byte&gt; room{ring.GetWriteSpan()};
+            if (room.empty()) // dolu: okuyan yer açana kadar bekle
+            {
+                std::this_thread::yield();
+                continue;
+            }
+            ring.CommitWrite(port.Receive(room));
+        }
+    }};
+
+    std::uint32_t crcState{rt::Crc32Init};
+    std::size_t total{0};
+    std::array&lt;std::byte, Limits::BlockLength&gt; block{};
+    while (total &lt; Limits::StreamLength) // okuyan taraf: olduğu kadarını alır
+    {
+        const std::size_t count{ring.Read(block)};
+        if (count == 0) // boş: hata değil, sonra yine bak
+        {
+            std::this_thread::yield();
+            continue;
+        }
+        crcState = rt::Crc32Update(crcState, rt::Span&lt;const std::byte&gt;{block}.GetFirst(count));
+        total += count;
+    }
+    receiver.join();
+
+    std::printf("işlenen: %zu byte\n", total);
+    std::printf("CRC aynı mı: %s\n", rt::Crc32Finish(crcState) == port.GetCrc() ? "evet" : "hayır");
+    std::printf("ring'de kalan: %zu\n", ring.GetWaitingCount());
+
+    // Bölünmemesi gereken bir blok: önce yer sorulur.
+    static constexpr std::array&lt;std::byte, 600&gt; frame{};
+    for (int number = 1; number &lt;= 2; ++number)
+    {
+        const bool hasRoom{ring.GetFreeCount() &gt;= frame.size()};
+        const std::size_t written{hasRoom ? ring.Write(frame) : 0};
+        std::printf("frame %d: %zu byte yazıldı\n", number, written);
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>işlenen: 1000000 byte
+CRC aynı mı: evet
+ring'de kalan: 0
+frame 1: 600 byte yazıldı
+frame 2: 0 byte yazıldı</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Yazan taraf byte'ları hiç kopyalamadı: port doğrudan ring'e yazdı. Portun verdiği blokların boyu ile okunan blokların boyu farklı, ama CRC aynı: hiçbir byte kaybolmadı, sıra bozulmadı. İkinci frame 600 byte'tı ve yalnızca 424 byte yer kalmıştı; önce yer sorulduğu için yarım yazılmadı.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · ByteRing · kod: <code>Src/RtBase/include/rt/container/ByteRing.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: rt::ByteRing<8>. ByteRing.hpp ile aynı davranış: kapasite + 1 yer, head ve tail.
+(function () {
+  const PLACES = 9;
+  let cells, head, tail, rejected, nextByte, note, span;
+  function reset() { cells = new Array(PLACES).fill(null); head = 0; tail = 0; rejected = 0; nextByte = 1; note = "hazır"; span = null; }
+  function waiting() { return tail >= head ? tail - head : PLACES - head + tail; }
+  function free() { return PLACES - 1 - waiting(); }
+  function advance(index, count) { return (index + count) % PLACES; }
+  function fill(count) { for (let i = 0; i < count; ++i) { cells[advance(tail, i)] = nextByte++; } tail = advance(tail, count); }
+  function drop(count) { const taken = []; for (let i = 0; i < count; ++i) { const at = advance(head, i); taken.push(cells[at]); cells[at] = null; } head = advance(head, count); return taken; }
+  function write(length) { const count = Math.min(length, free()); fill(count); rejected += length - count; note = "Write(" + length + ") → " + count; }
+  function read(length) { const count = Math.min(length, waiting()); const taken = drop(count); note = "Read(" + length + ") → " + count + (count ? ": " + taken.join(" ") : ""); }
+  function writeSpan() { return { side: "w", at: tail, length: Math.min(free(), PLACES - tail) }; }
+  function readSpan() { return { side: "r", at: head, length: Math.min(waiting(), PLACES - head) }; }
+  function show(name, value) { span = value; note = name + "() → " + value.length + " byte" + (value.length ? " (yer " + value.at + (value.length > 1 ? "-" + (value.at + value.length - 1) : "") + ")" : ""); }
+  function commit(side, name, act) {
+    if (span === null || span.side !== side) { note = "Önce " + (side === "w" ? "GetWriteSpan()" : "GetReadSpan()"); return; }
+    act(span.length); note = name + "(" + span.length + ")"; span = null;
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    document.getElementById("bPlaces").innerHTML = cells.map(function (value, index) {
+      const inSpan = span !== null && index >= span.at && index < span.at + span.length;
+      const marks = (index === head ? "head " : "") + (index === tail ? "tail" : "");
+      return '<div class="place' + (value !== null ? " used" : "") + (inSpan ? " span" : "") + '"><b>' + (value !== null ? value : "·") + "</b><span>" + marks + "</span></div>";
+    }).join("");
+    document.getElementById("bOut").innerHTML = row("son işlem", note) + row("GetWaitingCount · GetFreeCount", waiting() + " · " + free()) + row("GetRejectedCount", rejected);
+  }
+  function on(id, action, keepsSpan) { document.getElementById(id).onclick = function () { if (!keepsSpan) { span = null; } action(); render(); }; }
+  on("bW3", function () { write(3); });
+  on("bW6", function () { write(6); });
+  on("bWS", function () { show("GetWriteSpan", writeSpan()); });
+  on("bWC", function () { commit("w", "CommitWrite", fill); }, true);
+  on("bR2", function () { read(2); });
+  on("bR6", function () { read(6); });
+  on("bRS", function () { show("GetReadSpan", readSpan()); });
+  on("bRC", function () { commit("r", "CommitRead", drop); }, true);
+  on("bReset", reset);
+  reset(); write(6); read(2); render();
+})();
+</script>
+</body>
+</html>

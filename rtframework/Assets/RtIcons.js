@@ -56,6 +56,7 @@
     RingBuffer: ["dom", '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/>'],
     LatestValue: ["dom", '<path d="M4 17a8 8 0 1 1 16 0M12 17l4-6M2.5 20.5h19"/><circle cx="12" cy="17" r="1.4" fill="currentColor" stroke="none"/>'],
     MpscQueue: ["dom", '<path d="M2 6h4l3 6M2 12h7M2 18h4l3-6M11 8h6v8h-6zM19 12h3M20.5 10.5l1.5 1.5-1.5 1.5"/>'],
+    ByteRing: ["dom", '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5H16a4 4 0 0 0-4-4z" fill="currentColor" fill-opacity=".28"/><path d="M12 3.5V8M20.5 12H16M12 16v4.5M3.5 12H8"/>'],
     SpscQueue: ["dom", '<path d="M2 12h4M4.5 10l2 2-2 2M9 8h6v8H9zM17 12h4M19.5 10l2 2-2 2"/>'],
     SlotMap: ["dom", '<path d="M3 10h18v8H3zM9 10v8M15 10v8M12 3v4M10 5l2 2 2-2"/>'],
     Bitmap: ["dom", '<path d="M4 4h4v4H4zM16 10h4v4h-4zM10 16h4v4h-4z" fill="currentColor" stroke="none"/><path d="M10 4h4v4h-4zM16 4h4v4h-4zM4 10h4v4H4zM10 10h4v4h-4zM4 16h4v4H4zM16 16h4v4h-4z"/>'],
