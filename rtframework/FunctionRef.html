@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-30">
+<title>RtFramework · FunctionRef</title>
+<link rel="alternate" hreflang="en" href="en/FunctionRef.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.pick { display: grid; gap: 10px; margin-bottom: 12px }
+.pick .seg { flex-wrap: wrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>FunctionRef<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · FUNCTIONREF</div>
+  <h1>Callback ver,<br><span class="grad">türünü compiler denetlesin</span></h1>
+  <p class="lead"><code>rt::FunctionRef&lt;void(int)&gt;</code> çağrılabilecek bir şeyi gösterir: bir fonksiyonu, bir lambda'yı ya da bir nesnenin member function'ını. Çağıran kod yalnızca imzayı görür, arkasında ne olduğunu bilmez. Heap kullanmaz ve gösterdiği şeyin sahibi değildir.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="16">0</b><span>byte: iki pointer</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap kullanımı</span></div>
+    <div class="stat"><b data-count="0">0</b><span><code>void*</code> senin kodunda</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/function/FunctionRef.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/function/FunctionRef.hpp</code>, testler: <code>Src/RtBase/tests/function/FunctionRefTest.cpp</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">C tarzı callback bir function pointer ile bir <code>void*</code> taşır. <code>void*</code>'ın arkasında ne olduğunu compiler bilemez: yanlış nesneyi verirsen program yine derlenir ve çalışırken bozulur. <code>std::function</code> bunu çözer, ama büyük bir lambda için heap'ten yer alır ve boşken çağrılınca exception atar.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ void*</span><span>tür denetimi yok</span></div>
+<pre class="hl">void OnDone(void* user, int result)
+{
+    static_cast&lt;Motor*&gt;(user)-&gt;Finish(result);
+}
+
+valve.Open(&amp;OnDone, &amp;pump);   // Motor değil, yine derlenir</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::FunctionRef</span><span>tür denetimli</span></div>
+<pre class="hl">using DoneFunction = rt::FunctionRef&lt;void(int)&gt;;
+
+valve.Open(DoneFunction::Bind&lt;&amp;Motor::Finish&gt;(motor));
+
+// DoneFunction::Bind&lt;&amp;Motor::Finish&gt;(pump)  derlenmez</pre></div>
+  </div>
+  <h3 style="margin-top:22px">Hangisini kullanmalı?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İhtiyaç</th><th>Kullan</th></tr></thead>
+    <tbody>
+      <tr><td>Bir işleve, çağrı süresince kullanacağı bir iş vermek</td><td><code>rt::FunctionRef</code> parametresi</td></tr>
+      <tr><td>Aynı thread'de, sonra çağrılacak bir callback saklamak</td><td><code>rt::FunctionRef</code> ve <code>Bind()</code></td></tr>
+      <tr><td>Başka bir thread'e haber vermek</td><td><a href="ActiveObject.html"><code>ActiveObject</code></a>'e message ya da <a href="Topic.html"><code>Topic</code></a></td></tr>
+      <tr><td>Birbirine bağlı birkaç işlev</td><td><code>virtual</code> işlevleri olan bir arayüz</td></tr>
+      <tr><td>Tür derleme zamanında belli, süre çok kritik</td><td>template parametresi</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Parametre</button><button>Sakla</button><button>İsteğe bağlı</button><button>Tablo</button><button>Sonuç</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/function/FunctionRef.hpp&gt;
+
+void ForEachDevice(rt::FunctionRef&lt;void(Device&amp;)&gt; visit);
+
+int errorCount{0};
+ForEachDevice([&amp;](Device&amp; device) { errorCount += device.GetErrorCount(); });
+
+ForEachDevice(ResetDevice);   // normal bir fonksiyon da olur</pre></div>
+    <div class="tab">
+<pre class="hl">class Valve
+{
+public:
+    using DoneFunction = rt::FunctionRef&lt;void(int)&gt;;
+
+    void Open(DoneFunction onDone) { this-&gt;onDone = onDone; }   // sonra çağrılacak
+
+private:
+    DoneFunction onDone{};
+};
+
+// motor, valve'den uzun yaşamalı.
+valve.Open(Valve::DoneFunction::Bind&lt;&amp;Motor::Finish&gt;(motor));</pre></div>
+    <div class="tab">
+<pre class="hl">struct Settings
+{
+    rt::FunctionRef&lt;void(int)&gt; OnDone{};   // verilmezse boş kalır
+};
+
+if (settings.OnDone.IsSet())
+{
+    settings.OnDone(result);
+}
+
+settings.OnDone = {};                      // yeniden boşalt</pre></div>
+    <div class="tab">
+<pre class="hl">using ConvertFunction = rt::FunctionRef&lt;double(int)&gt;;
+
+// [] ile başlayan lambda hiçbir şey yakalamaz: saklanabilir.
+const std::array&lt;ConvertFunction, 2&gt; converters{{
+    ConvertFunction{[](int raw) { return raw * 0.5; }},
+    ConvertFunction{ConvertPressure},
+}};</pre></div>
+    <div class="tab">
+<pre class="hl">rt::Status ForEachStep(rt::FunctionRef&lt;rt::Status(Step&amp;)&gt; run);
+
+RT_TRY(ForEachStep([&amp;](Step&amp; step) { return step.Start(bus); }));
+
+// void imza, sonuç döndüren bir şeyi kabul etmez: Status sessizce kaybolmaz.
+// rt::FunctionRef&lt;void(Step&amp;)&gt;{StartStep}   Status döndürüyorsa derlenmez</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <p class="sub">İçinde iki pointer vardır. Biri nesneyi ya da fonksiyonu gösterir. Öteki, compiler'ın o tür için ürettiği küçük bir fonksiyonu gösterir; tür dönüşümü yalnızca orada yapılır ve hep doğrudur. Hiçbir şey yakalamayan lambda'nın verisi olmadığından adresi saklanmaz: her çağrıda yeniden kurulur, bu da bedavadır.</p>
+  <div class="card try">
+    <p class="cap"><b>DENE</b><span>Ne veriyorsun, nereye veriyorsun?</span></p>
+    <div class="pick">
+      <div class="seg" id="mWhat"><button class="on">[&amp;] lambda</button><button>[] lambda</button><button>fonksiyon</button><button>Bind(pump)</button></div>
+      <div class="seg" id="mWhere"><button class="on">parametre olarak</button><button>var olana atayarak</button><button>tanımlarken, saklamak için</button></div>
+    </div>
+    <pre id="mCode"></pre>
+    <div id="mOut"></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="grid g2" style="margin-bottom:16px">
+    <div class="bad"><div class="codehead"><span>✗ lambda satır sonunda yok olur</span><span>derlenir!</span></div>
+<pre class="hl">rt::FunctionRef&lt;void()&gt; onTimeout{[&amp;] { Stop(); }};
+
+onTimeout();   // yok olmuş bir lambda'yı çağırır</pre></div>
+    <div class="good"><div class="codehead"><span>✓ kalıcı bir nesneye bağla</span></div>
+<pre class="hl">const auto onTimeout{
+    rt::FunctionRef&lt;void()&gt;::Bind&lt;&amp;Pump::Stop&gt;(pump)};
+
+onTimeout();</pre></div>
+  </div>
+  <div class="steps">
+    <div class="step"><div><h3>Gösterilen nesne daha uzun yaşamalı</h3><p class="sub" style="margin:0"><code>Bind()</code> ile verdiğin nesne, callback son kez çağrılana kadar durmalı. Açılışta kurulan nesneler bunu kendiliğinden sağlar.</p></div></div>
+    <div class="step"><div><h3>Saklanacak callback'e <code>[&amp;]</code> ile başlayan lambda verme</h3><p class="sub" style="margin:0">Sonradan atarsan derlenmez. Tanımlarken verirsen compiler bunu parametreden ayıramaz ve derler; bu kural senin sorumluluğunda.</p></div></div>
+    <div class="step"><div><h3>Boş olabilecek callback'i çağırmadan önce sor</h3><p class="sub" style="margin:0">Boş bir <code>FunctionRef</code>'i çağırmak programcı hatasıdır: <code>RT_ASSERT</code> programı o satırda durdurur.</p></div></div>
+    <div class="step"><div><h3>Büyük parametreyi <code>const&amp;</code> ile al</h3><p class="sub" style="margin:0">Değerle alınan parametre yolda bir kez daha taşınır. Büyük struct'larda <code>void(const Frame&amp;)</code> yaz.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td>kurmak, <code>Bind()</code>, kopyalamak</td><td class="yes">✓</td><td>İki pointer yazılır.</td></tr>
+      <tr><td><code>IsSet()</code></td><td class="yes">✓</td><td>Tek karşılaştırma.</td></tr>
+      <tr><td>çağırmak</td><td class="mid">~</td><td>Kendi maliyeti bir karşılaştırma ve bir function pointer çağrısıdır. Süreyi, çağrılan kod belirler: o beklerse sen de beklersin.</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span>Callback, onu çağıran thread'de çalışır. Dokümanında hangi thread'in çağırdığını yaz; başka bir thread'in verisine dokunacaksa callback yerine message gönder.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden lambda'yı içinde taşımıyor?</h3><div class="why"><p>Taşısaydı her callback en büyük lambda kadar yer tutardı ve kopyalamak pahalı olurdu. Üstelik <code>[&amp;]</code> ile yakalanan pointer'lar yine geçersiz kalabilirdi. Callback'ler çoğunlukla açılışta, uzun yaşayan nesnelere bağlanır; buna iki pointer yeter.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden boş olabiliyor?</h3><div class="why"><p>Ayar struct'larında ve tablolarda varsayılan bir değer gerekir; isteğe bağlı callback'ler için de doğal bir "yok" hali vardır. Unutulan kontrol rastgele bir adrese atlamaz, <code>RT_ASSERT</code> ile belli bir yerde durur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>void</code> imza sonuç döndüreni kabul etmiyor?</h3><div class="why"><p>Dönen değer bir <code>rt::Status</code> olabilir ve hata kimse görmeden kaybolur. Sonucu gerçekten istemiyorsan bunu lambda'nın içinde açıkça yaz.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden iki <code>FunctionRef</code> birbiriyle karşılaştırılamıyor?</h3><div class="why"><p>Aynı fonksiyonun adresi her yerde aynı olmayabilir, farklı fonksiyonlar da tek adreste birleştirilebilir. Yanlış cevap verebilecek bir <code>==</code> yerine hiç yok.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir pompa üç adımda çalıştırılıyor. Adımlar bir tabloda duran callback'ler; bir adım başarısız olursa isteğe bağlı bir callback alarm paneline haber veriyor.</p>
+  <div class="codehead"><span>FunctionRefExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir iş sırası: her adım bir callback'tir, sonucu da bir callback ile duyurulur.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/function/FunctionRef.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdio&gt;
+
+struct Step
+{
+    const char* Name{""};
+    rt::FunctionRef&lt;rt::Status()&gt; Run{};
+};
+
+struct SequenceSettings
+{
+    rt::FunctionRef&lt;void(const char* stepName)&gt; OnFailed{}; // isteğe bağlı: boş kalabilir
+};
+
+class Pump
+{
+public:
+    rt::Status Fill()
+    {
+        isFull = true;
+        return {};
+    }
+    rt::Status Start() const { return isFull ? rt::Status{} : rt::Status{rt::ErrKind::InvalidState}; }
+    void Empty() { isFull = false; }
+
+private:
+    bool isFull{false};
+};
+
+class AlarmPanel
+{
+public:
+    void ShowFailure(const char* stepName) { std::printf("ALARM: %s yapılamadı\n", stepName); }
+};
+
+rt::Status CheckPower()
+{
+    return {};
+}
+
+rt::Status RunSequence(rt::Span&lt;const Step&gt; steps, const SequenceSettings&amp; settings)
+{
+    for (const Step&amp; step : steps)
+    {
+        const rt::Status status{step.Run()};
+        std::printf("%s: %s\n", step.Name, status.IsOk() ? "tamam" : "hata");
+        if (!status.IsOk())
+        {
+            if (settings.OnFailed.IsSet())
+            {
+                settings.OnFailed(step.Name);
+            }
+            return status;
+        }
+    }
+    return {};
+}
+
+int CountSteps(rt::Span&lt;const Step&gt; steps, rt::FunctionRef&lt;bool(const Step&amp;)&gt; isWanted)
+{
+    int count{0};
+    for (const Step&amp; step : steps)
+    {
+        count += isWanted(step) ? 1 : 0;
+    }
+    return count;
+}
+
+int main()
+{
+    using StepFunction = rt::FunctionRef&lt;rt::Status()&gt;;
+    using FailureFunction = rt::FunctionRef&lt;void(const char*)&gt;;
+
+    Pump pump; // callback'lerden uzun yaşar
+    AlarmPanel panel;
+
+    const std::array&lt;Step, 3&gt; steps{{
+        {.Name = "güç kontrolü", .Run = CheckPower},                        // fonksiyon
+        {.Name = "doldurma", .Run = StepFunction::Bind&lt;&amp;Pump::Fill&gt;(pump)}, // nesne + member function
+        {.Name = "çalıştırma", .Run = StepFunction::Bind&lt;&amp;Pump::Start&gt;(pump)},
+    }};
+    const rt::Status first{RunSequence(steps, {})}; // OnFailed verilmedi
+
+    pump.Empty();
+    const std::array&lt;Step, 1&gt; startOnly{{steps[2]}}; // kopyası da aynı pompayı çağırır
+    const SequenceSettings settings{.OnFailed = FailureFunction::Bind&lt;&amp;AlarmPanel::ShowFailure&gt;(panel)};
+    const rt::Status second{RunSequence(startOnly, settings)};
+
+    // Yalnızca çağrı süresince kullanılan lambda: yanındaki değişkenleri görebilir.
+    const rt::StringView wanted{"doldurma"};
+    const int count{CountSteps(steps, [&amp;](const Step&amp; step) { return wanted == step.Name; })};
+    std::printf("aranan adım: %d tane\n", count);
+
+    return first.IsOk() &amp;&amp; !second.IsOk() ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>güç kontrolü: tamam
+doldurma: tamam
+çalıştırma: tamam
+çalıştırma: hata
+ALARM: çalıştırma yapılamadı
+aranan adım: 1 tane</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Tabloda fonksiyon ile member function yan yana duruyor; <code>RunSequence()</code> farkı görmüyor. İlk çalıştırmada <code>OnFailed</code> verilmedi ve <code>IsSet()</code> sayesinde sorun olmadı. <code>pump</code> ile <code>panel</code>, onları gösteren tablolardan önce tanımlandı: yani onlardan uzun yaşıyorlar. <code>[&amp;]</code> ile başlayan lambda yalnızca parametre olarak kullanıldı.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · FunctionRef · kod: <code>Src/RtBase/include/rt/function/FunctionRef.hpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: FunctionRef.hpp'nin derleme kuralları. Her hücre bir testle ya da derlenmemesi gereken bir dosyayla denetlenir.
+(function () {
+  const WHAT = ["[&] { Stop(); }", "[] { StopAll(); }", "StopAll", "Callback::Bind<&Pump::Stop>(pump)"];
+  const WHERE = [
+    function (text) { return "void Run(Callback callback);\n\nRun(" + text + ");"; },
+    function (text) { return "Callback callback;\n\ncallback = " + text + ";"; },
+    function (text) { return "Callback callback{" + text + "};\n\ncallback();"; }
+  ];
+  let what = 0, where = 0;
+  function judge() {
+    if (what === 0) {
+      return [
+        ["evet", "evet", "Lambda, çağrı bitene kadar yaşar."],
+        ["hayır", "–", "Lambda atama bitince yok olurdu; compiler durdurur."],
+        ["evet", "HAYIR", "Lambda satır sonunda yok oldu. Bind() kullan."]
+      ][where];
+    }
+    return ["evet", "evet", [
+      "", "Yakalanan bir şey yok, bozulacak bir şey de yok.",
+      "Fonksiyon program boyunca yerindedir.",
+      "pump, callback'ten uzun yaşadığı sürece."][what]];
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    document.getElementById("mCode").textContent = "using Callback = rt::FunctionRef<void()>;\n\n" + WHERE[where](WHAT[what]);
+    const answer = judge();
+    document.getElementById("mOut").innerHTML = row("derlenir mi", answer[0]) + row("güvenli mi", answer[1]) + row("neden", answer[2]);
+  }
+  function choose(id, set) {
+    const buttons = Array.from(document.getElementById(id).children);
+    buttons.forEach(function (button, index) {
+      button.onclick = function () {
+        buttons.forEach(function (other) { other.classList.toggle("on", other === button); });
+        set(index); render();
+      };
+    });
+  }
+  choose("mWhat", function (index) { what = index; });
+  choose("mWhere", function (index) { where = index; });
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-30">
+<title>RtFramework · FunctionRef</title>
+<link rel="alternate" hreflang="tr" href="../FunctionRef.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.pick { display: grid; gap: 10px; margin-bottom: 12px }
+.pick .seg { flex-wrap: wrap }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>FunctionRef<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · FUNCTIONREF</div>
+  <h1>Give a callback,<br><span class="grad">the compiler checks its type</span></h1>
+  <p class="lead"><code>rt::FunctionRef&lt;void(int)&gt;</code> points to something that can be called: a function, a lambda or a member function of an object. The code that calls sees only the signature, not what is behind it. It uses no heap and does not own what it points to.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="16">0</b><span>bytes: two pointers</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use</span></div>
+    <div class="stat"><b data-count="0">0</b><span><code>void*</code> in your code</span></div>
+    <div class="stat"><b data-count="1">0</b><span>include: <code>&lt;rt/function/FunctionRef.hpp&gt;</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/function/FunctionRef.hpp</code>, tests: <code>Src/RtBase/tests/function/FunctionRefTest.cpp</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">A callback in the style of C carries a function pointer and a <code>void*</code>. The compiler cannot know what is behind the <code>void*</code>: give the wrong object and the program still compiles, then breaks while running. <code>std::function</code> solves this, but it takes heap memory for a large lambda and throws an exception when it is called empty.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ void*</span><span>type not checked</span></div>
+<pre class="hl">void OnDone(void* user, int result)
+{
+    static_cast&lt;Motor*&gt;(user)-&gt;Finish(result);
+}
+
+valve.Open(&amp;OnDone, &amp;pump);   // not a Motor, compiles anyway</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::FunctionRef</span><span>type checked</span></div>
+<pre class="hl">using DoneFunction = rt::FunctionRef&lt;void(int)&gt;;
+
+valve.Open(DoneFunction::Bind&lt;&amp;Motor::Finish&gt;(motor));
+
+// DoneFunction::Bind&lt;&amp;Motor::Finish&gt;(pump)  does not compile</pre></div>
+  </div>
+  <h3 style="margin-top:22px">Which one to use?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Need</th><th>Use</th></tr></thead>
+    <tbody>
+      <tr><td>Give a function a piece of work for the time of the call</td><td><code>rt::FunctionRef</code> parameter</td></tr>
+      <tr><td>Keep a callback that is called later on the same thread</td><td><code>rt::FunctionRef</code> and <code>Bind()</code></td></tr>
+      <tr><td>Tell another thread</td><td>a message to an <a href="ActiveObject.html"><code>ActiveObject</code></a>, or a <a href="Topic.html"><code>Topic</code></a></td></tr>
+      <tr><td>Several functions that belong together</td><td>an interface with <code>virtual</code> functions</td></tr>
+      <tr><td>The type is known at compile time and every nanosecond counts</td><td>a template parameter</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Parameter</button><button>Keep</button><button>Optional</button><button>Table</button><button>Result</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/function/FunctionRef.hpp&gt;
+
+void ForEachDevice(rt::FunctionRef&lt;void(Device&amp;)&gt; visit);
+
+int errorCount{0};
+ForEachDevice([&amp;](Device&amp; device) { errorCount += device.GetErrorCount(); });
+
+ForEachDevice(ResetDevice);   // a plain function will do too</pre></div>
+    <div class="tab">
+<pre class="hl">class Valve
+{
+public:
+    using DoneFunction = rt::FunctionRef&lt;void(int)&gt;;
+
+    void Open(DoneFunction onDone) { this-&gt;onDone = onDone; }   // called later
+
+private:
+    DoneFunction onDone{};
+};
+
+// motor must live longer than valve.
+valve.Open(Valve::DoneFunction::Bind&lt;&amp;Motor::Finish&gt;(motor));</pre></div>
+    <div class="tab">
+<pre class="hl">struct Settings
+{
+    rt::FunctionRef&lt;void(int)&gt; OnDone{};   // stays empty when not given
+};
+
+if (settings.OnDone.IsSet())
+{
+    settings.OnDone(result);
+}
+
+settings.OnDone = {};                      // make it empty again</pre></div>
+    <div class="tab">
+<pre class="hl">using ConvertFunction = rt::FunctionRef&lt;double(int)&gt;;
+
+// A lambda that starts with [] captures nothing: it may be kept.
+const std::array&lt;ConvertFunction, 2&gt; converters{{
+    ConvertFunction{[](int raw) { return raw * 0.5; }},
+    ConvertFunction{ConvertPressure},
+}};</pre></div>
+    <div class="tab">
+<pre class="hl">rt::Status ForEachStep(rt::FunctionRef&lt;rt::Status(Step&amp;)&gt; run);
+
+RT_TRY(ForEachStep([&amp;](Step&amp; step) { return step.Start(bus); }));
+
+// A void signature takes nothing that returns a result: no Status is lost without a word.
+// rt::FunctionRef&lt;void(Step&amp;)&gt;{StartStep}   does not compile if it returns a Status</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">There are two pointers inside. One points to the object or the function. The other points to a small function that the compiler made for that very type; the cast happens only there and is always right. A lambda that captures nothing has no data, so its address is not kept: it is made again at each call, which costs nothing.</p>
+  <div class="card try">
+    <p class="cap"><b>TRY</b><span>What do you give, and where?</span></p>
+    <div class="pick">
+      <div class="seg" id="mWhat"><button class="on">[&amp;] lambda</button><button>[] lambda</button><button>function</button><button>Bind(pump)</button></div>
+      <div class="seg" id="mWhere"><button class="on">as a parameter</button><button>assigned to an existing one</button><button>at the definition, to keep</button></div>
+    </div>
+    <pre id="mCode"></pre>
+    <div id="mOut"></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What to keep to</h2>
+  <div class="grid g2" style="margin-bottom:16px">
+    <div class="bad"><div class="codehead"><span>✗ the lambda is gone at the end of the line</span><span>compiles!</span></div>
+<pre class="hl">rt::FunctionRef&lt;void()&gt; onTimeout{[&amp;] { Stop(); }};
+
+onTimeout();   // calls a lambda that is gone</pre></div>
+    <div class="good"><div class="codehead"><span>✓ bind to an object that stays</span></div>
+<pre class="hl">const auto onTimeout{
+    rt::FunctionRef&lt;void()&gt;::Bind&lt;&amp;Pump::Stop&gt;(pump)};
+
+onTimeout();</pre></div>
+  </div>
+  <div class="steps">
+    <div class="step"><div><h3>The object must live longer</h3><p class="sub" style="margin:0">The object given to <code>Bind()</code> must stay until the last call. Objects made at start-up do so by themselves.</p></div></div>
+    <div class="step"><div><h3>Give no lambda with <code>[&amp;]</code> to a callback that is kept</h3><p class="sub" style="margin:0">Assigned later, it does not compile. Given at the definition, the compiler cannot tell it from a parameter and compiles it; this rule is yours to keep.</p></div></div>
+    <div class="step"><div><h3>Ask before calling one that may be empty</h3><p class="sub" style="margin:0">Calling an empty <code>FunctionRef</code> is a programmer error: <code>RT_ASSERT</code> stops the program at that line.</p></div></div>
+    <div class="step"><div><h3>Take a large parameter by <code>const&amp;</code></h3><p class="sub" style="margin:0">A parameter taken by value is moved once more on its way. Write <code>void(const Frame&amp;)</code> for large structs.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which calls are safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>making one, <code>Bind()</code>, copying</td><td class="yes">✓</td><td>Two pointers are written.</td></tr>
+      <tr><td><code>IsSet()</code></td><td class="yes">✓</td><td>One comparison.</td></tr>
+      <tr><td>calling it</td><td class="mid">~</td><td>Its own cost is one comparison and one call through a function pointer. The time depends on the code that is called: if that waits, you wait.</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span>A callback runs on the thread that calls it. Say in your documentation which thread that is; if it would touch the data of another thread, send a message instead of using a callback.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why like this?</h2>
+  <p class="sub">Short reasons: why like this, why not another way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why does it not carry the lambda inside?</h3><div class="why"><p>If it did, every callback would take as much room as the largest lambda, and copying would be costly. Besides, pointers captured with <code>[&amp;]</code> could still go stale. Callbacks are mostly bound at start-up to objects that live long; two pointers are enough for that.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why may it be empty?</h3><div class="why"><p>Settings structs and tables need a default value, and an optional callback has a natural "none". A forgotten check does not jump to a random address; it stops at a known place with <code>RT_ASSERT</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does a <code>void</code> signature refuse what returns a result?</h3><div class="why"><p>The result may be an <code>rt::Status</code>, and an error would vanish unseen. If you really do not want the result, say so inside the lambda.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why can two <code>FunctionRef</code> not be compared?</h3><div class="why"><p>The address of the same function may differ from place to place, and different functions may be merged into one address. An <code>==</code> that can answer wrongly is not there at all.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>One complete example</h2>
+  <p class="sub">A pump is started in three steps. The steps are callbacks in a table; when a step fails, an optional callback tells the alarm panel.</p>
+  <div class="codehead"><span>FunctionRefExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A sequence of jobs: each step is a callback, and its failure is told through a callback too.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/function/FunctionRef.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdio&gt;
+
+struct Step
+{
+    const char* Name{""};
+    rt::FunctionRef&lt;rt::Status()&gt; Run{};
+};
+
+struct SequenceSettings
+{
+    rt::FunctionRef&lt;void(const char* stepName)&gt; OnFailed{}; // optional: may stay empty
+};
+
+class Pump
+{
+public:
+    rt::Status Fill()
+    {
+        isFull = true;
+        return {};
+    }
+    rt::Status Start() const { return isFull ? rt::Status{} : rt::Status{rt::ErrKind::InvalidState}; }
+    void Empty() { isFull = false; }
+
+private:
+    bool isFull{false};
+};
+
+class AlarmPanel
+{
+public:
+    void ShowFailure(const char* stepName) { std::printf("ALARM: %s failed\n", stepName); }
+};
+
+rt::Status CheckPower()
+{
+    return {};
+}
+
+rt::Status RunSequence(rt::Span&lt;const Step&gt; steps, const SequenceSettings&amp; settings)
+{
+    for (const Step&amp; step : steps)
+    {
+        const rt::Status status{step.Run()};
+        std::printf("%s: %s\n", step.Name, status.IsOk() ? "ok" : "error");
+        if (!status.IsOk())
+        {
+            if (settings.OnFailed.IsSet())
+            {
+                settings.OnFailed(step.Name);
+            }
+            return status;
+        }
+    }
+    return {};
+}
+
+int CountSteps(rt::Span&lt;const Step&gt; steps, rt::FunctionRef&lt;bool(const Step&amp;)&gt; isWanted)
+{
+    int count{0};
+    for (const Step&amp; step : steps)
+    {
+        count += isWanted(step) ? 1 : 0;
+    }
+    return count;
+}
+
+int main()
+{
+    using StepFunction = rt::FunctionRef&lt;rt::Status()&gt;;
+    using FailureFunction = rt::FunctionRef&lt;void(const char*)&gt;;
+
+    Pump pump; // lives longer than the callbacks
+    AlarmPanel panel;
+
+    const std::array&lt;Step, 3&gt; steps{{
+        {.Name = "power check", .Run = CheckPower},                        // a function
+        {.Name = "filling", .Run = StepFunction::Bind&lt;&amp;Pump::Fill&gt;(pump)}, // object + member function
+        {.Name = "starting", .Run = StepFunction::Bind&lt;&amp;Pump::Start&gt;(pump)},
+    }};
+    const rt::Status first{RunSequence(steps, {})}; // no OnFailed given
+
+    pump.Empty();
+    const std::array&lt;Step, 1&gt; startOnly{{steps[2]}}; // the copy calls the same pump
+    const SequenceSettings settings{.OnFailed = FailureFunction::Bind&lt;&amp;AlarmPanel::ShowFailure&gt;(panel)};
+    const rt::Status second{RunSequence(startOnly, settings)};
+
+    // A lambda used only during the call: it may see the variables around it.
+    const rt::StringView wanted{"filling"};
+    const int count{CountSteps(steps, [&amp;](const Step&amp; step) { return wanted == step.Name; })};
+    std::printf("steps found: %d\n", count);
+
+    return first.IsOk() &amp;&amp; !second.IsOk() ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>power check: ok
+filling: ok
+starting: ok
+starting: error
+ALARM: starting failed
+steps found: 1</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> A function and member functions stand side by side in the table; <code>RunSequence()</code> sees no difference. The first run was given no <code>OnFailed</code>, which was no problem thanks to <code>IsSet()</code>. <code>pump</code> and <code>panel</code> are defined before the tables that point to them, so they live longer. The lambda with <code>[&amp;]</code> was used only as a parameter.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · FunctionRef · code: <code>Src/RtBase/include/rt/function/FunctionRef.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: the compile-time rules of FunctionRef.hpp. A test or a file that must not compile checks each of them.
+(function () {
+  const WHAT = ["[&] { Stop(); }", "[] { StopAll(); }", "StopAll", "Callback::Bind<&Pump::Stop>(pump)"];
+  const WHERE = [
+    function (text) { return "void Run(Callback callback);\n\nRun(" + text + ");"; },
+    function (text) { return "Callback callback;\n\ncallback = " + text + ";"; },
+    function (text) { return "Callback callback{" + text + "};\n\ncallback();"; }
+  ];
+  let what = 0, where = 0;
+  function judge() {
+    if (what === 0) {
+      return [
+        ["yes", "yes", "The lambda lives until the call ends."],
+        ["no", "–", "The lambda would be gone after the assignment; the compiler stops you."],
+        ["yes", "NO", "The lambda was gone at the end of the line. Use Bind()."]
+      ][where];
+    }
+    return ["yes", "yes", [
+      "", "Nothing is captured, so nothing can go stale.",
+      "A function stays in place for the whole program.",
+      "As long as pump lives longer than the callback."][what]];
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    document.getElementById("mCode").textContent = "using Callback = rt::FunctionRef<void()>;\n\n" + WHERE[where](WHAT[what]);
+    const answer = judge();
+    document.getElementById("mOut").innerHTML = row("compiles", answer[0]) + row("safe", answer[1]) + row("why", answer[2]);
+  }
+  function choose(id, set) {
+    const buttons = Array.from(document.getElementById(id).children);
+    buttons.forEach(function (button, index) {
+      button.onclick = function () {
+        buttons.forEach(function (other) { other.classList.toggle("on", other === button); });
+        set(index); render();
+      };
+    });
+  }
+  choose("mWhat", function (index) { what = index; });
+  choose("mWhere", function (index) { where = index; });
+  render();
+})();
+</script>
+</body>
+</html>
