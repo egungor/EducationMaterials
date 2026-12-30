@@ -251,6 +251,13 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line);
 <a class="nav-item" href="#c-AreAllDifferent" data-target="c-AreAllDifferent">AreAllDifferent<span>1</span></a>
 <a class="nav-group" href="#g-function">Callbacks</a>
 <a class="nav-item" href="#c-FunctionRef" data-target="c-FunctionRef">FunctionRef<span>6</span></a>
+<a class="nav-group" href="#g-state">State machine</a>
+<a class="nav-item" href="#c-StateMachine" data-target="c-StateMachine">StateMachine<span>7</span></a>
+<a class="nav-item" href="#c-StateTable" data-target="c-StateTable">StateTable<span>5</span></a>
+<a class="nav-item" href="#c-StateRow" data-target="c-StateRow">StateRow<span>4</span></a>
+<a class="nav-item" href="#c-StateTransition" data-target="c-StateTransition">StateTransition<span>5</span></a>
+<a class="nav-item" href="#c-StateMark" data-target="c-StateMark">StateMark<span>2</span></a>
+<a class="nav-item" href="#c-StateChange" data-target="c-StateChange">StateChange<span>6</span></a>
 <a class="nav-group" href="#g-memory">Memory and pools</a>
 <a class="nav-item" href="#c-Owned" data-target="c-Owned">Owned<span>9</span></a>
 <a class="nav-item" href="#c-Shared" data-target="c-Shared">Shared<span>12</span></a>
@@ -627,12 +634,12 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line);
 <main id="top"><div class="wrap">
   <header class="hero">
     <div class="eyebrow">RTFRAMEWORK · C++23 · NO EXCEPTIONS, NO RTTI</div>
-    <div class="docver">Document version 1.20 · 30 December 2026</div>
+    <div class="docver">Document version 1.21 · 30 December 2026</div>
     <h1>API <span>reference</span></h1>
     <p>All public types, functions and macros on one page: the signature, what it does, what it returns, and which use is a programming error. The "Guide page" links explain why a component is designed the way it is and how to use it step by step.</p>
     <div class="facts">
-      <div class="fact"><b>394</b><span>components</span></div>
-      <div class="fact"><b>3186</b><span>members and functions</span></div>
+      <div class="fact"><b>400</b><span>components</span></div>
+      <div class="fact"><b>3215</b><span>members and functions</span></div>
       <div class="fact"><b>4</b><span>modules: RtBase, RtOs, RtCore, RtExt</span></div>
       <div class="fact"><b>3</b><span>platforms: Linux, a custom POSIX operating system, Windows</span></div>
     </div>
@@ -1513,6 +1520,84 @@ pose.<em>Write</em>(newPose);                <i>// the one writer</i>
 settings.<var>OnDone</var> = <var>rt</var>::<var>FunctionRef</var>&lt;<b>void</b>(<b>int</b>)&gt;::<var>Bind</var>&lt;&amp;<var>Motor</var>::<var>Finish</var>&gt;(motor);   <i>// motor lives longer</i></pre></details>
 <section class="members"><h4>Construction<span>4</span></h4><div class="member"><code class="sig"><b>constexpr</b> <em>FunctionRef</em>()</code><p>Empty.</p></div><div class="member"><code class="sig"><em>FunctionRef</em>(<var>TFunction</var>* function)</code><p>Calls a function. Empty when given <code>nullptr</code>.</p></div><div class="member"><code class="sig"><b>constexpr</b> <em>FunctionRef</em>(<var>TCallable</var>&amp;&amp; callable)</code><p>Calls a lambda or an object with an <code>operator()</code>. It must live as long as it is called, except for a lambda that starts with <code>[]</code>.</p></div><div class="member"><code class="sig"><b>template</b> &lt;<b>auto</b> <var>Method</var>, <b>typename</b> <var>TObject</var>&gt; <b>static</b> <b>constexpr</b> <var>FunctionRef</var> <em>Bind</em>(<var>TObject</var>&amp; object)</code><p>Calls the member function <code>Method</code> of <code>object</code>: <code>Bind&lt;&amp;Motor::Finish&gt;(motor)</code>. A temporary object does not compile.</p></div></section>
 <section class="members"><h4>Use<span>2</span></h4><div class="member"><code class="sig"><b>constexpr</b> <b>bool</b> <em>IsSet</em>() <b>const</b></code><p>Whether there is something to call.</p></div><div class="member"><code class="sig"><var>TResult</var> <b>operator</b>()(<var>TArguments</var>... arguments) <b>const</b></code><p>Makes the call. <code>RT_ASSERT</code> when empty. Large parameters should be written as <code>const&amp;</code>.</p></div></section>
+</article>
+</section>
+<section class="group" id="g-state"><header class="group-head"><span class="chip mod">RtBase</span><h2>State machine</h2><p>The states and transitions of one component, in a table that the compiler checks.</p></header>
+<article class="comp" id="c-StateMachine">
+<header class="comp-head">
+  <div class="comp-title"><h3><a href="#c-StateMachine">rt::StateMachine&lt;TOwner, TState, TEvent&gt;</a></h3><span class="chip kind">class template</span></div>
+  <div class="comp-meta"><button class="inc" type="button" title="Copy" data-copy="#include &lt;rt/state/StateMachine.hpp&gt;"><b>#include</b> &lt;rt/state/StateMachine.hpp&gt;</button><a class="guide" href="StateMachine.html" title="The page with explanations and examples">Guide page →</a></div>
+</header>
+<p class="summary">The state machine of one component: looks an event up in an <code>rt::StateTable</code>, calls the component's functions in order, and goes to the failure state when an action fails.</p>
+<ul class="notes"><li>The order: exit action of the old state, action of the transition, entry action of the new state. An error skips the rest and runs the entry action of the failure state.</li><li>The state's own rows are looked at first, then those of <code>AnyState</code>; the first one whose guard agrees is taken.</li><li>It has no clock: a time limit is a timer of the component. The data of an event stays in a member of the component.</li><li>Not thread safe: only the component's own thread. Uses no heap.</li></ul>
+<details class="example" open><summary>Example</summary><pre><var>rt</var>::<var>StateMachine</var>&lt;<var>Pump</var>, <var>State</var>, <var>Event</var>&gt; machine{*<b>this</b>, <var>Rules</var>::<var>Definition</var>};
+
+<b>const</b> <b>auto</b> change{machine.<em>Dispatch</em>(<var>Event</var>::<var>StartRequested</var>)};
+<b>if</b> (change.<em>HasFailed</em>())
+{
+    <em>Log</em>(change.<var>Error</var>);   <i>// the machine is in the failure state</i>
+}</pre></details>
+<section class="members"><h4>Construction and events<span>3</span></h4><div class="member"><code class="sig"><em>StateMachine</em>(<var>TOwner</var>&amp; owner, <b>const</b> <var>Table</var>&amp; table)</code><p>A machine that will call the functions of <code>owner</code>, not started yet. Both must outlive the machine; a temporary table does not compile.</p></div><div class="member"><code class="sig"><var>Change</var> <em>Start</em>()</code><p>Enters the initial state and runs its entry action. Called once, before <code>Dispatch()</code> (RT_ASSERT).</p></div><div class="member"><code class="sig"><var>Change</var> <em>Dispatch</em>(<var>TEvent</var> event)</code><p>Handles one event to its end and returns what became of it. Must not be called from a guard or an action (RT_ASSERT).</p></div></section>
+<section class="members"><h4>Queries<span>4</span></h4><div class="member"><code class="sig"><var>TState</var> <em>GetState</em>() <b>const</b></code><p>The present state; from the entry action on it is the new one.</p></div><div class="member"><code class="sig"><b>bool</b> <em>IsIn</em>(<var>TState</var> other) <b>const</b></code><p>Whether the machine is in this state.</p></div><div class="member"><code class="sig"><b>bool</b> <em>IsStarted</em>() <b>const</b></code><p>Whether <code>Start()</code> was called.</p></div><div class="member"><code class="sig"><var>StringView</var> <em>GetStateName</em>() <b>const</b></code><p>The name of the present state, for the log.</p></div></section>
+</article>
+<article class="comp" id="c-StateTable">
+<header class="comp-head">
+  <div class="comp-title"><h3><a href="#c-StateTable">rt::StateTable&lt;TOwner, TState, TEvent&gt;</a></h3><span class="chip kind">class template</span></div>
+  <div class="comp-meta"><button class="inc" type="button" title="Copy" data-copy="#include &lt;rt/state/StateMachine.hpp&gt;"><b>#include</b> &lt;rt/state/StateMachine.hpp&gt;</button><a class="guide" href="StateMachine.html" title="The page with explanations and examples">Guide page →</a></div>
+</header>
+<p class="summary">The whole definition of a state machine: the states, the transitions, the initial and the failure state. Made at compile time only, and checked there.</p>
+<ul class="notes"><li>Mistakes that stop the build: a state that is not in the list or is there twice, one that can never be reached, a transition that can never be chosen, a state without a name, <code>AnyState</code> or <code>SameState</code> in the wrong column.</li><li>Defined as a <code>static constexpr</code> in a struct nested in the owner, so that it sees the private functions.</li></ul>
+<details class="example" open><summary>Example</summary><pre><b>static</b> <b>constexpr</b> <b>auto</b> <var>States</var> = <var>std</var>::to_array&lt;<var>Table</var>::<var>State</var>&gt;({
+    {<var>Idle</var>, <s>"Idle"</s>},
+    {<var>Running</var>, <s>"Running"</s>, &amp;<var>Pump</var>::<var>StartMotor</var>, &amp;<var>Pump</var>::<var>StopMotor</var>},   <i>// on entry, on exit</i>
+    {<var>Fault</var>, <s>"Fault"</s>},
+});
+<b>static</b> <b>constexpr</b> <b>auto</b> <var>Transitions</var> = <var>std</var>::to_array&lt;<var>Table</var>::<var>Transition</var>&gt;({
+    {<var>Idle</var>, <var>StartRequested</var>, <var>Running</var>, &amp;<var>Pump</var>::<var>CanStart</var>, &amp;<var>Pump</var>::<var>OpenValve</var>},
+    {<var>AnyState</var>, <var>EmergencyStop</var>, <var>Fault</var>},
+});
+<b>static</b> <b>constexpr</b> <var>Table</var> <var>Definition</var>{<var>States</var>, <var>Transitions</var>, <var>Idle</var>, <var>Fault</var>};</pre></details>
+<section class="members"><h4>Members<span>5</span></h4><div class="member"><code class="sig">consteval <em>StateTable</em>(<var>Span</var>&lt;<b>const</b> <var>State</var>&gt; states, <var>Span</var>&lt;<b>const</b> <var>Transition</var>&gt; transitions, <var>TState</var> initial, <var>TState</var> failure)</code><p>Checks and makes the table. Both arrays must be <code>static constexpr</code> too.</p></div><div class="member"><code class="sig"><b>const</b> <var>State</var>* <em>FindState</em>(<var>TState</var> state) <b>const</b></code><p>The row of the state; <code>nullptr</code> when it is not listed.</p></div><div class="member"><code class="sig"><var>StringView</var> <em>GetName</em>(<var>TState</var> state) <b>const</b></code><p>The name of the state; <code>"?"</code> when it is not listed.</p></div><div class="member"><code class="sig"><em>GetStates</em>(), <em>GetTransitions</em>(), <em>GetInitial</em>(), <em>GetFailure</em>()</code><p>The parts of the table.</p></div><div class="member"><code class="sig"><b>static</b> <b>constexpr</b> <var>std</var>::<var>size_t</var> <var>MaxStates</var></code><p>The most states in one table: 64.</p></div></section>
+</article>
+<article class="comp" id="c-StateRow">
+<header class="comp-head">
+  <div class="comp-title"><h3><a href="#c-StateRow">rt::StateRow&lt;TOwner, TState&gt;</a></h3><span class="chip kind">struct</span></div>
+  <div class="comp-meta"><button class="inc" type="button" title="Copy" data-copy="#include &lt;rt/state/StateMachine.hpp&gt;"><b>#include</b> &lt;rt/state/StateMachine.hpp&gt;</button><a class="guide" href="StateMachine.html" title="The page with explanations and examples">Guide page →</a></div>
+</header>
+<p class="summary">One row of the list of states (<code>Table::State</code>).</p>
+
+<details class="example" open><summary>Example</summary><pre>{<var>Running</var>, <s>"Running"</s>, &amp;<var>Pump</var>::<var>StartMotor</var>, &amp;<var>Pump</var>::<var>StopMotor</var>}</pre></details>
+<section class="members"><h4>Fields<span>4</span></h4><div class="member"><code class="sig"><var>TState</var> <var>Id</var></code><p>The state.</p></div><div class="member"><code class="sig"><var>StringView</var> <var>Name</var></code><p>Its name for the log; must not be empty.</p></div><div class="member"><code class="sig"><em>Status</em> (<var>TOwner</var>::*<var>OnEntry</var>)()</code><p>The action on the way in; <code>nullptr</code>: none.</p></div><div class="member"><code class="sig"><em>Status</em> (<var>TOwner</var>::*<var>OnExit</var>)()</code><p>The action on the way out; <code>nullptr</code>: none.</p></div></section>
+</article>
+<article class="comp" id="c-StateTransition">
+<header class="comp-head">
+  <div class="comp-title"><h3><a href="#c-StateTransition">rt::StateTransition&lt;TOwner, TState, TEvent&gt;</a></h3><span class="chip kind">struct</span></div>
+  <div class="comp-meta"><button class="inc" type="button" title="Copy" data-copy="#include &lt;rt/state/StateMachine.hpp&gt;"><b>#include</b> &lt;rt/state/StateMachine.hpp&gt;</button><a class="guide" href="StateMachine.html" title="The page with explanations and examples">Guide page →</a></div>
+</header>
+<p class="summary">One row of the table of transitions (<code>Table::Transition</code>).</p>
+
+<details class="example" open><summary>Example</summary><pre>{<var>Idle</var>, <var>StartRequested</var>, <var>Starting</var>, &amp;<var>Pump</var>::<var>CanStart</var>, &amp;<var>Pump</var>::<var>OpenValve</var>}</pre></details>
+<section class="members"><h4>Fields<span>5</span></h4><div class="member"><code class="sig"><var>StateRef</var>&lt;<var>TState</var>&gt; <var>From</var></code><p>In which state; <code>StateMark::AnyState</code>: in every one.</p></div><div class="member"><code class="sig"><var>TEvent</var> <var>On</var></code><p>The event.</p></div><div class="member"><code class="sig"><var>StateRef</var>&lt;<var>TState</var>&gt; <var>To</var></code><p>The new state; naming the present one leaves and enters it anew. <code>StateMark::SameState</code>: stays, only <code>Do</code> runs.</p></div><div class="member"><code class="sig"><b>bool</b> (<var>TOwner</var>::*<var>If</var>)() <b>const</b></code><p>The guard; no side effects. False: the next row that fits is looked at.</p></div><div class="member"><code class="sig"><em>Status</em> (<var>TOwner</var>::*<var>Do</var>)()</code><p>The action of the transition.</p></div></section>
+</article>
+<article class="comp" id="c-StateMark">
+<header class="comp-head">
+  <div class="comp-title"><h3><a href="#c-StateMark">rt::StateMark</a></h3><span class="chip kind">enum class</span></div>
+  <div class="comp-meta"><button class="inc" type="button" title="Copy" data-copy="#include &lt;rt/state/StateMachine.hpp&gt;"><b>#include</b> &lt;rt/state/StateMachine.hpp&gt;</button><a class="guide" href="StateMachine.html" title="The page with explanations and examples">Guide page →</a></div>
+</header>
+<p class="summary">A mark that stands in a row in place of a state: <code>AnyState</code>, <code>SameState</code>.</p>
+
+<details class="example" open><summary>Example</summary><pre><b>using</b> <b>enum</b> <var>rt</var>::<var>StateMark</var>;</pre></details>
+<section class="members"><h4>Values<span>2</span></h4><div class="member"><code class="sig"><var>AnyState</var></code><p>In the first column: the transition holds in every state.</p></div><div class="member"><code class="sig"><var>SameState</var></code><p>In the third column: the machine stays where it is.</p></div></section>
+</article>
+<article class="comp" id="c-StateChange">
+<header class="comp-head">
+  <div class="comp-title"><h3><a href="#c-StateChange">rt::StateChange&lt;TState&gt;</a></h3><span class="chip kind">struct</span></div>
+  <div class="comp-meta"><button class="inc" type="button" title="Copy" data-copy="#include &lt;rt/state/StateMachine.hpp&gt;"><b>#include</b> &lt;rt/state/StateMachine.hpp&gt;</button><a class="guide" href="StateMachine.html" title="The page with explanations and examples">Guide page →</a></div>
+</header>
+<p class="summary">The result of <code>Dispatch()</code> and <code>Start()</code>: enough for one line in the log.</p>
+
+<details class="example" open><summary>Example</summary><pre><b>const</b> <b>auto</b> change{machine.<em>Dispatch</em>(<var>Event</var>::<var>StopRequested</var>)};</pre></details>
+<section class="members"><h4>Fields<span>6</span></h4><div class="member"><code class="sig"><var>StateOutcome</var> <var>Outcome</var></code><p><code>Changed</code>: a state was entered. <code>Stayed</code>: the action of a <code>SameState</code> row ran. <code>Refused</code>: every guard said no. <code>Unexpected</code>: the state has no row for the event. <code>Failed</code>: an action failed.</p></div><div class="member"><code class="sig"><var>TState</var> <var>From</var></code><p>The state before the event.</p></div><div class="member"><code class="sig"><var>TState</var> <var>To</var></code><p>The state now.</p></div><div class="member"><code class="sig"><var>Status</var> <var>Error</var></code><p>For <code>Failed</code>, the error of the action that failed.</p></div><div class="member"><code class="sig"><var>Status</var> <var>ErrorOnFailurePath</var></code><p>For <code>Failed</code>, the first error on the way into the failure state, if any. The machine is there all the same.</p></div><div class="member"><code class="sig"><b>bool</b> <em>HasFailed</em>() <b>const</b></code><p>Whether <code>Outcome</code> is <code>Failed</code>.</p></div></section>
 </article>
 </section>
 <section class="group" id="g-memory"><header class="group-head"><span class="chip mod">RtBase</span><h2>Memory and pools</h2><p>Object and block pools, single ownership.</p></header>
