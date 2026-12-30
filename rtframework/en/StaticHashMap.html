@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-30">
+<title>RtFramework · StaticHashMap</title>
+<link rel="alternate" hreflang="tr" href="../StaticHashMap.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code, footer code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.seg { flex-wrap: wrap }
+.rows { display: grid; gap: 6px; margin: 12px 0 }
+.row { display: flex; align-items: center; gap: 8px; min-height: 36px; flex-wrap: wrap; border-radius: 8px; padding: 2px 6px }
+.row.hit { outline: 2px solid var(--busy-line) }
+.row .no { flex: 0 0 24px; font: 600 12px var(--mono); color: var(--dim); text-align: right }
+.node { border: 1px solid var(--ok-line); background: var(--ok-bg); color: var(--ok-ink); border-radius: 8px; padding: 4px 9px; font: 600 12.5px var(--mono) }
+.node small { font: 500 10px var(--mono) }
+.row .none { color: var(--dim); font: 500 12.5px var(--mono) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>StaticHashMap<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · STATICHASHMAP</div>
+  <h1>Thousands of entries,<br><span class="grad">found in one step</span></h1>
+  <p class="lead"><code>rt::StaticHashMap&lt;K, V, N&gt;</code> finds a value by its key, and on average takes the same time however many entries there are. It is for tables whose entries come and go while running: radar tracks, connections that open and close. The capacity is fixed, the memory is inside the object, and entries never move.</p>
+  <div class="stats">
+    <div class="stat"><b>O(1)</b><span>to find, add, remove, on average</span></div>
+    <div class="stat"><b>O(n)</b><span>at worst</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap memory (after start-up)</span></div>
+    <div class="stat"><b data-count="0">0</b><span>entries that move</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/container/StaticHashMap.hpp</code>, <code>Hash.hpp</code>; tests: <code>Src/RtBase/tests/container/StaticHashMapTest.cpp</code>, <code>HashTest.cpp</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub"><a href="StaticFlatMap.html"><code>rt::StaticFlatMap</code></a> is a sorted array: the best choice for tables filled at start-up and only searched after that. But when you often add and remove while running, it moves entries each time and makes the pointers you hold invalid.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ rt::StaticFlatMap</span><span>adding and removing often</span></div>
+<pre class="hl">// A sorted table: each time one is added or removed,
+// all entries behind it move by one place.
+rt::StaticFlatMap&lt;TrackId, Track, 2000&gt; tracks;
+
+Track* const target{tracks.Find(id)};
+tracks.Remove(otherId);      // an entry of no concern is removed
+target-&gt;DistanceMeters = 0;  // may be another track by now!</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::StaticHashMap</span><span>the pointer stays valid</span></div>
+<pre class="hl">#include &lt;rt/container/StaticHashMap.hpp&gt;
+
+rt::StaticHashMap&lt;TrackId, Track, 2000&gt; tracks;
+
+Track* const target{tracks.Find(id)};
+tracks.Remove(otherId);      // no entry moves
+target-&gt;DistanceMeters = 0;  // still the same track</pre></div>
+  </div>
+  <h3 style="margin-top:22px">Which one to use?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Need</th><th>Use</th></tr></thead>
+    <tbody>
+      <tr><td>A large table, often added to and removed from while running</td><td><code>rt::StaticHashMap</code></td></tr>
+      <tr><td>A table filled at start-up, or a small one; the worst time must be known; going through in order</td><td><a href="StaticFlatMap.html"><code>rt::StaticFlatMap</code></a></td></tr>
+      <tr><td>The container may give out the ID, not you</td><td><a href="SlotMap.html"><code>rt::SlotMap</code></a>: no hash, always O(1)</td></tr>
+      <tr><td>The IDs are small and close, such as 0, 1, 2 …</td><td>a plain array, indexed by the ID</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Add, find, remove</button><button>Struct as key</button><button>Text as key</button><button>Go through, sort out</button><button>Capacity at start-up</button></div>
+    <div class="tab on">
+<pre class="hl">RT_TRY(tracks.Insert(id, track));          // AlreadyExists for a known id, NoResources when full
+RT_TRY(tracks.InsertOrAssign(id, track));  // replaces the value of a known id
+
+if (Track* const track{tracks.Find(id)})   // nullptr: not there
+{
+    track-&gt;DistanceMeters = distance;
+}
+tracks.Remove(id);                         // false: was not there</pre></div>
+    <div class="tab">
+<pre class="hl">struct Endpoint
+{
+    std::uint32_t Address{0};
+    std::uint16_t Port{0};
+
+    bool operator==(const Endpoint&amp; other) const = default;
+};
+
+struct EndpointHash
+{
+    std::uint64_t operator()(const Endpoint&amp; endpoint) const
+    {
+        return rt::CombineHash(endpoint.Address, endpoint.Port);
+    }
+};
+
+rt::StaticHashMap&lt;Endpoint, Session, 200, EndpointHash&gt; sessions;</pre></div>
+    <div class="tab">
+<pre class="hl">rt::StaticHashMap&lt;rt::FixedString&lt;16&gt;, Command, 64&gt; commands;
+
+RT_TRY(commands.Insert("start", command));
+
+const Command* const found{commands.Find(word)};   // word is a StringView: no copy of the text</pre></div>
+    <div class="tab">
+<pre class="hl">for (const auto&amp; [id, track] : tracks)     // in no particular order
+{
+    Draw(id, track);
+}
+
+// To remove while going through: no Remove() in the loop.
+tracks.RemoveIf([&amp;](TrackId, const Track&amp; track) { return track.LastSeen &lt; oldest; });</pre></div>
+    <div class="tab">
+<pre class="hl">rt::DynamicHashMap&lt;TrackId, Track&gt; tracks;
+
+rt::Status Tracker::StartUp(const Config&amp; config)
+{
+    RT_TRY(tracks.StartUp(config.TrackCount));  // memory is taken here only
+    return rt::Ok();
+}</pre></div>
+  </div>
+  <p class="sub" style="margin-top:14px">Whole numbers, <code>enum</code>s and text (<code>FixedString</code>, <code>StringView</code>) have a ready hash. For any other type the code does not compile until you give one.</p>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <p class="sub">The hash function makes a number from the key, the map mixes the bits of that number and puts the entry into a bucket. Entries of the same bucket form a chain. A search looks at that chain only. There are at least as many buckets as the capacity, so a chain mostly holds one or two entries; with a bad hash they grow long.</p>
+  <div class="card try">
+    <p class="cap"><b>TRY</b><span>Add entries, look one up, then change to the bad hash and look at the chain. The small print is the place of the entry in memory: it never changes.</span></p>
+    <div class="controls"><button class="btn pri" id="hAdd">Insert</button><button class="btn" id="hFind">Find</button><button class="btn" id="hMiss">Find(999)</button><button class="btn" id="hCut">Remove</button><button class="btn" id="hBad">Use the bad hash</button><button class="btn" id="hReset">Reset</button></div>
+    <div class="rows" id="hRows"></div>
+    <div class="out" id="hOut"></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What to keep to</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Reckon with the worst case</h3><p class="sub" style="margin:0">A search is O(1) on average, but O(n) when many keys fall into one bucket. Whoever can choose the keys from outside can bring that about on purpose. Where the time must be known for certain, use <a href="StaticFlatMap.html"><code>rt::StaticFlatMap</code></a>.</p></div></div>
+    <div class="step"><div><h3>Equal keys must have equal hashes</h3><p class="sub" style="margin:0">Give the hash the members that <code>operator==</code> compares, and no others. Otherwise a key you added is not found.</p></div></div>
+    <div class="step"><div><h3>Measure your own hash in a test</h3><p class="sub" style="margin:0">Fill the map with real keys and look at <code>GetLongestChain()</code>: it should stay below 10.</p></div></div>
+    <div class="step"><div><h3>Do not add or remove in a loop</h3><p class="sub" style="margin:0">Use <code>RemoveIf()</code> to remove. Changing the values is fine.</p></div></div>
+    <div class="step"><div><h3>One thread</h3><p class="sub" style="margin:0">When two threads use it, put a <a href="Mutex.html"><code>Mutex</code></a> beside it. Keep the lock also while you use the pointer from <code>Find()</code>.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which calls are safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Find</code>, <code>Contains</code></td><td class="mid">~</td><td>O(1) on average, O(n) at worst. Fine when the keys are yours and you measured the chain in a test.</td></tr>
+      <tr><td><code>Insert</code>, <code>InsertOrAssign</code>, <code>Emplace</code>, <code>Remove</code></td><td class="mid">~</td><td>The same time. Takes no memory, moves no other entry.</td></tr>
+      <tr><td><code>size</code>, <code>IsFull</code></td><td class="yes">✓</td><td>A single read.</td></tr>
+      <tr><td><code>RemoveIf</code>, <code>Clear</code>, <code>GetLongestChain</code>, a loop</td><td class="mid">~</td><td>O(capacity): looks at all buckets, even with few entries.</td></tr>
+      <tr><td><code>DynamicHashMap::StartUp</code></td><td class="no">✗</td><td>Takes heap memory: at start-up only.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why like this?</h2>
+  <p class="sub">Short reasons: why like this, why not another way.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why do entries never move?</h3><div class="why"><p>Many hash maps keep their entries close together in one array and may move another one when you remove. A pointer you hold then shows a different entry without a word. Here each entry stays where it was built; the price is 8 to 12 bytes per entry.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no ready hash for a struct?</h3><div class="why"><p>The padding bytes between the members have no fixed value: hashing the bytes could give two equal keys different results. You say which members count.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does it not grow?</h3><div class="why"><p>To grow is to take new memory and distribute all entries again: one long pause at some moment of the run. The capacity is known from the start, and <code>Insert()</code> says when it is used up.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no <code>map[key]</code>?</h3><div class="why"><p>It would add a missing key without a word. <code>Find()</code> says that it is missing with <code>nullptr</code>.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>One complete example</h2>
+  <p class="sub">The tracks of two radars are in one table; the key is a struct of the radar and the track number. A known track is updated, those not seen for long are removed.</p>
+  <div class="codehead"><span>StaticHashMapExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Tracks appear on a radar and get lost; each measurement finds its own track by ID.
+#include &lt;rt/container/StaticHashMap.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+struct TrackId
+{
+    std::uint8_t Radar{0};
+    std::uint16_t Number{0};
+
+    bool operator==(const TrackId&amp; other) const = default;
+};
+
+// A struct as key: the hash takes the members that operator== compares.
+struct TrackIdHash
+{
+    std::uint64_t operator()(const TrackId&amp; id) const { return rt::CombineHash(id.Radar, id.Number); }
+};
+
+struct Track
+{
+    int DistanceMeters{0};
+    int LastSeenMs{0};
+};
+
+using TrackMap = rt::StaticHashMap&lt;TrackId, Track, 4, TrackIdHash&gt;;
+
+void OnMeasurement(TrackMap&amp; tracks, TrackId id, int distanceMeters, int nowMs)
+{
+    if (Track* const track{tracks.Find(id)})
+    {
+        track-&gt;DistanceMeters = distanceMeters; // a known track: updated in place
+        track-&gt;LastSeenMs = nowMs;
+        return;
+    }
+    if (!tracks.Insert(id, {.DistanceMeters = distanceMeters, .LastSeenMs = nowMs}).IsOk())
+    {
+        std::printf("new track %d/%d: no room\n", id.Radar, id.Number);
+    }
+}
+
+int main()
+{
+    TrackMap tracks;
+    OnMeasurement(tracks, {.Radar = 1, .Number = 7}, 5200, 0);
+    OnMeasurement(tracks, {.Radar = 2, .Number = 7}, 900, 0); // same number, another radar: another track
+    OnMeasurement(tracks, {.Radar = 1, .Number = 8}, 3100, 0);
+    OnMeasurement(tracks, {.Radar = 1, .Number = 9}, 4400, 0);
+    OnMeasurement(tracks, {.Radar = 1, .Number = 10}, 7000, 100); // full
+
+    const Track* const target{tracks.Find({.Radar = 1, .Number = 7})}; // valid until the track is removed
+    OnMeasurement(tracks, {.Radar = 1, .Number = 7}, 5100, 200);
+
+    // Remove those not seen for 150 ms.
+    const std::size_t lostCount{tracks.RemoveIf([](TrackId, const Track&amp; track) { return track.LastSeenMs &lt; 50; })};
+    std::printf("lost: %zu, left: %zu\n", lostCount, tracks.size());
+
+    OnMeasurement(tracks, {.Radar = 1, .Number = 10}, 6900, 300); // there is room now
+    std::printf("target: %d m\n", target-&gt;DistanceMeters);
+    std::printf("track 2/7 still there: %s\n", tracks.Contains({.Radar = 2, .Number = 7}) ? "yes" : "no");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>new track 1/10: no room
+lost: 3, left: 1
+target: 5100 m
+track 2/7 still there: no</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> <code>target</code> was taken once. Three entries were removed and one was added meanwhile; the pointer still showed the same track. The fifth track did not get in the first time, and the <code>Status</code> said so.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · StaticHashMap · code: <code>Src/RtBase/include/rt/container/StaticHashMap.hpp</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: rt::StaticHashMap<int, …, 8>. The bucket is chosen as in StaticHashMap.hpp: MixHash(hash) & 7; a new entry goes to the front of its chain.
+(function () {
+  const CAPACITY = 8, MASK = (1n << 64n) - 1n;
+  let buckets, free, count, nextId, isBad, note, hit;
+  function mix(value) {
+    let v = BigInt(value);
+    v ^= v >> 30n; v = (v * 0xBF58476D1CE4E5B9n) & MASK;
+    v ^= v >> 27n; v = (v * 0x94D049BB133111EBn) & MASK;
+    return v ^ (v >> 31n);
+  }
+  function bucketOf(id) { return Number(mix(isBad ? 7 : id) & 7n); }
+  function insert(id) {
+    if (count === CAPACITY) { hit = -1; note = "Insert(" + id + ") → NoResources (full)"; return; }
+    hit = bucketOf(id); buckets[hit].unshift({ id: id, place: free.shift() }); ++count; note = "Insert(" + id + ") → Ok";
+  }
+  function find(id) {
+    hit = bucketOf(id); const at = buckets[hit].findIndex(function (entry) { return entry.id === id; });
+    const compared = at < 0 ? buckets[hit].length : at + 1;
+    note = "Find(" + id + ") → " + (at < 0 ? "nullptr" : "entry") + ", keys compared: " + compared;
+  }
+  function all() { return [].concat.apply([], buckets).sort(function (a, b) { return a.id - b.id; }); }
+  function oldest() { const list = all(); return list.length ? list[0].id : 0; }
+  function cut() {
+    if (count === 0) { hit = -1; note = "Remove → false (empty)"; return; }
+    const id = oldest(); hit = bucketOf(id);
+    const at = buckets[hit].findIndex(function (entry) { return entry.id === id; });
+    free.unshift(buckets[hit].splice(at, 1)[0].place); --count; note = "Remove(" + id + ") → true";
+  }
+  function add() { insert(nextId); if (note.endsWith("Ok")) { nextId += 100; } }
+  function reset(bad) {
+    isBad = bad; buckets = Array.from({ length: CAPACITY }, function () { return []; }); free = Array.from({ length: CAPACITY }, function (_, at) { return at; }); count = 0; nextId = 100;
+    for (let n = 0; n < 5; ++n) { add(); }
+    hit = -1; note = "five entries added" + (bad ? ", the hash is always 7" : "");
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    document.getElementById("hRows").innerHTML = buckets.map(function (chain, at) {
+      return '<div class="row' + (at === hit ? " hit" : "") + '"><span class="no">' + at + "</span>" + (chain.length ? chain.map(function (entry) { return '<span class="node">' + entry.id + " <small>[" + entry.place + "]</small></span>"; }).join("→") : '<span class="none">–</span>') + "</div>";
+    }).join("");
+    document.getElementById("hOut").innerHTML = row("last call", note) + row("size · GetCapacity", count + " · " + CAPACITY) + row("GetLongestChain", Math.max.apply(null, buckets.map(function (chain) { return chain.length; })));
+    document.getElementById("hBad").textContent = isBad ? "Back to the good hash" : "Use the bad hash";
+  }
+  function on(id, action) { document.getElementById(id).onclick = function () { action(); render(); }; }
+  on("hAdd", add); on("hFind", function () { find(oldest()); }); on("hMiss", function () { find(999); }); on("hCut", cut);
+  on("hBad", function () { reset(!isBad); }); on("hReset", function () { reset(false); });
+  reset(false); render();
+})();
+</script>
+</body>
+</html>

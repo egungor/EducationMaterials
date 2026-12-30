@@ -52,6 +52,7 @@
     StaticFlatMap: ["dom", '<path d="M3 5h6v4H3zM3 10h6v4H3zM3 15h6v4H3z" fill="currentColor" fill-opacity=".28"/><path d="M12 5h9v4h-9zM12 10h9v4h-9zM12 15h9v4h-9z"/>'],
     StaticVector: ["dom", '<path d="M3 7h10v10H3z" fill="currentColor" fill-opacity=".28" stroke="none"/><path d="M3 7h18v10H3zM8 7v10M13 7v10"/>'],
     StaticPriorityQueue: ["dom", '<path d="M12 6.5L6.5 12M12 6.5l5.5 5.5M6.5 14.5L4 18M6.5 14.5L9 18"/><circle cx="12" cy="5" r="2.5" fill="currentColor" fill-opacity=".28"/><circle cx="6.5" cy="13" r="2"/><circle cx="17.5" cy="13" r="2"/><circle cx="4" cy="19.5" r="1.6"/><circle cx="9.5" cy="19.5" r="1.6"/>'],
+    StaticHashMap: ["dom", '<rect x="3" y="4" width="5" height="4" rx="1" fill="currentColor" fill-opacity=".28"/><rect x="3" y="10" width="5" height="4" rx="1"/><rect x="3" y="16" width="5" height="4" rx="1" fill="currentColor" fill-opacity=".28"/><path d="M8 6h3M16 6h1.5M8 18h3"/><circle cx="13.5" cy="6" r="2.2"/><circle cx="19.5" cy="6" r="2"/><circle cx="13.5" cy="18" r="2.2"/>'],
     StaticQueue: ["dom", '<path d="M3 8h18M3 16h18M8 10.5v3M12 10.5v3M16 10.5v3"/>'],
     StaticList: ["dom", '<circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/><path d="M7.2 12h2.6M14.2 12h2.6"/>'],
     RingBuffer: ["dom", '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/>'],
