@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-31">
+<title>RtFramework · Modbus TCP</title>
+<link rel="alternate" hreflang="tr" href="../ModbusTcp.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">modbus<span>::</span>TcpMaster · TcpSlave<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · MODBUS</div>
+  <h1>Modbus,<br><span class="grad">over the network</span></h1>
+  <p class="lead"><code>rt::ext::modbus::TcpMaster</code> asks a PLC, a drive or a panel on the network; <code>TcpSlave</code> makes your program such a device. Both speak Modbus TCP or, if you wish, the RTU over TCP of serial-to-Ethernet converters.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="8">0</b><span>calls to read and write</span></div>
+    <div class="stat"><b data-count="2">0</b><span>formats: Modbus TCP, RTU over TCP</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use after <code>StartUp()</code></span></div>
+    <div class="stat"><b data-count="502">0</b><span>the port of Modbus TCP</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtExt/Modbus/</code>, tests: <code>Src/RtExt/Modbus/tests/</code>, CMake: <code>Rt::Ext::Modbus</code>. The tests run over connections within one machine. It has not been tried with a real device or converter, or on Windows, yet. For a serial line: <a href="ModbusRtuMaster.html">RtuMaster</a>, <a href="ModbusRtuSlave.html">RtuSlave</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">A Modbus TCP message is simple; the connection is the hard part. The device is switched off, cuts a connection that was idle, sends its answer late. Code written by hand often takes the late answer for the one to the next question.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ by hand</span><span>whose answer is it?</span></div>
+<pre class="hl">send(fd, question, 12, 0);
+int n = recv(fd, answer, 260, 0);
+// are n bytes a whole answer?
+// to this question or the one before?
+speed = answer[9] &lt;&lt; 8 | answer[10];</pre></div>
+    <div class="good"><div class="codehead"><span>✓ TcpMaster</span><span>the number decides</span></div>
+<pre class="hl">std::array&lt;std::uint16_t, 1&gt; speed{};
+const rt::Status status{
+    master.ReadInputRegisters(1, 0, speed)};
+// on an error speed keeps its value</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Ask a device</button><button>Be a device</button><button>Handle an error</button><button>RTU over TCP</button><button>Feed an Active Object</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/modbus/TcpMaster.h&gt;
+
+// A member or static. StartUp() only checks the settings; the device may be off.
+rt::ext::modbus::TcpMaster master;
+RT_TRY(master.StartUp({.RemoteEndpoint = {rt::os::Ipv4Address{192, 168, 1, 20}, rt::ext::modbus::TcpPort}}));
+
+// In an I/O thread. The first question connects; the connection then stays.
+std::array&lt;std::uint16_t, 4&gt; values{};
+RT_TRY(master.ReadHoldingRegisters(1, 0x006B, values));          // unit 1, four registers
+RT_TRY(master.WriteSingleRegister(1, 0x0010, 1500));</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/ext/modbus/TcpSlave.h&gt;
+
+// DriveData: the data behind the registers (ISlaveData), the same as for an RtuSlave.
+DriveData data;
+rt::ext::modbus::TcpSlave slave{data};                           // a member or static: about 3.5 KiB
+
+RT_TRY(slave.StartUp({.Thread = {.Name = "modbus", .Priority = rt::os::ThreadPriority::Normal()}}));
+RT_TRY(slave.Start());                                           // port 502, 8 masters at most
+// ...
+slave.RequestStop();
+slave.Join();</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Status status{master.WriteSingleRegister(1, 0x0010, 1500)};
+if (status.HasFailed())
+{
+    if (status.GetError() == rt::ext::modbus::Err::IllegalValue)
+    {
+        // The device got the question and refused it: nothing was written.
+    }
+    else
+    {
+        // Timeout, ConnectionClosed, ...: it may have been written. Read the value or,
+        // when twice is harmless, write again. The next call connects again if it has to.
+    }
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// A serial-to-Ethernet converter: behind it an RS-485 line with its devices (unit 1, 2, 3).
+RT_TRY(master.StartUp({.RemoteEndpoint = {rt::os::Ipv4Address{192, 168, 1, 50}, 4001},
+                       .Format = rt::ext::modbus::TcpFormat::RtuOverTcp}));
+
+RT_TRY(master.ReadHoldingRegisters(2, 0, values));               // device 2 on the line
+RT_TRY(master.WriteSingleRegister(rt::ext::modbus::Limits::Broadcast, 0x0010, 0));   // all of them; no answer</pre></div>
+    <div class="tab">
+<pre class="hl">// Asking means waiting: not in a handler of the Active Object, but in an I/O thread.
+void PollDrive(DriveControl&amp; control)                            // what the I/O thread does
+{
+    while (!stop.IsSet())
+    {
+        std::array&lt;std::uint16_t, 1&gt; speed{};
+        if (master.ReadInputRegisters(1, 0, speed).IsOk())
+        {
+            static_cast&lt;void&gt;(control.OnSpeed(speed[0]));        // Post(): goes as a message
+        }
+        rt::os::ThisThread::SleepFor(100_ms);
+    }
+}</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>Which answer belongs to which question?</h2>
+  <p class="sub">In Modbus TCP a header of seven bytes stands in front of the message; its first two are the number of the question, which the device sends back unchanged. The master takes only the answer that has its number.</p>
+  <div class="card try">
+    <p class="cap"><b>TRY</b> <span>The master has asked question 2: unit 0x11, one holding register. The bytes from the device (hex):</span></p>
+    <div class="fields"><label>bytes that arrived<input id="tBytes" spellcheck="false"></label></div>
+    <div class="controls" id="tCases"></div>
+    <div id="tOut"></div>
+  </div>
+  <h3 style="margin-top:22px">What does the master do with a question?</h3>
+  <div class="steps">
+    <div class="step"><div><h3>Look at the connection</h3><p class="sub" style="margin:0">When there is none, or the device has closed it meanwhile, it connects again. If that fails, the question is not sent and <code>FailedConnects</code> goes up.</p></div></div>
+    <div class="step"><div><h3>Send the question once</h3><p class="sub" style="margin:0">A question that was sent is not repeated by itself: the device may have carried out a write whose answer got lost.</p></div></div>
+    <div class="step"><div><h3>Wait for the answer</h3><p class="sub" style="margin:0">At most <code>ResponseTimeout</code>. Answers to earlier questions are counted (<code>LateAnswers</code>) and passed over.</p></div></div>
+    <div class="step"><div><h3>Check, then hand over</h3><p class="sub" style="margin:0">When the answer does not hold as many values as were asked for, the call returns <code>ProtocolError</code>. After an error your values are unchanged.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">The two formats</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Subject</th><th>Modbus TCP</th><th>RTU over TCP</th></tr></thead>
+    <tbody>
+      <tr><td>Message</td><td>header (number, length, unit) + message</td><td>unit + message + CRC: the bytes of a serial line</td></tr>
+      <tr><td>A late answer</td><td>known by its number, the connection stays</td><td>cannot be told: the connection is closed after a timeout</td></tr>
+      <tr><td>Unit 0</td><td>a unit like the others, answers</td><td>a broadcast: all do it, none answers</td></tr>
+      <tr><td>Question to another unit (slave)</td><td>refused with <code>GatewayUnavailable</code></td><td>not answered: it is for another device of the line</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What to keep to</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Only in a closed network</h3><p class="sub" style="margin:0">Modbus has neither encryption nor a check of who asks. Whoever reaches the port can write the registers. If you can, give <code>LocalEndpoint</code> only the address of the device network.</p></div></div>
+    <div class="step"><div><h3>Use the master in an I/O thread</h3><p class="sub" style="margin:0">A call can take <code>ConnectTimeout</code> + <code>ResponseTimeout</code>. Devices that must not wait for each other need a master and a thread each.</p></div></div>
+    <div class="step"><div><h3>Take the unit from the manual</h3><p class="sub" style="margin:0">Most devices with a network socket of their own answer any unit, some only 1 or 255. Behind a gateway the unit is the address on the line.</p></div></div>
+    <div class="step"><div><h3>Keep the slave's data functions short</h3><p class="sub" style="margin:0">They all run in the slave's one thread; while one runs, all masters wait. For values of other threads use <code>rt::LatestValue</code> or a lock.</p></div></div>
+    <div class="step"><div><h3>Port 502 may need a permission</h3><p class="sub" style="margin:0">Linux lets only a privileged program listen below 1024. Check the error of <code>StartUp()</code> or choose another port.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe in an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>TcpMaster::Read…()</code>, <code>Write…()</code></td><td class="no">✗</td><td>Waits for the connection and for the answer. The settings limit the time.</td></tr>
+      <tr><td><code>TcpMaster::GetCounters()</code></td><td class="yes">✓</td><td>Only reads; but in the thread that asks.</td></tr>
+      <tr><td><code>TcpSlave::StartUp()</code>, <code>Start()</code>, <code>Join()</code></td><td class="no">✗</td><td>Allocate, create the thread, wait: for startup and shutdown.</td></tr>
+      <tr><td><code>TcpSlave::GetCounters()</code>, <code>GetMasterCount()</code></td><td class="yes">✓</td><td>Read atomic values; any thread.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why like this?</h2>
+  <p class="sub">Short reasons: why this way and not another.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why has the master no thread of its own?</h3><div class="why"><p>A question and its answer are a pair: when the call returns, you have the value. With a thread the answers would come somewhere else, and the program would have to keep track of which belongs to what.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the slave have one?</h3><div class="why"><p>Several masters can come and go at the same time. The thread that waits for all of them exists already, in <code>rt::core::TcpServer</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is <code>StartUp()</code> Ok with the device off?</h3><div class="why"><p>So that the start of the program does not depend on the order in which devices are switched on. The first question shows that it is missing; once it is there, all goes on by itself.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a question not repeated by itself?</h3><div class="why"><p>Reading twice is harmless; writing "one step further" twice is not. Only the project knows which is which.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the slave answer every unit?</h3><div class="why"><p>The IP address already says who is asked, and masters send different values: 0, 1, 255. Give a <code>UnitId</code> if you want only one.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why do damaged bytes end the connection?</h3><div class="why"><p>TCP loses no bytes. When the header does not fit, the two sides do not agree on where a message begins; a new connection starts afresh.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>One example from start to end</h2>
+  <p class="sub">The drive is a <code>TcpSlave</code>, the side that asks a <code>TcpMaster</code> in the same program. Two good questions, a refusal, then the drive goes off.</p>
+  <div class="codehead"><span>ModbusTcpExample.cpp</span><span>a whole program: it compiles and runs</span></div>
+<pre class="hl">// A motor drive becomes a Modbus TCP device on the network: its speed is read, its target written. The side
+// that asks is a TcpMaster in the same program; in reality they are two machines and the port is 502.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/core/LogLevel.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/modbus/TcpMaster.h&gt;
+#include &lt;rt/ext/modbus/TcpSlave.h&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+namespace modbus = rt::ext::modbus;
+
+constexpr std::uint8_t Unit{1}; // for a device on its own often 1 or 255
+
+// The drive's registers: input register 0 is the measured speed, holding register 0 the target.
+class DriveData final : public modbus::ISlaveData
+{
+public:
+    rt::Status ReadInputRegisters(std::uint16_t address, rt::Span&lt;std::uint16_t&gt; values) override
+    {
+        if (address != 0 || values.size() != 1)
+        {
+            return modbus::Err::IllegalAddress;
+        }
+        values[0] = target; // in a real drive the value from the encoder
+        return {};
+    }
+
+    rt::Status WriteRegisters(std::uint16_t address, rt::Span&lt;const std::uint16_t&gt; values) override
+    {
+        if (address != 0 || values.size() != 1)
+        {
+            return modbus::Err::IllegalAddress;
+        }
+        if (values[0] &gt; MaxSpeed)
+        {
+            return modbus::Err::IllegalValue; // check first, then change
+        }
+        target = values[0];
+        return {};
+    }
+
+private:
+    static constexpr std::uint16_t MaxSpeed{3000};
+    std::uint16_t target{0}; // only the slave's thread uses it
+};
+
+int main()
+{
+    static rt::core::Logger logger; // keeps the connection lines out of this example's output: Error only
+    if (logger.StartUp({.Level = rt::core::LogLevel::Error}).HasFailed())
+    {
+        return 1;
+    }
+
+    // The drive. Port 0: the system picks a free one. The object has a few kilobytes: not for the stack.
+    static DriveData data;
+    static modbus::TcpSlave slave{data};
+    if (slave
+            .StartUp({.Thread = {.Name = "modbus", .Priority = rt::os::ThreadPriority::Normal()},
+                      .LocalEndpoint = {rt::os::Ipv4Address::Loopback(), 0}})
+            .HasFailed() ||
+        slave.Start().HasFailed())
+    {
+        return 1;
+    }
+
+    // The side that asks. StartUp() does not connect; the first question does.
+    static modbus::TcpMaster master;
+    if (master.StartUp({.RemoteEndpoint = slave.GetLocalEndpoint(), .ResponseTimeout = 5_s}).HasFailed())
+    {
+        return 1;
+    }
+    std::printf("connected: %d\n", master.IsConnected() ? 1 : 0);
+
+    std::array&lt;std::uint16_t, 1&gt; speed{};
+    const rt::Status written{master.WriteSingleRegister(Unit, 0, 1500)};
+    const rt::Status measured{master.ReadInputRegisters(Unit, 0, speed)};
+    std::printf("target written: %d, speed read: %d\n", written.IsOk() ? 1 : 0, measured.IsOk() ? 1 : 0);
+    std::printf("speed: %u, connected: %d\n", unsigned{speed[0]}, master.IsConnected() ? 1 : 0);
+
+    // The drive refuses: the master sees the reason that DriveData gave.
+    const rt::Status tooFast{master.WriteSingleRegister(Unit, 0, 9000)};
+    std::printf("9000: %s\n",
+                tooFast.HasFailed() &amp;&amp; tooFast.GetError() == modbus::Err::IllegalValue ? "IllegalValue" : "?");
+
+    // The drive goes off. The question returns an error, the program goes on; when the drive is back, the next
+    // question connects again.
+    slave.RequestStop();
+    slave.Join();
+    const rt::Status away{master.ReadInputRegisters(Unit, 0, speed)};
+    std::printf("drive off: %s, speed still %u\n", away.HasFailed() ? "error" : "?", unsigned{speed[0]});
+
+    const modbus::TcpSlaveCounters served{slave.GetCounters()};
+    std::printf("questions %u, refusals %u\n", served.Questions, served.Refusals);
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>connected: 0
+target written: 1, speed read: 1
+speed: 1500, connected: 1
+9000: IllegalValue
+drive off: error, speed still 1500
+questions 3, refusals 1</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> After <code>StartUp()</code> there is no connection yet; the first write made it. <code>DriveData</code> refused the value 9000 and the master got that reason. When the drive was off, the call returned an error and <code>speed</code> kept its last good value.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Modbus TCP · code: <code>Src/RtExt/Modbus/include/rt/ext/modbus/TcpMaster.h</code>, <code>TcpSlave.h</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: what the master makes of the bytes that arrive; the same rules as TcpFrame.cpp and TcpMaster.cpp (Modbus TCP).
+(function () {
+  const NUMBER = 2, UNIT = 0x11, el = function (id) { return document.getElementById(id); };
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function hex(bytes) { return bytes.map(function (value) { return value.toString(16).toUpperCase().padStart(2, "0"); }).join(" "); }
+  const REASONS = { 1: "IllegalFunction", 2: "IllegalAddress", 3: "IllegalValue", 4: "DeviceFailure", 5: "Acknowledged", 6: "DeviceBusy", 8: "MemoryParityError", 10: "GatewayUnavailable", 11: "GatewayNoAnswer" };
+  function judge(frame) {
+    const pdu = frame.slice(7);
+    if (frame[6] !== UNIT) { return "ProtocolError: the answer of another unit"; }
+    if (pdu[0] === 0x83 && pdu.length === 2) { return "the device refused: Err::" + (REASONS[pdu[1]] || "UnknownException"); }
+    if (pdu[0] !== 3 || pdu.length !== 4 || pdu[1] !== 2) { return "ProtocolError: the answer does not fit the question"; }
+    return "Ok, value " + (pdu[2] << 8 | pdu[3]);
+  }
+  function render() {
+    let rest = (el("tBytes").value.match(/[0-9a-fA-F]{1,2}/g) || []).map(function (text) { return parseInt(text, 16); });
+    let html = "", result = "";
+    while (!result) {
+      if (rest.length < 6) { result = "Timeout: no whole answer came, the connection stays"; break; }
+      const count = rest[4] << 8 | rest[5];
+      if (rest[2] !== 0 || rest[3] !== 0 || count < 2 || count > 254) {
+        result = "ProtocolError: this is no Modbus, the connection is closed"; break;
+      }
+      if (rest.length < 6 + count) { result = "Timeout: no whole answer came, the connection stays"; break; }
+      const frame = rest.slice(0, 6 + count), number = frame[0] << 8 | frame[1];
+      rest = rest.slice(6 + count);
+      html += row("answer · number " + number, hex(frame.slice(0, 7)) + " · " + hex(frame.slice(7)) +
+        (number === NUMBER ? "" : "<br>→ to an earlier question: passed over, LateAnswers + 1"));
+      if (number === NUMBER) { result = judge(frame); }
+    }
+    el("tOut").innerHTML = html + row("the call returns", result);
+  }
+  const good = [0, 2, 0, 0, 0, 5, 0x11, 3, 2, 0x05, 0xDC], late = [0, 1, 0, 0, 0, 5, 0x11, 3, 2, 0, 9];
+  [["the answer", good],
+   ["a late one + the answer", late.concat(good)],
+   ["only a late one", late],
+   ["a refusal", [0, 2, 0, 0, 0, 3, 0x11, 0x83, 2]],
+   ["another unit", [0, 2, 0, 0, 0, 5, 0x12, 3, 2, 0x05, 0xDC]],
+   ["half an answer", good.slice(0, 9)],
+   ["no Modbus (\"HTTP/1\")", [0x48, 0x54, 0x54, 0x50, 0x2F, 0x31]]].forEach(function (item, index) {
+    const button = document.createElement("button");
+    button.className = "btn"; button.textContent = item[0];
+    button.onclick = function () { el("tBytes").value = hex(item[1]); render(); };
+    el("tCases").appendChild(button);
+    if (index === 1) { button.onclick(); }
+  });
+  el("tBytes").oninput = render;
+})();
+</script>
+</body>
+</html>

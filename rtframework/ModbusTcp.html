@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-31">
+<title>RtFramework · Modbus TCP</title>
+<link rel="alternate" hreflang="en" href="en/ModbusTcp.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">modbus<span>::</span>TcpMaster · TcpSlave<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT · MODBUS</div>
+  <h1>Modbus,<br><span class="grad">network üzerinden</span></h1>
+  <p class="lead"><code>rt::ext::modbus::TcpMaster</code> network'teki bir PLC'ye, sürücüye ya da panele sorar; <code>TcpSlave</code> programının kendisini böyle bir cihaz yapar. İkisi de Modbus TCP konuşur, istenirse seri-Ethernet dönüştürücülerin kullandığı RTU over TCP'yi.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="8">0</b><span>okuma ve yazma çağrısı</span></div>
+    <div class="stat"><b data-count="2">0</b><span>format: Modbus TCP, RTU over TCP</span></div>
+    <div class="stat"><b data-count="0">0</b><span><code>StartUp()</code>'tan sonra heap</span></div>
+    <div class="stat"><b data-count="502">0</b><span>Modbus TCP'nin port'u</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtExt/Modbus/</code>, testler: <code>Src/RtExt/Modbus/tests/</code>, CMake: <code>Rt::Ext::Modbus</code>. Testler aynı makinedeki connection'lar üzerinden çalışır. Gerçek bir cihazla ya da dönüştürücüyle ve Windows'ta henüz denenmedi. Seri hat için: <a href="ModbusRtuMaster.html">RtuMaster</a>, <a href="ModbusRtuSlave.html">RtuSlave</a>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Modbus TCP mesajı basittir; zor olan connection'dır. Cihaz kapanır, boşta kalan connection'ı keser, cevabı geç yollar. Elle yazılan kodda geç gelen cevap çoğu zaman bir sonraki sorununki sanılır.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ elle</span><span>gelen, sorunun cevabı mı?</span></div>
+<pre class="hl">send(fd, question, 12, 0);
+int n = recv(fd, answer, 260, 0);
+// n byte bütün bir cevap mı?
+// bu sorunun mu, öncekinin mi?
+speed = answer[9] &lt;&lt; 8 | answer[10];</pre></div>
+    <div class="good"><div class="codehead"><span>✓ TcpMaster</span><span>numarası tutan alınır</span></div>
+<pre class="hl">std::array&lt;std::uint16_t, 1&gt; speed{};
+const rt::Status status{
+    master.ReadInputRegisters(1, 0, speed)};
+// hata: speed eski değerinde kalır</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Cihaza sor</button><button>Cihaz ol</button><button>Hatayı ele al</button><button>RTU over TCP</button><button>Active Object'e ver</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/modbus/TcpMaster.h&gt;
+
+// Üye ya da static. StartUp() yalnızca ayarları kontrol eder; cihaz kapalı olabilir.
+rt::ext::modbus::TcpMaster master;
+RT_TRY(master.StartUp({.RemoteEndpoint = {rt::os::Ipv4Address{192, 168, 1, 20}, rt::ext::modbus::TcpPort}}));
+
+// Bir I/O thread'inde. İlk soru bağlanır, connection sonra açık kalır.
+std::array&lt;std::uint16_t, 4&gt; values{};
+RT_TRY(master.ReadHoldingRegisters(1, 0x006B, values));          // unit 1, dört register
+RT_TRY(master.WriteSingleRegister(1, 0x0010, 1500));</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/ext/modbus/TcpSlave.h&gt;
+
+// DriveData: register'ların arkasındaki veri (ISlaveData), RtuSlave'deki ile aynı.
+DriveData data;
+rt::ext::modbus::TcpSlave slave{data};                           // üye ya da static: yaklaşık 3,5 KiB
+
+RT_TRY(slave.StartUp({.Thread = {.Name = "modbus", .Priority = rt::os::ThreadPriority::Normal()}}));
+RT_TRY(slave.Start());                                           // port 502, en çok 8 master
+// ...
+slave.RequestStop();
+slave.Join();</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Status status{master.WriteSingleRegister(1, 0x0010, 1500)};
+if (status.HasFailed())
+{
+    if (status.GetError() == rt::ext::modbus::Err::IllegalValue)
+    {
+        // Cihaz soruyu aldı ve reddetti: değer yazılmadı.
+    }
+    else
+    {
+        // Timeout, ConnectionClosed, ...: yazılmış da olabilir. Değeri oku ya da,
+        // iki kez yazmak zararsızsa, yeniden yaz. Sonraki çağrı gerekirse yeniden bağlanır.
+    }
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Seri-Ethernet dönüştürücü: arkasında bir RS-485 hattı ve cihazları (unit 1, 2, 3).
+RT_TRY(master.StartUp({.RemoteEndpoint = {rt::os::Ipv4Address{192, 168, 1, 50}, 4001},
+                       .Format = rt::ext::modbus::TcpFormat::RtuOverTcp}));
+
+RT_TRY(master.ReadHoldingRegisters(2, 0, values));               // hattaki 2 numaralı cihaz
+RT_TRY(master.WriteSingleRegister(rt::ext::modbus::Limits::Broadcast, 0x0010, 0));   // hepsi; cevap yok</pre></div>
+    <div class="tab">
+<pre class="hl">// Sormak beklemektir: Active Object'in handler'ında değil, ayrı bir I/O thread'inde yap.
+void PollDrive(DriveControl&amp; control)                            // I/O thread'inin işi
+{
+    while (!stop.IsSet())
+    {
+        std::array&lt;std::uint16_t, 1&gt; speed{};
+        if (master.ReadInputRegisters(1, 0, speed).IsOk())
+        {
+            static_cast&lt;void&gt;(control.OnSpeed(speed[0]));        // Post(): message olarak gider
+        }
+        rt::os::ThisThread::SleepFor(100_ms);
+    }
+}</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Hangi cevap hangi sorunun?</h2>
+  <p class="sub">Modbus TCP'de mesajın önünde yedi byte'lık bir header vardır; ilk iki byte'ı sorunun numarasıdır ve cihaz onu aynen geri yollar. Master yalnızca kendi numarasını taşıyan cevabı alır.</p>
+  <div class="card try">
+    <p class="cap"><b>DENE</b> <span>Master 2 numaralı soruyu sordu: unit 0x11, bir holding register. Cihazdan gelen byte'lar (hex):</span></p>
+    <div class="fields"><label>gelen byte'lar<input id="tBytes" spellcheck="false"></label></div>
+    <div class="controls" id="tCases"></div>
+    <div id="tOut"></div>
+  </div>
+  <h3 style="margin-top:22px">Master bir soruda ne yapar?</h3>
+  <div class="steps">
+    <div class="step"><div><h3>Connection'a bak</h3><p class="sub" style="margin:0">Yoksa ya da cihaz bu arada kapattıysa yeniden bağlanır. Bağlanamazsa soru gönderilmez ve <code>FailedConnects</code> artar.</p></div></div>
+    <div class="step"><div><h3>Soruyu bir kez gönder</h3><p class="sub" style="margin:0">Gönderilen soru kendiliğinden tekrarlanmaz: cihaz yazmayı yapmış, yalnızca cevabı kaybolmuş olabilir.</p></div></div>
+    <div class="step"><div><h3>Cevabı bekle</h3><p class="sub" style="margin:0">En çok <code>ResponseTimeout</code>. Eski sorulara gelen cevaplar sayılır (<code>LateAnswers</code>) ve geçilir.</p></div></div>
+    <div class="step"><div><h3>Kontrol et, sonra yaz</h3><p class="sub" style="margin:0">Cevap sorulan sayıda değer taşımıyorsa <code>ProtocolError</code> döner. Hatada değerlerin değişmez.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">İki format</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Konu</th><th>Modbus TCP</th><th>RTU over TCP</th></tr></thead>
+    <tbody>
+      <tr><td>Mesaj</td><td>header (numara, uzunluk, unit) + mesaj</td><td>unit + mesaj + CRC: seri hattaki byte'lar</td></tr>
+      <tr><td>Geç gelen cevap</td><td>numarasından tanınır, connection kalır</td><td>tanınamaz: timeout'tan sonra connection kapatılır</td></tr>
+      <tr><td>Unit 0</td><td>sıradan bir unit, cevap verir</td><td>broadcast: hepsi yapar, cevap yok</td></tr>
+      <tr><td>Başka unit'e gelen soru (slave)</td><td><code>GatewayUnavailable</code> ile reddedilir</td><td>cevaplanmaz: hattaki başka bir cihaz içindir</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Yalnızca kapalı network'te kullan</h3><p class="sub" style="margin:0">Modbus'ta şifre de kimlik kontrolü de yoktur. Port'a ulaşan herkes register'ları yazabilir. Mümkünse <code>LocalEndpoint</code>'i yalnızca cihaz network'ünün adresine ver.</p></div></div>
+    <div class="step"><div><h3>Master'ı I/O thread'inde kullan</h3><p class="sub" style="margin:0">Bir çağrı <code>ConnectTimeout</code> + <code>ResponseTimeout</code> kadar sürebilir. Birbirini bekletmemesi gereken her cihaz için ayrı master ve ayrı thread.</p></div></div>
+    <div class="step"><div><h3>Unit'i kitapçıktan al</h3><p class="sub" style="margin:0">Kendi network soketi olan cihazların çoğu her unit'e cevap verir; bazıları yalnızca 1'e ya da 255'e. Gateway'in arkasında unit, hattaki adrestir.</p></div></div>
+    <div class="step"><div><h3>Slave'de veri fonksiyonları kısa olsun</h3><p class="sub" style="margin:0">Hepsi slave'in tek thread'inde çalışır; biri sürerken bütün master'lar bekler. Başka thread'lerin değerleri için <code>rt::LatestValue</code> ya da bir lock kullan.</p></div></div>
+    <div class="step"><div><h3>Port 502 izin isteyebilir</h3><p class="sub" style="margin:0">Linux 1024'ün altındaki port'ları yalnızca yetkili programa açar. <code>StartUp()</code>'ın hatasını kontrol et ya da başka bir port seç.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>TcpMaster::Read…()</code>, <code>Write…()</code></td><td class="no">✗</td><td>Connection'ı ve cevabı bekler. Süresi ayarlarla sınırlıdır.</td></tr>
+      <tr><td><code>TcpMaster::GetCounters()</code></td><td class="yes">✓</td><td>Yalnızca okur; ama soran thread'den.</td></tr>
+      <tr><td><code>TcpSlave::StartUp()</code>, <code>Start()</code>, <code>Join()</code></td><td class="no">✗</td><td>Bellek ayırır, thread yaratır, bekler: startup ve kapanış için.</td></tr>
+      <tr><td><code>TcpSlave::GetCounters()</code>, <code>GetMasterCount()</code></td><td class="yes">✓</td><td>Atomic değerleri okur; her thread'den.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Master'ın neden kendi thread'i yok?</h3><div class="why"><p>Soru ve cevap bir çifttir: çağrı döndüğünde değer elindedir. Thread'i olsaydı cevaplar ayrı bir yerden gelir, hangisinin hangi soruya ait olduğunu program tutardı.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Slave'in neden thread'i var?</h3><div class="why"><p>Birden çok master aynı anda bağlanabilir ve kopabilir. Bunların hepsini bekleyen thread zaten <code>rt::core::TcpServer</code>'da vardır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Cihaz kapalıyken <code>StartUp()</code> neden Ok?</h3><div class="why"><p>Programın açılışı, cihazların açılış sırasına bağlı olmasın diye. Cihazın yokluğu ilk soruda görülür, gelince iş kendiliğinden başlar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Soru neden kendiliğinden tekrarlanmıyor?</h3><div class="why"><p>Okumayı tekrarlamak zararsızdır, "sayacı bir artır" yazmasını tekrarlamak değildir. Hangisinin zararsız olduğunu yalnızca proje bilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Slave neden her unit'e cevap veriyor?</h3><div class="why"><p>Kimin sorulduğunu IP adresi zaten söyler ve master'lar farklı değerler gönderir: 0, 1, 255. Yalnızca birini istersen <code>UnitId</code> ver.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Bozuk byte'larda connection neden kapanıyor?</h3><div class="why"><p>TCP byte kaybetmez. Header tutmuyorsa iki taraf mesajın nerede başladığında anlaşamıyordur; yeni bir connection bunu baştan kurar.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Sürücü bir <code>TcpSlave</code>, soran taraf aynı programdaki <code>TcpMaster</code>'dır. İki geçerli soru, bir ret, sonra sürücü kapanır.</p>
+  <div class="codehead"><span>ModbusTcpExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir motor sürücüsü network'te Modbus TCP cihazı olur: hızı okunur, hedefi yazılır. Soran taraf aynı
+// programdaki bir TcpMaster'dır; gerçekte ikisi ayrı makinelerdedir ve port 502'dir.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/core/LogLevel.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/modbus/TcpMaster.h&gt;
+#include &lt;rt/ext/modbus/TcpSlave.h&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+namespace modbus = rt::ext::modbus;
+
+constexpr std::uint8_t Unit{1}; // tek başına bir cihazda çoğu zaman 1 ya da 255
+
+// Sürücünün register'ları: input register 0 ölçülen hız, holding register 0 hedef hız.
+class DriveData final : public modbus::ISlaveData
+{
+public:
+    rt::Status ReadInputRegisters(std::uint16_t address, rt::Span&lt;std::uint16_t&gt; values) override
+    {
+        if (address != 0 || values.size() != 1)
+        {
+            return modbus::Err::IllegalAddress;
+        }
+        values[0] = target; // gerçek bir sürücüde encoder'dan gelen değer
+        return {};
+    }
+
+    rt::Status WriteRegisters(std::uint16_t address, rt::Span&lt;const std::uint16_t&gt; values) override
+    {
+        if (address != 0 || values.size() != 1)
+        {
+            return modbus::Err::IllegalAddress;
+        }
+        if (values[0] &gt; MaxSpeed)
+        {
+            return modbus::Err::IllegalValue; // önce kontrol, sonra değişiklik
+        }
+        target = values[0];
+        return {};
+    }
+
+private:
+    static constexpr std::uint16_t MaxSpeed{3000};
+    std::uint16_t target{0}; // yalnızca slave'in thread'i kullanır
+};
+
+int main()
+{
+    static rt::core::Logger logger; // connection satırları örneğin çıktısına karışmasın: yalnızca Error
+    if (logger.StartUp({.Level = rt::core::LogLevel::Error}).HasFailed())
+    {
+        return 1;
+    }
+
+    // Sürücü. Port 0: sistem boş bir port seçer. Nesne birkaç kilobyte'tır: stack'e konmaz.
+    static DriveData data;
+    static modbus::TcpSlave slave{data};
+    if (slave
+            .StartUp({.Thread = {.Name = "modbus", .Priority = rt::os::ThreadPriority::Normal()},
+                      .LocalEndpoint = {rt::os::Ipv4Address::Loopback(), 0}})
+            .HasFailed() ||
+        slave.Start().HasFailed())
+    {
+        return 1;
+    }
+
+    // Soran taraf. StartUp() bağlanmaz; ilk soru bağlanır.
+    static modbus::TcpMaster master;
+    if (master.StartUp({.RemoteEndpoint = slave.GetLocalEndpoint(), .ResponseTimeout = 5_s}).HasFailed())
+    {
+        return 1;
+    }
+    std::printf("bağlı: %d\n", master.IsConnected() ? 1 : 0);
+
+    std::array&lt;std::uint16_t, 1&gt; speed{};
+    const rt::Status written{master.WriteSingleRegister(Unit, 0, 1500)};
+    const rt::Status measured{master.ReadInputRegisters(Unit, 0, speed)};
+    std::printf("hedef yazıldı: %d, hız okundu: %d\n", written.IsOk() ? 1 : 0, measured.IsOk() ? 1 : 0);
+    std::printf("hız: %u, bağlı: %d\n", unsigned{speed[0]}, master.IsConnected() ? 1 : 0);
+
+    // Sürücü reddeder: master, DriveData'nın verdiği nedeni görür.
+    const rt::Status tooFast{master.WriteSingleRegister(Unit, 0, 9000)};
+    std::printf("9000: %s\n",
+                tooFast.HasFailed() &amp;&amp; tooFast.GetError() == modbus::Err::IllegalValue ? "IllegalValue" : "?");
+
+    // Sürücü kapanır. Soru bir hata döndürür, program sürer; sürücü geri gelince sonraki soru yeniden bağlanır.
+    slave.RequestStop();
+    slave.Join();
+    const rt::Status away{master.ReadInputRegisters(Unit, 0, speed)};
+    std::printf("sürücü kapalı: %s, hız hâlâ %u\n", away.HasFailed() ? "hata" : "?", unsigned{speed[0]});
+
+    const modbus::TcpSlaveCounters served{slave.GetCounters()};
+    std::printf("soru %u, ret %u\n", served.Questions, served.Refusals);
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>bağlı: 0
+hedef yazıldı: 1, hız okundu: 1
+hız: 1500, bağlı: 1
+9000: IllegalValue
+sürücü kapalı: hata, hız hâlâ 1500
+soru 3, ret 1</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>StartUp()</code>'tan sonra henüz connection yok; ilk yazma bağlandı. 9000 değerini <code>DriveData</code> reddetti ve master o nedeni aldı. Sürücü kapanınca çağrı hata döndürdü, <code>speed</code> son iyi değerinde kaldı.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Modbus TCP · kod: <code>Src/RtExt/Modbus/include/rt/ext/modbus/TcpMaster.h</code>, <code>TcpSlave.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: master'ın gelen byte'lardan ne çıkardığı; TcpFrame.cpp ve TcpMaster.cpp ile aynı kurallar (Modbus TCP).
+(function () {
+  const NUMBER = 2, UNIT = 0x11, el = function (id) { return document.getElementById(id); };
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function hex(bytes) { return bytes.map(function (value) { return value.toString(16).toUpperCase().padStart(2, "0"); }).join(" "); }
+  const REASONS = { 1: "IllegalFunction", 2: "IllegalAddress", 3: "IllegalValue", 4: "DeviceFailure", 5: "Acknowledged", 6: "DeviceBusy", 8: "MemoryParityError", 10: "GatewayUnavailable", 11: "GatewayNoAnswer" };
+  function judge(frame) {
+    const pdu = frame.slice(7);
+    if (frame[6] !== UNIT) { return "ProtocolError: başka bir unit'in cevabı"; }
+    if (pdu[0] === 0x83 && pdu.length === 2) { return "cihaz reddetti: Err::" + (REASONS[pdu[1]] || "UnknownException"); }
+    if (pdu[0] !== 3 || pdu.length !== 4 || pdu[1] !== 2) { return "ProtocolError: cevap soruya uymuyor"; }
+    return "Ok, değer " + (pdu[2] << 8 | pdu[3]);
+  }
+  function render() {
+    let rest = (el("tBytes").value.match(/[0-9a-fA-F]{1,2}/g) || []).map(function (text) { return parseInt(text, 16); });
+    let html = "", result = "";
+    while (!result) {
+      if (rest.length < 6) { result = "Timeout: bütün bir cevap gelmedi, connection kalır"; break; }
+      const count = rest[4] << 8 | rest[5];
+      if (rest[2] !== 0 || rest[3] !== 0 || count < 2 || count > 254) {
+        result = "ProtocolError: bu Modbus değil, connection kapatılır"; break;
+      }
+      if (rest.length < 6 + count) { result = "Timeout: bütün bir cevap gelmedi, connection kalır"; break; }
+      const frame = rest.slice(0, 6 + count), number = frame[0] << 8 | frame[1];
+      rest = rest.slice(6 + count);
+      html += row("cevap · numara " + number, hex(frame.slice(0, 7)) + " · " + hex(frame.slice(7)) +
+        (number === NUMBER ? "" : "<br>→ eski bir sorunun: geçildi, LateAnswers + 1"));
+      if (number === NUMBER) { result = judge(frame); }
+    }
+    el("tOut").innerHTML = html + row("çağrı döndürür", result);
+  }
+  const good = [0, 2, 0, 0, 0, 5, 0x11, 3, 2, 0x05, 0xDC], late = [0, 1, 0, 0, 0, 5, 0x11, 3, 2, 0, 9];
+  [["cevap", good],
+   ["geç gelen + cevap", late.concat(good)],
+   ["yalnızca geç gelen", late],
+   ["ret", [0, 2, 0, 0, 0, 3, 0x11, 0x83, 2]],
+   ["başka unit", [0, 2, 0, 0, 0, 5, 0x12, 3, 2, 0x05, 0xDC]],
+   ["yarım cevap", good.slice(0, 9)],
+   ["Modbus değil (\"HTTP/1\")", [0x48, 0x54, 0x54, 0x50, 0x2F, 0x31]]].forEach(function (item, index) {
+    const button = document.createElement("button");
+    button.className = "btn"; button.textContent = item[0];
+    button.onclick = function () { el("tBytes").value = hex(item[1]); render(); };
+    el("tCases").appendChild(button);
+    if (index === 1) { button.onclick(); }
+  });
+  el("tBytes").oninput = render;
+})();
+</script>
+</body>
+</html>
