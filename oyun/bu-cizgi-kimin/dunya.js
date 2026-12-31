@@ -5,16 +5,17 @@ const Dunya = (() => {
   const DT = 1 / 60, G = 2300, ZIP = -830, HIZ = 310, EN = 44, BOY = 112, Y2 = EN / 2;
   const SILGI = 1.25, CIZIK = 140, SAPKA_YOL = 460, ARI = 104;
   const HAVA = { mantar: -1260, muzX: 1190, muzY: -730 };
+  const TUR = {};                                    // sonradan eklenen nesne türleri (tur.js): kur, adim, kat, tek, et, yap, temas, kon
   const arasi = (v, a, b) => Math.max(a, Math.min(b, v));
   const yakin = (a, b, d) => Math.abs(a - b) <= d;
 
   function olustur(b, kim, guc = {}, bulunan = []) {
     const S = {
-      kim, guc: { ...guc }, t: 0, ev: [], ciz: [], cizNo: 0, mur: 2, renk: 'm', esya: b.esya.map((_, i) => !!bulunan[i]),
+      kim, guc: { ...guc }, t: 0, yuk: -1, boc: -1, ev: [], ciz: [], cizNo: 0, mur: 2, renk: 'm', esya: b.esya.map((_, i) => !!bulunan[i]),
       sapka: null, dus: 0, dusX: -1e9, bitti: false, bitis: 0, guv: { x: b.bas[0], y: b.bas[1] }, ilk: b.esya.map((_, i) => !!bulunan[i]),
       k: { x: b.bas[0], y: b.bas[1], vx: 0, vy: 0, yon: 1, yer: true, des: null, koy: 0, zb: 9, hal: '', s: 0, kay: 0, tut: 0, a: 0, hedef: -1 },
       n: b.n.map(o => {
-        const c = { ...o };
+        const c = { ...o }; if (TUR[o.t]) { TUR[o.t].kur?.(c, b, guc); return c; }
         if (o.t === 'kova') Object.assign(c, { ox: o.x, oy: o.y, vx: 0, vy: 0, yok: 0 });
         if (o.t === 'su') Object.assign(c, { h: o.y });
         if (o.t === 'sal') Object.assign(c, { w: o.w || 170, y: b.n[o.su].y - 8, mx: 0, my: 0 });
@@ -39,7 +40,7 @@ const Dunya = (() => {
   }
   function kopya(S) {                               // sınama botu için
     const c = { ...S, sapka: S.sapka && { ...S.sapka, esya: S.sapka.esya.slice() }, ev: [], guc: { ...S.guc }, guv: { ...S.guv }, k: { ...S.k }, esya: S.esya.slice(), ciz: S.ciz.map(o => ({ ...o })), n: S.n.map(o => {
-      const q = { ...o }; if (o.isin) q.isin = o.isin.map(i => ({ ...i })); if (o.a) q.a = o.a.map(i => ({ ...i })); if (o.fas) q.fas = o.fas.slice(); if (o.kaz) { q.kaz = o.kaz.slice(); q.top = o.top.map(i => ({ ...i })); q.dalga = o.dalga && { ...o.dalga }; } return q; }) };
+      const q = { ...o }; if (TUR[o.t]) { for (const a in q) if (Array.isArray(q[a]) && typeof q[a][0] === 'object' && !Array.isArray(q[a][0])) q[a] = q[a].map(v => ({ ...v })); else if (Array.isArray(q[a]) && typeof q[a][0] !== 'object') q[a] = q[a].slice(); return q; } if (o.isin) q.isin = o.isin.map(i => ({ ...i })); if (o.a) q.a = o.a.map(i => ({ ...i })); if (o.fas) q.fas = o.fas.slice(); if (o.kaz) { q.kaz = o.kaz.slice(); q.top = o.top.map(i => ({ ...i })); q.dalga = o.dalga && { ...o.dalga }; } return q; }) };
     Object.defineProperty(c, 'b', { value: S.b, enumerable: false, writable: true }); return c;
   }
   const olay = (S, t, v) => S.ev.push({ t, ...v });
@@ -65,7 +66,7 @@ const Dunya = (() => {
   // ---- katı ve tek yönlü yüzeyler
   function katilar(S) {
     const r = S.b.yer.map(q => ({ x: q[0], y: q[1], w: q[2], h: q[3], t: 'yer' }));
-    S.n.forEach((o, i) => { if (o.t === 'catlak' && !o.acik) r.push({ x: o.x, y: o.y, w: o.w, h: o.h, t: 'catlak', i }); });
+    S.n.forEach((o, i) => { if (o.t === 'catlak' && !o.acik) r.push({ x: o.x, y: o.y, w: o.w, h: o.h, t: 'catlak', i }); else TUR[o.t]?.kat?.(S, o, i, r); });
     return r;
   }
   const kovaKutu = o => ({ x: o.x - 42, y: o.y - 84, w: 84, h: 84, t: 'kova', o });
@@ -84,6 +85,7 @@ const Dunya = (() => {
       else if (o.t === 'yay' && o.ac && o.yuz === (o.yuz === undefined ? undefined : S.ters)) r.push({ a: o.x - 44, ya: o.y - 34, b: o.x + 44, yb: o.y - 34, t: 'yay', i });
       else if (o.t === 'bulut') o.fas.forEach((q, j) => { if (q > .5) r.push({ a: o.fx[j] - 84, ya: o.fy[j], b: o.fx[j] + 84, yb: o.fy[j], t: 'n', i }); });
       else if (o.t === 'renk' && S.kim === 'acaba' && S.renk === o.r) r.push({ a: o.x, ya: o.y, b: o.x + (o.w || 120), yb: o.y, t: 'renk', i });
+      else if (TUR[o.t]) TUR[o.t].tek?.(S, o, i, r);
       else if (o.t === 'gunes') o.isin.forEach((q, j) => r.push({ a: q.x - 56, ya: q.y, b: q.x + 56, yb: q.y, t: 'isin', i, j, o: q }));
     });
     return r;
@@ -132,6 +134,7 @@ const Dunya = (() => {
       else if (o.t === 'gunes') { if (o.tut > 0) o.tut -= DT; if (o.gul > 0) o.gul -= DT; isinlar(S, o); }
       else if ((o.t === 'rap' && o.i >= 0) || (o.t === 'mnok' && o.k)) o.s += DT;
       else if (o.t === 'kral') kralAdim(S, o);
+      else TUR[o.t]?.adim?.(S, o, i, kat);
     });
   }
 
@@ -216,7 +219,8 @@ const Dunya = (() => {
     S.n.forEach((o, i) => {
       let u = 78, v = 120, y = o.y, x = o.x;
       if (o.yuz !== undefined && o.yuz !== S.ters) return;
-      if (o.t === 'vana' || o.t === 'kus') { if (o.t === 'kus' && o.uyur) return; }
+      if (TUR[o.t]) { const e = TUR[o.t].et?.(S, o, i); if (!e) return; x = e.x ?? x; y = e.y ?? y; u = e.u ?? u; v = e.v ?? v; }
+      else if (o.t === 'vana' || o.t === 'kus') { if (o.t === 'kus' && o.uyur) return; }
       else if (o.t === 'tabela') u = 112; else if (o.t === 'lale' || o.t === 'kordon') u = 70; else if (o.t === 'yay') { if (o.ac) return; u = 80; }
       else if (o.t === 'rap') u = 70;
       else if (o.t === 'catlak') { if (o.acik) return; x = o.x + o.w / 2; y = o.y + o.h; u = 145; }
@@ -267,6 +271,7 @@ const Dunya = (() => {
       if (o.t === 'lale') { for (const i of o.yol) S.n[i].kir = !S.n[i].kir; olay(S, 'lale', { x: o.x, y: o.y, kir: S.n[o.yol[0]].kir, i: e }); }
       if (o.t === 'yay') { if (!S.guc.kivrik) { olay(S, 'gucyok', { x: o.x, y: o.y, g: 'kivrik' }); return; } o.ac = true; o.s = 0; olay(S, 'yayac', { x: o.x, y: o.y }); }
       if (o.t === 'kordon') cevir(S);
+      if (TUR[o.t]) TUR[o.t].yap(S, o, e);
       if (o.t === 'gunes') { o.tut = 8; olay(S, 'gunes', { x: o.x, y: o.y }); }
       return;
     }
@@ -289,7 +294,7 @@ const Dunya = (() => {
 
   // ---- bir adım (1/60 sn). g: { x: -1..1, zip: basılı, zb: yeni basıldı, yt: yeni basıldı }
   function adim(S, g) {
-    const k = S.k; S.t += DT; const kat = katilar(S); nesneler(S, kat); sapkaAdim(S, kat);
+    const k = S.k; S.t += DT; S.yavas = 0; const kat = katilar(S); nesneler(S, kat); sapkaAdim(S, kat);
     if (S.bitti) { S.bitis += DT; return; }
     if (k.tut > 0) k.tut -= DT;
     if (k.hal === 'silgi') { k.s -= DT; if (k.s <= 0) { Object.assign(k, { x: S.guv.x, y: S.guv.y, vx: 0, vy: 0, hal: '', yer: false, des: null, tepe: S.guv.y }); salyangozGeri(S); olay(S, 'cizildi', { x: k.x, y: k.y }); } return; }
@@ -309,7 +314,7 @@ const Dunya = (() => {
     // taşıyan zemin
     if (k.yer && k.des && k.des.o) { k.x += k.des.o.mx || 0; k.y += k.des.o.my || 0; }
     // makarna: zıpla basılıyken tırmanır
-    const ip = S.n.find(o => o.t === 'mnok' && o.k === 'makarna' && o.s > .2 && yakin(k.x, o.x, 34) && k.y > o.ust - 6 && k.y - 60 < o.y);
+    const ip = S.n.find(o => ((o.t === 'mnok' && o.k === 'makarna') || (o.t === 'zik' && o.ac)) && o.s > .2 && yakin(k.x, o.x, 34) && k.y > o.ust - 6 && k.y - 60 < o.y);
     if (ip && (k.hal === 'ip' || (g.zip && !(k.yer && k.zb > .12)))) {
       k.hal = 'ip'; k.yer = false; k.des = null; k.vy = g.zip ? -270 : 130; k.vx = (g.x || 0) * 150; k.kay = 0; k.y = Math.max(k.y + k.vy * DT, ip.ust - 4); if (k.y > ip.y) { k.y = ip.y; k.hal = ''; }
       const nx = k.x + k.vx * DT; if (!yakin(nx, ip.x, 34)) { k.hal = ''; k.vy = k.y < ip.ust + 90 ? -430 : -120; k.vx = Math.sign(k.vx) * 260; k.kay = .15; k.zb = 9; } if (!engel(S, kat, nx, k.y)) k.x = nx; return;
@@ -317,7 +322,7 @@ const Dunya = (() => {
     if (k.hal === 'ip') k.hal = '';
 
     // yatay
-    if (k.kay > 0) k.kay -= DT; else { const h = (g.x || 0) * HIZ, a = k.yer ? 2600 : 1900; k.vx += arasi(h - k.vx, -a * DT, a * DT); }
+    if (k.kay > 0) k.kay -= DT; else { const h = (g.x || 0) * (S.yavas || HIZ), a = k.yer ? 2600 : 1900; k.vx += arasi(h - k.vx, -a * DT, a * DT); }
     let dx = k.vx * DT; k.it = false; if (S.it) { dx += S.it * DT; S.it = 0; }
     if (dx) for (const o of S.n) if (o.t === 'kova' && !o.yok) {
       const nx = k.x + dx; if (Math.abs(nx - o.x) < 42 + Y2 && k.y > o.y - 78 && k.y - BOY < o.y && Math.sign(o.x - k.x) === Math.sign(dx)) {
@@ -354,7 +359,8 @@ const Dunya = (() => {
       if (des.t === 'mantar') { k.vy = HAVA.mantar; k.yer = false; k.tut = .55; k.koy = 9; olay(S, 'mantar', { i: des.i }); }
       else if (des.t === 'muz') { k.vx = k.yon * HAVA.muzX; k.vy = HAVA.muzY; k.kay = .6; k.tut = .6; k.yer = false; k.koy = 9; olay(S, 'muz', { i: des.i }); }
       else if (des.t === 'yay') { const o = S.n[des.i], h = Math.max(0, o.y - 34 - Math.min(k.tepe ?? k.y, k.y)), H = Math.min(o.max || 620, Math.max(200, h + 140)); k.vy = -Math.sqrt(2 * G * H); k.yer = false; k.tut = 1.2; k.koy = 9; k.zb = 9; k.tepe = k.y; o.s = 0; olay(S, 'yay', { x: o.x, y: o.y, H }); }
-      else { k.vy = 0; k.yer = true; k.des = des; if (des.t !== 'ciz') S.mur = 2; if ((des.t === 'yer' || des.t === 'tek') && !S.n.some(o => o.t === 'kral' || o.t === 'bulut')) { const a = des.t === 'yer' ? des.x : des.a, b = des.t === 'yer' ? des.x + des.w : des.b; if (k.x > a + 34 && k.x < b - 34) { S.guv.x = k.x; S.guv.y = k.y; } }
+      else if (des.o && TUR[des.o.t]?.kon?.(S, des.o, des)) { k.koy = 9; k.zb = 9; k.tepe = k.y; }
+      else { k.vy = 0; k.yer = true; k.des = des; if (des.t !== 'ciz') S.mur = 2; if ((des.t === 'yer' || des.t === 'tek') && !S.b.boss) { const a = des.t === 'yer' ? des.x : des.a, b = des.t === 'yer' ? des.x + des.w : des.b; if (k.x > a + 34 && k.x < b - 34) { S.guv.x = k.x; S.guv.y = k.y; } }
         if (des.t === 'isin') { const o = S.n[des.i]; if (o.gul <= 0 && des.j === 12) { o.gul = 2.2; olay(S, 'gidik'); } } }
     } else { k.yer = false; k.des = null; }
     k.tepe = k.yer ? k.y : Math.min(k.tepe ?? k.y, k.y);
@@ -365,9 +371,10 @@ const Dunya = (() => {
     S.b.esya.forEach((e, i) => { if (!S.esya[i] && yakin(k.x, e.x, 52) && Math.abs(k.y - 56 - e.y) < 82) { S.esya[i] = true; olay(S, 'esya', { i, x: e.x, y: e.y }); } });
     for (const o of S.n) if (o.t === 'cizgi' && !o.al && yakin(k.x, o.x, 60) && yakin(k.y - 50, o.y, 90)) { o.al = true; S.guc[o.g] = true; olay(S, 'guc', { g: o.g, x: o.x, y: o.y }); }
     if (k.y > S.b.h + 70 || S.n.some(s => s.t === 'su' && k.x > s.x && k.x < s.x + s.w && k.y > s.y + 44) || S.n.some(s => s.t === 'diken' && k.x > s.x && k.x < s.x + s.w && k.y > s.y - 4)) dustu(S);
+    S.n.forEach((o, i) => TUR[o.t]?.temas?.(S, o, i));
     const c = S.b.kapi; if (c && k.yer && yakin(k.x, c[0], 34) && yakin(k.y, c[1], 30)) { S.bitti = true; olay(S, 'kapi'); }
   }
   function engel(S, kat, x, y) { return kat.some(q => x + Y2 > q.x && x - Y2 < q.x + q.w && y > q.y + .5 && y - BOY < q.y + q.h); }
-  return { cevir, terslenmis, yolda, dolu, olustur, kopya, adim, etkilesim, tekler, yuz, tasi, bagli, BAYRAK, DT, EN, BOY, CIZIK, SILGI };
+  return { TUR, olay, arasi, yakin, dustu, engel, katilar, kovaIt, cevir, terslenmis, yolda, dolu, olustur, kopya, adim, etkilesim, tekler, yuz, tasi, bagli, BAYRAK, DT, EN, BOY, CIZIK, SILGI };
 })();
 if (typeof module !== 'undefined') module.exports = Dunya;

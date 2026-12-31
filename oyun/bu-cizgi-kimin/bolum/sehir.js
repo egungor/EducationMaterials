@@ -1,0 +1,115 @@
+// 3. grup: Yağmursuz Gece Şehri. Nesnelerin kuralları tur.js içinde.
+// bocek: ateş böceği, lambaya konur   isikraf: lambası (l) yanınca belirir   zil: ci'deki pencereleri değiştirir   camasir: zıplatan ip
+// yuk + mandal: çorabı eşine götür   zik: Zikzak Çizgi'nin yeri (merdiven)   kagit: Noktalı Çizgi'yle yırtılır   kapak: ci'dekiler çözülünce açılır
+'use strict';
+(function (B, D) {
+  const K = B.sehir = { ad: 'Yağmursuz Gece Şehri', b: [] }, bagla = b => D.bagla(K, { ...b, kapiR: 'kapi-g' });
+  const pen = (ad, x, y, ac) => ({ t: 'pencere', ad, x, y, ac: !!ac });
+  const raf = (l, q) => q.map(p => ({ t: 'isikraf', l, x: p[0], y: p[1] }));
+  bagla({
+    ad: 'Yağmurlu Değildi', tema: 'gece', w: 5900, h: 860, zem: 600, tav: -420, bas: [140, 600], kapi: [5650, 300],
+    yer: [[-200, 600, 1100, 500], [1700, 600, 1500, 500], [4100, 600, 700, 500], [4800, 300, 1300, 800]],
+    tek: [[2480, 230, 190], [2860, 60, 170], [4320, 470, 130]],
+    n: [{ t: 'bocek', ad: 'b1', x: 470, y: 470 }, { t: 'lamba', ad: 'l1', x: 780, y: 600 }, ...raf('l1', [[950, 550], [1200, 500], [1450, 545]]),
+      { t: 'tanik', x: 1880, y: 600, r: 'semsiyeci' }, { t: 'bocek', ad: 'b2', x: 2060, y: 364 }, { t: 'lamba', ad: 'l2', x: 2060, y: 600, yan: 'b2' }, ...raf('l2', [[2130, 480], [2310, 355]]),
+      { t: 'yay', x: 2760, y: 600 }, { t: 'lamba', ad: 'l3', x: 3090, y: 600 }, ...raf('l3', [[3260, 545], [3480, 500], [3700, 540], [3900, 560]]),
+      { t: 'bocek', ad: 'b3', x: 4385, y: 330 }, { t: 'lamba', ad: 'l4', x: 4200, y: 600 }, ...raf('l4', [[4470, 520], [4620, 415]])],
+    esya: [{ x: 1275, y: 290, r: 'elfeneri' }, { x: 2575, y: 166, r: 'eldiven' }, { x: 2945, y: -4, r: 'yildizt' }],
+    yardim: [[1780, 600], [4180, 600], [4880, 300]],
+    soz: [[30, 330, 'an', 'Karanlık ve yağmurlu bir geceydi.'],
+      [380, 640, 'k', { cancan: 'Yağmur yok ki! Hava kuru.', amca: 'Şemsiyemi boşuna açtım, evladım.', acaba: 'Karanlık: doğru. Yağmur: yalan.' }],
+      [660, 890, 'i', 'Ateş böceği peşinden gelir. Lambanın yanında {yt} ile onu yerleştir.'],
+      [1720, 1860, 'an', 'Yağmur bardaktan boşanıyordu.'],
+      [2110, 2300, 'k', { cancan: 'Bu lamba yanıyor. Basamaklar da var!', amca: 'Işık düşünce yol görünüyor, evladım.', acaba: 'Işık varsa basamak var. Kanıtlandı.' }],
+      [2930, 3190, 'i', 'Bu lamba sönük. Öbür lambadaki ateş böceğini {yt} ile geri alabilirsin.'],
+      [4120, 4300, 'k', { cancan: 'Bir ateş böceği daha! Yukarıda.', amca: 'Işık yukarıda, evladım. Lamba aşağıda.', acaba: 'Lamba burada. Işığı nerede?' }],
+      [4900, 5200, 'an', 'Peki. Karanlık ve yağmurlu DEĞİLDİ.'],
+      [5250, 5600, 'k', { cancan: 'Sonunda doğrusunu söyledi!', amca: 'Yanlışını düzelten iyi anlatır, evladım.', acaba: 'Tanık ifadesini değiştirdi.' }]],
+    bina: [[250, 200, 420, 400, 0], [1750, 120, 360, 480, 1], [2350, 40, 420, 560, 2], [4130, 160, 330, 440, 1], [5000, -120, 420, 420, 0], [5500, -40, 330, 340, 2]],
+  });
+  bagla({
+    ad: 'Pencere Komşuları', tema: 'gece', w: 5300, h: 860, zem: 600, tav: -1300, bas: [140, 600], kapi: [4900, -460],
+    yer: [[-200, 600, 1300, 500], [1100, 60, 1200, 1040], [2300, -460, 700, 1560], [3900, -460, 1600, 1560]],
+    tek: [[1150, -60, 110], [2560, -960, 170]],
+    n: [{ t: 'zil', x: 420, y: 600, ci: ['p2', 'p4'] }, pen('p1', 640, 480, 1), pen('p2', 820, 370), pen('p3', 660, 255, 1), pen('p4', 860, 150),
+      { t: 'zil', x: 1450, y: 60, ci: ['a', 'b', 'c'] }, { t: 'zil', x: 1660, y: 60, ci: ['b', 'd'] }, pen('a', 1900, -60), pen('b', 2090, -180, 1), pen('c', 1910, -300), pen('d', 2110, -390),
+      { t: 'zil', x: 2720, y: -460, ci: ['e', 'g'] }, { t: 'zil', x: 2900, y: -460, ci: ['f', 'g', 'h'] }, pen('e', 3090, -480), pen('f', 3270, -540), pen('g', 3450, -490, 1), pen('h', 3630, -550), pen('i', 3800, -500, 1),
+      { t: 'yay', x: 2460, y: -460 }, { t: 'sakin', x: 1330, y: 60, r: 'sa-kus' }],
+    esya: [{ x: 660, y: 85, r: 'cicekci' }, { x: 3360, y: -770, r: 'havlu' }, { x: 2645, y: -1024, r: 'anten' }],
+    yardim: [[1180, 60], [2380, -460], [3980, -460]],
+    soz: [[60, 330, 'k', { cancan: 'Işığı yanan pencerenin önüne basılır!', amca: 'Komşular uyumamış, evladım.', acaba: 'Bazı pencereler açık. Bazıları şüpheli.' }],
+      [340, 560, 'i', 'Zile {yt} ile bas. Komşular ışığı açar ya da kapatır.'],
+      [1160, 1290, 'k', { cancan: 'Teyze ışığı açtı, amca kapattı!', amca: 'Bir zile iki pencere bakıyor.', acaba: 'Bir zil, birkaç şüpheli.' }],
+      [1380, 1720, 'i', 'İki zil var. Biri açarken biri kapatıyor. Dördü de yansın.'],
+      [2380, 2560, 'k', { cancan: 'Bir teyze “Kim o?” dedi. Ben de “Benim” dedim.', amca: 'Kim o dediler. Ben de merak ettim.', acaba: '“Kim o?” Güzel soru. Not aldım.' }],
+      [2640, 2990, 'i', 'Karşıya beş pencereden geçilir. Hepsi yanmalı.'],
+      [4000, 4300, 'an', 'Komşular hep birlikte “İyi geceler!” dedi. Kimse uyumadı.'],
+      [4420, 4800, 'k', { cancan: 'İp çatıdan gitmiş. Yukarı!', amca: 'Bu kadar merdiven çıkmamıştım, evladım.', acaba: 'İpucu çatıda. Ben de çatıdayım.' }]],
+    bina: [[540, 40, 440, 560, 0], [1810, -480, 400, 540, 1], [3010, -700, 880, 1500, 2]],
+  });
+  const cor = (d, x, y, r) => ({ t: 'yuk', x, y, deger: d, r, el: 1 });
+  bagla({
+    ad: 'Çatıdaki Çorap', tema: 'gece', w: 5700, h: 860, zem: 600, tav: -900, bas: [140, 600], kapi: [5450, 100],
+    yer: [[-200, 600, 1000, 500], [1100, 330, 1500, 770], [3300, 100, 2600, 1000]],
+    tek: [[1260, 200, 150], [2230, -170, 170], [3540, -30, 150], [3930, -220, 170]],
+    n: [{ t: 'camasir', x: 820, y: 560, w: 250 }, cor('mc', 1335, 170, 'corap-mc'), cor('mn', 1560, 300, 'corap-mn'), { t: 'mandal', ad: 'm1', x: 1760, y: 330, deger: 'mc', goster: 'corap-mc' }, { t: 'kapak', x: 1860, y: -190, w: 44, h: 520, ci: ['m1'] },
+      { t: 'yay', x: 2130, y: 330 }, { t: 'camasir', x: 2630, y: 430, w: 230 }, { t: 'camasir', x: 2950, y: 300, w: 230 },
+      cor('yn', 3440, 70, 'corap-yn'), cor('mor', 3615, -60, 'corap-mor'), cor('yy', 4015, -250, 'corap-yy'), { t: 'camasir', x: 3700, y: 56, w: 190 }, { t: 'mandal', ad: 'm2', x: 4220, y: 100, deger: 'yy', goster: 'corap-yy' }, { t: 'kapak', x: 4340, y: -440, w: 44, h: 540, ci: ['m2'] },
+      { t: 'tanik', x: 4860, y: 100, r: 'corap' }],
+    esya: [{ x: 945, y: 150, r: 'mandalt' }, { x: 3065, y: -120, r: 'igne' }, { x: 2315, y: -234, r: 'sabun' }],
+    yardim: [[1180, 330], [2000, 330], [3380, 100], [4480, 100]],
+    soz: [[60, 420, 'k', { cancan: 'İpte çoraplar var. Eşleri kaybolmuş!', amca: 'Benim de tek terliğim var. Anlarım.', acaba: 'Tek çorap. Öbür teki nerede?' }],
+      [560, 790, 'i', 'Çamaşır ipi zıplatır. Üstüne atla!'],
+      [1130, 1250, 'an', 'Çorap bütün gece eşini aradı.'],
+      [1400, 1530, 'i', 'Çorabı {yt} ile al, ipteki eşinin yanında yine {yt} ile as.'],
+      [1960, 2100, 'k', { cancan: 'Eşleşince kapı açıldı!', amca: 'Çiftler kavuştu, evladım.', acaba: 'İki çorap, bir kapı. Mantıklı.' }],
+      [3330, 3520, 'i', 'Üç çorap var, yalnız biri uyuyor. Renge de desene de bak.'],
+      [4480, 4780, 'k', { cancan: 'Bu çorap yalnız kalmış.', amca: 'Vah evladım, tek misin?', acaba: 'Bir tanık daha. Kırmızı çizgili.' }],
+      [5000, 5300, 'k', { cancan: 'Eşini bulacağız. Söz!', amca: 'Bir yerde seni arıyordur, evladım.', acaba: 'Dosya açık kalıyor: Tek Çorap.' }]],
+    bina: [[250, 260, 330, 340, 2], [1980, -60, 340, 390, 0], [3560, -300, 330, 400, 1], [4950, -260, 360, 360, 2]],
+  });
+  bagla({
+    ad: 'Zikzak Çizgi', tema: 'gece', w: 6200, h: 860, zem: 600, tav: -900, bas: [140, 600], kapi: [5900, 0],
+    yer: [[-200, 600, 1200, 500], [1000, 250, 500, 850], [1500, 600, 700, 500], [1560, 460, 210, 28], [1560, 488, 26, 112], [2200, -50, 500, 1150], [2700, 300, 900, 800], [3600, -300, 800, 1400], [5150, 0, 1250, 1100]],
+    tek: [[1500, 520, 60], [1960, 230, 120], [2990, 30, 150], [3410, 170, 190]],
+    n: [{ t: 'cizgi', x: 560, y: 516, g: 'zikzak' }, { t: 'zik', x: 958, y: 600, ust: 215 }, { t: 'tanik', x: 800, y: 600, r: 'yangin' }, { t: 'kagit', x: 1746, y: 488, w: 24, h: 112 },
+      { t: 'zik', x: 2158, y: 600, ust: -85 }, { t: 'zik', x: 2950, y: 300, ust: 0 }, { t: 'zik', x: 3558, y: 170, ust: -335 },
+      { t: 'zil', x: 4120, y: -300, ci: ['q1', 'q3'] }, { t: 'zil', x: 4290, y: -300, ci: ['q2', 'q3'] }, pen('q1', 4500, -240), pen('q2', 4700, -160), pen('q3', 4890, -90), pen('q4', 5060, -20, 1)],
+    esya: [{ x: 2020, y: 166, r: 'cekic' }, { x: 3065, y: -34, r: 'miknatis' }, { x: 1668, y: 540, r: 'pil' }],
+    yardim: [[1080, 250], [1840, 600], [2280, -50], [2780, 300], [3680, -300], [5230, 0]],
+    soz: [[60, 420, 'k', { cancan: 'Bir şey zik zak gidiyor. Yakala!', amca: 'Bak evladım, şimşek gibi.', acaba: 'Bir sağa, bir sola. Kaçıyor mu?' }],
+      [700, 990, 'i', 'Zikzak izin yanında {yt} bas, merdiven olsun. {zip} basılı tutunca tırmanırsın.'],
+      [1060, 1400, 'k', { cancan: 'Tırmandım! Zik, zak, zik, zak.', amca: 'Dizlerim de zikzak yaptı, evladım.', acaba: 'Çizgi merdivenmiş. Dava yükseliyor.' }],
+      [1850, 2130, 'k', { cancan: 'Burada bir kâğıt var. Noktalı noktalı.', amca: 'Kâğıtta delikler var, evladım.', acaba: 'Noktalı bir iz. Henüz çözemedim.' }],
+      [2280, 2600, 'an', 'Ve sonra herkes asansöre bindi. Asansör yoktu.'],
+      [2740, 2900, 'i', 'İz havada da olabilir. Merdivenin yarısında yana atla.'],
+      [3680, 4000, 'k', { cancan: 'Kumsal’da ve Çayır’da da böyle izler var mıydı?', amca: 'Eski sayfalarda da zikzak görmüştüm.', acaba: 'Eski sayfalara dönmeliyim. İz var.' }],
+      [5250, 5600, 'k', { cancan: 'Üç çizgi oldu! Düz, Kıvrık, Zikzak.', amca: 'Üçü bir arada ne güzel, evladım.', acaba: 'Üç çizgi bulundu. İkisi kayıp.' }]],
+    bina: [[200, 160, 360, 440, 1], [2760, -120, 160, 420, 0], [4420, -420, 700, 1300, 2], [5320, -340, 420, 340, 0]],
+  });
+  bagla({
+    ad: 'Ay’ı Kim Yedi?', kisa2: 'Ay', tema: 'gece', w: 6300, h: 860, zem: 600, tav: -1000, bas: [140, 600], kapi: [6050, -100],
+    yer: [[-200, 600, 1200, 500], [1300, 330, 900, 770], [2200, -100, 700, 1200], [3800, -100, 2700, 1200]],
+    tek: [[1950, 40, 140], [4420, -470, 200], [5180, -600, 170]],
+    n: [{ t: 'tanik', ad: 't1', x: 820, y: 600, r: 'kumanda' }, { t: 'camasir', x: 1020, y: 560, w: 260 }, { t: 'zik', x: 2158, y: 330, ust: -135 }, { t: 'tanik', ad: 't2', x: 2420, y: -100, r: 'salyangozt' },
+      { t: 'zil', x: 2640, y: -100, ci: ['f', 'g'] }, { t: 'zil', x: 2810, y: -100, ci: ['g', 'h'] }, pen('e', 2990, -120, 1), pen('f', 3170, -190), pen('g', 3350, -140, 1), pen('h', 3530, -200), pen('i', 3700, -140, 1),
+      { t: 'bocek', ad: 'b1', x: 4260, y: -230 }, { t: 'lamba', ad: 'l1', x: 3960, y: -100 }, ...raf('l1', [[4060, -220], [4240, -340]]), { t: 'tanik', ad: 't3', x: 4540, y: -470, r: 'kust' },
+      { t: 'kapak', x: 4760, y: -640, w: 44, h: 540, ci: ['t1', 't2', 't3'] }, { t: 'yay', x: 5080, y: -100 }, { t: 'ay', x: 5560, y: -350, ci: ['t1', 't2', 't3'] }],
+    esya: [{ x: 1150, y: 150, r: 'peynir' }, { x: 2015, y: -24, r: 'pijama' }, { x: 5265, y: -664, r: 'roket' }],
+    yardim: [[1380, 330], [2280, -100], [3880, -100], [4900, -100]],
+    soz: [[60, 420, 'k', { cancan: 'Ay’ın yarısı yok! Biri yemiş!', amca: 'Ay’dan bir dilim eksik, evladım.', acaba: 'Ay ısırılmış. Diş izi yok.' }],
+      [560, 720, 'i', 'Üç tanığı bul. Yanlarında {yt} ile sor.'],
+      [1400, 1700, 'an', 'Ay peynirdendi. Herkes bunu bilirdi. Yanlış bilirdi.'],
+      [2500, 2620, 'k', { cancan: 'Herkes acıkmış, kimse yememiş.', amca: 'Aç tanık, tok suçlu, evladım.', acaba: 'İki ifade birbirini tutmuyor.' }],
+      [3860, 4030, 'i', 'Üçüncü tanık yukarıda. Işık lazım.'],
+      [4840, 5040, 'k', { cancan: 'Bak! Ay’ın gerisi karanlıkta duruyor!', amca: 'Eksik değilmiş. Gölgedeymiş, evladım.', acaba: 'Dava çözüldü. Kimse yememiş.' }],
+      [5300, 5700, 'ay', 'Hilalim ben. Gerisi burada, uyuyor.']],
+    bina: [[260, 220, 340, 380, 0], [1420, -20, 330, 350, 2], [2910, -420, 880, 1300, 1], [4080, -420, 260, 320, 0]],
+  });
+  bagla({
+    ad: 'Koca Gölge', kisa: 'Gölge', tema: 'gece', boss: true, w: 1900, h: 760, zem: 600, bas: [140, 600], kapi: null,
+    yer: [[-200, 600, 2300, 400]], n: [{ t: 'golge', genis: 1, x: 1500, y: 600, fx: 1290, hedef: [1010, 700, 390] }], esya: [],
+    soz: [[20, 320, 'k', { cancan: 'Bu gölge kocaman! Kaçsak mı?', amca: 'Gölge büyük, evladım. Ya sahibi?', acaba: 'Gölge büyük. Acaba sahibi de büyük mü?' }]],
+    ipucu: 'Fenerin yanında {yt} bas, sonra onu geri çek.',
+  });
+})(typeof module !== 'undefined' ? (module.exports = {}) : (window.Bolumler = window.Bolumler || {}), typeof Dunya !== 'undefined' ? Dunya : require('../tur.js'));
