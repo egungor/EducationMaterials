@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-31">
+<title>RtFramework · Measuring and control helpers</title>
+<link rel="alternate" hreflang="tr" href="../Control.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+.plot { width: 100%; height: auto; display: block; background: var(--inset); border: 1px solid var(--line); border-radius: 9px }
+.plot path { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke }
+.plot .raw { stroke: var(--dim); stroke-width: 1.2 }
+.plot .out { stroke: var(--ok) }
+.plot .level { stroke: var(--busy); stroke-dasharray: 5 4; stroke-width: 1 }
+.slide { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font: 500 12px var(--mono); color: var(--dim) }
+.slide input { flex: 1 1 160px; min-width: 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>LinearScale · LowPassFilter · …<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · CONTROL</div>
+  <h1>From the sensor<br><span class="grad">to the motor</span></h1>
+  <p class="lead">A measured value is converted, smoothed, compared with a level and handed to the output gently. The small helpers in <code>rt/control/</code> make each of these steps one line.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="5">0</b><span>classes</span></div>
+    <div class="stat"><b data-count="4">0</b><span>functions</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use</span></div>
+    <div class="stat"><b>O(1)</b><span>every call</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/control/</code>, tests: <code>Src/RtBase/tests/control/</code>, CMake: <code>Rt::Base</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">These calculations are short, so every project writes them again. The mistakes hide in the corners: the first sample, a cycle that is not even, a <code>NaN</code> from the sensor.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ by hand</span><span>one NaN spoils the filter for good</span></div>
+<pre class="hl">float value = 0.0F;             // climbs up from zero
+
+value += 0.1F * (raw - value);  // 0.1 for which cycle?
+// raw is NaN once: value is NaN for ever</pre></div>
+    <div class="good"><div class="codehead"><span>✓ LowPassFilter</span><span>a time is given, the error is seen</span></div>
+<pre class="hl">rt::LowPassFilter&lt;float&gt; filter{100_ms};
+
+RT_TRY_ASSIGN(const float value,
+              filter.Update(raw, now));
+// NaN: InvalidArgument, the filter stays sound</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>Which one for which job?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Helper</th><th>Job</th><th>Example</th></tr></thead>
+    <tbody>
+      <tr><td><code>LinearScale</code></td><td>converts one range to another</td><td>4-20 mA → 0-100 bar</td></tr>
+      <tr><td><code>LowPassFilter</code></td><td>smooths a noisy measurement</td><td>pressure, temperature, current</td></tr>
+      <tr><td><code>Hysteresis</code></td><td>decides on / off with two levels</td><td>fan on at 60 °C, off at 50 °C</td></tr>
+      <tr><td><code>RateLimiter</code></td><td>turns a jump of the target into a ramp</td><td>motor speed, valve position</td></tr>
+      <tr><td><code>Debouncer</code></td><td>takes only a lasting change of an on / off input</td><td>button, door contact</td></tr>
+      <tr><td><code>ApplyDeadBand()</code></td><td>takes a value near zero for zero</td><td>joystick, a small control error</td></tr>
+      <tr><td><code>Wrap()</code></td><td>brings a repeating value into its range</td><td>370° → 10°</td></tr>
+      <tr><td><code>GetShortestTurn()</code></td><td>the shortest way between two angles</td><td>350° → 10°: +20°</td></tr>
+    </tbody></table></div>
+  <div class="tabs" style="margin-top:16px">
+    <div class="seg"><button class="on">Convert</button><button>Smooth</button><button>Level</button><button>Ramp</button><button>Button</button><button>Angle and dead band</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/control/LinearScale.hpp&gt;
+
+// Constant settings are checked by the compiler: an empty input range does not compile.
+constexpr rt::LinearScale&lt;float&gt; Pressure{
+    {.InputLow = 4.0F, .InputHigh = 20.0F, .OutputLow = 0.0F, .OutputHigh = 100.0F}};
+
+Pressure.Convert(12.0F);          // 50 bar
+Pressure.Convert(22.0F);          // 112.5: the line goes on outside the range
+Pressure.ConvertClamped(22.0F);   // 100: held inside the range
+Pressure.GetInverse().Convert(50.0F);   // 12 mA: for the output side</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/control/LowPassFilter.hpp&gt;
+
+rt::LowPassFilter&lt;float&gt; filter{100_ms};   // longer: smoother and slower
+
+// At each sample. The first one is taken as it is.
+RT_TRY_ASSIGN(const float smooth, filter.Update(raw, rt::os::MonotonicClock::Now()));
+
+// When you know the cut-off frequency:
+rt::LowPassFilter&lt;float&gt; tenHertz{rt::LowPassFilter&lt;float&gt;::GetTimeConstant(10.0)};</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/control/Hysteresis.hpp&gt;
+
+rt::Hysteresis&lt;float&gt; fan{{.OnLevel = 60.0F, .OffLevel = 50.0F}};      // on when high
+rt::Hysteresis&lt;float&gt; heater{{.OnLevel = 18.0F, .OffLevel = 21.0F}};   // on when low
+
+// No measurement (NaN): which side is safe? Here a running fan.
+const bool isFanOn{fan.Update(temperature).GetValueOr(true)};</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/control/RateLimiter.hpp&gt;
+
+rt::RateLimiter&lt;float&gt; ramp{{.MaxRisePerSecond = 200.0F, .MaxFallPerSecond = 500.0F}};
+
+RT_TRY_ASSIGN(const float speed, ramp.Update(targetSpeed, now));   // each cycle
+
+// The drive is on again: let the ramp begin at the motor's present speed.
+ramp.Reset(measuredSpeed);</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/control/Debouncer.h&gt;
+
+rt::Debouncer button{{.OnDelay = 20_ms, .OffDelay = 20_ms}};
+
+const bool wasPressed{button.IsOn()};
+const bool isPressed{button.Update(ReadPin(), now)};
+if (isPressed &amp;&amp; !wasPressed)
+{
+    // pressed just now: runs once
+}</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/control/DeadBand.hpp&gt;
+#include &lt;rt/control/Wrap.hpp&gt;
+
+rt::Wrap(370.0F, 0.0F, 360.0F);                // 10
+rt::Wrap(190.0F, -180.0F, 180.0F);             // -170
+rt::GetShortestTurn(350.0F, 10.0F, 360.0F);    // 20: forwards
+
+rt::ApplyDeadBand(0.4F, 0.5F);                 // 0
+rt::ApplyDeadBand(0.6F, 0.5F);                 // 0.6: jumps at the edge
+rt::ApplySmoothDeadBand(0.55F, 0.1F, 1.0F);    // 0.5: begins at 0 at the edge, is 1 at 1</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>The same input, three helpers</h2>
+  <p class="sub">The grey line is what the sensor gives, the green one what the helper makes of it. Two seconds, one sample every 10 ms.</p>
+  <div class="card try">
+    <p class="cap"><b>TRY</b> <span id="cText"></span></p>
+    <div class="controls" id="cKinds"></div>
+    <svg class="plot" id="cPlot" viewBox="0 0 600 220" role="img" aria-label="graph of input and output"></svg>
+    <label class="slide" style="margin-top:12px"><span id="cName"></span><input type="range" id="cValue"><b id="cShown"></b></label>
+    <div id="cOut" style="margin-top:8px"></div>
+  </div>
+  <div class="steps" style="margin-top:22px">
+    <div class="step"><div><h3>The time that passed is measured</h3><p class="sub" style="margin:0"><code>LowPassFilter</code> and <code>RateLimiter</code> take <code>now</code> at each call and compute with the time since the last one. When a cycle comes late, slope and smoothness stay the same.</p></div></div>
+    <div class="step"><div><h3>The first call is special</h3><p class="sub" style="margin:0">The filter takes the first sample as it is. The ramp only starts the clock and returns its start value.</p></div></div>
+    <div class="step"><div><h3>What is no number stays outside</h3><p class="sub" style="margin:0">For a <code>NaN</code> or an infinity <code>Update()</code> returns <code>ErrKind::InvalidArgument</code> and the last good value is kept.</p></div></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What to keep to</h2>
+  <div class="steps">
+    <div class="step"><div><h3>On an error choose the safe side</h3><p class="sub" style="margin:0">The program decides what happens without a sensor: <code>GetValueOr(true)</code> starts the fan, <code>RT_TRY</code> passes the error up. Dropping the result does not compile.</p></div></div>
+    <div class="step"><div><h3>Catch a broken wire before converting</h3><p class="sub" style="margin:0">0 mA is a valid number and becomes -25 bar. With 4-20 mA check the limit yourself (3.6 mA for most devices).</p></div></div>
+    <div class="step"><div><h3>Call <code>Reset()</code> after a pause</h3><p class="sub" style="margin:0">When a <code>RateLimiter</code> is not called for five seconds, the next call may take a step of five seconds. When you stop the output and start it again, give <code>Reset()</code> the present value.</p></div></div>
+    <div class="step"><div><h3>Check settings from a file with <code>IsValid()</code></h3><p class="sub" style="margin:0">The constructor takes invalid settings for a programmer error (<code>RT_ASSERT</code>). Ask <code>IsValid()</code> first when the values come from a configuration.</p></div></div>
+    <div class="step"><div><h3>Call a <code>Debouncer</code> often</h3><p class="sub" style="margin:0">It does not see what happens between two calls. Take a few samples within the delay: every 5 ms for 20 ms.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe in an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Convert()</code>, <code>Wrap()</code>, …</td><td class="yes">✓</td><td>A few arithmetic operations, no loop. Any thread.</td></tr>
+      <tr><td><code>Update()</code>, <code>Reset()</code></td><td class="yes">✓</td><td>No heap, no lock, no system call. One thread uses an object.</td></tr>
+      <tr><td><code>LowPassFilter::Update()</code></td><td class="yes">✓</td><td>Computes one exponential function on top.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why like this?</h2>
+  <p class="sub">Short reasons: why this way and not another.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why <code>now</code> and not a fixed cycle time?</h3><div class="why"><p>A real cycle is late at times. With a fixed time the filter then gets slower and the ramp longer, and when the cycle time changes, all factors are wrong. In a test you simply move the time on by hand.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is a <code>NaN</code> an error?</h3><div class="why"><p>Let in, it would spoil the filter for good. Left out silently, a broken sensor would never be noticed. An error avoids both: the state stays sound and the program is told.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>Convert()</code> hand a <code>NaN</code> on?</h3><div class="why"><p>It keeps no state, so there is nothing to spoil. The <code>NaN</code> reaches the next <code>Update()</code> and is an error there.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is it computed in <code>double</code>?</h3><div class="why"><p>Adding 0.01 to a <code>float</code> of one million does not change it: the ramp would never move. The state is a <code>double</code>, input and output are of your type.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does a <code>Debouncer</code> not believe the first input?</h3><div class="why"><p>Inputs are least to be trusted at power-on. You choose the state to start in; the input changes it only by staying for the delay.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no PID?</h3><div class="why"><p>A PID is no helper but the control design of a project: the limit of the integral, the source of the derivative and the change to manual depend on the machine. These parts serve at its input and output.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>One example from start to end</h2>
+  <p class="sub">The temperature of a boiler runs a fan. All five classes together; half-way through, the sensor's wire breaks.</p>
+  <div class="codehead"><span>ControlExample.cpp</span><span>a whole program: it compiles and runs</span></div>
+<pre class="hl">// The cooling fan of a boiler: a 4-20 mA temperature sensor is read, the fan changes its speed along a ramp.
+// Here the sensor is a table and the time moves on by hand; in reality it comes from rt::os::MonotonicClock::Now().
+#include &lt;rt/control/Debouncer.h&gt;
+#include &lt;rt/control/Hysteresis.hpp&gt;
+#include &lt;rt/control/LinearScale.hpp&gt;
+#include &lt;rt/control/LowPassFilter.hpp&gt;
+#include &lt;rt/control/RateLimiter.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdio&gt;
+#include &lt;limits&gt;
+
+namespace
+{
+
+using namespace rt::literals;
+
+constexpr rt::Duration Cycle{100_ms};
+constexpr float BrokenWire{3.6F};   // mA; less than this: the wire is broken
+constexpr float FullSpeed{1500.0F}; // rpm
+constexpr rt::LinearScale&lt;float&gt; Temperature{
+    {.InputLow = 4.0F, .InputHigh = 20.0F, .OutputLow = 0.0F, .OutputHigh = 100.0F}}; // mA -&gt; °C
+
+struct Input
+{
+    float Milliamps{0.0F};
+    bool IsButtonDown{false}; // the operator's button "run the fan"
+};
+
+class Cooler
+{
+public:
+    void Step(const Input&amp; input, rt::TimePoint now)
+    {
+        // A broken wire is no measurement: given as a NaN, which the filter refuses with an error.
+        const bool isBroken{input.Milliamps &lt; BrokenWire};
+        const float celsius{isBroken ? std::numeric_limits&lt;float&gt;::quiet_NaN() : Temperature.Convert(input.Milliamps)};
+        const rt::Result&lt;float&gt; smooth{filter.Update(celsius, now)};
+
+        const bool isTooHot{smooth.IsOk() ? tooHot.Update(smooth.GetValue()).GetValueOr(true) : true}; // the safe side
+        const bool isWanted{button.Update(input.IsButtonDown, now)};
+        const float target{isTooHot || isWanted ? FullSpeed : 0.0F};
+        const float speed{ramp.Update(target, now).GetValueOr(ramp.GetValue())};
+
+        std::printf("%4.1f mA  %5.1f C  fan %6.1f  %s%s\n", static_cast&lt;double&gt;(input.Milliamps),
+                    static_cast&lt;double&gt;(filter.HasValue() ? filter.GetValue() : 0.0F), static_cast&lt;double&gt;(speed),
+                    isBroken ? "wire broken" : (isTooHot ? "hot" : "normal"), isWanted ? ", button" : "");
+    }
+
+private:
+    rt::LowPassFilter&lt;float&gt; filter{200_ms};
+    rt::Hysteresis&lt;float&gt; tooHot{{.OnLevel = 60.0F, .OffLevel = 50.0F}};
+    rt::Debouncer button{{.OnDelay = 100_ms, .OffDelay = 100_ms}};
+    rt::RateLimiter&lt;float&gt; ramp{{.MaxRisePerSecond = 5000.0F, .MaxFallPerSecond = 2500.0F}};
+};
+
+} // namespace
+
+int main()
+{
+    constexpr std::array Inputs{
+        Input{.Milliamps = 12.0F},
+        Input{.Milliamps = 18.0F}, // the temperature jumps: the filter follows
+        Input{.Milliamps = 18.0F},
+        Input{.Milliamps = 18.0F},
+        Input{.Milliamps = 8.0F},
+        Input{.Milliamps = 8.0F},
+        Input{.Milliamps = 8.0F},
+        Input{.Milliamps = 0.0F},                       // the wire broke
+        Input{.Milliamps = 8.0F, .IsButtonDown = true}, // one sample: the button bounces
+        Input{.Milliamps = 8.0F},
+        Input{.Milliamps = 8.0F, .IsButtonDown = true},
+        Input{.Milliamps = 8.0F, .IsButtonDown = true},
+    };
+
+    Cooler cooler;
+    rt::TimePoint now;
+    for (const Input&amp; input : Inputs)
+    {
+        cooler.Step(input, now);
+        now += Cycle;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>12.0 mA   50.0 C  fan    0.0  normal
+18.0 mA   64.8 C  fan  500.0  hot
+18.0 mA   73.7 C  fan 1000.0  hot
+18.0 mA   79.1 C  fan 1500.0  hot
+ 8.0 mA   57.8 C  fan 1500.0  hot
+ 8.0 mA   44.9 C  fan 1250.0  normal
+ 8.0 mA   37.1 C  fan 1000.0  normal
+ 0.0 mA   37.1 C  fan 1500.0  wire broken
+ 8.0 mA   29.4 C  fan 1250.0  normal
+ 8.0 mA   27.7 C  fan 1000.0  normal
+ 8.0 mA   26.6 C  fan  750.0  normal
+ 8.0 mA   26.0 C  fan 1250.0  normal, button</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> At 57.8 °C the fan still runs: it goes off at 50. When the wire broke, the temperature kept its last good value, and the program chose the safe side and sped the fan up. The bounce of the button, one sample long, did nothing; the second press lasted and was taken.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · control · code: <code>Src/RtBase/include/rt/control/</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: the Update() of LowPassFilter, RateLimiter and Hysteresis as in the headers; the noise of the input is always the same.
+(function () {
+  const STEP = 0.01, COUNT = 200, el = function (id) { return document.getElementById(id); };
+  const input = [];
+  let seed = 7;
+  for (let i = 0; i < COUNT; i++) {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    const base = i < 20 ? 30 : i < 110 ? 65 : i < 160 ? 54 : 30;
+    input.push(base + (seed / 2147483648 - 0.5) * 14);
+  }
+  const kinds = [
+    { name: "LowPassFilter", label: "time constant", unit: " ms", min: 0, max: 300, value: 80,
+      text: "A long time constant removes the noise but delays the change.",
+      run: function (msec) {
+        let value = input[0];
+        return input.map(function (sample, i) {
+          if (msec === 0) { value = sample; } else if (i > 0) { value += -Math.expm1(-STEP / (msec / 1000)) * (sample - value); }
+          return value;
+        });
+      } },
+    { name: "RateLimiter", label: "MaxRisePerSecond = MaxFallPerSecond", unit: "", min: 20, max: 400, value: 100,
+      text: "The output follows the input, but no faster than this slope.",
+      run: function (rate) {
+        let value = input[0];
+        return input.map(function (target, i) {
+          const step = i > 0 ? rate * STEP : 0;
+          value = target > value + step ? value + step : target < value - step ? value - step : target;
+          return value;
+        });
+      } },
+    { name: "Hysteresis", label: "OffLevel (OnLevel = 60)", unit: "", min: 45, max: 59, value: 50,
+      text: "With the levels close together the noise switches the output to and fro.",
+      run: function (off) {
+        let isOn = false;
+        return input.map(function (value) {
+          if (value >= 60) { isOn = true; } else if (value <= off) { isOn = false; }
+          return isOn ? 90 : 5;
+        });
+      } }];
+  let kind = kinds[0];
+  function path(values, name) {
+    return '<path class="' + name + '" d="M' + values.map(function (value, i) {
+      return (i * 600 / (COUNT - 1)).toFixed(1) + " " + (210 - value * 2).toFixed(1);
+    }).join("L") + '"/>';
+  }
+  function render() {
+    const value = Number(el("cValue").value), output = kind.run(value);
+    let html = path(input, "raw");
+    if (kind.name === "Hysteresis") {
+      html += path(input.map(function () { return 60; }), "level") + path(input.map(function () { return value; }), "level");
+      let changes = 0;
+      output.forEach(function (level, i) { if (i > 0 && level !== output[i - 1]) { changes++; } });
+      el("cOut").innerHTML = '<div class="orow"><span>changes of the output</span><b>' + changes + "</b></div>";
+    } else {
+      const reached = output.findIndex(function (level, i) { return i >= 20 && level >= 60; });
+      el("cOut").innerHTML = '<div class="orow"><span>reaches 60 after the jump</span><b>' + (reached < 0 ? "–" : (reached - 20) * 10 + " ms") + "</b></div>";
+    }
+    el("cPlot").innerHTML = html + path(output, "out");
+    el("cShown").textContent = value + kind.unit;
+  }
+  kinds.forEach(function (item, index) {
+    const button = document.createElement("button");
+    button.className = "btn"; button.textContent = item.name;
+    button.onclick = function () {
+      kind = item;
+      const slider = el("cValue");
+      slider.min = item.min; slider.max = item.max; slider.value = item.value;
+      el("cName").textContent = item.label; el("cText").textContent = item.text;
+      render();
+    };
+    el("cKinds").appendChild(button);
+    if (index === 0) { button.onclick(); }
+  });
+  el("cValue").oninput = render;
+})();
+</script>
+</body>
+</html>
