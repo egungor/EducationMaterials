@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-31">
+<title>RtFramework · Time and statistics</title>
+<link rel="alternate" hreflang="tr" href="../TimeStatistics.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>Stopwatch · Deadline · …<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · TIME, NUMBER</div>
+  <h1>How long did it take,<br><span class="grad">how long is left?</span></h1>
+  <p class="lead">Four small helpers for time: <code>Stopwatch</code> measures it, <code>Deadline</code> holds a limit, <code>Backoff</code> spaces out new tries, and <code>RunningStatistics</code> sums up what was measured.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="4">0</b><span>classes</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use</span></div>
+    <div class="stat"><b data-count="0">0</b><span>values kept</span></div>
+    <div class="stat"><b>O(1)</b><span>every call</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/time/</code> and <code>rt/number/</code>, tests: <code>Src/RtBase/tests/time/</code> and <code>tests/number/</code>, CMake: <code>Rt::Base</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">These calculations look short and are written again in every project. They go wrong in the same places: the second step gets the whole time again, the time left drops below zero, a device that is off is called a hundred times a second.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ a timeout for each step</span><span>400 ms, not 200 ms</span></div>
+<pre class="hl">RT_TRY(stream.TrySendFor(request, 200_ms));
+RT_TRY(stream.TryReceiveExactlyFor(reply, 200_ms));
+// 400 ms in the worst case</pre></div>
+    <div class="good"><div class="codehead"><span>✓ Deadline</span><span>200 ms for both</span></div>
+<pre class="hl">const auto limit{rt::Deadline::After(Now(), 200_ms)};
+RT_TRY(stream.TrySendUntil(request, limit.GetTimePoint()));
+RT_TRY(stream.TryReceiveExactlyUntil(reply, limit.GetTimePoint()));</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>Which one, and when?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Class</th><th>Question</th><th>Where</th></tr></thead>
+    <tbody>
+      <tr><td><code>Stopwatch</code></td><td>How long has it run in all?</td><td>running time of a pump, lap time</td></tr>
+      <tr><td><code>Deadline</code></td><td>How long is left for this?</td><td>a request in several steps, a shutdown</td></tr>
+      <tr><td><code>Backoff</code></td><td>How long to wait after a failure?</td><td>connecting again, opening a file again</td></tr>
+      <tr><td><code>RunningStatistics</code></td><td>How steady are the measurements?</td><td>cycle time, sensor noise</td></tr>
+    </tbody></table></div>
+  <div class="tabs" style="margin-top:16px">
+    <div class="seg"><button class="on">Stopwatch</button><button>Deadline</button><button>Backoff</button><button>RunningStatistics</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/time/Stopwatch.h&gt;
+
+rt::Stopwatch pumpTime;
+pumpTime.Start(now);                  // the pump goes on
+pumpTime.Stop(now);                   // off: the time is kept, the next Start() adds to it
+pumpTime.GetElapsed(now);             // the running time in all
+
+const rt::Duration cycle{watch.Restart(now)};   // lap time: gives it and starts from zero</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/time/Deadline.h&gt;
+
+const auto limit{rt::Deadline::After(now, 200_ms)};
+while (!limit.HasPassed(rt::os::MonotonicClock::Now()))
+{
+    ...
+}
+
+limit.GetRemaining(now);              // never negative; 0 once it has passed
+rt::Deadline::Never();                // never passes: Duration::Infinite() is left</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/time/Backoff.h&gt;
+
+rt::Backoff backoff{{.FirstDelay = 100_ms, .MaxDelay = 5_s}};   // a member
+
+if (Connect().IsOk())
+{
+    backoff.Reset();                  // the next failure begins with 100 ms again
+}
+else
+{
+    nextTry = now + backoff.TakeDelay();   // 100 ms, 200 ms, 400 ms, ... 5 s, 5 s
+}</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/number/RunningStatistics.hpp&gt;
+
+rt::RunningStatistics&lt;rt::Duration&gt; cycle;   // float and double work too
+RT_TRY(cycle.Add(now - lastCycle));          // each cycle
+
+RT_TRY_ASSIGN(const rt::Duration longest, cycle.GetMax());
+RT_TRY_ASSIGN(const rt::Duration mean, cycle.GetMean());
+RT_TRY_ASSIGN(const rt::Duration deviation, cycle.GetStandardDeviation());   // needs two values or more
+cycle.Reset();                               // a new period</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How do the waits grow?</h2>
+  <p class="sub">Change the settings. To compare: how many tries would there be in the same time if every wait were as long as the first?</p>
+  <div class="card try">
+    <p class="cap"><b>TRY</b></p>
+    <div class="fields" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:12px">
+      <label>FirstDelay (ms)<input id="bFirst" inputmode="numeric" value="100"></label>
+      <label>MaxDelay (ms)<input id="bMax" inputmode="numeric" value="5000"></label>
+      <label>Factor<input id="bFactor" inputmode="numeric" value="2"></label>
+    </div>
+    <div id="bOut" style="margin-top:14px"></div>
+  </div>
+  <div class="steps" style="margin-top:22px">
+    <div class="step"><div><h3>The caller brings the clock</h3><p class="sub" style="margin:0">No class looks at a clock itself; it uses <code>now</code>. A cycle reads the clock once at its start, and tests run without waiting.</p></div></div>
+    <div class="step"><div><h3>The values are not kept</h3><p class="sub" style="margin:0">With each value <code>RunningStatistics</code> updates the mean and the distances from it (Welford's method). A million values take as much room as ten.</p></div></div>
+    <div class="step"><div><h3>Small variations are not lost</h3><p class="sub" style="margin:0">Adding up squares and subtracting later wipes out a variation of a few units around 1,000,000,000. This method does not.</p></div></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What to keep to</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Take <code>now</code> from one clock</h3><p class="sub" style="margin:0">Use <code>rt::os::MonotonicClock::Now()</code>. The wall clock can be set back.</p></div></div>
+    <div class="step"><div><h3>Call <code>TakeDelay()</code> once for each failure</h3><p class="sub" style="margin:0">Every call makes the next wait longer. Keep the result in a variable if you also log it.</p></div></div>
+    <div class="step"><div><h3>In a long run, <code>Reset()</code> from time to time</h3><p class="sub" style="margin:0">All values weigh the same in the statistics. After a month the mean does not show what went wrong in the last minute.</p></div></div>
+    <div class="step"><div><h3>One object, one thread</h3><p class="sub" style="margin:0">There is no lock inside. To show the result on another thread, send the values in a message. A <code>Deadline</code> never changes, so any thread may have a copy.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe in an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>Stopwatch</code>, <code>Deadline</code>, <code>Backoff</code></td><td class="yes">✓</td><td>A few additions and comparisons; no clock, no wait.</td></tr>
+      <tr><td><code>RunningStatistics::Add()</code></td><td class="yes">✓</td><td>One division and a few multiplications.</td></tr>
+      <tr><td><code>GetStandardDeviation()</code></td><td class="yes">✓</td><td>One square root; call it to show the value, not in every cycle.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why like this?</h2>
+  <p class="sub">Short reasons: why this way and not another.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Is <code>TimePoint</code> not enough?</h3><div class="why"><p>It is, but <code>end - now</code> goes below zero once the time is up, and for "never" it does not come out infinite. <code>Deadline</code> gets both right in one place.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>Backoff</code> not wait itself?</h3><div class="why"><p>A handler of an Active Object must not wait; it starts a timer. Giving only the time works for both.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is nothing random added to the wait?</h3><div class="why"><p>Randomness keeps hundreds of clients from trying at the same moment. In a system of a few devices, being predictable is worth more.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why an error and not 0 without values?</h3><div class="why"><p>"Longest cycle 0 ms" looks like a good result. That nothing was measured is quite different news.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>One example from start to end</h2>
+  <p class="sub">Connecting to a device, a question with a time limit, and how steady a cycle is.</p>
+  <div class="codehead"><span>TimeStatisticsExample.cpp</span><span>a whole program: it compiles and runs</span></div>
+<pre class="hl">// Connecting to a device, asking it a question with a time limit, and measuring how steady a cycle is.
+// The clock is moved on by hand here; in a real program the time comes from rt::os::MonotonicClock::Now().
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/number/RunningStatistics.hpp&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+#include &lt;rt/time/Backoff.h&gt;
+#include &lt;rt/time/Deadline.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/Stopwatch.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+namespace
+{
+
+constexpr std::size_t TextSize{32};
+
+void Print(const char* label, rt::Duration duration)
+{
+    rt::FixedString&lt;TextSize&gt; text;
+    rt::TextBuilder builder{text};
+    builder &lt;&lt; duration;
+    std::printf("%s%s\n", label, text.GetCString());
+}
+
+rt::Status Run()
+{
+    rt::TimePoint now{rt::TimePoint::FromSinceEpoch(100_s)};
+    rt::Stopwatch total;
+    total.Start(now);
+
+    // The device answers at the fourth try: after every failure the wait is a little longer.
+    rt::Backoff backoff{{.FirstDelay = 100_ms, .MaxDelay = 300_ms}};
+    constexpr std::uint32_t FailuresBeforeSuccess{3};
+    while (backoff.GetFailureCount() &lt; FailuresBeforeSuccess) // ends: every turn counts a failure
+    {
+        const rt::Duration delay{backoff.TakeDelay()};
+        Print("not connected, wait: ", delay);
+        now += delay;
+    }
+    backoff.Reset();
+
+    // 50 ms for the whole question: sending it and waiting for the reply use the same time.
+    const auto deadline{rt::Deadline::After(now, 50_ms)};
+    now += 20_ms; // sent
+    Print("left for the reply: ", deadline.GetRemaining(now));
+    now += 40_ms; // no reply came
+    std::printf("time is up: %s\n", deadline.HasPassed(now) ? "yes" : "no");
+    total.Stop(now);
+    Print("in all: ", total.GetElapsed(now));
+
+    // The measured times of a cycle of 1 ms.
+    rt::RunningStatistics&lt;rt::Duration&gt; cycle;
+    for (const rt::Duration measured : std::array{1000_us, 1004_us, 996_us, 1001_us, 1240_us, 999_us})
+    {
+        RT_TRY(cycle.Add(measured));
+    }
+    RT_TRY_ASSIGN(const rt::Duration mean, cycle.GetMean());
+    RT_TRY_ASSIGN(const rt::Duration longest, cycle.GetMax());
+    RT_TRY_ASSIGN(const rt::Duration deviation, cycle.GetStandardDeviation());
+    Print("cycle, mean: ", mean);
+    Print("cycle, longest: ", longest);
+    Print("cycle, standard deviation: ", deviation);
+    return rt::Ok();
+}
+
+} // namespace
+
+int main()
+{
+    return Run().IsOk() ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>not connected, wait: 100ms
+not connected, wait: 200ms
+not connected, wait: 300ms
+left for the reply: 30ms
+time is up: yes
+in all: 660ms
+cycle, mean: 1.04ms
+cycle, longest: 1.24ms
+cycle, standard deviation: 98.014us</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The third wait is 300 ms, not 400: it reached the upper limit. A single cycle of 1240 us moved the mean a little and the standard deviation a lot; that is where an uneven cycle shows.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · time, number · code: <code>Src/RtBase/include/rt/</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: the same calculation as Backoff::TakeDelay().
+(function () {
+  const el = function (id) { return document.getElementById(id); };
+  const Count = 10;
+  function render() {
+    const first = Number(el("bFirst").value), max = Number(el("bMax").value), factor = Number(el("bFactor").value);
+    const isValid = [first, max, factor].every(function (value) { return Number.isInteger(value) && value <= 1e9; }) && first > 0 && first <= max && factor >= 1;
+    if (!isValid) { el("bOut").innerHTML = '<div class="orow"><span>IsValid()</span><b>false: 0 &lt; FirstDelay ≤ MaxDelay and Factor ≥ 1 are needed</b></div>'; return; }
+    let delay = first, total = 0, html = "";
+    for (let i = 1; i <= Count; ++i) {
+      total += delay;
+      html += '<div style="display:grid;grid-template-columns:26px 1fr 96px;gap:10px;align-items:center;font:500 12.5px var(--mono);margin:5px 0"><span style="color:var(--dim)">' + i + '</span><span style="height:9px;border-radius:5px;background:var(--ok);width:' + Math.max(1, 100 * delay / max) + '%"></span><span style="text-align:right">' + delay + " ms</span></div>";
+      delay = Math.min(delay * factor, max);
+    }
+    el("bOut").innerHTML = html + '<div class="orow"><span>time after 10 failures</span><b>' + total + ' ms</b></div><div class="orow"><span>tries, had every wait been the first</span><b>' + Math.floor(total / first) + "</b></div>";
+  }
+  ["bFirst", "bMax", "bFactor"].forEach(function (id) { el(id).oninput = render; });
+  render();
+})();
+</script>
+</body>
+</html>
