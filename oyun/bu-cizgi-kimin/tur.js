@@ -5,7 +5,7 @@
 (D => {
   const { TUR, olay, arasi, yakin, DT } = D, G = 2300;
   // bölümdeki adları sıraya çevirir
-  D.bagla = (K, b) => { const y = a => { const i = b.n.findIndex(o => o.ad === a); if (i < 0) throw Error(b.ad + ': ' + a + ' yok'); return i; }; for (const o of b.n) { for (const q of ['ci', 'yol']) if (o[q]) o[q] = o[q].map(y); for (const q of ['l', 'yan', 'bant']) if (o[q]) o[q] = y(o[q]); } b.sus = b.sus || []; b.tek = b.tek || []; b.yardim = b.yardim || []; K.b.push(b); };
+  D.bagla = (K, b) => { const y = a => { const i = b.n.findIndex(o => o.ad === a); if (i < 0) throw Error(b.ad + ': ' + a + ' yok'); return i; }; for (const o of b.n) { for (const q of ['ci', 'yol']) if (o[q]) o[q] = o[q].map(y); for (const q of ['l', 'yan', 'bant', 'i', 'alt']) if (o[q]) o[q] = y(o[q]); } b.sus = b.sus || []; b.tek = b.tek || []; b.yardim = b.yardim || []; K.b.push(b); };
   const yumus = (o, h, v = 5) => { o.a = arasi(o.a + (h ? v : -v) * DT, 0, 1); };
   const hepsi = (S, l) => l.every(i => S.n[i].ok);
 

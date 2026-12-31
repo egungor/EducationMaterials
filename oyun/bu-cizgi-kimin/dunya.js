@@ -294,7 +294,7 @@ const Dunya = (() => {
 
   // ---- bir adım (1/60 sn). g: { x: -1..1, zip: basılı, zb: yeni basıldı, yt: yeni basıldı }
   function adim(S, g) {
-    const k = S.k; S.t += DT; S.yavas = 0; const kat = katilar(S); nesneler(S, kat); sapkaAdim(S, kat);
+    const k = S.k; S.t += DT; S.yavas = 0; S.gx = g.x || 0; const kat = katilar(S); nesneler(S, kat); sapkaAdim(S, kat);
     if (S.bitti) { S.bitis += DT; return; }
     if (k.tut > 0) k.tut -= DT;
     if (k.hal === 'silgi') { k.s -= DT; if (k.s <= 0) { Object.assign(k, { x: S.guv.x, y: S.guv.y, vx: 0, vy: 0, hal: '', yer: false, des: null, tepe: S.guv.y }); salyangozGeri(S); olay(S, 'cizildi', { x: k.x, y: k.y }); } return; }
