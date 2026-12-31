@@ -1,7 +1,7 @@
 // Oyunun akışı: ekranlar, kayıt, sesler ve kare döngüsü.
 'use strict';
 {
-  const SURUM = '1.0.1', $ = i => document.getElementById(i);
+  const SURUM = '1.0.2', $ = i => document.getElementById(i);
   const GR = [['kumsal', '1. Kumsal'], ['cayir', '2. Günaydın Çayırı'], ['sehir', '3. Yağmursuz Şehir'], ['buro', '4. Kayıp Eşya Bürosu'], ['arka', '5. Arka Sayfalar'], ['son', 'Son Sayfa']]; let GRUP = 'kumsal', B = Bolumler.kumsal.b;
   const KIM = { cancan: ['Can Can', '#4aa8e8', 'Köprü çizer. Kulağı gizli yeri uzaktan duyar.'], amca: ['Günebakan', '#f5bd22', 'Süzülür. Şapkasını fırlatır, şapka geri döner.'], acaba: ['Acaba', '#ff8a3c', 'Kuyruğuyla asılır. Gözleri renk açar.'] };
   const SAPKA = [['mantar', 'Mantar'], ['muz', 'Muz'], ['mehtap', 'Uyku'], ['maymun', 'Maymun'], ['makarna', 'Makarna'], ['mozart', 'Mozart'], ['mucize', 'Sihirbaz'], ['cicek', 'Çiçekli'], ['ari', 'Arı'], ['salyangoz', 'Salyangoz'], ['kurbaga', 'Kurbağa'], ['saksi', 'Saksı'], ['bulut', 'Bulut'], ['tac', 'Taç'], ['ay', 'Ay'], ['corap', 'Çorap'], ['baca', 'Baca'], ['lamba', 'Lamba'], ['anten', 'Anten'], ['dosya', 'Dosya'], ['damga', 'Damga'], ['telefon', 'Telefon'], ['zarf', 'Zarf'], ['kova', 'Boya kovası'], ['gemi', 'Kâğıt gemi'], ['kalem', 'Kalem'], ['gonye', 'Gönye'], ['teker', 'Tekerlek'], ['on', 'On']];
@@ -80,7 +80,7 @@
 
   // ---- bölüm
   const yaziya = m => m.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\{(yt|zip)\}/g, (_, a) => `<span class="t ${a}">${Girdi.tur === 'klavye' ? (a === 'yt' ? 'E' : 'boşluk') : ''}</span>`);
-  let ipM = ''; function ipucu(m, sn = 7) { ipM = m; const e = $('ipucu'); e.hidden = !m; e.innerHTML = yaziya(m || ''); ipS = sn; }
+  let ipM = ''; function ipucu(m, sn = 7) { ipM = m; const e = $('ipucu'); e.hidden = !m; e.classList.toggle('alt', !!B[bi]?.ipalt); e.innerHTML = yaziya(m || ''); ipS = sn; }
   function oyna(i) {
     const ara = { cayir: { 0: 'cayir', 4: 'sapka' }, sehir: { 0: 'sehir' }, buro: { 0: 'buro' }, arka: { 0: 'arka' }, son: {} }[GRUP]?.[i]; if (ara && !yuva()['g_' + ara]) { yuva()['g_' + ara] = 1; yaz(); slayt(ara, () => oyna(i)); return; }
     bi = i; const b = B[i], y = yuva(); if (!b.yol) Ciz.hazirla(b); y.son = i; yaz(); S = Dunya.olustur(b, y.kim, y.guc, bk(i).esya); G = Ciz.yeniG(); G.sapka = y.sapka; G.yuz = y.yuz; G.tur = Girdi.tur; gosterildi = new Set(); birikim = 0;

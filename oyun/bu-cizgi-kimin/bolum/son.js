@@ -4,7 +4,7 @@
 (function (B, D) {
   const K = B.son = { ad: 'Son Sayfa', b: [] }, bagla = b => D.bagla(K, { ...b, kapiR: 'kapi-k' });
   bagla({
-    ad: 'Dolaşık', kisa: '1', tema: 'son', boss: true, ardi: 1, w: 1640, h: 760, zem: 600, bas: [140, 600], kapi: null,
+    ad: 'Dolaşık', kisa: '1', tema: 'son', boss: true, ardi: 1, ipalt: 1, w: 1640, h: 760, zem: 600, bas: [140, 600], kapi: null,
     yer: [[-200, 600, 2100, 400]], tek: [[745, 470, 150]], esya: [],
     n: [{ t: 'renk', x: 1290, y: 480, y0: 480, r: 'm' }, { t: 'renk', x: 1420, y: 350, y0: 350, r: 't' }, { t: 'renk', x: 250, y: 480, y0: 480, r: 'm' }, { t: 'renk', x: 120, y: 350, y0: 350, r: 't' },
       { t: 'dolas', genis: 1, x: 1180, y: 600, sol: 170, sag: 1470, tas: [0, 1, 2, 3], pin: { cancan: [[1060, 232], [560, 232]], amca: [[1250, 270], [380, 270]], acaba: [[1540, 262], [100, 262]] } }],
