@@ -1,8 +1,8 @@
 // Oyunun akışı: ekranlar, kayıt, sesler ve kare döngüsü.
 'use strict';
 {
-  const SURUM = '0.1.0', $ = i => document.getElementById(i), B = Bolumler.kumsal.b, GRUP = 'kumsal';
-  const KIM = { cancan: ['Can Can', '#4aa8e8', 'Köprü çizer. Kulağı gizli geçidi duyar.'], amca: ['Günebakan', '#f5bd22', 'Süzülür. “Günaydın” der, uyuyanı uyandırır.'], acaba: ['Acaba', '#ff8a3c', 'Kuyruğuyla asılır, tırmanır. Gözleri renk açar.'] };
+  const SURUM = '0.1.1', $ = i => document.getElementById(i), B = Bolumler.kumsal.b, GRUP = 'kumsal';
+  const KIM = { cancan: ['Can Can', '#4aa8e8', 'Köprü çizer. Kulağı gizli geçidi duyar.'], amca: ['Günebakan', '#f5bd22', 'Süzülür. “Günaydın” der, uyuyanı uyandırır.'], acaba: ['Acaba', '#ff8a3c', 'Kuyruğuyla asılır. Gözleri renk açar.'] };
   const SAPKA = [['mantar', 'Mantar'], ['muz', 'Muz'], ['mehtap', 'Uyku'], ['maymun', 'Maymun'], ['makarna', 'Makarna'], ['mozart', 'Mozart'], ['mucize', 'Sihirbaz']];
   const SILGI = ['maymun', 'mantar', 'mozart', 'muz', 'manti', 'makarna', 'midye-a', 'mehtap', 'mahvolduk-a', 'mucize', 'mukemmel'];
   const sahne = $('sahne'), tuval = $('tuval'), c = tuval.getContext('2d');
@@ -50,7 +50,7 @@
     const y = yuva(), k = $('sayfa'); k.innerHTML = '<span class="etiket">1. Kumsal</span>'; const alt = document.createElement('p'); alt.className = 'altyazi'; let sim = null;
     B.forEach((b, i) => { const acik = i <= y.acik, r = bk(i), n = b.esya.length, d = dugme((r.bitti ? 'ok' : acik ? 'sim' : '') + (b.boss ? ' kral' : ''), (b.boss ? 'Kral' : i + 1) + (n ? `<small>${b.esya.map((_, j) => `<i class="${r.esya[j] ? 'v' : ''}"></i>`).join('')}</small>` : ''), () => oyna(i));
       d.disabled = !acik; d.style.left = YER[i][0] + '%'; d.style.top = YER[i][1] + '%'; d.setAttribute('aria-label', b.ad); const g = () => { alt.textContent = (i + 1) + '. ' + b.ad; }; d.addEventListener('focus', g); d.addEventListener('pointerenter', g); if (i === Math.min(y.acik, B.length - 1)) { d.dataset.ilk = ''; sim = g; } k.append(d); });
-    k.append(alt); sim && sim(); $('yan').innerHTML = [['cayir', '2. Günaydın Çayırı'], ['sehir', '3. Yağmursuz Şehir'], ['buro', '4. Kayıp Eşya Bürosu'], ['arka', '5. Arka Sayfalar']].map(q => `<div style="background-image:url(img/h-${q[0]}.webp)"><span>${q[1]}: yakında</span></div>`).join('');
+    k.append(alt); sim && sim(); $('yan').innerHTML = [['cayir', '2. Günaydın Çayırı'], ['sehir', '3. Yağmursuz Şehir'], ['buro', '4. Kayıp Eşya Bürosu'], ['arka', '5. Arka Sayfalar']].map(q => `<div style="background-image:url(img/h-${q[0]}.webp)"><span>${q[1]}<br>yakında</span></div>`).join('');
     $('kah-degis').textContent = 'Kahraman: ' + KIM[y.kim][0]; $('sapkalar').textContent = `Şapkalar: ${acikSapka(y)} / ${SAPKA.length}`;
   }
   function sapkalar() { const y = yuva(), n = acikSapka(y), k = $('sapkaliste'); k.textContent = ''; $('sapkanot').textContent = n < SAPKA.length ? `Her iki kayıp eşya bir şapka açar. ${toplam(y)} eşya buldun.` : 'Bütün şapkalar senin!';

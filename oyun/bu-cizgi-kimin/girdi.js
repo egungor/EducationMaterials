@@ -2,7 +2,7 @@
 'use strict';
 const Girdi = (() => {
   const bas = { sol: 0, sag: 0, zip: 0, yt: 0 }, tek = { zip: false, yt: false };  // bas: hangi kaynaktan basılı (bit)
-  const TUS = { ArrowLeft: 'sol', KeyA: 'sol', ArrowRight: 'sag', KeyD: 'sag', Space: 'zip', ArrowUp: 'zip', KeyW: 'zip', KeyE: 'yt', KeyX: 'yt', ShiftLeft: 'yt', ShiftRight: 'yt' };
+  const TUS = { ArrowLeft: 'sol', KeyA: 'sol', ArrowRight: 'sag', KeyD: 'sag', Space: 'zip', ArrowUp: 'zip', KeyW: 'zip', KeyE: 'yt', KeyX: 'yt' };
   let tur = navigator.maxTouchPoints && matchMedia('(pointer: coarse)').matches ? 'dokun' : 'klavye', turDegisti = () => {}, menu = () => {}, duraklat = () => {}, kolKoptu = () => {}, oyunda = () => false;
   function turu(t) { if (t !== tur) { tur = t; turDegisti(t); } }
   function ver(ad, bit, on) { const o = bas[ad]; if (on) { bas[ad] |= bit; if (!o && ad in tek) tek[ad] = true; } else bas[ad] &= ~bit; }
