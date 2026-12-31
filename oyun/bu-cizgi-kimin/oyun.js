@@ -1,8 +1,8 @@
 // Oyunun akışı: ekranlar, kayıt, sesler ve kare döngüsü.
 'use strict';
 {
-  const SURUM = '0.1.2', $ = i => document.getElementById(i), B = Bolumler.kumsal.b, GRUP = 'kumsal';
-  const KIM = { cancan: ['Can Can', '#4aa8e8', 'Köprü çizer. Kulağı gizli geçidi duyar.'], amca: ['Günebakan', '#f5bd22', 'Süzülür. “Günaydın” der, uyuyanı uyandırır.'], acaba: ['Acaba', '#ff8a3c', 'Kuyruğuyla asılır. Gözleri renk açar.'] };
+  const SURUM = '0.1.3', $ = i => document.getElementById(i), B = Bolumler.kumsal.b, GRUP = 'kumsal';
+  const KIM = { cancan: ['Can Can', '#4aa8e8', 'Köprü çizer. Kulağı gizli yeri uzaktan duyar.'], amca: ['Günebakan', '#f5bd22', 'Süzülür. “Günaydın” der, uyuyanı uyandırır.'], acaba: ['Acaba', '#ff8a3c', 'Kuyruğuyla asılır. Gözleri renk açar.'] };
   const SAPKA = [['mantar', 'Mantar'], ['muz', 'Muz'], ['mehtap', 'Uyku'], ['maymun', 'Maymun'], ['makarna', 'Makarna'], ['mozart', 'Mozart'], ['mucize', 'Sihirbaz']];
   const SILGI = ['maymun', 'mantar', 'mozart', 'muz', 'manti', 'makarna', 'midye-a', 'mehtap', 'mahvolduk-a', 'mucize', 'mukemmel'];
   const sahne = $('sahne'), tuval = $('tuval'), c = tuval.getContext('2d');
@@ -88,7 +88,10 @@
       case 'mantar': Ses.kay(180, 900, .32, .25); G.mantar[e.i] = .26; G.ezH = -.25; break; case 'muz': Ses.kay(900, 300, .3, .2); sac(k.x, k.y, 6, '#ffe14a', 260); break;
       case 'kus': G.kus[S.n.indexOf(S.n[e.i])] = 1.1; if (e.k === 'merdiven') Ses.kay(700, 1200, .2, .15); else Ses.soyle('m-' + e.k); Ses.arp(3); break;
       case 'vana': Ses.his(.7, .22, 700); Ses.kay(160, 240, .4, .12, 'square'); break; case 'cizgi': Ses.kay(e.var ? 260 : 700, e.var ? 900 : 260, .24, .2); break; case 'gucyok': Ses.kay(240, 170, .16, .14); soz('k', 'Buraya düz bir çizgi lazım. Bulunca dönerim!', 3.2); break;
-      case 'catlak': Ses.his(.35, .5, 500); G.sars = .25; sac(e.x + 20, e.y, 16, '#e8c25a', 420); soz('k', 'Duydum! Burası boşmuş.', 2.4); break;
+      case 'catlak': { G.yik = { i: e.i, x: e.x, s: .32 }; const s = S; k.yon = Math.sign(e.x + 20 - k.x) || 1;
+        if (S.kim === 'amca') Ses.soyle('ci-' + (gunNo++ % 5 + 1)); else if (S.kim === 'acaba') Ses.kay(300, 900, .22, .16);
+        setTimeout(() => { if (S !== s) return; Ses.his(.35, .5, 500); G.sars = .25; sac(e.x + 20, e.y, 18, '#e8c25a', 420); }, 320);
+        soz('k', { cancan: 'Duydum! Burası boşmuş.', amca: 'Günaydın! Duvar bile yerinden kalktı, evladım.', acaba: 'Şüpheli duvar. Kuyruğum çözdü.' }[S.kim], 3); break; }
       case 'gunes': Ses.soyle('g-acele'); soz('gunes', 'Karnımı içeri çektim! Çabuk!', 3.4); break; case 'gidik': soz('gunes', 'Hihihi! Dur! Gıdıklanıyorum!', 2.4); Ses.arp(5); break;
       case 'supp': Ses.his(.4, .35, 900); sac(e.x, e.y, 12, '#8fd2f8', 420); break; case 'kovaGeldi': Ses.tin(440); sac(e.x, e.y - 40, 8, '#ffffff', 200); break;
       case 'esya': Ses.arp(5); sac(e.x, e.y, 14, '#ffd84a', 380); bk(bi).esya[e.i] = true; yaz(); esyaCiz(); break;

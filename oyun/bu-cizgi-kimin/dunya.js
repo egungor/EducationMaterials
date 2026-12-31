@@ -144,7 +144,7 @@ const Dunya = (() => {
       let u = 78, v = 120, y = o.y, x = o.x;
       if (o.t === 'vana' || o.t === 'kus') { if (o.t === 'kus' && o.uyur) return; }
       else if (o.t === 'rap') u = 70;
-      else if (o.t === 'catlak') { if (S.kim !== 'cancan' || o.acik) return; x = o.x + o.w / 2; y = o.y + o.h; u = 90; }
+      else if (o.t === 'catlak') { if (o.acik) return; x = o.x + o.w / 2; y = o.y + o.h; u = 145; }
       else if (o.t === 'gunes') { x = o.kon[0]; y = o.kon[1]; u = 110; }
       else if (o.t === 'kral') { if (o.son || o.ilk) return; const f = BAYRAK[Math.min(o.faz, 2)]; o.kx.forEach((q, j) => { if (j <= f && !o.kaz[j] && k.yer && yakin(k.y, S.b.zem, 5)) { const d = Math.abs(k.x - q); if (d < 62 && d < ed) { ed = d; en = i * 100 + j + 10000; } } }); return; }
       else return;
@@ -160,7 +160,7 @@ const Dunya = (() => {
       if (o.t === 'vana') { o.i = (o.i + 1) % o.sev.length; S.n[o.su].h = o.sev[o.i]; olay(S, 'vana', { x: o.x, y: o.y }); }
       if (o.t === 'kus') { const m = S.n[o.nok]; m.k = m.k === o.k ? '' : o.k; m.s = 0; olay(S, 'kus', { x: o.x, y: o.y, k: o.k, i: e, var: !!m.k }); }
       if (o.t === 'rap') { if (!S.guc.duz) { olay(S, 'gucyok', { x: o.x, y: o.y }); return; } o.i = o.i + 1 >= o.hedef.length ? (o.hedef.length > 1 ? 0 : -1) : o.i + 1; o.s = 0; olay(S, 'cizgi', { x: o.x, y: o.y, var: o.i >= 0 }); }
-      if (o.t === 'catlak') { o.acik = true; olay(S, 'catlak', { x: o.x, y: o.y + o.h / 2 }); }
+      if (o.t === 'catlak') { o.acik = true; for (const q of S.n) if (q.t === 'kova' && !q.yok && q.x < o.x && o.x - q.x < 170 && yakin(q.y, o.y + o.h, 40)) { q.vx = -230; q.vy = -640; } /* duvara dayalı kova geri sıçrar, yol açılır */ olay(S, 'catlak', { x: o.x, y: o.y + o.h / 2, i: e }); }
       if (o.t === 'gunes') { o.tut = 8; olay(S, 'gunes', { x: o.x, y: o.y }); }
       return;
     }
