@@ -1,7 +1,7 @@
 // Oyunun akışı: ekranlar, kayıt, sesler ve kare döngüsü.
 'use strict';
 {
-  const SURUM = '0.2.0', $ = i => document.getElementById(i);
+  const SURUM = '0.2.1', $ = i => document.getElementById(i);
   const GR = [['kumsal', '1. Kumsal'], ['cayir', '2. Günaydın Çayırı'], ['sehir', '3. Yağmursuz Şehir'], ['buro', '4. Kayıp Eşya Bürosu'], ['arka', '5. Arka Sayfalar']]; let GRUP = 'kumsal', B = Bolumler.kumsal.b;
   const KIM = { cancan: ['Can Can', '#4aa8e8', 'Köprü çizer. Kulağı gizli yeri uzaktan duyar.'], amca: ['Günebakan', '#f5bd22', 'Süzülür. Şapkasını fırlatır, şapka geri döner.'], acaba: ['Acaba', '#ff8a3c', 'Kuyruğuyla asılır. Gözleri renk açar.'] };
   const SAPKA = [['mantar', 'Mantar'], ['muz', 'Muz'], ['mehtap', 'Uyku'], ['maymun', 'Maymun'], ['makarna', 'Makarna'], ['mozart', 'Mozart'], ['mucize', 'Sihirbaz'], ['cicek', 'Çiçekli'], ['ari', 'Arı'], ['salyangoz', 'Salyangoz'], ['kurbaga', 'Kurbağa'], ['saksi', 'Saksı'], ['bulut', 'Bulut'], ['tac', 'Taç']];
@@ -53,7 +53,7 @@
   function kartlar() { const k = $('kartlar'); k.textContent = ''; for (const a in KIM) { const b = dugme('kart', `<canvas width="384" height="344"></canvas><b>${KIM[a][0]}</b><span>${KIM[a][2]}</span>`, () => { const ilk = !yuva().giris; yuva().kim = a; yuva().giris = true; yaz(); Ses.soyle({ cancan: 'cc-ad', amca: 'gb-ad', acaba: 'ac-ad' }[a]); if (ilk) slayt('giris', () => { grupSec('kumsal'); oyna(0); }); else git('harita'); }); b.style.background = KIM[a][1]; b.dataset.kim = a; if (yuva()?.kim === a) b.dataset.ilk = ''; k.append(b); } }
   const YER = [[11, 56], [26, 62], [41, 48], [56, 61], [70, 46], [87, 38]];
   function harita() {
-    const y = yuva(), k = $('sayfa'); ac = ilerle(GRUP), no = GR.findIndex(q => q[0] === GRUP); k.innerHTML = `<span class="etiket">${GR[no][1]}</span>`; k.style.backgroundImage = `url(img/h-${GRUP}${no ? '-b' : ''}.webp)`; const alt = document.createElement('p'); alt.className = 'altyazi'; let sim = null;
+    const y = yuva(), k = $('sayfa'), ac = ilerle(GRUP), no = GR.findIndex(q => q[0] === GRUP); k.innerHTML = `<span class="etiket">${GR[no][1]}</span>`; k.style.backgroundImage = `url(img/h-${GRUP}${no ? '-b' : ''}.webp)`; const alt = document.createElement('p'); alt.className = 'altyazi'; let sim = null;
     B.forEach((b, i) => { const acik = i <= ac, r = bk(i), n = b.esya.length, d = dugme((r.bitti ? 'ok' : acik ? 'sim' : '') + (b.boss ? ' kral' : ''), (b.boss ? b.kisa || 'Kral' : i + 1) + (n ? `<small>${b.esya.map((_, j) => `<i class="${r.esya[j] ? 'v' : ''}"></i>`).join('')}</small>` : ''), () => oyna(i));
       d.disabled = !acik; d.style.left = YER[i][0] + '%'; d.style.top = YER[i][1] + '%'; d.setAttribute('aria-label', b.ad); const g = () => { alt.textContent = (i + 1) + '. ' + b.ad; }; d.addEventListener('focus', g); d.addEventListener('pointerenter', g); if (i === Math.min(ac, B.length - 1)) { d.dataset.ilk = ''; sim = g; } k.append(d); });
     k.append(alt); sim && sim(); const yn = $('yan'); yn.textContent = ''; for (const q of GR) if (q[0] !== GRUP) { const var_ = !!Bolumler[q[0]], a = grupAcik(q[0]), e = dugme(a ? 'acik' : '', `<span>${q[1]}<br>${a ? 'aç' : var_ ? 'önce Kral’ı geç' : 'yakında'}</span>`, () => { grupSec(q[0]); y.grup = q[0]; yaz(); git('harita'); }); e.disabled = !a; e.style.backgroundImage = `url(img/h-${q[0]}.webp)`; yn.append(e); }
