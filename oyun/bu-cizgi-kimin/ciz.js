@@ -2,7 +2,7 @@
 'use strict';
 const Ciz = (() => {
   const KREM = '#f7f4ec', KOYU = '#231e26', VH = 660, R = {}, desen = {};
-  const RES = ('cancan-govde cancan-bacak0 cancan-bacak1 acaba-govde acaba-bacak0 acaba-bacak1 amca-govde demet kuyruk kus0 kus1 kus3 gunes gunes-b yildiz corap kumanda ucurtma muz top papyon silgi cicekbas cicekuyur kirpi bulut ' +
+  const RES = ('cancan-govde cancan-bacak0 cancan-bacak1 acaba-govde acaba-bacak0 acaba-bacak1 amca-govde amca-bas amca-sapka sa-cay sa-terlik sa-ordek sa-saat sa-kus demet kuyruk kus0 kus1 kus3 gunes gunes-b yildiz corap kumanda ucurtma muz top papyon silgi cicekbas cicekuyur kirpi bulut ' +
     's-mantar s-muz s-makarna s-maymun s-mozart s-mehtap s-mucize s-mukemmel s-manti s-mahvolduk-a s-midye-a kova raptiye vana sal halka kapi mantar muzkabuk makarna mnok direk duvar tas-m tas-t isin raf kaya kale kule dalga kumtopu bayrak cukur kazyeri duzcizgi ' +
     'midye sapka fener catal anahtar kitap gozluk semsiye d-kum d-kumust f-gok f-pembe f-deniz f-deniz2 f-su').split(' ');
   // kahraman çizimleri: çerçeve boyu 300; bacakların döndüğü noktalar; başın yeri (şapka için)
@@ -51,7 +51,7 @@ const Ciz = (() => {
     c.scale((o.yon || 1) * (1 + (o.bas || 0)), 1 - (o.bas || 0)); c.rotate(o.egik || 0);
     const t = o.t || 0, ciz = (a, dx = 0, dy = 0) => { const i = R[a]; if (i && i.width) c.drawImage(i, -q.w * s / 2 + dx, -q.h * s + dy, q.w * s, q.h * s); };
     if (kim === 'amca') {
-      const b = Math.sin(t * 3) * 3 - 7; c.translate(0, b); const d = R.demet; if (d) { c.save(); c.translate(q.w * s * .37, -q.h * s * .8); c.rotate(.12 + Math.sin(t * 2.2) * .07 + (o.suz ? Math.sin(t * 14) * .05 : 0)); const h = 86 * H / 140; c.drawImage(d, -h * .47, -h, h * .94, h); c.restore(); } ciz('amca-govde');
+      const b = Math.sin(t * 3) * 3 - 7; c.translate(0, b); const d = R.demet; if (d) { c.save(); c.translate(q.w * s * .37, -q.h * s * .8); c.rotate(.12 + Math.sin(t * 2.2) * .07 + (o.suz ? Math.sin(t * 14) * .05 : 0)); const h = 86 * H / 140; c.drawImage(d, -h * .47, -h, h * .94, h); c.restore(); } ciz(o.bos ? 'amca-bas' : 'amca-govde'); if (o.bos && !o.sapka && o.alt) { const i = R[o.alt], h = 50 * H / 140; if (i && i.width) c.drawImage(i, -q.w * s / 2 + 103 * s - h * i.width / i.height / 2, -q.h * s + 58 * s - h, h * i.width / i.height, h); }
     } else {
       const f = o.faz || 0, g = o.yer === false ? .5 : o.kos ? .62 : 0; const kuyruk = () => { const k = R.kuyruk; if (k) { c.save(); c.translate(-9 * s / .455, -42 * s / .455); c.rotate(-.12 + Math.sin(t * 3.2) * .14 + (o.vur || 0) * 2.5); const h = (62 + (o.vur || 0) * 34) * H / 140; c.drawImage(k, -h * .93, -h * .96, h * .96, h); c.restore(); } };
       if (kim === 'acaba' && !o.ters && !o.vur) kuyruk();
@@ -137,11 +137,11 @@ const Ciz = (() => {
     S.n.forEach((o, i) => { if (o.t === 'gunes' || o.t === 'ruzgar') nesne(c, o, i, S, G); }); arazi(c, b, V);
     S.n.forEach((o, i) => { if (o.t !== 'gunes' && o.t !== 'ruzgar') nesne(c, o, i, S, G); });
     for (const q of S.ciz) boyali(c, [[q.x + 12, q.y + 9], [q.x + 46, q.y + 6], [q.x + 92, q.y + 11], [q.x + Dunya.CIZIK - 12, q.y + 8]], 13, '#ff6a4c');
-    b.esya.forEach((e, i) => { if (S.esya[i]) return; const y = e.y + Math.sin(S.t * 2.6 + i) * 6; c.beginPath(); c.arc(e.x, y, 38, 0, 7); c.fillStyle = 'rgba(255,236,150,.92)'; c.lineWidth = 11; c.strokeStyle = KREM; c.stroke(); c.lineWidth = 5; c.strokeStyle = KOYU; c.stroke(); c.fill(); orta(c, e.r, e.x, y, 56, Math.sin(S.t * 1.7 + i) * .12); });
+    b.esya.forEach((e, i) => { if (S.esya[i] || (S.sapka && S.sapka.esya.includes(i))) return; const y = e.y + Math.sin(S.t * 2.6 + i) * 6; c.beginPath(); c.arc(e.x, y, 38, 0, 7); c.fillStyle = 'rgba(255,236,150,.92)'; c.lineWidth = 11; c.strokeStyle = KREM; c.stroke(); c.lineWidth = 5; c.strokeStyle = KOYU; c.stroke(); c.fill(); orta(c, e.r, e.x, y, 56, Math.sin(S.t * 1.7 + i) * .12); });
 
     // kahraman ve Silgi
     G.faz += Math.abs(k.vx) * dt * .036; G.ez += ((G.ezH || 0) - G.ez) * Math.min(1, dt * 16); if (Math.abs((G.ezH || 0)) > .001) G.ezH *= Math.max(0, 1 - dt * 9);
-    const op = { yon: k.yon, faz: G.faz, yer: k.yer, kos: k.yer && Math.abs(k.vx) > 30, egik: k.hal === 'tirman' ? .3 : k.it ? .16 : Math.max(-.14, Math.min(.14, Math.abs(k.vx) * .00026)), bas: G.ez + (k.yer ? 0 : Math.max(-.1, Math.min(.06, -Math.abs(k.vy) * .00012))) + (k.hal === 'kaz' ? .12 * Math.abs(Math.sin(k.s * 16)) : 0), sapka: G.sapka, t: S.t, suz: k.suz, vur: S.kim === 'acaba' && G.yik && G.yik.s > -.18 ? Math.sin(Math.min(1, (.32 - G.yik.s) / .5) * Math.PI) : 0 };
+    const op = { yon: k.yon, faz: G.faz, yer: k.yer, kos: k.yer && Math.abs(k.vx) > 30, egik: k.hal === 'tirman' ? .3 : k.it ? .16 : Math.max(-.14, Math.min(.14, Math.abs(k.vx) * .00026)), bas: G.ez + (k.yer ? 0 : Math.max(-.1, Math.min(.06, -Math.abs(k.vy) * .00012))) + (k.hal === 'kaz' ? .12 * Math.abs(Math.sin(k.s * 16)) : 0), sapka: G.sapka, t: S.t, suz: k.suz, bos: !!S.sapka, alt: G.alt, vur: S.kim === 'acaba' && G.yik && G.yik.s > -.18 ? Math.sin(Math.min(1, (.32 - G.yik.s) / .5) * Math.PI) : 0 };
     if (G.yik) G.yik.s -= dt;
     if (k.hal === 'halka') { const o = S.n[k.hedef]; op.ters = true; op.aci = k.a; op.yer = false; op.egik = op.bas = 0; const kx = k.x, ky = k.y - 118; c.lineCap = 'round'; const e = [[o.x - 16, o.y + 26], [o.x + 14, o.y - 12], [o.x + 20, o.y + 24], [(o.x + kx) / 2 + 8, (o.y + ky) / 2 + 8], [kx, ky + 26]]; for (const [w, r, d] of [[30, KREM], [22, KOYU], [14, '#ffd02a'], [14, '#231e26', [13, 24]], [14, '#f58430', [13, 61]]]) { c.beginPath(); c.moveTo(e[0][0], e[0][1]); c.bezierCurveTo(e[1][0] - 40, e[1][1] - 26, e[2][0] + 34, e[2][1] - 20, e[3][0], e[3][1]); c.lineTo(e[4][0], e[4][1]); c.lineWidth = w; c.strokeStyle = r; c.setLineDash(d || []); c.stroke(); } c.setLineDash([]); c.lineCap = 'butt'; }
     if (k.hal === 'dalga') { op.egik = S.t * 7; op.yer = false; }
@@ -149,7 +149,7 @@ const Ciz = (() => {
     else if (p < .45) { const q = p / .45, y = Math.min(k.y, V.y + VH - 30); c.globalAlpha = Math.max(0, 1 - q * 1.3); kahraman(c, S.kim, k.x, y, 140, { ...op, yer: false }); c.globalAlpha = 1; koy(c, 'silgi', k.x + 60 * Math.sin(q * 22), y + 20, 170, Math.sin(q * 22) * .2); }
     else { const q = Math.min(1, (p - .45) / .5), H = 150 * q, x = S.guv.x, y = S.guv.y; c.save(); c.beginPath(); c.rect(x - 130, y - H, 260, H + 12); c.clip(); kahraman(c, S.kim, x, y + 3, 140, { yon: k.yon, yer: true, sapka: G.yeniSapka, t: S.t }); c.restore(); const u = [x + Math.sin(S.t * 34) * 46, y - H]; c.save(); c.translate(u[0], u[1]); c.rotate(-.7); boyali(c, [[10, 0], [84, 0]], 12, '#ff6a3c'); boyali(c, [[0, 0], [5, 0]], 6, '#ffe2b0'); c.restore(); }
     if (k.hal === 'kum') { c.globalAlpha = .9; c.beginPath(); c.ellipse(k.x, k.y - 12, 62, 34, 0, Math.PI, 0); c.fillStyle = des(c, 'd-kum'); c.lineWidth = 6; c.strokeStyle = KOYU; c.stroke(); c.fill(); c.globalAlpha = 1; }
-    if (S.kim === 'amca' && G.yik && G.yik.s > -.2) { const u = (.32 - G.yik.s) / .52, yo = Math.sign(G.yik.x - k.x) || 1; for (let j = 0; j < 3; j++) { const r = 46 + u * 130 - j * 26; if (r < 40) continue; c.globalAlpha = Math.max(0, 1 - u) * .95; for (const [w, q] of [[12, KOYU], [6, '#ffe27a']]) { c.beginPath(); c.arc(k.x + yo * 10, k.y - 84, r, yo > 0 ? -.6 : Math.PI - .6, yo > 0 ? .6 : Math.PI + .6); c.lineWidth = w; c.strokeStyle = q; c.stroke(); } } c.globalAlpha = 1; }
+    if (S.sapka) { const p = S.sapka; for (const i of p.esya) orta(c, b.esya[i].r, p.x, p.y + 30, 50, Math.sin(S.t * 9) * .3); orta(c, 'amca-sapka', p.x, p.y, 74, S.t * 15 * p.yon); }
     onde(c, S, G);
     for (const o of G.par) { o.s -= dt; o.x += o.vx * dt; o.y += o.vy * dt; o.vy += (o.g ?? 700) * dt; c.globalAlpha = Math.max(0, Math.min(1, o.s * 3)); if (o.r) orta(c, o.r, o.x, o.y, o.b, o.s * 6); else { c.beginPath(); c.arc(o.x, o.y, o.b, 0, 7); c.fillStyle = o.c; c.lineWidth = 3; c.strokeStyle = KOYU; c.stroke(); c.fill(); } } c.globalAlpha = 1; G.par = G.par.filter(o => o.s > 0);
     c.restore();

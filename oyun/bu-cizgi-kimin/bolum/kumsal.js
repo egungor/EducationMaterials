@@ -82,7 +82,7 @@
       [2700, 2890, 'i', 'Bir daha {yt} bas: çizgi başka raptiyeye gider.'],
       [3330, 3560, 'k', { cancan: 'Kova da yanımızda gelsin!', amca: 'Kova yalnız kalmasın.', acaba: 'Kova şahit olarak lazım.' }],
       [3600, 3880, 'i', 'Duvar yüksek. Yanında bir kova olsaydı...'],
-      [3960, 4250, 'k', { cancan: 'İki yol var. Biri yukarı, biri aşağı.', amca: 'Aşağıda uyuyan bir çiçek var.', acaba: 'Yukarı mı, aşağı mı? Acaba?' }],
+      [3960, 4250, 'k', { cancan: 'İki yol var. Biri yukarı, biri aşağı.', amca: 'Aşağıda uyuyan bir çiçek var. Şapkam değse uyanır.', acaba: 'Yukarı mı, aşağı mı? Acaba?' }],
       [5400, 5800, 'gunes', 'Al evladım, ama dikkat et, sıcaktır!', 'g-al']],
     sus: [['gunes', 5620, 0]],
   });

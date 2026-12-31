@@ -3,7 +3,7 @@
 'use strict';
 const Dunya = (() => {
   const DT = 1 / 60, G = 2300, ZIP = -830, HIZ = 310, EN = 44, BOY = 112, Y2 = EN / 2;
-  const SILGI = 1.25, CIZIK = 140;
+  const SILGI = 1.25, CIZIK = 140, SAPKA_YOL = 460;
   const HAVA = { mantar: -1260, muzX: 1190, muzY: -730 };
   const arasi = (v, a, b) => Math.max(a, Math.min(b, v));
   const yakin = (a, b, d) => Math.abs(a - b) <= d;
@@ -11,7 +11,7 @@ const Dunya = (() => {
   function olustur(b, kim, guc = {}, bulunan = []) {
     const S = {
       kim, guc: { ...guc }, t: 0, ev: [], ciz: [], cizNo: 0, mur: 2, renk: 'm', esya: b.esya.map((_, i) => !!bulunan[i]),
-      dus: 0, dusX: -1e9, bitti: false, bitis: 0, guv: { x: b.bas[0], y: b.bas[1] }, ilk: b.esya.map((_, i) => !!bulunan[i]),
+      sapka: null, dus: 0, dusX: -1e9, bitti: false, bitis: 0, guv: { x: b.bas[0], y: b.bas[1] }, ilk: b.esya.map((_, i) => !!bulunan[i]),
       k: { x: b.bas[0], y: b.bas[1], vx: 0, vy: 0, yon: 1, yer: true, des: null, koy: 0, zb: 9, hal: '', s: 0, kay: 0, tut: 0, a: 0, hedef: -1 },
       n: b.n.map(o => {
         const c = { ...o };
@@ -34,7 +34,7 @@ const Dunya = (() => {
     return S;
   }
   function kopya(S) {                               // sınama botu için
-    const c = { ...S, ev: [], guc: { ...S.guc }, guv: { ...S.guv }, k: { ...S.k }, esya: S.esya.slice(), ciz: S.ciz.map(o => ({ ...o })), n: S.n.map(o => {
+    const c = { ...S, sapka: S.sapka && { ...S.sapka, esya: S.sapka.esya.slice() }, ev: [], guc: { ...S.guc }, guv: { ...S.guv }, k: { ...S.k }, esya: S.esya.slice(), ciz: S.ciz.map(o => ({ ...o })), n: S.n.map(o => {
       const q = { ...o }; if (o.isin) q.isin = o.isin.map(i => ({ ...i })); if (o.kaz) { q.kaz = o.kaz.slice(); q.top = o.top.map(i => ({ ...i })); q.dalga = o.dalga && { ...o.dalga }; } return q; }) };
     Object.defineProperty(c, 'b', { value: S.b, enumerable: false }); return c;
   }
@@ -152,15 +152,36 @@ const Dunya = (() => {
     });
     return en;
   }
+  function kir(S, e) {                               // çatlak duvar yıkılır; duvara dayalı kova geri sıçrar, yol açılır
+    const o = S.n[e]; o.acik = true;
+    for (const q of S.n) if (q.t === 'kova' && !q.yok && q.x < o.x && o.x - q.x < 170 && yakin(q.y, o.y + o.h, 40)) { q.vx = -230; q.vy = -640; }
+    olay(S, 'catlak', { x: o.x, y: o.y + o.h / 2, i: e });
+  }
+  // Günebakan'ın şapkası: düz gider (faz 0), bir şeye çarpınca ya da yolu bitince sahibine döner (faz 1)
+  function firlat(S, yon) { if (S.sapka) return; const k = S.k; k.yon = yon; S.sapka = { x: k.x + yon * 20, y: k.y - 66, yon, faz: 0, yol: 0, esya: [] }; olay(S, 'sapkaAt', { x: k.x, y: k.y - 80 }); }
+  function sapkaAdim(S, kat) {
+    const p = S.sapka, k = S.k; if (!p) return; let ic = kat.find(q => p.x + 16 > q.x && p.x - 16 < q.x + q.w && p.y + 10 > q.y && p.y - 10 < q.y + q.h);
+    if (!p.faz) {
+      const v = 900 * (1.08 - p.yol / SAPKA_YOL) + 60, d = v * DT; p.x += p.yon * d; p.yol += d;
+      if (ic) { p.faz = 1; if (ic.t === 'catlak') kir(S, ic.i); else olay(S, 'sapkaCarp', { x: p.x, y: p.y }); } else if (p.yol >= SAPKA_YOL) p.faz = 1;
+    } else {
+      const dx = k.x - p.x, dy = k.y - 84 - p.y, m = Math.hypot(dx, dy), v = (p.hiz = Math.min(3000, (p.hiz || 260) + 2300 * DT)) * DT;
+      if (m <= v + 14) { S.sapka = null; olay(S, 'sapkaGeldi', { x: k.x, y: k.y - 84 }); for (const i of p.esya) if (!S.esya[i]) { S.esya[i] = true; olay(S, 'esya', { i, x: k.x, y: k.y - 90 }); } return; }
+      p.x += dx / m * v; p.y += dy / m * v;
+    }
+    for (const o of S.n) if (o.t === 'cicek' && !o.ac && yakin(p.x, o.x, 90) && yakin(p.y, o.y - 50, 100)) { o.ac = true; o.cy = o.y + 2; olay(S, 'uyandi', { x: o.x, y: o.y }); }
+    if (!ic) S.b.esya.forEach((e, i) => { if (!S.esya[i] && !p.esya.includes(i) && yakin(p.x, e.x, 54) && yakin(p.y, e.y, 54)) { p.esya.push(i); olay(S, 'sapkaAldi', { x: e.x, y: e.y }); } });
+  }
   function yetenek(S) {
     const k = S.k, e = etkilesim(S);
+    if (S.kim === 'amca' && (e < 0 || (e < 10000 && S.n[e].t === 'catlak'))) { firlat(S, e < 0 ? k.yon : Math.sign(S.n[e].x + S.n[e].w / 2 - k.x) || k.yon); return; }
     if (e >= 10000) { const i = Math.floor((e - 10000) / 100), j = (e - 10000) % 100, o = S.n[i]; k.hal = 'kaz'; k.s = .38; k.hedef = i * 100 + j; k.vx = 0; olay(S, 'kaz', { x: o.kx[j] }); return; }
     if (e >= 0) {
       const o = S.n[e];
       if (o.t === 'vana') { o.i = (o.i + 1) % o.sev.length; S.n[o.su].h = o.sev[o.i]; olay(S, 'vana', { x: o.x, y: o.y }); }
       if (o.t === 'kus') { const m = S.n[o.nok]; m.k = m.k === o.k ? '' : o.k; m.s = 0; olay(S, 'kus', { x: o.x, y: o.y, k: o.k, i: e, var: !!m.k }); }
       if (o.t === 'rap') { if (!S.guc.duz) { olay(S, 'gucyok', { x: o.x, y: o.y }); return; } o.i = o.i + 1 >= o.hedef.length ? (o.hedef.length > 1 ? 0 : -1) : o.i + 1; o.s = 0; olay(S, 'cizgi', { x: o.x, y: o.y, var: o.i >= 0 }); }
-      if (o.t === 'catlak') { o.acik = true; for (const q of S.n) if (q.t === 'kova' && !q.yok && q.x < o.x && o.x - q.x < 170 && yakin(q.y, o.y + o.h, 40)) { q.vx = -230; q.vy = -640; } /* duvara dayalı kova geri sıçrar, yol açılır */ olay(S, 'catlak', { x: o.x, y: o.y + o.h / 2, i: e }); }
+      if (o.t === 'catlak') kir(S, e);
       if (o.t === 'gunes') { o.tut = 8; olay(S, 'gunes', { x: o.x, y: o.y }); }
       return;
     }
@@ -168,16 +189,12 @@ const Dunya = (() => {
       if (S.mur <= 0) { olay(S, 'murbitti'); return; }
       S.mur--; const c = { id: ++S.cizNo, x: k.yer ? (k.yon > 0 ? k.x + 14 : k.x - 14 - CIZIK) : k.x + k.yon * 26 - CIZIK / 2, y: k.yer ? k.y : k.y + 6 };
       S.ciz.push(c); if (S.ciz.length > 2) S.ciz.shift(); if (!k.yer && k.vy > 0) k.vy = Math.min(k.vy, 60); olay(S, 'ciz', { x: c.x + CIZIK / 2, y: c.y });
-    } else if (S.kim === 'amca') {
-      olay(S, 'gunaydin', { x: k.x, y: k.y }); let u = 0;
-      for (const o of S.n) if (o.t === 'cicek' && !o.ac && Math.hypot(o.x - k.x, o.y - k.y) < 330) { o.ac = true; o.cy = o.y + 2; u++; olay(S, 'uyandi', { x: o.x, y: o.y }); }
-      if (!k.yer) k.vy = Math.min(k.vy, -120);
-    } else { S.renk = S.renk === 'm' ? 't' : 'm'; olay(S, 'renk', { r: S.renk }); }
+    } else if (S.kim === 'acaba') { S.renk = S.renk === 'm' ? 't' : 'm'; olay(S, 'renk', { r: S.renk }); }
   }
 
   function dustu(S) {
     const k = S.k; if (k.hal === 'silgi') return;
-    S.dus++; if (yakin(S.guv.x, S.dusX, 260)) S.ayni = (S.ayni || 0) + 1; else { S.ayni = 1; S.dusX = S.guv.x; }
+    S.sapka = null; S.dus++; if (yakin(S.guv.x, S.dusX, 260)) S.ayni = (S.ayni || 0) + 1; else { S.ayni = 1; S.dusX = S.guv.x; }
     olay(S, 'dustu', { x: k.x, y: k.y, n: S.dus, ayni: S.ayni }); k.hal = 'silgi'; k.s = SILGI; k.vx = k.vy = 0;
   }
   function tasi(S) {                                 // Silgi'nin yardımı: karşıya çizer
@@ -187,7 +204,7 @@ const Dunya = (() => {
 
   // ---- bir adım (1/60 sn). g: { x: -1..1, zip: basılı, zb: yeni basıldı, yt: yeni basıldı }
   function adim(S, g) {
-    const k = S.k; S.t += DT; const kat = katilar(S); nesneler(S, kat);
+    const k = S.k; S.t += DT; const kat = katilar(S); nesneler(S, kat); sapkaAdim(S, kat);
     if (S.bitti) { S.bitis += DT; return; }
     if (k.tut > 0) k.tut -= DT;
     if (k.hal === 'silgi') { k.s -= DT; if (k.s <= 0) { Object.assign(k, { x: S.guv.x, y: S.guv.y, vx: 0, vy: 0, hal: '', yer: false, des: null }); olay(S, 'cizildi', { x: k.x, y: k.y }); } return; }
