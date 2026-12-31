@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-31">
+<title>RtFramework · Güvenli sayılar</title>
+<link rel="alternate" hreflang="en" href="en/SafeNumber.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>CheckedCast · SaturatingAdd · …<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · NUMBER</div>
+  <h1>Sığmayan sayı<br><span class="grad">sessizce bozulmaz</span></h1>
+  <p class="lead">40000, 16 bit'e sığmaz ve C++'ta -25536 olur. <code>rt/number/</code> altındaki fonksiyonlar bunu ya hata olarak bildirir ya da en yakın değerde tutar.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="2">0</b><span>çevirme</span></div>
+    <div class="stat"><b data-count="7">0</b><span>aritmetik fonksiyon</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap kullanımı</span></div>
+    <div class="stat"><b>O(1)</b><span>hepsi <code>constexpr</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/number/</code>, testler: <code>Src/RtBase/tests/number/</code>, CMake: <code>Rt::Base</code>. Testler bir byte'lık tiplerde bütün sayı çiftlerini dener.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Taşma C++'ta hata vermez. Unsigned sayı baştan başlar, signed sayıda ve <code>float</code>'tan çevirmede sonuç tanımsızdır. En tehlikelisi, denetimin kendisinin taşmasıdır.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ denetim taşar</span><span>4294967290 + 100 = 94</span></div>
+<pre class="hl">// iki sayı da network'ten geldi
+if (offset + length &lt;= MemorySize)
+{
+    Send(memory + offset, length);
+    // 94 sınırın altında: denetim geçti!
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ CheckedAdd</span><span>taşma bir hatadır</span></div>
+<pre class="hl">RT_TRY_ASSIGN(const std::uint32_t end,
+              rt::CheckedAdd(offset, length));
+if (end &gt; MemorySize)
+{
+    return rt::ErrKind::OutOfRange;
+}</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>Checked mi, Saturating mi?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Fonksiyon</th><th>Sığmazsa</th><th>Nerede</th></tr></thead>
+    <tbody>
+      <tr><td><code>Checked…()</code></td><td><code>ErrKind::OutOfRange</code> döndürür</td><td>giriş: mesaj, dosya, ayar, bellek hesabı</td></tr>
+      <tr><td><code>Saturating…()</code></td><td>tipin en büyük ya da en küçük değerini verir</td><td>çıkış ve sayaç: register, DAC, hata sayısı</td></tr>
+    </tbody></table></div>
+  <div class="tabs" style="margin-top:16px">
+    <div class="seg"><button class="on">Çevir</button><button>Çıkışa yaz</button><button>Boyut hesapla</button><button>Sayaç</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/number/NumberCast.hpp&gt;
+
+RT_TRY_ASSIGN(const auto id, rt::CheckedCast&lt;std::uint8_t&gt;(number));   // 300 ya da -1: OutOfRange
+
+rt::CheckedCast&lt;int&gt;(1.9);           // 1: static_cast gibi sıfıra doğru keser
+rt::CheckedCast&lt;int&gt;(std::round(1.9));   // 2
+rt::CheckedCast&lt;int&gt;(nan);           // InvalidArgument: sayı değil
+rt::CheckedCast&lt;float&gt;(1e39);        // OutOfRange: float'a sığmaz</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/number/NumberCast.hpp&gt;
+
+// Kontrol hesabı 40000 dese de sürücüye 32767 gider; -25536 değil.
+const auto command{rt::SaturatingCast&lt;std::int16_t&gt;(speed)};
+RT_TRY(master.WriteSingleRegister(1, 0, static_cast&lt;std::uint16_t&gt;(command)));</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/number/Arithmetic.hpp&gt;
+
+// count dosyadan geldi: çarpım taşabilir.
+RT_TRY_ASSIGN(const std::size_t size, rt::CheckedMultiply(count, sizeof(Record)));
+RT_TRY_ASSIGN(const std::size_t end, rt::CheckedAdd(headerSize, size));
+
+RT_TRY_ASSIGN(const int average, rt::CheckedDivide(sum, sampleCount));   // 0'a bölme: InvalidArgument</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/number/Arithmetic.hpp&gt;
+
+std::uint16_t errorCount{0};
+errorCount = rt::SaturatingAdd(errorCount, std::uint16_t{1});        // 65535'te kalır
+
+remaining = rt::SaturatingSubtract(remaining, used);                 // unsigned: 0'ın altına inmez</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Aynı sayı, üç çevirme</h2>
+  <p class="sub">Bir sayı yaz ve hedef tipi seç. Noktalı ya da <code>e</code>'li sayı <code>double</code>, ötekiler <code>std::int64_t</code> sayılır.</p>
+  <div class="card try">
+    <p class="cap"><b>DENE</b></p>
+    <div class="fields"><label>değer<input id="nValue" spellcheck="false" value="40000"></label></div>
+    <div class="controls" id="nTypes"></div>
+    <div id="nOut"></div>
+  </div>
+  <div class="steps" style="margin-top:22px">
+    <div class="step"><div><h3>Denetim hesaptan önce yapılır</h3><p class="sub" style="margin:0">Signed taşma tanımsızdır: sonuca bakıp "taştı mı?" demek için artık geçtir. Fonksiyon önce kalan yere bakar: <code>left &gt; max - right</code> mı?</p></div></div>
+    <div class="step"><div><h3>Sınırlar <code>float</code>'ta da doğrudur</h3><p class="sub" style="margin:0">2147483647 bir <code>float</code> olarak yoktur; en yakını 2147483648'dir ve <code>int</code>'e sığmaz. Karşılaştırma bu yüzden ikinin kuvvetiyle yapılır.</p></div></div>
+    <div class="step"><div><h3>İki sayı aynı tiptendir</h3><p class="sub" style="margin:0"><code>CheckedAdd(u32, i64)</code> derlenmez: birinin sessizce çevrilmesi, kaçınılan hatanın kendisidir. Önce <code>CheckedCast</code> ile çevir.</p></div></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Dışarıdan gelen sayıyla hesapta <code>Checked</code> kullan</h3><p class="sub" style="margin:0">Boyut, offset ve adet bir mesajdan ya da dosyadan geliyorsa her değer mümkündür. <code>Saturating</code> burada hatayı gizler.</p></div></div>
+    <div class="step"><div><h3><code>SaturatingCast</code>'e <code>NaN</code> verme</h3><p class="sub" style="margin:0"><code>NaN</code>'ın en yakın değeri yoktur; sonuç 0 olur ve 0 bir hız komutu için anlamlı görünür. Gelebiliyorsa <code>CheckedCast</code> kullan.</p></div></div>
+    <div class="step"><div><h3>Değişmeyen sayıda gerek yok</h3><p class="sub" style="margin:0"><code>int x{1200};</code> gibi süslü parantezle başlatma sığmayan sabiti zaten derlemez.</p></div></div>
+    <div class="step"><div><h3>Yalnızca karşılaştırıyorsan standart yeter</h3><p class="sub" style="margin:0">Farklı işaretli tamsayılar için <code>std::cmp_less</code>, "sığar mı?" sorusu için <code>std::in_range&lt;T&gt;()</code>.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>CheckedCast()</code>, <code>SaturatingCast()</code></td><td class="yes">✓</td><td>En çok birkaç karşılaştırma.</td></tr>
+      <tr><td><code>…Add()</code>, <code>…Subtract()</code></td><td class="yes">✓</td><td>Bir ya da iki karşılaştırma.</td></tr>
+      <tr><td><code>…Multiply()</code></td><td class="yes">✓</td><td>Denetim için bir bölme yapar; çok sık dönen bir döngüde bunu hesaba kat.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>SafeInt</code> gibi bir tip değil?</h3><div class="why"><p>Taşma çoğu hesapta mümkün değildir. Tip her satıra bir hata yolu eklerdi; fonksiyon ise tam gereken yerde durur ve orada ne yapılacağını söyler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden derleyicinin <code>__builtin_add_overflow</code>'u değil?</h3><div class="why"><p>MSVC'de yoktur. Karşılaştırmayla yazılan denetim her derleyicide aynı çalışır ve derleme zamanında da kullanılabilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Kesilen ondalık neden hata değil?</h3><div class="why"><p>Ölçülen bir <code>float</code> neredeyse hiçbir zaman tam sayı değildir; her çevirme hata verirdi. Yuvarlama istiyorsan <code>std::round</code> bunu açıkça söyler.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3><code>CheckedCast&lt;float&gt;(int)</code> neden derlenmiyor?</h3><div class="why"><p>Her tamsayı bir <code>float</code>'ın aralığına sığar; denetim hiç hata vermezdi. Orada <code>static_cast</code> yeterlidir.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir çıkış, bir giriş, bir sayaç ve network'ten gelen bir istek.</p>
+  <div class="codehead"><span>SafeNumberExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir ölçüm kaydı: float olarak hesaplanan değerler 16 bit'lik register'lara yazılır, gelen bir isteğin
+// aralığı bellekten okunmadan önce denetlenir.
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/number/Arithmetic.hpp&gt;
+#include &lt;rt/number/NumberCast.hpp&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;limits&gt;
+
+namespace
+{
+
+constexpr std::uint32_t MemorySize{4096};
+constexpr float TenthsPerDegree{10.0F}; // register 0,1 °C'lik adımlarla sayar
+
+// Bir istek network'ten gelir: iki sayı da herhangi bir değer olabilir.
+struct ReadRequest
+{
+    std::uint32_t Offset{0};
+    std::uint32_t Length{0};
+};
+
+rt::Status CheckRequest(const ReadRequest&amp; request)
+{
+    // Offset + Length taşsaydı küçük bir sayı çıkar ve denetimden geçerdi.
+    RT_TRY_ASSIGN(const std::uint32_t end, rt::CheckedAdd(request.Offset, request.Length));
+    if (end &gt; MemorySize)
+    {
+        return rt::ErrKind::OutOfRange;
+    }
+    return rt::Ok();
+}
+
+} // namespace
+
+int main()
+{
+    // Çıkış: sığmayan değer yerine en yakını yazılır.
+    for (const float celsius : std::array{21.57F, -40.0F, 5000.0F})
+    {
+        const auto shown{rt::SaturatingCast&lt;std::int16_t&gt;(celsius * TenthsPerDegree)};
+        std::printf("%7.2f C -&gt; register %d\n", static_cast&lt;double&gt;(celsius), static_cast&lt;int&gt;(shown));
+    }
+
+    // Giriş: sığmayan ya da sayı olmayan değer bir hatadır.
+    for (const float raw : std::array{1200.0F, 70000.0F, std::numeric_limits&lt;float&gt;::quiet_NaN()})
+    {
+        const rt::Result&lt;std::uint16_t&gt; speed{rt::CheckedCast&lt;std::uint16_t&gt;(raw)};
+        if (speed.IsOk())
+        {
+            std::printf("hız %u\n", static_cast&lt;unsigned&gt;(speed.GetValue()));
+        }
+        else
+        {
+            std::printf("hız alınmadı: %s\n", speed.GetError().Is(rt::ErrKind::OutOfRange) ? "sığmıyor" : "sayı değil");
+        }
+    }
+
+    // Sayaç: sona gelince orada kalır, 0'a dönmez.
+    std::uint8_t errorCount{253};
+    for (int i{0}; i &lt; 5; ++i) // ends: beş hata
+    {
+        errorCount = rt::SaturatingAdd(errorCount, std::uint8_t{1});
+    }
+    std::printf("hata sayısı %u\n", static_cast&lt;unsigned&gt;(errorCount));
+
+    for (const ReadRequest&amp; request :
+         std::array{ReadRequest{.Offset = 4000, .Length = 96}, ReadRequest{.Offset = 4'294'967'290, .Length = 100}})
+    {
+        std::printf("okuma isteği %u + %u: %s\n", request.Offset, request.Length,
+                    CheckRequest(request).IsOk() ? "tamam" : "reddedildi");
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>  21.57 C -&gt; register 215
+ -40.00 C -&gt; register -400
+5000.00 C -&gt; register 32767
+hız 1200
+hız alınmadı: sığmıyor
+hız alınmadı: sayı değil
+hata sayısı 255
+okuma isteği 4000 + 96: tamam
+okuma isteği 4294967290 + 100: reddedildi</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> 21,57 °C register'a 215 olarak yazıldı: kesildi, yuvarlanmadı. Son istek <code>4294967290 + 100</code> düz toplamada 94 olur ve denetimi geçerdi; <code>CheckedAdd</code> onu reddetti.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · number · kod: <code>Src/RtBase/include/rt/number/</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: CheckedCast ve SaturatingCast'in kuralları, NumberCast.hpp ile aynı.
+(function () {
+  const el = function (id) { return document.getElementById(id); };
+  const types = [["std::int8_t", 8, true], ["std::uint8_t", 8, false], ["std::int16_t", 16, true], ["std::uint16_t", 16, false], ["std::int32_t", 32, true], ["std::uint32_t", 32, false]];
+  let type = types[2];
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const text = el("nValue").value.trim(), low = type[2] ? -(2 ** (type[1] - 1)) : 0, high = 2 ** (type[1] - (type[2] ? 1 : 0)) - 1;
+    const isInteger = /^[+-]?\d+$/.test(text), isNan = /^nan$/i.test(text);
+    const value = isNan ? NaN : /^-?inf$/i.test(text) ? (text[0] === "-" ? -Infinity : Infinity) : Number(text);
+    if (text === "" || (Number.isNaN(value) && !isNan)) { el("nOut").innerHTML = row("değer", "bir sayı, nan ya da inf yaz"); return; }
+    if (isInteger && (BigInt(text) > 9223372036854775807n || BigInt(text) < -9223372036854775808n)) { el("nOut").innerHTML = row("değer", "std::int64_t'ye sığmıyor"); return; }
+    const cut = Math.trunc(value) + 0, fits = !isNan && cut >= low && cut <= high;
+    const plain = fits ? String(cut) : isInteger ? String(type[2] ? BigInt.asIntN(type[1], BigInt(text)) : BigInt.asUintN(type[1], BigInt(text))) + " (yanlış, haber yok)" : "tanımsız davranış";
+    el("nOut").innerHTML = row("static_cast", plain) +
+      row("CheckedCast", isNan ? "ErrKind::InvalidArgument" : fits ? "Ok, " + cut : "ErrKind::OutOfRange") +
+      row("SaturatingCast", isNan ? "0" : String(Math.min(Math.max(cut, low), high)));
+  }
+  types.forEach(function (item) {
+    const button = document.createElement("button");
+    button.className = "btn"; button.textContent = item[0];
+    button.onclick = function () {
+      type = item;
+      [].forEach.call(el("nTypes").children, function (other) { other.classList.toggle("pri", other === button); });
+      render();
+    };
+    el("nTypes").appendChild(button);
+    if (item === type) { button.classList.add("pri"); }
+  });
+  el("nValue").oninput = render;
+  render();
+})();
+</script>
+</body>
+</html>

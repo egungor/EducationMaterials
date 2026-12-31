@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-31">
+<title>RtFramework · Safe numbers</title>
+<link rel="alternate" hreflang="tr" href="../SafeNumber.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>CheckedCast · SaturatingAdd · …<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · NUMBER</div>
+  <h1>A number that does not fit<br><span class="grad">never goes wrong in silence</span></h1>
+  <p class="lead">40000 does not fit into 16 bits, and in C++ it becomes -25536. The functions in <code>rt/number/</code> either report that as an error or stop at the nearest value.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="2">0</b><span>conversions</span></div>
+    <div class="stat"><b data-count="7">0</b><span>arithmetic functions</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use</span></div>
+    <div class="stat"><b>O(1)</b><span>all <code>constexpr</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/number/</code>, tests: <code>Src/RtBase/tests/number/</code>, CMake: <code>Rt::Base</code>. The tests try every pair of numbers of the one-byte types.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">An overflow is no error in C++. An unsigned number starts again at zero; for signed numbers and for conversions from <code>float</code> the result is undefined. Worst of all is a check that overflows itself.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ the check overflows</span><span>4294967290 + 100 = 94</span></div>
+<pre class="hl">// both numbers came from the network
+if (offset + length &lt;= MemorySize)
+{
+    Send(memory + offset, length);
+    // 94 is below the limit: it passed!
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ CheckedAdd</span><span>an overflow is an error</span></div>
+<pre class="hl">RT_TRY_ASSIGN(const std::uint32_t end,
+              rt::CheckedAdd(offset, length));
+if (end &gt; MemorySize)
+{
+    return rt::ErrKind::OutOfRange;
+}</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>Checked or Saturating?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Function</th><th>When it does not fit</th><th>Where</th></tr></thead>
+    <tbody>
+      <tr><td><code>Checked…()</code></td><td>returns <code>ErrKind::OutOfRange</code></td><td>input: a message, a file, a setting, a size in memory</td></tr>
+      <tr><td><code>Saturating…()</code></td><td>gives the largest or smallest value of the type</td><td>output and counters: a register, a DAC, a number of errors</td></tr>
+    </tbody></table></div>
+  <div class="tabs" style="margin-top:16px">
+    <div class="seg"><button class="on">Convert</button><button>Write an output</button><button>Compute a size</button><button>Counter</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/number/NumberCast.hpp&gt;
+
+RT_TRY_ASSIGN(const auto id, rt::CheckedCast&lt;std::uint8_t&gt;(number));   // 300 or -1: OutOfRange
+
+rt::CheckedCast&lt;int&gt;(1.9);           // 1: cuts towards zero, as static_cast does
+rt::CheckedCast&lt;int&gt;(std::round(1.9));   // 2
+rt::CheckedCast&lt;int&gt;(nan);           // InvalidArgument: not a number
+rt::CheckedCast&lt;float&gt;(1e39);        // OutOfRange: does not fit into a float</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/number/NumberCast.hpp&gt;
+
+// Even if the controller says 40000, the drive gets 32767, not -25536.
+const auto command{rt::SaturatingCast&lt;std::int16_t&gt;(speed)};
+RT_TRY(master.WriteSingleRegister(1, 0, static_cast&lt;std::uint16_t&gt;(command)));</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/number/Arithmetic.hpp&gt;
+
+// count came from a file: the product may overflow.
+RT_TRY_ASSIGN(const std::size_t size, rt::CheckedMultiply(count, sizeof(Record)));
+RT_TRY_ASSIGN(const std::size_t end, rt::CheckedAdd(headerSize, size));
+
+RT_TRY_ASSIGN(const int average, rt::CheckedDivide(sum, sampleCount));   // division by 0: InvalidArgument</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/number/Arithmetic.hpp&gt;
+
+std::uint16_t errorCount{0};
+errorCount = rt::SaturatingAdd(errorCount, std::uint16_t{1});        // stays at 65535
+
+remaining = rt::SaturatingSubtract(remaining, used);                 // unsigned: never below 0</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>The same number, three conversions</h2>
+  <p class="sub">Type a number and choose the type to convert to. With a point or an <code>e</code> it is a <code>double</code>, otherwise a <code>std::int64_t</code>.</p>
+  <div class="card try">
+    <p class="cap"><b>TRY</b></p>
+    <div class="fields"><label>value<input id="nValue" spellcheck="false" value="40000"></label></div>
+    <div class="controls" id="nTypes"></div>
+    <div id="nOut"></div>
+  </div>
+  <div class="steps" style="margin-top:22px">
+    <div class="step"><div><h3>The check comes before the calculation</h3><p class="sub" style="margin:0">Signed overflow is undefined: looking at the result afterwards is too late. The function looks at the room that is left first: is <code>left &gt; max - right</code>?</p></div></div>
+    <div class="step"><div><h3>The limits are right in <code>float</code> too</h3><p class="sub" style="margin:0">2147483647 does not exist as a <code>float</code>; the nearest one is 2147483648, which does not fit into an <code>int</code>. So the comparison uses the power of two.</p></div></div>
+    <div class="step"><div><h3>Both numbers have one type</h3><p class="sub" style="margin:0"><code>CheckedAdd(u32, i64)</code> does not compile: converting one of them in silence would be the very mistake. Convert with <code>CheckedCast</code> first.</p></div></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What to keep to</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Use <code>Checked</code> for numbers from outside</h3><p class="sub" style="margin:0">A size, an offset or a count from a message or a file can have any value. <code>Saturating</code> would hide the error here.</p></div></div>
+    <div class="step"><div><h3>Give <code>SaturatingCast</code> no <code>NaN</code></h3><p class="sub" style="margin:0">A <code>NaN</code> has no nearest value; the result is 0, which looks like a real speed command. Where one may come, use <code>CheckedCast</code>.</p></div></div>
+    <div class="step"><div><h3>Not needed for constants</h3><p class="sub" style="margin:0">Braces such as <code>int x{1200};</code> already refuse a constant that does not fit.</p></div></div>
+    <div class="step"><div><h3>To compare only, the standard library is enough</h3><p class="sub" style="margin:0">For integers of different signs there is <code>std::cmp_less</code>, for "does it fit?" <code>std::in_range&lt;T&gt;()</code>.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe in an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>CheckedCast()</code>, <code>SaturatingCast()</code></td><td class="yes">✓</td><td>A few comparisons at most.</td></tr>
+      <tr><td><code>…Add()</code>, <code>…Subtract()</code></td><td class="yes">✓</td><td>One or two comparisons.</td></tr>
+      <tr><td><code>…Multiply()</code></td><td class="yes">✓</td><td>Makes one division for the check; keep it in mind in a very hot loop.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why like this?</h2>
+  <p class="sub">Short reasons: why this way and not another.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why not a type such as <code>SafeInt</code>?</h3><div class="why"><p>Most calculations cannot overflow. A type would add an error path to every line; a function stands where it is needed and says what is to happen there.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why not the compiler's <code>__builtin_add_overflow</code>?</h3><div class="why"><p>MSVC does not have it. A check written with comparisons works the same on every compiler, at compile time too.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are lost decimals no error?</h3><div class="why"><p>A measured <code>float</code> is almost never a whole number; every conversion would fail. If you want rounding, <code>std::round</code> says so.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>CheckedCast&lt;float&gt;(int)</code> not compile?</h3><div class="why"><p>Every integer is inside the range of a <code>float</code>; the check would never fail. There, <code>static_cast</code> will do.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>One example from start to end</h2>
+  <p class="sub">An output, an input, a counter and a request from the network.</p>
+  <div class="codehead"><span>SafeNumberExample.cpp</span><span>a whole program: it compiles and runs</span></div>
+<pre class="hl">// Measured values: computed as float, they are written into 16-bit registers; the range of a request that
+// arrives is checked before the memory is read.
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/number/Arithmetic.hpp&gt;
+#include &lt;rt/number/NumberCast.hpp&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;limits&gt;
+
+namespace
+{
+
+constexpr std::uint32_t MemorySize{4096};
+constexpr float TenthsPerDegree{10.0F}; // the register counts in steps of 0.1 °C
+
+// A request comes from the network: both numbers may have any value.
+struct ReadRequest
+{
+    std::uint32_t Offset{0};
+    std::uint32_t Length{0};
+};
+
+rt::Status CheckRequest(const ReadRequest&amp; request)
+{
+    // An overflow of Offset + Length would give a small number, which would pass the check.
+    RT_TRY_ASSIGN(const std::uint32_t end, rt::CheckedAdd(request.Offset, request.Length));
+    if (end &gt; MemorySize)
+    {
+        return rt::ErrKind::OutOfRange;
+    }
+    return rt::Ok();
+}
+
+} // namespace
+
+int main()
+{
+    // Output: instead of a value that does not fit, the nearest one is written.
+    for (const float celsius : std::array{21.57F, -40.0F, 5000.0F})
+    {
+        const auto shown{rt::SaturatingCast&lt;std::int16_t&gt;(celsius * TenthsPerDegree)};
+        std::printf("%7.2f C -&gt; register %d\n", static_cast&lt;double&gt;(celsius), static_cast&lt;int&gt;(shown));
+    }
+
+    // Input: what does not fit, or is no number, is an error.
+    for (const float raw : std::array{1200.0F, 70000.0F, std::numeric_limits&lt;float&gt;::quiet_NaN()})
+    {
+        const rt::Result&lt;std::uint16_t&gt; speed{rt::CheckedCast&lt;std::uint16_t&gt;(raw)};
+        if (speed.IsOk())
+        {
+            std::printf("speed %u\n", static_cast&lt;unsigned&gt;(speed.GetValue()));
+        }
+        else
+        {
+            std::printf("speed not taken: %s\n", speed.GetError().Is(rt::ErrKind::OutOfRange) ? "does not fit" : "not a number");
+        }
+    }
+
+    // Counter: it stays at the end and does not go back to 0.
+    std::uint8_t errorCount{253};
+    for (int i{0}; i &lt; 5; ++i) // ends: five errors
+    {
+        errorCount = rt::SaturatingAdd(errorCount, std::uint8_t{1});
+    }
+    std::printf("errors %u\n", static_cast&lt;unsigned&gt;(errorCount));
+
+    for (const ReadRequest&amp; request :
+         std::array{ReadRequest{.Offset = 4000, .Length = 96}, ReadRequest{.Offset = 4'294'967'290, .Length = 100}})
+    {
+        std::printf("read request %u + %u: %s\n", request.Offset, request.Length,
+                    CheckRequest(request).IsOk() ? "fine" : "refused");
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>  21.57 C -&gt; register 215
+ -40.00 C -&gt; register -400
+5000.00 C -&gt; register 32767
+speed 1200
+speed not taken: does not fit
+speed not taken: not a number
+errors 255
+read request 4000 + 96: fine
+read request 4294967290 + 100: refused</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> 21.57 °C went into the register as 215: cut, not rounded. The last request, <code>4294967290 + 100</code>, is 94 in a plain sum and would have passed the check; <code>CheckedAdd</code> refused it.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · number · code: <code>Src/RtBase/include/rt/number/</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: the rules of CheckedCast and SaturatingCast, the same as in NumberCast.hpp.
+(function () {
+  const el = function (id) { return document.getElementById(id); };
+  const types = [["std::int8_t", 8, true], ["std::uint8_t", 8, false], ["std::int16_t", 16, true], ["std::uint16_t", 16, false], ["std::int32_t", 32, true], ["std::uint32_t", 32, false]];
+  let type = types[2];
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const text = el("nValue").value.trim(), low = type[2] ? -(2 ** (type[1] - 1)) : 0, high = 2 ** (type[1] - (type[2] ? 1 : 0)) - 1;
+    const isInteger = /^[+-]?\d+$/.test(text), isNan = /^nan$/i.test(text);
+    const value = isNan ? NaN : /^-?inf$/i.test(text) ? (text[0] === "-" ? -Infinity : Infinity) : Number(text);
+    if (text === "" || (Number.isNaN(value) && !isNan)) { el("nOut").innerHTML = row("value", "type a number, nan or inf"); return; }
+    if (isInteger && (BigInt(text) > 9223372036854775807n || BigInt(text) < -9223372036854775808n)) { el("nOut").innerHTML = row("value", "does not fit into std::int64_t"); return; }
+    const cut = Math.trunc(value) + 0, fits = !isNan && cut >= low && cut <= high;
+    const plain = fits ? String(cut) : isInteger ? String(type[2] ? BigInt.asIntN(type[1], BigInt(text)) : BigInt.asUintN(type[1], BigInt(text))) + " (wrong, and nobody is told)" : "undefined behaviour";
+    el("nOut").innerHTML = row("static_cast", plain) +
+      row("CheckedCast", isNan ? "ErrKind::InvalidArgument" : fits ? "Ok, " + cut : "ErrKind::OutOfRange") +
+      row("SaturatingCast", isNan ? "0" : String(Math.min(Math.max(cut, low), high)));
+  }
+  types.forEach(function (item) {
+    const button = document.createElement("button");
+    button.className = "btn"; button.textContent = item[0];
+    button.onclick = function () {
+      type = item;
+      [].forEach.call(el("nTypes").children, function (other) { other.classList.toggle("pri", other === button); });
+      render();
+    };
+    el("nTypes").appendChild(button);
+    if (item === type) { button.classList.add("pri"); }
+  });
+  el("nValue").oninput = render;
+  render();
+})();
+</script>
+</body>
+</html>
