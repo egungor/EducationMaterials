@@ -28,9 +28,9 @@
       [6900, 7150, 'k', { cancan: 'Ortası boş. Bomboş.', amca: 'En içinde kimse yok, evladım.', acaba: 'Ortada yalnız bir soru var.' }], [7260, 7500, 'an', 'İpin tam ortasında bir ses vardı. Çok küçük bir ses.']],
   });
   bagla({
-    ad: 'Soru', kisa: '3', tema: 'son', boss: true, ardi: 3, w: 1640, h: 760, zem: 600, bas: [120, 600], kapi: null,
-    yer: [[-200, 600, 2100, 400]], tek: [], esya: [],
-    n: [{ t: 'soru', genis: 1, x: 1320, y: 600, tx: [360, 640, 920], dogru: 1, m: ['Çizgileri geri ver!', 'Sen nesin?', 'Sen bir canavarsın!'] }],
+    ad: 'Soru', kisa: '3', tema: 'son', boss: true, ardi: 3, sozS: 2.6, w: 1760, h: 760, zem: 600, bas: [120, 600], kapi: null,
+    yer: [[-200, 600, 2200, 400]], tek: [], esya: [],
+    n: [{ t: 'soru', genis: 1, x: 1440, y: 600, tx: [480, 760, 1040], dogru: 1, m: ['Çizgileri geri ver!', 'Sen nesin?', 'Sen bir canavarsın!'] }],
     soz: [[20, 200, 'k', { cancan: 'Durdu. Bize bakıyor mu? Gözü yok ki.', amca: 'Ona bir şey söyleyelim, evladım.', acaba: 'Üç söz var. Birini seçmeliyim.' }]],
     ipucu: 'Bir sözün yanına git ve {yt} ile söyle.',
   });

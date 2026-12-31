@@ -12,10 +12,10 @@
   C.yuz = (c, yuz, x, y, r, t = 0, bak = [0, 0]) => {
     if (!yuz) return; const s = r / 500; c.save(); c.translate(x, y); c.scale(s, s); c.lineJoin = c.lineCap = 'round'; const yol = (l, kapa) => { c.beginPath(); l.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); if (l.length === 1) c.lineTo(l[0][0] + .1, l[0][1]); if (kapa) c.closePath(); };
     yuz.forEach((l, i) => {
-      const [a, b, e, d] = kutu(l), w = e - a, h = d - b, ox = (a + e) / 2, oy = (b + d) / 2;
+      const [a, b, e, d] = kutu(l), w = e - a, h = d - b, or = l[l.length >> 1]; let ox = (a + e) / 2, oy = (b + d) / 2;
       if (i < 2) {                                     // göz: çizilen biçim beyaza boyanır, içine bebek konur
-        const kucuk = Math.max(w, h) < 60, g = kucuk ? 62 : Math.max(46, Math.min(w, h) / 2 || 46), kirp = t % 4.6 < .13; c.save(); if (kirp) { c.translate(0, oy); c.scale(1, .12); c.translate(0, -oy); }
-        if (kucuk || Math.min(w, h) < 40) { c.beginPath(); c.ellipse(ox, oy, Math.max(g, w / 2), Math.max(g, h / 2), 0, 0, 7); } else yol(l, true); c.lineWidth = 24; c.strokeStyle = KOYU; c.stroke(); c.fillStyle = '#fff'; c.fill();
+        const kucuk = Math.max(w, h) < 60, alan = Math.abs(l.reduce((n, q, j) => { const u = l[(j + 1) % l.length]; return n + q[0] * u[1] - u[0] * q[1]; }, 0)) / 2, ince = !kucuk && alan < Math.max(w, h) ** 2 * .16, g = kucuk ? 62 : ince ? 56 : Math.max(46, Math.min(w, h) / 2), kirp = t % 4.6 < .13; if (ince) [ox, oy] = or; c.save(); if (kirp) { c.translate(0, oy); c.scale(1, .12); c.translate(0, -oy); }
+        if (ince) { for (const [m, r] of [[136, KOYU], [112, '#fff']]) { yol(l); c.lineWidth = m; c.strokeStyle = r; c.stroke(); } } else { if (kucuk) { c.beginPath(); c.arc(ox, oy, g, 0, 7); } else yol(l, true); c.lineWidth = 24; c.strokeStyle = KOYU; c.stroke(); c.fillStyle = '#fff'; c.fill(); }
         const p = g * .5; c.beginPath(); c.arc(ox + bak[0] * g * .3, oy + bak[1] * g * .3, p, 0, 7); c.fillStyle = KOYU; c.fill(); c.beginPath(); c.arc(ox + bak[0] * g * .3 - p * .3, oy + bak[1] * g * .3 - p * .35, p * .3, 0, 7); c.fillStyle = '#fff'; c.fill(); c.restore();
       } else if (i === 2) {                             // ağız: kapalı çizilmişse içi dolar, yoksa çizgi kalır
         const uc = Math.hypot(l[0][0] - l[l.length - 1][0], l[0][1] - l[l.length - 1][1]), kapali = l.length > 7 && Math.min(w, h) > 50 && uc < Math.max(w, h) * .45;
