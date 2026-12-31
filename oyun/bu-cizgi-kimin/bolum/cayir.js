@@ -8,14 +8,14 @@
   const cicek = (ad, x, y, ust, e) => ({ t: 'cicek', ad, x, y, ust, ...e });
   bagla({
     ad: 'Uyuyan Çiçekler', tema: 'cayir', w: 6000, h: 860, zem: 600, tav: -300, bas: [140, 600], kapi: [5760, 180],
-    yer: [[-200, 600, 1100, 500], [1500, 600, 1000, 500], [3300, 330, 900, 800], [4200, 600, 700, 500], [4900, 180, 1300, 920]],
+    yer: [[-200, 600, 1100, 500], [1500, 600, 1000, 500], [3300, 330, 900, 800], [4200, 600, 700, 500], [4900, 180, 1300, 920], [5060, 40, 300, 24], [5336, -110, 24, 150], [5160, -110, 200, 24]],
     tek: [[1650, 230, 170], [4520, 262, 140], [3640, -20, 150]],
     n: [{ t: 'tabela', x: 640, y: 600, m: 'GÜNDÜZ', ci: ['a1', 'a2', 'a3'] }, cicek('a1', 1000, 850, 600), cicek('a2', 1200, 850, 600), cicek('a3', 1400, 850, 600),
       { t: 'tabela', x: 1870, y: 600, m: 'BUGÜN', ci: ['b'] }, cicek('b', 1770, 580, 330, { yatak: 1 }),
       { t: 'tabela', x: 2150, y: 600, m: 'DÜĞÜN' }, { t: 'tabela', x: 2420, y: 600, m: 'DÜZGÜN', ci: ['c1', 'c2', 'c3', 'c4'], alcak: 1 },
       cicek('c1', 2600, 850, 540), cicek('c2', 2790, 850, 470), cicek('c3', 2980, 850, 400), cicek('c4', 3170, 850, 340),
-      { t: 'tabela', x: 4430, y: 600, m: 'İYİ GECELER', ci: ['d'] }, { t: 'tabela', x: 4700, y: 600, m: 'GÜNAYDIN', ci: ['d'] }, cicek('d', 4780, 580, 180, { yatak: 1 }), { t: 'yay', x: 3500, y: 330 }, { t: 'renk', x: 1530, y: 470, r: 'm' }, { t: 'renk', x: 1500, y: 345, r: 't' }],
-    esya: [{ x: 4590, y: 200, r: 'gunluk' }, { x: 1720, y: 166, r: 'dugme' }, { x: 3715, y: -84, r: 'maske' }],
+      { t: 'tabela', x: 4430, y: 600, m: 'İYİ GECELER', ci: ['d'] }, { t: 'tabela', x: 4700, y: 600, m: 'GÜNAYDIN', ci: ['d'] }, cicek('d', 4780, 580, 180, { yatak: 1 }), { t: 'yay', x: 3500, y: 330 }, { t: 'renk', x: 1530, y: 470, r: 'm' }, { t: 'renk', x: 1500, y: 345, r: 't' }, { t: 'kagit', x: 5164, y: -86, w: 24, h: 126 }],
+    esya: [{ x: 4590, y: 200, r: 'gunluk' }, { x: 1720, y: 166, r: 'dugme' }, { x: 3715, y: -84, r: 'maske' }, { x: 5265, y: -20, r: 'bere' }],
     yardim: [[1580, 600], [3380, 330], [4300, 600], [4980, 180]],
     soz: [[60, 420, 'k', { cancan: 'Çiçekler hâlâ uyuyor. Öğlen oldu!', amca: 'Çiçeklerim uyanmamış, evladım.', acaba: 'Uyuyan yedi tanık. Hiçbiri konuşmuyor.' }],
       [470, 880, 'i', 'İçinde GÜN geçen tabelaya {yt} ile dokun.'],

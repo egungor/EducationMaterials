@@ -5,7 +5,7 @@
 (D => {
   const { TUR, olay, arasi, yakin, DT } = D, G = 2300;
   // bölümdeki adları sıraya çevirir
-  D.bagla = (K, b) => { const y = a => { const i = b.n.findIndex(o => o.ad === a); if (i < 0) throw Error(b.ad + ': ' + a + ' yok'); return i; }; for (const o of b.n) { for (const q of ['ci', 'yol']) if (o[q]) o[q] = o[q].map(y); for (const q of ['l', 'yan']) if (o[q]) o[q] = y(o[q]); } b.sus = b.sus || []; b.tek = b.tek || []; b.yardim = b.yardim || []; K.b.push(b); };
+  D.bagla = (K, b) => { const y = a => { const i = b.n.findIndex(o => o.ad === a); if (i < 0) throw Error(b.ad + ': ' + a + ' yok'); return i; }; for (const o of b.n) { for (const q of ['ci', 'yol']) if (o[q]) o[q] = o[q].map(y); for (const q of ['l', 'yan', 'bant']) if (o[q]) o[q] = y(o[q]); } b.sus = b.sus || []; b.tek = b.tek || []; b.yardim = b.yardim || []; K.b.push(b); };
   const yumus = (o, h, v = 5) => { o.a = arasi(o.a + (h ? v : -v) * DT, 0, 1); };
   const hepsi = (S, l) => l.every(i => S.n[i].ok);
 
@@ -15,7 +15,7 @@
   // yuk: elde taşınan şey. el: düğmeyle alınır, yoksa dokununca. deger: neye uyduğu
   TUR.yuk = {
     kur: c => { c.ex = c.x; c.ey = c.y; c.hal = ''; },
-    adim(S, o, i) { if (o.hal === 'don') { o.s += DT; const u = Math.min(1, o.s / .6); o.x = o.bx + (o.ex - o.bx) * u; o.y = o.by + (o.ey - o.by) * u - 120 * Math.sin(Math.PI * u); if (u >= 1) o.hal = ''; } else if (o.hal === 'el') { o.x += (S.k.x - o.x) * .3; o.y += (S.k.y - 128 - o.y) * .3; } },
+    adim(S, o, i) { if (o.hal === 'don') { o.s += DT; const u = Math.min(1, o.s / .6); o.x = o.bx + (o.ex - o.bx) * u; o.y = o.by + (o.ey - o.by) * u - 120 * Math.sin(Math.PI * u); if (u >= 1) o.hal = ''; } else if (o.hal === '' && o.bant !== undefined) { const b = S.n[o.bant]; o.x += b.v * DT; if (o.x > b.x + b.w - 20) o.x = b.x + 20; if (o.x < b.x + 20) o.x = b.x + b.w - 20; } else if (o.hal === 'el') { o.x += (S.k.x - o.x) * .3; o.y += (S.k.y - 128 - o.y) * .3; } },
     et: (S, o, i) => o.el && !o.hal && !o.gizli ? { u: 74, v: 130 } : null,
     yap(S, o, i) { if (S.yuk >= 0) D.birak(S); al(S, o, i); },
     temas(S, o, i) { if (!o.el && !o.hal && !o.gizli && S.yuk < 0 && yakin(S.k.x, o.x, 56) && Math.abs(S.k.y - 56 - o.y) < 84) al(S, o, i); },

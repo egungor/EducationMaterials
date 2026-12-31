@@ -11,7 +11,7 @@ const Dunya = (() => {
 
   function olustur(b, kim, guc = {}, bulunan = []) {
     const S = {
-      kim, guc: { ...guc }, t: 0, yuk: -1, boc: -1, ev: [], ciz: [], cizNo: 0, mur: 2, renk: 'm', esya: b.esya.map((_, i) => !!bulunan[i]),
+      kim, guc: { ...guc }, t: 0, yuk: -1, boc: -1, boya: '', ev: [], ciz: [], cizNo: 0, mur: 2, renk: 'm', esya: b.esya.map((_, i) => !!bulunan[i]),
       sapka: null, dus: 0, dusX: -1e9, bitti: false, bitis: 0, guv: { x: b.bas[0], y: b.bas[1] }, ilk: b.esya.map((_, i) => !!bulunan[i]),
       k: { x: b.bas[0], y: b.bas[1], vx: 0, vy: 0, yon: 1, yer: true, des: null, koy: 0, zb: 9, hal: '', s: 0, kay: 0, tut: 0, a: 0, hedef: -1 },
       n: b.n.map(o => {
