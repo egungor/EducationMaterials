@@ -1,7 +1,7 @@
 // Oyunun akışı: ekranlar, kayıt, sesler ve kare döngüsü.
 'use strict';
 {
-  const SURUM = '0.1.1', $ = i => document.getElementById(i), B = Bolumler.kumsal.b, GRUP = 'kumsal';
+  const SURUM = '0.1.2', $ = i => document.getElementById(i), B = Bolumler.kumsal.b, GRUP = 'kumsal';
   const KIM = { cancan: ['Can Can', '#4aa8e8', 'Köprü çizer. Kulağı gizli geçidi duyar.'], amca: ['Günebakan', '#f5bd22', 'Süzülür. “Günaydın” der, uyuyanı uyandırır.'], acaba: ['Acaba', '#ff8a3c', 'Kuyruğuyla asılır. Gözleri renk açar.'] };
   const SAPKA = [['mantar', 'Mantar'], ['muz', 'Muz'], ['mehtap', 'Uyku'], ['maymun', 'Maymun'], ['makarna', 'Makarna'], ['mozart', 'Mozart'], ['mucize', 'Sihirbaz']];
   const SILGI = ['maymun', 'mantar', 'mozart', 'muz', 'manti', 'makarna', 'midye-a', 'mehtap', 'mahvolduk-a', 'mucize', 'mukemmel'];
@@ -128,7 +128,7 @@
 
   // ---- düğmeler
   const tikla = (i, f) => $(i).addEventListener('click', () => { Ses.uyan(); Ses.tik(); f(); });
-  tikla('basla', () => git('oyuncu')); tikla('slaytileri', ileri); tikla('kah-degis', () => git('kahraman')); tikla('kah-geri', () => git(yuva()?.kim ? 'harita' : 'oyuncu')); tikla('sapkalar', () => git('sapka'));
+  tikla('basla', () => git('oyuncu')); tikla('tanitim', () => { location.href = 'tanitim/'; }); tikla('slaytileri', ileri); tikla('kah-degis', () => git('kahraman')); tikla('kah-geri', () => git(yuva()?.kim ? 'harita' : 'oyuncu')); tikla('sapkalar', () => git('sapka'));
   tikla('durdur', () => duraklat()); tikla('surdur', () => { git('oyun'); son = performance.now(); }); tikla('bastan', () => oyna(bi)); tikla('cik', () => { S = null; git('harita'); });
   tikla('y-evet', () => { git('oyun'); Dunya.tasi(S); }); tikla('y-hayir', () => git('oyun')); tikla('sonraki', () => oyna(bi + 1)); tikla('tekrar', () => oyna(bi)); tikla('soncik', () => { S = null; git('harita'); });
   for (const b of document.querySelectorAll('[data-git]')) b.addEventListener('click', () => { Ses.uyan(); Ses.tik(); git(b.dataset.git); });

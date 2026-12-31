@@ -37,6 +37,7 @@ bulur, `kamera.js` kamerayı açar, `oyun.js` kurulum ekranı, `ayar.js` şifrel
 çizmez), `bolum/kumsal.js` bölüm verisi, `ciz.js` çizim, `girdi.js` dokunmatik, klavye ve oyun kolu, `ses.js` sesler, `oyun.js` ekranlar
 ve kayıttır. Yeni bölüm, bölüm dosyasına yeni bir öğe yazılarak eklenir. Sürüm numarası `oyun.js` içindedir (`SURUM`), her yayında artırılır.
 Tanıtım sayfası `tanitim/` altındadır ve oyunun `sw.js` dosyası ona dokunmaz.
+Tanıtımı olan bir oyunun kartı `oyun/index.html` içinde `.ikili` kutusuna girer: üstte oyunu açan kart, altta `.tanitim` bağlantısı.
 
 ## rtframework/ klasörü
 
