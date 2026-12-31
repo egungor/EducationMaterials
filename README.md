@@ -33,7 +33,7 @@ baştaki lisans metni yerinde kalmalıdır. Yazı tipleri ve taş yazıları SIL
 `puf/` top üfleme oyuncağını ön kamerayla izler. Görüntü yalnızca telefonda işlenir, kaydedilmez ve gönderilmez. `goz.js` topu
 bulur, `kamera.js` kamerayı açar, `oyun.js` kurulum ekranı, `ayar.js` şifreli ebeveyn ayarlarıdır (şifre yalnız cihazda, özetlenmiş durur), `ucur.js` Günebakan'ı Uçur, `top.js` Canlı Top, `bahce.js` Nefes Bahçesi oyunudur; oyun listesi `ana.js` içindedir. Sürüm numarası `index.html` içindedir (`#surum`), her yayında artırılır.
 
-`bu-cizgi-kimin/` platform ve bulmaca oyunudur; şimdilik beş grubu (Kumsal, Günaydın Çayırı, Yağmursuz Gece Şehri, Kayıp Eşya Bürosu, Arka Sayfalar; 30 bölüm) oynanır. `dunya.js` kurallar (ekrana hiçbir şey
+`bu-cizgi-kimin/` platform ve bulmaca oyunudur; beş grubu (Kumsal, Günaydın Çayırı, Yağmursuz Gece Şehri, Kayıp Eşya Bürosu, Arka Sayfalar; 30 bölüm) ve finali vardır. `dunya.js` kurallar (ekrana hiçbir şey
 çizmez), `bolum/` grupların bölüm verisi (her grup kendi dosyasında), `tur*.js` ile `resim*.js` sonradan eklenen nesnelerin kuralları ve çizimleri, `ciz.js` çizim, `girdi.js` dokunmatik, klavye ve oyun kolu, `ses.js` sesler, `oyun.js` ekranlar
 ve kayıttır. Yeni bölüm, bölüm dosyasına yeni bir öğe yazılarak eklenir. Sürüm numarası `oyun.js` içindedir (`SURUM`), her yayında artırılır.
 Tanıtım sayfası `tanitim/` altındadır ve oyunun `sw.js` dosyası ona dokunmaz.
