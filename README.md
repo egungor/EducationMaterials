@@ -5,7 +5,7 @@ Oyunlar, etkileşimli eğitim sayfaları ve yazılım dokümanları. Hepsi stati
 | Yol | İçerik |
 |---|---|
 | `index.html` | Ana sayfa: Oyun, Eğitim, Dokümantasyon ve Çizgi Film düğmeleri |
-| `oyun/` | Oyun sayfası; `poyraz/` (Poyraz Mahjong), `nerd-meltdown/` ve `puf/` (Püf!) oyunları, hepsi telefona kurulabilen PWA; `bu-cizgi-kimin/tanitim/` çıkacak oyunun tanıtımı |
+| `oyun/` | Oyun sayfası; `poyraz/` (Poyraz Mahjong), `nerd-meltdown/`, `puf/` (Püf!) ve `bu-cizgi-kimin/` (Bu Çizgi Kimin?) oyunları, hepsi telefona kurulabilen PWA |
 | `egitim/` | Eğitim sayfası: `ew-lab-pwa/` içindeki sayfalara bağlantı verir |
 | `dokuman/` | Dokümantasyon sayfası: `rtframework/` ve `supervisor/` bağlantılarını verir |
 | `cizgi-film/` | Can Çizdi, Canlandı: filmlerin bağlantıları ve konuşan karakterler (tek sayfa, kendi biçimi var; `stil.css` ya da `site.js` değişince `index.html` içindeki `?v=` sayısını artırın) |
@@ -33,8 +33,10 @@ baştaki lisans metni yerinde kalmalıdır. Yazı tipleri ve taş yazıları SIL
 `puf/` top üfleme oyuncağını ön kamerayla izler. Görüntü yalnızca telefonda işlenir, kaydedilmez ve gönderilmez. `goz.js` topu
 bulur, `kamera.js` kamerayı açar, `oyun.js` kurulum ekranı, `ayar.js` şifreli ebeveyn ayarlarıdır (şifre yalnız cihazda, özetlenmiş durur), `ucur.js` Günebakan'ı Uçur, `top.js` Canlı Top, `bahce.js` Nefes Bahçesi oyunudur; oyun listesi `ana.js` içindedir. Sürüm numarası `index.html` içindedir (`#surum`), her yayında artırılır.
 
-Çıkacak bir oyunun tanıtımı kendi klasöründe `tanitim/` altında durur; oyun hazır olunca bir üst klasöre girer, `oyun/index.html`
-içindeki "Yakında" kartı oyunu gösterir.
+`bu-cizgi-kimin/` platform ve bulmaca oyunudur; şimdilik ilk grubu (Kumsal, 6 bölüm) oynanır. `dunya.js` kurallar (ekrana hiçbir şey
+çizmez), `bolum/kumsal.js` bölüm verisi, `ciz.js` çizim, `girdi.js` dokunmatik, klavye ve oyun kolu, `ses.js` sesler, `oyun.js` ekranlar
+ve kayıttır. Yeni bölüm, bölüm dosyasına yeni bir öğe yazılarak eklenir. Sürüm numarası `oyun.js` içindedir (`SURUM`), her yayında artırılır.
+Tanıtım sayfası `tanitim/` altındadır ve oyunun `sw.js` dosyası ona dokunmaz.
 
 ## rtframework/ klasörü
 
