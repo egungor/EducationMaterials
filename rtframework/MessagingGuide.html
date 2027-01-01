@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.2" data-date="2027-01-01">
+<title>RtFramework · Mesajlaşma rehberi</title>
+<link rel="alternate" hreflang="en" href="en/MessagingGuide.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere }
+.tbl td:first-child { white-space: nowrap }
+.crumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; min-height: 30px }
+.crumb { appearance: none; border: 1px solid var(--dom-line); background: var(--dom-bg); color: var(--dom-ink); border-radius: 999px; font: 600 12.5px var(--sans); padding: 5px 12px; cursor: pointer; text-align: left }
+.ask { font-size: 21px; font-weight: 700; color: var(--strong); margin: 0 0 12px }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px }
+.choice { appearance: none; text-align: left; border: 1px solid var(--line); background: var(--inset); color: var(--ink); border-radius: 12px; padding: 14px 16px; cursor: pointer; font: 15px/1.45 var(--sans); transition: .15s }
+.choice:hover, .choice:focus-visible { border-color: var(--ok); background: var(--ok-bg) }
+.choice b { display: block; color: var(--strong) } .choice span { color: var(--muted); font-size: 13.5px }
+.answer { border-left: 4px solid var(--ok); padding-left: 16px }
+.answer .name { font: 700 24px/1.25 var(--mono); color: var(--ok); overflow-wrap: anywhere; margin-bottom: 6px }
+.answer pre { margin: 12px 0 }
+.boxes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px }
+@media (max-width: 700px) { .boxes { grid-template-columns: minmax(0, 1fr) } }
+.bx { border: 1px solid var(--line); border-radius: 12px; background: var(--inset); padding: 14px }
+.slots { display: flex; gap: 8px; margin: 10px 0 }
+.slot { flex: 1; height: 46px; border-radius: 9px; border: 1px dashed var(--line); display: grid; place-items: center; font: 700 17px var(--mono); color: var(--dim) }
+.slot.full { border: 1px solid var(--ok-line); background: var(--ok-bg); color: var(--ok-ink) }
+.say { font: 13px/1.5 var(--mono); color: var(--muted); min-height: 42px }
+.map { overflow-x: auto } .map svg { width: 100%; min-width: 680px; display: block }
+.map text { font-family: var(--mono); font-size: 12px; fill: var(--ink) } .map .mu { fill: var(--muted); font-size: 11px }
+.map .nd { fill: var(--inset); stroke: var(--line); stroke-width: 1.5 } .map .nd.th { stroke-dasharray: 5 4 }
+.map .pa { fill: none; stroke: var(--line); stroke-width: 2 } .map .pa.on { stroke: var(--ok); stroke-width: 3.5 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>mesajlaşma<small>rehber</small></a>
+  <a href="#choose">Seç</a><a href="#compare">Karşılaştır</a><a href="#full">Dolunca</a><a href="#cost">Bedel</a><a href="#system">Bir sistem</a><a href="#mistakes">Hatalar</a><a href="#outside">Process dışı</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · REHBER · RTBASE, RTOS, RTCORE</div>
+  <h1>Mesaj için<br><span class="grad">hangi yol?</span></h1>
+  <p class="lead">Bir program içindeki thread'ler ve component'ler birbirine veri vermek için birkaç yol kullanır: <code>Post()</code>, <code>Topic</code>, <code>MessageQueue</code>, <code>LatestValue</code>, <code>SpscQueue</code> ve diğerleri. Hepsi doğrudur, ama her biri başka bir iş içindir. Bu rehber birkaç soruyla doğru olanı buldurur.</p>
+  <div class="grid g3">
+    <div class="card"><h3>Her biri önemli</h3><p class="sub" style="margin:0">Command, arıza, mode değişikliği. Hiçbiri atlanamaz: bir <b>queue</b>'ya girer, sırayla işlenir.</p></div>
+    <div class="card"><h3>Yalnızca en yenisi</h3><p class="sub" style="margin:0">Ölçüm, konum, durum. Eskisi artık işe yaramaz: <b>üzerine yazılır</b>.</p></div>
+    <div class="card"><h3>Bir cevap</h3><p class="sub" style="margin:0">Soru sorulur, cevap beklenir. Cevap gelmeyebilir: her sorunun bir <b>timeout</b>'u vardır.</p></div>
+  </div>
+</section>
+
+<section id="choose">
+  <div class="eyebrow">01 · SEÇ</div>
+  <h2>Birkaç soruda doğru yol</h2>
+  <p class="sub">Cevabına tıkla. Yukarıdaki etiketler verdiğin cevaplardır; birine tıklarsan o soruya dönersin.</p>
+  <div class="card">
+    <div class="crumbs" id="crumbs"></div>
+    <div id="stage" aria-live="polite"></div>
+  </div>
+</section>
+
+<section id="compare">
+  <div class="eyebrow">02 · KARŞILAŞTIR</div>
+  <h2>Hepsi yan yana</h2>
+  <p class="sub">Aramaya çoğu zaman alıcıdan başla: alıcı bir component ise ilk üç satır, kendi döngüsü olan sade bir thread ise sonrakiler.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Yol</th><th>Gönderen → alan</th><th>Alıcıyı uyandırır</th><th>Dolunca</th><th>Interrupt'tan</th></tr></thead>
+    <tbody>
+      <tr><td><a href="ActiveObject.html"><code>Post()</code> / <code>PostUrgent()</code></a></td><td>çok → 1 component</td><td class="yes">✓</td><td>reddeder: <code>Busy</code></td><td class="no">✗</td></tr>
+      <tr><td><a href="Topic.html"><code>Topic&lt;T, N&gt;</code></a></td><td>çok → birkaç subscriber</td><td class="yes">✓</td><td>yalnızca dolu subscriber kaçırır; <code>Busy</code></td><td class="no">✗</td></tr>
+      <tr><td><a href="ReplyTo.html"><code>ReplyTo&lt;T&gt;</code></a></td><td>soran ⇄ cevap veren</td><td class="yes">✓</td><td>soran timeout'unu alır</td><td class="no">✗</td></tr>
+      <tr><td><a href="MessageQueue.html"><code>MessageQueue&lt;T, N&gt;</code></a></td><td>çok → çok thread</td><td class="yes">✓</td><td><code>TrySend()</code> reddeder, <code>Send()</code> bekler</td><td class="no">✗</td></tr>
+      <tr><td><a href="SpscQueue.html"><code>SpscQueue&lt;T, N&gt;</code></a></td><td>1 → 1</td><td class="no">✗</td><td>reddeder ve sayar</td><td class="yes">✓</td></tr>
+      <tr><td><a href="MpscQueue.html"><code>MpscQueue&lt;T, N&gt;</code></a></td><td>çok → 1</td><td class="no">✗</td><td>reddeder ve sayar</td><td class="mid">~</td></tr>
+      <tr><td><a href="ByteRing.html"><code>ByteRing&lt;N&gt;</code></a></td><td>1 → 1, byte akışı</td><td class="no">✗</td><td>sığdığı kadarını alır</td><td class="yes">✓</td></tr>
+      <tr><td><a href="LatestValue.html"><code>LatestValue&lt;T&gt;</code></a></td><td>1 → istediğin kadar</td><td class="no">✗</td><td>dolmaz: üzerine yazar</td><td class="yes">✓</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>~</b> <code>MpscQueue</code> lock almaz, ama asıl kullanımı çok thread'den tek thread'edir. Interrupt tek başına yazıyorsa <code>SpscQueue</code> daha az iş yapar.</span></div>
+  <div class="tip"><b>✓</b><span><b>Uyandırmayan yollarda</b> alıcı kendi periyodunda bakar. Hem uyanmak hem lock-free bir queue istiyorsan yanına bir <a href="Semaphore.html"><code>Semaphore</code></a> koy; interrupt'tan <code>GiveFromInterrupt()</code> ile verilir.</span></div>
+</section>
+
+<section id="full">
+  <div class="eyebrow">03 · DOLUNCA</div>
+  <h2>Alıcı yavaşlarsa ne olur?</h2>
+  <p class="sub">Seçimin en önemli sorusu budur. Aynı değerleri iki yola da yazıyoruz. Birkaç kez yaz, sonra oku: hangisi eskiyi, hangisi yeniyi tutuyor?</p>
+  <div class="card">
+    <div class="controls"><button class="btn pri" id="fWrite">Bir değer yaz</button><button class="btn" id="fBurst">6 değer birden</button><button class="btn" id="fRead">Alıcı okusun</button><button class="btn" id="fReset">Sıfırla</button></div>
+    <div class="boxes">
+      <div class="bx"><b><code>MessageQueue&lt;int, 4&gt;</code></b><div class="slots" id="fQ"></div><div class="say" id="fQs"></div></div>
+      <div class="bx"><b><code>LatestValue&lt;int&gt;</code></b><div class="slots" id="fL"></div><div class="say" id="fLs"></div></div>
+    </div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Queue: kapasiteyi en uzun araya göre seç</h3><p class="sub" style="margin:0">Dolu queue eskileri tutar, yenisini reddeder. Kapasite = alıcının en uzun süre bakmadığı aralıkta gelebilecek message sayısı, üstüne bir pay. Kayıp olursa gönderen bunu hemen öğrenir (<code>Busy</code> ya da <code>false</code>) ve queue sayar.</p></div>
+    <div class="card"><h3>Kayıpları izle</h3><p class="sub" style="margin:0"><a href="ResourceMonitor.html"><code>ResourceMonitor</code></a> component'lerin mailbox'larını, pool'u ve <code>WatchQueue()</code> ile verdiğin queue'ları izler; bir message reddedilince uyarır.</p></div>
+  </div>
+</section>
+
+<section id="cost">
+  <div class="eyebrow">04 · BEDEL</div>
+  <h2>Asıl bedel uyandırmaktır</h2>
+  <p class="sub">Bir message'ı kopyalamak ucuzdur; uyuyan bir thread'i uyandırmak pahalıdır. Alıcıyı uyandıran bütün yollar bu yüzden birbirine yakındır.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Yol</th><th>Gönderen için</th><th>Alıcıya varana kadar</th></tr></thead>
+    <tbody>
+      <tr><td><code>Post()</code></td><td>~8 µs</td><td>~12 µs</td></tr>
+      <tr><td><code>MessageQueue::Send()</code></td><td>~8 µs</td><td>~12 µs</td></tr>
+      <tr><td><code>Topic::Publish()</code>, 4 subscriber</td><td>~35 µs</td><td>ölçülmedi</td></tr>
+      <tr><td><code>SpscQueue</code>, <code>LatestValue</code> (64 byte)</td><td>&lt; 0.02 µs</td><td>alıcı ne zaman bakarsa</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Ortanca değerler; 4 çekirdekli bir bulut makinesinde, Linux'ta, g++ Release ile, real-time öncelik olmadan ölçüldü. Kendi hedefinde sayılar başka olur; yalnızca aralarındaki oran önemlidir.</span></div>
+  <div class="tip"><b>✓</b><span>Saniyede birkaç yüz message için bu farkı düşünme; en anlaşılır yolu seç. Binlerce değer akıyorsa ve alıcının zaten bir periyodu varsa uyandırmayan yola geç.</span></div>
+</section>
+
+<section id="system">
+  <div class="eyebrow">05 · BİR SİSTEM</div>
+  <h2>Hepsi bir arada</h2>
+  <p class="sub">Küçük bir motor kontrolü. Bir yol seç: nereden nereye gittiğini ve neden o yolun seçildiğini gör. Aynı sistemin çalışan kodu sayfanın sonundadır.</p>
+  <div class="card">
+    <div class="controls" id="mBtns"></div>
+    <div class="map"><svg viewBox="0 0 760 330" role="img" aria-label="Motor kontrolünün thread'leri ve aralarındaki yollar">
+      <defs><marker id="mAr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+      <rect class="nd th" x="20" y="30" width="150" height="110" rx="12"/><text x="95" y="80" text-anchor="middle">main</text><text class="mu" x="95" y="98" text-anchor="middle">sade thread</text>
+      <rect class="nd" x="320" y="30" width="150" height="110" rx="12"/><text x="395" y="80" text-anchor="middle">Motor</text><text class="mu" x="395" y="98" text-anchor="middle">component</text>
+      <rect class="nd" x="600" y="30" width="140" height="110" rx="12"/><text x="670" y="80" text-anchor="middle">Display</text><text class="mu" x="670" y="98" text-anchor="middle">component</text>
+      <rect class="nd th" x="320" y="225" width="150" height="80" rx="12"/><text x="395" y="262" text-anchor="middle">ControlLoop</text><text class="mu" x="395" y="280" text-anchor="middle">sade thread</text>
+      <rect class="nd th" x="600" y="225" width="140" height="80" rx="12"/><text x="670" y="262" text-anchor="middle">Sensor</text><text class="mu" x="670" y="280" text-anchor="middle">interrupt</text>
+      <path class="pa" data-w="post" d="M170 52H318" marker-end="url(#mAr)"/><text class="mu" x="244" y="45" text-anchor="middle">Post</text>
+      <path class="pa" data-w="urgent" d="M170 84H318" marker-end="url(#mAr)"/><text class="mu" x="244" y="77" text-anchor="middle">PostUrgent</text>
+      <path class="pa" data-w="reply" d="M170 116H318M318 128H172" marker-end="url(#mAr)"/><text class="mu" x="244" y="109" text-anchor="middle">ReplyWaiter</text>
+      <path class="pa" data-w="topic" d="M470 85H598" marker-end="url(#mAr)"/><path class="pa" data-w="topic" d="M395 140V223" marker-end="url(#mAr)"/><text class="mu" x="534" y="77" text-anchor="middle">Topic</text><text class="mu" x="403" y="186">Topic → MessageQueue</text>
+      <path class="pa" data-w="spsc" d="M600 265H472" marker-end="url(#mAr)"/><text class="mu" x="536" y="257" text-anchor="middle">SpscQueue</text>
+      <path class="pa" data-w="latest" d="M320 265H95V142" marker-end="url(#mAr)"/><text class="mu" x="207" y="257" text-anchor="middle">LatestValue</text>
+    </svg></div>
+    <div class="say" id="mSay" aria-live="polite"></div>
+  </div>
+</section>
+
+<section id="mistakes">
+  <div class="eyebrow">06 · HATALAR</div>
+  <h2>Sık yapılan yanlış seçimler</h2>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ command, LatestValue ile</span><span>kaybolur</span></div>
+<pre class="hl">command.Write(Command::OpenValve);
+command.Write(Command::TurnPumpOn);   // alıcı arada bakmadıysa vana hiç açılmaz</pre></div>
+    <div class="good"><div class="codehead"><span>✓ her biri önemliyse queue</span><span>sırayla</span></div>
+<pre class="hl">RT_TRY(valve.Open());                // Post(): ikisi de mailbox'a girer
+RT_TRY(pump.TurnOn());</pre></div>
+    <div class="bad"><div class="codehead"><span>✗ handler içinde beklemek</span><span>component donar</span></div>
+<pre class="hl">void OnMessage(const RefreshCommand&amp; message) override
+{
+    static_cast&lt;void&gt;(motor.AskStatus(waiter.MakeReplyTo()));
+    auto answer = waiter.WaitFor(1_s);   // bu sürede hiçbir message işlenmez
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ cevap da bir message'dır</span><span>kimse beklemez</span></div>
+<pre class="hl">void OnMessage(const RefreshCommand&amp; message) override
+{
+    static_cast&lt;void&gt;(motor.AskStatus(MakeReplyTo&lt;StatusReply&gt;(200_ms)));
+}   // sonra OnMessage(const StatusReply&amp;) ya da ReplyTimeout gelir</pre></div>
+  </div>
+  <div class="steps" style="margin-top:20px">
+    <div class="step"><div><h3>Interrupt'tan <code>Post()</code> çağırma</h3><p class="sub" style="margin:0"><code>Post()</code>, <code>Publish()</code> ve <code>MessageQueue</code> kısa bir lock alır. Interrupt, lock'u tutan thread'i kestiyse sonsuza kadar bekler. Interrupt <code>SpscQueue</code>'ya yazar, gerekirse <code>GiveFromInterrupt()</code> ile thread'i uyandırır.</p></div></div>
+    <div class="step"><div><h3>Her şeyi urgent yapma</h3><p class="sub" style="margin:0"><code>PostUrgent()</code> ve <code>SubscribeUrgent()</code> timer'ların ve bütün normal message'ların önüne geçer. Her şey urgent ise hiçbir şey urgent değildir. Urgent message bekleyenleri de silmez: acil durdurmadan sonra gelen eski command'ları handler reddetmelidir.</p></div></div>
+    <div class="step"><div><h3>Dönen <code>Status</code>'a bak</h3><p class="sub" style="margin:0"><code>Busy</code> message'ın gitmediğini söyler. Bir command için bu bir hatadır ve yukarı bildirilir. Saniyede yüz kez gelen bir ölçüm için bilerek yok sayılabilir: <code>static_cast&lt;void&gt;(...)</code> bunu açıkça yazar.</p></div></div>
+    <div class="step"><div><h3>Yazan ve okuyan sayısına uy</h3><p class="sub" style="margin:0"><code>SpscQueue</code>, <code>ByteRing</code> ve <code>LatestValue</code> tek yazan içindir; ilk ikisinin tek okuyanı da vardır. İkinci bir yazan veriyi bozar ve bunu ne compiler ne de program fark eder.</p></div></div>
+    <div class="step"><div><h3>Message'a pointer koyma</h3><p class="sub" style="margin:0">Alıcı message'ı sonra okur; pointer ya da view'ın gösterdiği yer o zamana kadar değişmiş olabilir. Değeri kopyala; büyükse <a href="Shared.html"><code>rt::Shared&lt;T&gt;</code></a> koy.</p></div></div>
+  </div>
+</section>
+
+<section id="outside">
+  <div class="eyebrow">07 · PROGRAMIN DIŞI</div>
+  <h2>Alıcı başka bir process'te ya da makinedeyse</h2>
+  <p class="sub">Yukarıdakiler tek bir process içindir. Dışarıya giderken component'lerin kodu değişmez: araya bir sender ve bir receiver girer.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İhtiyaç</th><th>Yol</th></tr></thead>
+    <tbody>
+      <tr><td>Aynı makinede başka process</td><td><a href="IpcReceiver.html"><code>IpcSender</code>, <code>IpcReceiver</code></a>: bir <code>Topic</code> sender'a subscribe ettirilir</td></tr>
+      <tr><td>Başka makine, UDP</td><td><a href="NetSender.html"><code>NetSender</code>, <code>NetReceiver</code></a></td></tr>
+      <tr><td>Kopmaması gereken bağlantı, TCP</td><td><a href="TcpClient.html"><code>TcpClient</code>, <code>TcpServer</code></a></td></tr>
+      <tr><td>Process'ler arasında büyük veri</td><td><a href="IpcPool.html"><code>IpcPool</code></a>: yalnızca handle'ı gider</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">08 · ÖRNEK</div>
+  <h2>Altı yol tek programda</h2>
+  <p class="sub">Yukarıdaki motor kontrolünün tamamı. Motor ve display birer component; kontrol döngüsü ve <code>main</code> sade birer thread. Kontrol döngüsünün periyodunu burada saat değil <code>main</code> verir; sensor interrupt'ının yerini de <code>main</code>'in çağrıları tutar. Böylece çıktı her çalıştırmada aynıdır.</p>
+  <div class="codehead"><span>MessagingGuideExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Tek programda altı yol: motora command (Post), acil durdurma (PostUrgent), soru (ReplyWaiter), hız değişikliği
+// (Topic), sensor interrupt'ından örnekler (SpscQueue) ve kontrol döngüsünün son durumu (LatestValue).
+#include &lt;rt/container/LatestValue.hpp&gt;
+#include &lt;rt/container/SpscQueue.hpp&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/ReplyTo.hpp&gt;
+#include &lt;rt/core/ReplyWaiter.hpp&gt;
+#include &lt;rt/core/Topic.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/MessageQueue.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/Thread.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;atomic&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+struct TargetChanged // olay: motorun hedef hızı değişti
+{
+    int Rpm{0};
+};
+struct SetTargetCommand
+{
+    int Rpm{0};
+};
+struct EmergencyStopCommand
+{
+};
+struct StatusReply
+{
+    int Rpm{0};
+    bool IsStopped{false};
+};
+struct StatusRequest
+{
+    rt::core::ReplyTo&lt;StatusReply&gt; ReplyTo;
+};
+
+// Component: dışarıdan yalnızca message alır, değişikliği kimin dinlediğini bilmeden publish eder.
+class Motor final
+    : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SetTargetCommand, EmergencyStopCommand, StatusRequest&gt;&gt;
+{
+public:
+    rt::Status SetTarget(int rpm) { return Post(SetTargetCommand{.Rpm = rpm}); }
+    rt::Status EmergencyStop() { return PostUrgent(EmergencyStopCommand{}); } // sıradakilerin önüne geçer
+    rt::Status AskStatus(rt::core::ReplyTo&lt;StatusReply&gt; replyTo) { return Post(StatusRequest{.ReplyTo = replyTo}); }
+
+    rt::core::Topic&lt;TargetChanged, 4&gt; TargetChangedTopic;
+
+private:
+    virtual void OnMessage(const SetTargetCommand&amp; message) override
+    {
+        // Urgent message öne geçer ama bekleyenleri silmez: durdurulmuş motor eski command'larla yeniden dönmemeli.
+        if (!isStopped)
+        {
+            ChangeTarget(message.Rpm);
+        }
+    }
+
+    virtual void OnMessage(const EmergencyStopCommand&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        isStopped = true;
+        ChangeTarget(0);
+    }
+
+    virtual void OnMessage(const StatusRequest&amp; message) override
+    {
+        static_cast&lt;void&gt;(message.ReplyTo.Send(StatusReply{.Rpm = target, .IsStopped = isStopped}));
+    }
+
+    void ChangeTarget(int rpm)
+    {
+        target = rpm;
+        // Kaçıran subscriber olursa topic sayar; motor yoluna devam eder.
+        static_cast&lt;void&gt;(TargetChangedTopic.Publish(TargetChanged{.Rpm = rpm}));
+    }
+
+    int target{0};
+    bool isStopped{false};
+};
+
+// Component: değişikliği kendi thread'inde message olarak alır.
+class Display final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;TargetChanged&gt;&gt;
+{
+public:
+    Display() { static_cast&lt;void&gt;(shown.StartUp(0, 16)); }
+    bool WaitUntilShown() { return shown.TryTakeFor(5_s); } // yalnızca örnek için: main bekler
+
+private:
+    virtual void OnMessage(const TargetChanged&amp; message) override
+    {
+        std::printf("[display] hedef: %d rpm\n", message.Rpm);
+        shown.Give();
+    }
+
+    rt::os::Semaphore shown;
+};
+
+struct LoopState // kontrol döngüsünün son durumu: yalnızca en yenisi önemli
+{
+    int Target{0};
+    int Measured{0};
+    int SampleCount{0};
+};
+
+// Component değil: kendi periyodunda dönen sade bir thread. Periyot başında kutularına bakar, hiçbirinde beklemez.
+class ControlLoop
+{
+public:
+    rt::Status StartUp(rt::core::Topic&lt;TargetChanged, 4&gt;&amp; targetChanges)
+    {
+        RT_TRY(targets.StartUp());
+        RT_TRY(period.StartUp(0, 1));
+        RT_TRY(stepDone.StartUp(0, 1));
+        targetChanges.Subscribe(targets);
+        const rt::os::ThreadSettings settings{.Name = "control", .Priority = rt::os::ThreadPriority::Normal()};
+        return thread.StartUp(settings, &amp;ControlLoop::RunEntry, this);
+    }
+
+    // Sensor interrupt'ının yazacağı yer. Dolu queue örneği atar ve sayar; yazan hiç beklemez.
+    void OnSensorInterrupt(int rpm) { static_cast&lt;void&gt;(samples.TryPush(rpm)); }
+
+    // Yalnızca örnek için: periyodu saat değil main verir, böylece çıktı her çalıştırmada aynıdır.
+    bool RunOnePeriod()
+    {
+        period.Give();
+        return stepDone.TryTakeFor(5_s);
+    }
+
+    void ShutDown()
+    {
+        isRunning.store(false);
+        period.Give();
+        thread.Join();
+    }
+
+    rt::LatestValue&lt;LoopState&gt; State; // tek yazan bu döngü; okuyan herkes olabilir
+
+private:
+    static void RunEntry(void* context) { static_cast&lt;ControlLoop*&gt;(context)-&gt;Run(); }
+
+    void Run()
+    {
+        while (true) // biter: ShutDown() isRunning'i false yapar
+        {
+            period.Take();
+            if (!isRunning.load())
+            {
+                return;
+            }
+            Step();
+            stepDone.Give();
+        }
+    }
+
+    void Step()
+    {
+        TargetChanged change;
+        while (targets.TryReceive(change)) // biter: queue boşalınca; sonuncusu geçerlidir
+        {
+            state.Target = change.Rpm;
+        }
+        int sample{0};
+        while (samples.TryPop(sample)) // biter: interrupt döngüden hızlı değildir
+        {
+            state.Measured = sample;
+            ++state.SampleCount;
+        }
+        State.Write(state);
+    }
+
+    rt::os::MessageQueue&lt;TargetChanged, 8&gt; targets; // Topic buraya kopyalar
+    rt::SpscQueue&lt;int, 16&gt; samples;                 // bir yazan (interrupt), bir okuyan (döngü)
+    LoopState state;
+    rt::os::Semaphore period;
+    rt::os::Semaphore stepDone;
+    std::atomic&lt;bool&gt; isRunning{true};
+    rt::os::Thread thread;
+};
+
+rt::core::ActiveObjectSettings MakeSettings(rt::StringView name)
+{
+    return rt::core::ActiveObjectSettings{.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+                                          .MailboxCapacity = 8,
+                                          .UrgentMailboxCapacity = 2,
+                                          .TimerCapacity = 0,
+                                          .PendingRequestCapacity = 0};
+}
+
+void PrintState(const LoopState&amp; state)
+{
+    std::printf("[main] döngünün son durumu: hedef %d, ölçülen %d, toplam örnek %d\n", state.Target, state.Measured,
+                state.SampleCount);
+}
+
+rt::core::MessagePool pool;
+Motor motor;
+Display display;
+ControlLoop controlLoop;
+rt::core::ReplyWaiter&lt;StatusReply&gt; waiter; // main bir component değil: bekleyerek sorar
+
+// Cevap en geç 5 saniyede gelir, yoksa Timeout döner.
+bool AskMotor()
+{
+    if (!motor.AskStatus(waiter.MakeReplyTo()).IsOk())
+    {
+        return false;
+    }
+    const rt::Result&lt;StatusReply&gt; answer{waiter.WaitFor(5_s)};
+    if (!answer.IsOk())
+    {
+        return false;
+    }
+    std::printf("[main] motorun cevabı: %d rpm, %s\n", answer.GetValue().Rpm,
+                answer.GetValue().IsStopped ? "durduruldu" : "çalışıyor");
+    return true;
+}
+
+int main()
+{
+    // Startup phase: kim kimi dinliyor burada belli olur, sonra değişmez.
+    if (!pool.StartUp({16, 0, 0, 0}).IsOk() || !motor.StartUp(MakeSettings("motor"), pool).IsOk() ||
+        !display.StartUp(MakeSettings("display"), pool).IsOk() || !waiter.StartUp().IsOk())
+    {
+        return 1;
+    }
+    motor.TargetChangedTopic.StartUp(pool);
+    if (!controlLoop.StartUp(motor.TargetChangedTopic).IsOk()) // önce döngü: display yazınca queue'su da doludur
+    {
+        return 1;
+    }
+    motor.TargetChangedTopic.Subscribe(display);
+
+    if (!display.Start().IsOk() || !motor.Start().IsOk())
+    {
+        return 1;
+    }
+
+    // 1) İki command: motor ikisini de sırasıyla işler, display ve döngü topic'ten duyar.
+    if (!motor.SetTarget(800).IsOk() || !motor.SetTarget(1500).IsOk() || !display.WaitUntilShown() ||
+        !display.WaitUntilShown())
+    {
+        return 1;
+    }
+
+    // 2) Periyotlar arasında üç interrupt gelir; döngü periyot başında hepsini alır.
+    controlLoop.OnSensorInterrupt(400);
+    controlLoop.OnSensorInterrupt(900);
+    controlLoop.OnSensorInterrupt(1300);
+    if (!controlLoop.RunOnePeriod())
+    {
+        return 1;
+    }
+    PrintState(controlLoop.State.Read()); // döngüyü durdurmadan, bekletmeden
+
+    // 3) Motora soru: component olmayan bir thread böyle sorar.
+    if (!AskMotor())
+    {
+        return 1;
+    }
+
+    // 4) Acil durdurma. Ardından gelen command artık hedefi değiştirmez.
+    if (!motor.EmergencyStop().IsOk() || !display.WaitUntilShown() || !motor.SetTarget(1000).IsOk() || !AskMotor() ||
+        !controlLoop.RunOnePeriod())
+    {
+        return 1;
+    }
+    PrintState(controlLoop.State.Read());
+
+    motor.RequestStop();
+    motor.Join();
+    display.RequestStop();
+    display.Join();
+    controlLoop.ShutDown();
+    std::printf("[main] kaçırılan: topic %u, pool'da dışarıda kalan block: %zu\n",
+                static_cast&lt;unsigned&gt;(motor.TargetChangedTopic.GetMissedCount()), pool.GetUsedCount(0));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>[display] hedef: 800 rpm
+[display] hedef: 1500 rpm
+[main] döngünün son durumu: hedef 1500, ölçülen 1300, toplam örnek 3
+[main] motorun cevabı: 1500 rpm, çalışıyor
+[display] hedef: 0 rpm
+[main] motorun cevabı: 0 rpm, durduruldu
+[main] döngünün son durumu: hedef 0, ölçülen 1300, toplam örnek 3
+[main] kaçırılan: topic 0, pool'da dışarıda kalan block: 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Display her hedefi tek tek gösterdi: olaylar atlanmaz. Kontrol döngüsü ise queue'suna geç baktı ve yalnızca son hedefi kullandı. Acil durdurmadan sonra gönderilen <code>SetTarget(1000)</code> mailbox'a girdi ama motor onu uygulamadı. Kimse paylaşılan bir değişkene dokunmadı ve programda tek bir mutex yazılmadı.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Mesajlaşma rehberi · kod: <code>Src/RtCore/examples/MessagingGuideExample.cpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+
+<script>
+"use strict";
+// The chooser: each question has choices; a choice leads to the next question (q) or to an answer (a).
+const QUESTIONS = {
+  start: { ask: "Ne göndereceksin?", choices: [
+    { text: "Olay ya da command", hint: "her biri önemli, atlanamaz", q: "receiver" },
+    { text: "Ölçüm ya da durum", hint: "yalnızca en yenisi işe yarar", q: "writers" },
+    { text: "Byte akışı", hint: "seri port, dosya parçaları", a: "bytes" },
+    { text: "Büyük veri", hint: "görüntü, tarama: kopyası pahalı", a: "shared" }] },
+  receiver: { ask: "Kim alacak?", choices: [
+    { text: "Tek bir component", hint: "ona bir iş yaptıracağım", q: "component" },
+    { text: "Birkaç alıcı", hint: "ya da kimin dinlediğini bilmek istemiyorum", q: "subscriber" },
+    { text: "Sade bir thread", hint: "kendi döngüsü var, component değil", q: "plain" },
+    { text: "Kendim, bir süre sonra", hint: "periyodik iş, gecikmeli iş, watchdog", a: "timer" }] },
+  component: { ask: "Gönderen ne bekliyor?", choices: [
+    { text: "Hiçbir şey", hint: "gönder ve devam et", a: "post" },
+    { text: "Hiçbir şey, ama hemen işlensin", hint: "acil durdurma, arıza", a: "urgent" },
+    { text: "Bir cevap; soran bir component", hint: "handler bekleyemez", a: "reply" },
+    { text: "Bir cevap; soran sade bir thread", hint: "bekleyebilir", a: "waiter" }] },
+  subscriber: { ask: "Bu alıcı nasıl dinleyecek?", choices: [
+    { text: "Component, sırası gelince", hint: "çoğu durum", a: "subscribe" },
+    { text: "Component, her şeyden önce", hint: "mode değişikliği, arıza", a: "subscribeUrgent" },
+    { text: "Sade bir thread", hint: "örneğin kontrol döngüsü", a: "subscribeQueue" }] },
+  plain: { ask: "Thread message'ı nasıl alacak?", choices: [
+    { text: "Message gelince uyansın", hint: "o zamana kadar uyur", a: "queue" },
+    { text: "Kendi periyodunda baksın; tek gönderen var", hint: "gönderen bir interrupt da olabilir", a: "spsc" },
+    { text: "Kendi periyodunda baksın; birçok gönderen var", hint: "her thread'den", a: "mpsc" }] },
+  writers: { ask: "Değeri kim yazıyor?", choices: [
+    { text: "Tek bir thread ya da interrupt", hint: "okuyanlar kendi hızında bakar", a: "latest" },
+    { text: "Tek bir thread, ama okuyan uyanmalı", hint: "değişince haberi olsun", q: "subscriber" },
+    { text: "Birkaç thread", hint: "hepsi aynı değeri değiştiriyor", a: "owner" }] }
+};
+const ANSWERS = {
+  post: { name: "Post()", page: "ActiveObject", why: "Component'in public fonksiyonu message'ı mailbox'a koyar ve hemen döner. İş component'in kendi thread'inde yapılır; lock yazman gerekmez.",
+    code: "rt::Status SetTarget(int rpm) { return Post(SetTargetCommand{.Rpm = rpm}); }\n\nRT_TRY(motor.SetTarget(1500));", full: "Busy döner; message gitmez." },
+  urgent: { name: "PostUrgent()", page: "ActiveObject", why: "Ayrı ve küçük bir queue'ya girer; timer'lardan ve normal message'lardan önce işlenir. Seyrek kullan. Bekleyen eski command'ları silmez: handler onları reddetmelidir.",
+    code: "rt::Status EmergencyStop() { return PostUrgent(EmergencyStopCommand{}); }\n\n.UrgentMailboxCapacity = 2,      // ayarlarda yer ayır", full: "Busy döner; normal queue'ya geçmez." },
+  reply: { name: "MakeReplyTo<T>()", page: "ReplyTo", why: "Sorunun içine bir cevap adresi koyarsın; handler biter. Cevap ya da timeout sonra bir message olarak gelir: ikisinden yalnızca biri.",
+    code: "static_cast<void>(motor.AskStatus(MakeReplyTo<StatusReply>(200_ms)));\n\nvoid OnMessage(const StatusReply& message) override;\nvoid OnMessage(const rt::core::ReplyTimeout<StatusReply>& message) override;", full: "Soru ya da cevap gidemezse timeout gelir." },
+  waiter: { name: "ReplyWaiter<T>", page: "ReplyTo", why: "main ya da sade bir thread bekleyerek sorar. Bir component'in handler'ında asla kullanılmaz: component bu sürede donar.",
+    code: "rt::core::ReplyWaiter<StatusReply> waiter;      // StartUp() startup phase'de\n\nRT_TRY(motor.AskStatus(waiter.MakeReplyTo()));\nRT_TRY_ASSIGN(const StatusReply status, waiter.WaitFor(1_s));", full: "WaitFor() Timeout döner." },
+  subscribe: { name: "Topic + Subscribe()", page: "Topic", why: "Yayınlayan kimin dinlediğini bilmez. Message bir kez kurulur, bütün component'ler aynı block'u kendi thread'lerinde okur.",
+    code: "motor.TargetChangedTopic.Subscribe(display);     // startup phase'de\n\nstatic_cast<void>(TargetChangedTopic.Publish(TargetChanged{.Rpm = rpm}));", full: "Yalnızca dolu subscriber kaçırır; Publish() Busy döner." },
+  subscribeUrgent: { name: "Topic + SubscribeUrgent()", page: "Topic", why: "Aynı topic, ama bu component'e message urgent queue'dan gelir. Seviyeyi dinleyen seçer, yayınlayanın kodu değişmez. Sık yayınlanan veri için kullanma.",
+    code: "controller.Modes.SubscribeUrgent(motor);         // hemen\ncontroller.Modes.Subscribe(display);             // sırası gelince", full: "Urgent queue doluysa kaçar; normal queue'ya geçmez." },
+  subscribeQueue: { name: "Topic + MessageQueue<T, N>", page: "Topic", why: "Topic her message'ı thread'in queue'suna kopyalar. Döngü periyodunda queue'yu boşaltır; yalnızca sonuncusu gerekiyorsa onu kullanır.",
+    code: "rt::os::MessageQueue<TargetChanged, 8> targets;\nRT_TRY(targets.StartUp());\nmotor.TargetChangedTopic.Subscribe(targets);\n\nTargetChanged change;\nwhile (targets.TryReceive(change)) { target = change.Rpm; }", full: "Eskiler kalır, yenisi kaçar ve sayılır." },
+  queue: { name: "MessageQueue<T, N>", page: "MessageQueue", why: "Thread message gelene kadar uyur. Gönderen ve alan sayısı serbesttir; bekleme süresini sen sınırlarsın.",
+    code: "if (!jobs.TrySend(job)) { ... }                  // her thread; beklemez\n\nJob job;\nif (jobs.TryReceiveFor(job, 100_ms)) { Run(job); }", full: "TrySend() false döner; Send() yer açılana kadar bekler." },
+  spsc: { name: "SpscQueue<T, N>", page: "SpscQueue", why: "Lock yok, heap yok, bekleme yok. Interrupt'tan thread'e veri taşımanın yolu budur. Tam olarak bir yazan ve bir okuyan olmalı.",
+    code: "rt::SpscQueue<int, 64> samples;\n\nstatic_cast<void>(samples.TryPush(ReadAdc()));   // interrupt'ta\n\nint sample{0};\nwhile (samples.TryPop(sample)) { Filter(sample); }   // döngüde", full: "TryPush() false döner ve sayılır." },
+  mpsc: { name: "MpscQueue<T, N>", page: "MpscQueue", why: "Birçok thread lock almadan yazar, tek bir thread boşaltır. Logger'ın queue'su da budur. Alıcıyı uyandırmaz.",
+    code: "rt::MpscQueue<Event, 256> events;\n\nstatic_cast<void>(events.TryPush(event));        // her thread'den\n\nEvent event;\nwhile (events.TryPop(event)) { Write(event); }   // tek okuyan", full: "TryPush() false döner ve sayılır." },
+  latest: { name: "LatestValue<T>", page: "LatestValue", why: "Yazan üzerine yazar, okuyan her zaman bütün ve en yeni değeri görür. Kimse kimseyi beklemez. T sade bir veri olmalı (trivially copyable).",
+    code: "rt::LatestValue<Pose> pose;\n\npose.Write(newPose);                             // tek yazan\nconst Pose current{pose.Read()};                 // her thread", full: "Dolmaz; okunmayan eski değerler kaybolur." },
+  owner: { name: "Değere bir sahip ver", page: "ActiveObject", why: "Birkaç thread aynı değeri değiştiriyorsa değeri tek bir component'e ver. Ötekiler değişikliği ona Post() ile söyler; o da sonucu Topic ya da LatestValue ile duyurur. Böylece yazan yine tektir.",
+    code: "rt::Status SetLimit(int limit) { return Post(SetLimitCommand{.Limit = limit}); }\n\nvoid OnMessage(const SetLimitCommand& message) override\n{\n    settings.Limit = message.Limit;\n    Settings.Write(settings);                    // tek yazan: bu component\n}", full: "Post() Busy döner." },
+  bytes: { name: "ByteRing<N>", page: "ByteRing", why: "Byte'ları block'lar hâlinde taşır; driver doğrudan içine yazabilir. Message sınırı bilmez: paketleri alıcı ayırır. Bir yazan, bir okuyan.",
+    code: "rt::ByteRing<4096> received;\n\nconst std::size_t written{received.Write(bytes)};   // yazan\nconst std::size_t length{received.Read(block)};     // okuyan", full: "Sığdığı kadarını alır ve sayısını döner." },
+  shared: { name: "Shared<T>", page: "Shared", why: "Veri bir pool'da durur, message yalnızca owner'ını taşır: kopya yok. Son owner bırakınca block pool'a döner. Message'ın kendisi yine Post() ya da Topic ile gider. 4096 byte'a kadar olan message'lar pool block'una sığar; Topic'te bunun için ek bir şey gerekmez.",
+    code: "struct ScanReady\n{\n    rt::Shared<Scan> Data;                       // rt::SharedPool<Scan, 8>'den\n};", full: "Pool boşsa block alınamaz: yavaş alıcılar block'ları tutar." },
+  timer: { name: "StartPeriodicTimer(), StartOneShotTimer()", page: "ActiveObject", why: "Component kendine zamanı gelince bir message verir. Ayrı thread ya da uyku gerekmez; timer message'ı da diğerleri gibi OnMessage'a gelir.",
+    code: "const rt::core::TimerHandle poll{StartPeriodicTimer(100_ms, PollTick{})};\n// OnStart() ya da bir handler içinde; IsValid()'e bak", full: "Timer yeri ya da block yoksa handle geçersizdir." }
+};
+const byId = function (id) { return document.getElementById(id); };
+const escapeText = function (text) { return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); };
+let path = []; // the choices made so far: {q, index}
+
+function showQuestion(key) {
+  const question = QUESTIONS[key];
+  byId("stage").innerHTML = '<p class="ask">' + question.ask + '</p><div class="choices">' + question.choices.map(function (choice, index) {
+    return '<button class="choice" data-i="' + index + '"><b>' + choice.text + "</b><span>" + choice.hint + "</span></button>"; }).join("") + "</div>";
+  byId("stage").querySelectorAll(".choice").forEach(function (button) {
+    button.onclick = function () { path.push({ q: key, index: Number(button.dataset.i) }); render(); };
+  });
+}
+function showAnswer(key) {
+  const answer = ANSWERS[key];
+  byId("stage").innerHTML = '<div class="answer"><div class="name">' + escapeText(answer.name) + "</div><div>" + escapeText(answer.why) + "</div><pre>" + RtDoc.highlight(answer.code) +
+    '</pre><div class="out"><div class="orow"><span>dolunca</span><b>' + escapeText(answer.full) + '</b></div></div><div class="controls" style="margin:14px 0 0"><a class="btn pri" style="text-decoration:none" href="' + answer.page + '.html">' +
+    "Sayfasını aç" + '</a><button class="btn" id="again">' + "Baştan başla" + "</button></div></div>";
+  byId("again").onclick = function () { path = []; render(); };
+}
+function render() {
+  byId("crumbs").innerHTML = path.map(function (step, index) { return '<button class="crumb" data-i="' + index + '">' + QUESTIONS[step.q].choices[step.index].text + "</button>"; }).join("");
+  byId("crumbs").querySelectorAll(".crumb").forEach(function (button) { button.onclick = function () { path = path.slice(0, Number(button.dataset.i)); render(); }; });
+  const last = path.length === 0 ? { q: "start" } : QUESTIONS[path[path.length - 1].q].choices[path[path.length - 1].index];
+  if (last.a) { showAnswer(last.a); } else { showQuestion(last.q); }
+}
+render();
+
+// The same values into both ways. Mirrors the C++: a full MessageQueue refuses (TrySend() is false, GetRejectedCount()), LatestValue overwrites.
+const CAPACITY = 4;
+let next, queue, latest, refused, queueText, latestText;
+function resetBoxes() { next = 1; queue = []; latest = null; refused = 0; queueText = "boş"; latestText = "henüz yazılmadı"; drawBoxes(); }
+function drawBoxes() {
+  let slots = "";
+  for (let i = 0; i < CAPACITY; i += 1) { slots += '<div class="slot' + (i < queue.length ? " full" : "") + '">' + (i < queue.length ? queue[i] : "·") + "</div>"; }
+  byId("fQ").innerHTML = slots;
+  byId("fL").innerHTML = '<div class="slot' + (latest === null ? "" : " full") + '">' + (latest === null ? "·" : latest) + "</div>";
+  byId("fQs").textContent = queueText + " · GetRejectedCount(): " + refused;
+  byId("fLs").textContent = latestText;
+}
+function writeValue() {
+  const value = next; next += 1;
+  if (queue.length < CAPACITY) { queue.push(value); queueText = "TrySend(" + value + "): true"; } else { refused += 1; queueText = "TrySend(" + value + "): false"; }
+  latest = value; latestText = "Write(" + value + ")";
+}
+byId("fWrite").onclick = function () { writeValue(); drawBoxes(); };
+byId("fBurst").onclick = function () { for (let i = 0; i < 6; i += 1) { writeValue(); } drawBoxes(); };
+byId("fRead").onclick = function () {
+  queueText = queue.length === 0 ? "queue boş" : "okunan: " + queue.join(", ");
+  queue = [];
+  latestText = latest === null ? "henüz yazılmadı" : "okunan: " + latest;
+  drawBoxes();
+};
+byId("fReset").onclick = resetBoxes;
+resetBoxes();
+
+// The map of the example system.
+const WAYS = {
+  post: ["Post()", "main motora yeni bir hedef verir. Her command önemlidir ve sırayla işlenir; main cevap beklemez."],
+  urgent: ["PostUrgent()", "Acil durdurma bekleyen command'ların önüne geçer. Motor durdurulduktan sonra eski command'ları uygulamaz."],
+  reply: ["ReplyWaiter", "main motorun durumunu sorar. main sade bir thread olduğu için bekleyebilir; süresi sınırlıdır."],
+  topic: ["Topic", "Motor hedefin değiştiğini duyurur, kimin dinlediğini bilmez. Display message'ı kendi thread'inde alır; kontrol döngüsünün queue'suna bir kopyası girer."],
+  spsc: ["SpscQueue", "Interrupt ölçümleri lock almadan bırakır, döngü periyot başında hepsini toplar. Bir yazan, bir okuyan."],
+  latest: ["LatestValue", "Döngü her periyotta durumunu yazar. main istediği zaman en yenisini okur ve döngüyü hiç bekletmez."]
+};
+function showWay(key) {
+  document.querySelectorAll(".map .pa").forEach(function (line) { line.classList.toggle("on", line.dataset.w === key); });
+  document.querySelectorAll("#mBtns .btn").forEach(function (button) { button.classList.toggle("on", button.dataset.w === key); });
+  byId("mSay").textContent = WAYS[key][0] + ": " + WAYS[key][1];
+}
+byId("mBtns").innerHTML = Object.keys(WAYS).map(function (key) { return '<button class="btn sm" data-w="' + key + '">' + WAYS[key][0] + "</button>"; }).join("");
+document.querySelectorAll("#mBtns .btn").forEach(function (button) { button.onclick = function () { showWay(button.dataset.w); }; });
+showWay("post");
+</script>
+</body>
+</html>
