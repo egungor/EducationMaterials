@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-01">
+<title>RtFramework · Watchdog</title>
+<link rel="alternate" hreflang="en" href="en/Watchdog.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere }
+.controls { flex-wrap: wrap }
+.controls label { flex: 1 1 200px; min-width: 0; font: 500 13px var(--mono) }
+.controls input { width: 100%; display: block; margin-top: 6px }
+.wbar { position: relative; height: 34px; margin: 14px 0; border: 1px solid var(--line); border-radius: 9px; overflow: hidden }
+.wbar u { position: absolute; top: 0; bottom: 0; background: var(--dim); opacity: .35 }
+.wbar i { position: absolute; top: 8px; bottom: 8px; width: 2px; background: var(--ink) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>ext<span>::</span>Watchdog<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT</div>
+  <h1>Orada mısın?<br><span class="grad">Takılanı bulur</span></h1>
+  <p class="lead"><code>rt::ext::watchdog::Watchdog</code> programın içinde takılan bir component'i ya da thread'i bulan bir Active Object'tir: sonsuz bir döngü, bir deadlock, hiç bitmeyen bir bekleme. Bulunca log'a yazar; istersen projenin fault handler'ını çağırıp programı sonlandırır.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>satır kod: izlenen component'e eklenen</span></div>
+    <div class="stat"><b data-count="100">0</b><span>ms: bakışlar arası, ayarlanabilir</span></div>
+    <div class="stat"><b data-count="2">0</b><span>bakış: sınır geçildikten sonra en çok bu kadar geç bulunur</span></div>
+    <div class="stat"><b data-count="0">0</b><span><code>StartUp()</code>'tan sonra heap kullanımı</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtExt/Watchdog/</code>, CMake: <code>Rt::Ext::Watchdog</code>. İsteğe bağlıdır: bağlanmayan programda hiçbir maliyeti yoktur. Donanım watchdog'u değildir; programın tamamının donmasını dışarıdan izleyen parça <a href="HealthClient.html">Supervision</a>'dır.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Takılan bir thread hata vermez, çökmez; yalnızca susar. Programın geri kalanı çalıştığı için dışarıdan her şey yolunda görünür.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ watchdog yok</span><span>log</span></div>
+<pre>12:04:07 INFO  motor: hareket başladı
+12:04:08 INFO  panel: hedef 1200
+12:04:09 INFO  panel: hedef 1250
+...
+(motor bir daha hiç yazmadı; kim fark eder?)</pre></div>
+    <div class="good"><div class="codehead"><span>✓ Watchdog</span><span>log</span></div>
+<pre>12:04:07 INFO  motor: hareket başladı
+12:04:08 ERROR motor: silent for 600ms (limit 500ms)</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Kurulum</button><button>Thread izlemek</button><button>Programı sonlandırmak</button><button>Uzun iş</button><button>Listener</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/watchdog/Watchdog.h&gt;
+
+static Watchdog watchdog{WatchdogSettings{}};
+RT_TRY(watchdog.StartUp({.Thread = {.Name = "watchdog", .Priority = rt::os::ThreadPriority::RealTime(20)},   // izlediklerinin üstünde
+                         .MailboxCapacity = 1,
+                         .UrgentMailboxCapacity = 1,
+                         .TimerCapacity = 1,           // bakış timer'ı
+                         .PendingRequestCapacity = 0}, pool));
+
+RT_TRY(watchdog.WatchComponent("motor", motor, {.Timeout = 500_ms}));
+RT_TRY(watchdog.WatchComponent("panel", panel, {.Timeout = 2_s}));
+
+RT_TRY(motor.Start());
+RT_TRY(panel.Start());
+RT_TRY(watchdog.Start());                              // en son başlar, ilk durur</pre></div>
+    <div class="tab">
+<pre class="hl">// Active Object olmayan bir thread kendisi haber verir
+ThreadWatch watch;                                                   // bir member
+RT_TRY_ASSIGN(watch, watchdog.AddThread("control", {.Timeout = 50_ms}));
+
+while (isRunning)
+{
+    watch.Touch();                                                   // tek atomic toplama
+    RunCycle();
+    WaitForNextCycle();
+}</pre></div>
+    <div class="tab">
+<pre class="hl">RT_TRY(watchdog.WatchComponent("brake", brake, {.Timeout = 200_ms, .Action = WatchdogAction::Fault}));
+
+void OnFault(const rt::FaultInfo&amp; info)       // rt::SetFaultHandler() ile kurulur
+{
+    TurnOutputsOff();
+    if (info.Kind == rt::FaultKind::Watchdog)
+    {
+        SaveCrashRecord(info.Message);        // "brake: silent for 300ms (limit 200ms)"
+    }
+}                                             // ardından std::abort()</pre></div>
+    <div class="tab">
+<pre class="hl">// on saniye süren bir iş olağansa, süresince izleme durdurulur
+ComponentWatch motorWatch;
+RT_TRY_ASSIGN(motorWatch, watchdog.WatchComponent("motor", motor, {.Timeout = 500_ms}));
+
+motorWatch.Pause();
+Calibrate();
+motorWatch.Resume();      // süre sıfırdan başlar</pre></div>
+    <div class="tab">
+<pre class="hl">// watchdog'un thread'inde çalışır: hemen dönmeli
+class Lamp final : public IWatchdogListener
+{
+    void OnWatchdogReport(const WatchdogReport&amp; report) override
+    {
+        // report.Name, report.IsSilent, report.Silence, report.Timeout, report.Action
+    }
+};
+
+Lamp lamp;
+const std::array&lt;IWatchdogListener*, 1&gt; listeners{&amp;lamp};
+Watchdog watchdog{{.Listeners = listeners}};
+
+const bool isWell{watchdog.GetSilentCount() == 0};   // herhangi bir thread</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Kim takılmış, nereden bilir?</h2>
+  <p class="sub">Motor'un handler'ı 130. milisaniyede başlar. Ne kadar sürdüğünü değiştir; watchdog'un ne zaman ve ne yazdığını gör.</p>
+  <div class="card try">
+    <p class="cap"><b>DENE</b></p>
+    <div class="controls">
+      <label>Handler süresi: <b id="wHv"></b><input id="wH" type="range" min="0" max="1500" step="10" value="700"></label>
+      <label>Timeout: <b id="wTv"></b><input id="wT" type="range" min="100" max="1000" step="50" value="300"></label>
+      <label>Period: <b id="wPv"></b><input id="wP" type="range" min="20" max="100" step="10" value="100"></label>
+    </div>
+    <div id="wBar" class="wbar" aria-hidden="true"></div>
+    <div id="wOut"></div>
+  </div>
+  <div class="steps" style="margin-top:22px">
+    <div class="step"><div><h3>Watchdog sorar, component'in thread'i cevap verir</h3><p class="sub" style="margin:0">Cevap iki message arasında, sıradaki message'tan önce verilir. İşi olmayan bir component uyanıp cevap verir; mailbox'ı dolu olan da. Cevap vermeyen, handler'ı dönmeyendir.</p></div></div>
+    <div class="step"><div><h3>Soru bir message değildir</h3><p class="sub" style="margin:0">Mailbox'ta yer tutmaz, pool'dan block almaz, sayaçlara girmez. Kapasitesi 1 olan urgent queue'da bile gerçek bir <code>Stop</code> komutunun yerini almaz.</p></div></div>
+    <div class="step"><div><h3>Sessizlik bakıştan bakışa sayılır</h3><p class="sub" style="margin:0">Son bakıştan beri bir işaret geldiyse sıfırlanır. Bu yüzden sınırdan önce asla haber verilmez; sınırdan sonra da en çok iki bakış geç kalınır.</p></div></div>
+    <div class="step"><div><h3>Bütün makine durduysa kimse suçlanmaz</h3><p class="sub" style="margin:0">Watchdog'un kendisi de çalışamadıysa (uykuya geçen bir makine, debugger'da duran bir program) o süre en çok iki bakış sayılır.</p></div></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Önceliği izlediklerinden yüksek olmalı</h3><p class="sub" style="margin:0">Yüksek öncelikli bir thread sonsuz döngüye girerse altındakiler hiç çalışamaz. Watchdog altta kalırsa takılanı göremez. İşi kısadır: saniyede on kez, birkaç mikrosaniye.</p></div></div>
+    <div class="step"><div><h3>Sınırı en uzun handler'dan uzun seç</h3><p class="sub" style="margin:0">Özellikle <code>Fault</code> için pay bırak: yüklü bir makinede sağlıklı bir component de geç kalabilir. Önce <code>Report</code> ile çalıştırıp loga bakmak iyi bir yoldur.</p></div></div>
+    <div class="step"><div><h3>En son başlat, ilk durdur</h3><p class="sub" style="margin:0">İzlenenler watchdog'un thread'inden uzun yaşamalıdır. <code>rt::core::System</code>'e en son eklenmesi yeter. Durması istenen bir component artık izlenmez.</p></div></div>
+    <div class="step"><div><h3><code>Touch()</code>'ı döngünün kendisine koy</h3><p class="sub" style="margin:0">Ayrı bir timer'dan çağrılırsa döngü takılsa bile işaret gelmeye devam eder.</p></div></div>
+    <div class="step"><div><h3>Fault handler takılan thread'de çalışmaz</h3><p class="sub" style="margin:0">Watchdog'un thread'inde çalışır. Takılan thread bir mutex tutuyor olabilir: handler hiçbir kilidi beklememelidir. Program <code>std::abort()</code> ile bitince core dump bütün thread'lerin nerede durduğunu gösterir.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Not</th></tr></thead>
+    <tbody>
+      <tr><td><code>ThreadWatch::Touch()</code></td><td class="yes">✓</td><td>Tek atomic toplama; kilit, saat, system call yok.</td></tr>
+      <tr><td><code>Pause()</code>, <code>Resume()</code></td><td class="yes">✓</td><td>Bir ya da iki atomic yazma.</td></tr>
+      <tr><td><code>GetSilentCount()</code></td><td class="yes">✓</td><td>Son bakıştaki sayı.</td></tr>
+      <tr><td>Bir bakış</td><td class="yes">✓</td><td>Watchdog'un thread'inde; izlenen başına kısa bir kilit ve boştaki component için bir uyandırma.</td></tr>
+      <tr><td><code>WatchComponent()</code>, <code>AddThread()</code></td><td class="no">✗</td><td>Yalnızca watchdog'un <code>StartUp()</code>'ı ile <code>Start()</code>'ı arasında.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Takılan thread neden durdurulup yeniden başlatılmıyor?</h3><div class="why"><p>Tuttuğu mutex kilitli, yarım yazdığı veri yarım kalırdı. Güvenli olan tek temiz başlangıç, programın yeniden başlamasıdır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Component neden kendisi haber vermiyor?</h3><div class="why"><p>Her component'e bir timer ve bir <code>Touch()</code> gerekirdi, biri de unutulurdu. Ayrıca işi olmayan bir component'in susması olağandır; soru sorulmadan takılandan ayırt edilemez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3><code>Supervision</code> checkpoint'lerinden farkı ne?</h3><div class="why"><p>Checkpoint'ler programı dışarıdan izleyen Supervisor'a haber verir; kararı o verir. Watchdog programın içindedir ve Supervisor'ı olmayan programlarda da çalışır. İkisi birlikte kullanılabilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden önce bütün raporlar, sonra fault?</h3><div class="why"><p>İki component birbirini bekliyorsa ikisi aynı anda susar. Logda ikisinin de adı olursa kimin kimi beklediği daha kolay bulunur.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Motor bir süre takılır ve kendine gelir: yalnızca rapor. Pompa takılı kalır: program sonlanır.</p>
+  <div class="codehead"><span>WatchdogExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Örnek: takılan bir component bulunur; cihaz güvenli duruma alınır, sonra program sonlandırılır.
+//
+//   motor      ve pump: komutları işler; uzun süren bir komutta bilerek takılır
+//   watchdog   ikisine de 10 ms'de bir "orada mısın?" diye sorar (gerçekte 100 ms yeter)
+//   listener   watchdog'un raporlarını yazar
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/watchdog/Watchdog.h&gt;
+#include &lt;rt/fault/FaultHandler.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::watchdog;
+
+struct Limits
+{
+    static constexpr rt::Duration Period{10_ms};
+    static constexpr rt::Duration LongestSilence{300_ms};
+    static constexpr rt::Duration SlowWork{900_ms};
+    static constexpr rt::Duration LongestWait{10_s};
+};
+
+struct WorkCommand
+{
+    rt::Duration Time;
+};
+
+class Motor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;WorkCommand&gt;&gt;
+{
+public:
+    [[nodiscard]] rt::Status Work(rt::Duration time) { return Post(WorkCommand{.Time = time}); }
+
+private:
+    virtual void OnMessage(const WorkCommand&amp; message) override
+    {
+        rt::os::ThisThread::SleepFor(message.Time); // dönmeyen bir çağrının yerine
+    }
+};
+
+class Listener final : public IWatchdogListener
+{
+public:
+    [[nodiscard]] rt::Status StartUp() { return isBack.StartUp(0, 1); }
+    [[nodiscard]] bool WaitUntilBack() { return isBack.TryTakeFor(Limits::LongestWait); }
+
+private:
+    virtual void OnWatchdogReport(const WatchdogReport&amp; report) override
+    {
+        std::printf("%s: %s\n", report.Name.GetCString(), report.IsSilent ? "cevap vermiyor" : "yine cevap veriyor");
+        if (!report.IsSilent)
+        {
+            isBack.Give();
+        }
+    }
+
+    rt::os::Semaphore isBack;
+};
+
+// Projenin fault handler'ı: bir daha geri dönülmez.
+void OnFault(const rt::FaultInfo&amp; info)
+{
+    std::printf("fault handler: %s, çıkışlar kapatıldı\n",
+                info.Kind == rt::FaultKind::Watchdog ? "watchdog" : "programcı hatası");
+    std::fflush(stdout);
+    std::_Exit(0); // gerçekte: olayı kalıcı belleğe yaz, programı sonlandır
+}
+
+rt::core::ActiveObjectSettings MakeSettings(rt::StringView name, std::size_t timerCapacity)
+{
+    // Gerçek programda watchdog'un önceliği izlediklerinden yüksektir.
+    return {.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+            .MailboxCapacity = 4,
+            .UrgentMailboxCapacity = 1,
+            .TimerCapacity = timerCapacity,
+            .PendingRequestCapacity = 0};
+}
+
+rt::Status Run()
+{
+    // Watchdog'un raporları log'a da gider. Bu örnekte adapter yok: satırlar hiçbir yere gitmez.
+    static rt::core::Logger logger;
+    RT_TRY(logger.StartUp(rt::core::LoggerSettings{}));
+    RT_TRY(logger.Start());
+
+    static rt::core::MessagePool pool;
+    RT_TRY(pool.StartUp({16, 0, 0, 0}));
+    static Listener listener;
+    RT_TRY(listener.StartUp());
+    static const std::array&lt;IWatchdogListener*, 1&gt; Listeners{&amp;listener};
+
+    static Motor motor;
+    static Motor pump;
+    static Watchdog watchdog{{.Period = Limits::Period, .Listeners = Listeners}};
+    RT_TRY(motor.StartUp(MakeSettings("motor", 0), pool));
+    RT_TRY(pump.StartUp(MakeSettings("pump", 0), pool));
+    RT_TRY(watchdog.StartUp(MakeSettings("watchdog", 1), pool)); // bir timer
+    RT_TRY(watchdog.WatchComponent("motor", motor, {.Timeout = Limits::LongestSilence}));
+    RT_TRY(watchdog.WatchComponent("pump", pump, {.Timeout = Limits::LongestSilence, .Action = WatchdogAction::Fault}));
+    RT_TRY(motor.Start());
+    RT_TRY(pump.Start());
+    RT_TRY(watchdog.Start()); // en son
+
+    RT_TRY(motor.Work(Limits::SlowWork)); // takılır, sonra kendine gelir: yalnızca rapor
+    if (!listener.WaitUntilBack())
+    {
+        return rt::ErrKind::Timeout;
+    }
+    RT_TRY(pump.Work(Limits::LongestWait)); // takılı kalır: fault handler
+    rt::os::ThisThread::SleepFor(Limits::LongestWait);
+    return rt::ErrKind::Timeout; // buraya gelinmez
+}
+
+int main()
+{
+    static_cast&lt;void&gt;(rt::SetFaultHandler(&amp;OnFault));
+    const rt::Status status{Run()};
+    std::printf("hata: %s\n", status.HasFailed() ? status.GetError().GetMessageText().data() : "yok");
+    return 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>motor: cevap vermiyor
+motor: yine cevap veriyor
+pump: cevap vermiyor
+fault handler: watchdog, çıkışlar kapatıldı</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Motor ile pompa aynı sınıftır ve kodlarında watchdog'dan hiç söz edilmez. Fark yalnızca <code>Action</code>'dadır.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · RtExt · kod: <code>Src/RtExt/Watchdog/</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: WatchTable ile aynı hesap.
+(function () {
+  const el = function (id) { return document.getElementById(id); };
+  const begin = 130, span = 2000;
+  function row(time, text, bad) { return '<div class="orow"><span>' + time + " ms</span><b" + (bad ? ' style="color:var(--bad,#c0392b)"' : "") + ">" + text + "</b></div>"; }
+  function render() {
+    const work = Number(el("wH").value), timeout = Number(el("wT").value), period = Number(el("wP").value);
+    el("wHv").textContent = work + " ms"; el("wTv").textContent = timeout + " ms"; el("wPv").textContent = period + " ms";
+    const isBusy = function (time) { return time >= begin && time < begin + work; };
+    let html = row(begin, "handler başlar"), silence = 0, isSilent = false, waits = false, looks = "", reports = 0;
+    for (let now = 0; now <= span; now += period) {
+      if (now > 0) {
+        const hasAnswered = !waits || now >= begin + work;
+        if (hasAnswered) {
+          if (isSilent) { html += row(now, "INFO motor: answers again after " + silence + "ms"); ++reports; }
+          silence = 0; isSilent = false;
+        } else {
+          silence += period;
+          if (!isSilent && silence > timeout) { isSilent = true; ++reports; html += row(now, "ERROR motor: silent for " + silence + "ms (limit " + timeout + "ms)", true); }
+        }
+      }
+      waits = isBusy(now); // sorulan soru, handler dönene kadar bekler
+      looks += '<i style="left:' + (100 * now / span) + '%"></i>';
+    }
+    if (reports === 0) { html += row(begin + work, "handler döndü; yazılacak bir şey yok"); }
+    el("wOut").innerHTML = html;
+    el("wBar").innerHTML = '<u style="left:' + (100 * begin / span) + "%;width:" + (100 * work / span) + '%"></u>' + looks;
+  }
+  ["wH", "wT", "wP"].forEach(function (id) { el(id).oninput = render; });
+  render();
+})();
+</script>
+</body>
+</html>
