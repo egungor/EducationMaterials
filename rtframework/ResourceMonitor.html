@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.5" data-date="2027-01-01">
+<meta name="doc-version" content="1.6" data-date="2027-01-01">
 <title>RtFramework · ResourceMonitor · ThreadList · ThisProcess</title>
 <link rel="alternate" hreflang="en" href="en/ResourceMonitor.html">
 <link rel="stylesheet" href="Assets/RtDoc.css">
@@ -93,7 +93,7 @@ class Panel final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;Resour
 {
     void OnMessage(const ResourceWarning& warning) override
     {
-        // warning.Kind, warning.Name, warning.IsRaised, warning.Value, warning.Limit
+        // warning.Kind, warning.Name, warning.Cause, warning.IsRaised, warning.Value, warning.Limit
     }
 };
 monitor.Warnings.Subscribe(panel);                 // Start()'tan önce
@@ -172,6 +172,16 @@ void Devices::RequestMeasurement(const MeasurementRequest& request)
   <h2 style="margin-top:28px">Uyarı ne zaman başlar, ne zaman biter?</h2>
   <p class="sub">Değer üst üste üç ölçümde sınırda ya da üstündeyse uyarı başlar. Yüzdelerde sınırın 5 puan altına inince biter; bellek ve dosya sayısında (ve küçük sınırlarda) aradaki mesafe sınırın onda biridir. Stack farklıdır: ilk ölçümde uyarır ve geri dönmez, çünkü bir kez inilen yere yeniden inilir.</p>
   <p class="sub">Kalan bellek ve disk ters yönde uyarır: değer sınıra <b>indiğinde</b> başlar, sınırın onda bir üstüne çıkınca biter; log'da en yüksek yerine en düşük değer yazılır. Disk ilk ölçümde uyarır, çünkü bir anlığına dolup boşalmaz.</p>
+  <h2 style="margin-top:28px">Mesaj reddedilirse?</h2>
+  <p class="sub">Kısa bir yüklenme iki ölçüm arasında bir mailbox'ı doldurup boşaltabilir; doluluk uyarısı bunu görmez, ama sığmayan mesajlar çoktan kaybolmuştur. Bu yüzden ayrı bir uyarı vardır: izlenen bir component ya da queue mesaj reddettiyse, ya da bir pool'da boş block kalmadıysa, <b>ilk ölçümde</b> gelir. Yeni ret olmayan ve yerin de açıldığı ilk ölçümde biter.</p>
+  <div class="card"><pre class="hl">// WARNING mailbox motor: 12 messages refused
+// INFO    mailbox motor: back to normal, 12 messages refused in all
+// INFO    summary: mailbox motor: 0.0 %, highest 100.0 % of 8, 12 messages refused
+
+// İki uyarıyı ayıran: warning.Cause == WarningCause::Limit ya da WarningCause::Refused
+
+// Mesaj kaybetmesi sorun olmayan bir queue: yalnızca sayılır
+RT_TRY(monitor.WatchQueue("frames", frames, {.WarnsOfRefused = false}));</pre></div>
   <div class="card">
     <div class="grid g2 fields">
       <label>ölçümler, %<input id="rValues" spellcheck="false" autocomplete="off"></label>
@@ -229,6 +239,7 @@ void Devices::RequestMeasurement(const MeasurementRequest& request)
     <div class="card dec"><span class="plus">+</span><h3>Neden üç ölçüm?</h3><div class="why"><p>Tek bir yoğun saniye arıza değildir. Her kısa tepe için uyarı veren bir log bir süre sonra okunmaz. Tepeler yine de görünür: <code>Highest</code>'ta.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden CPU ve bellek için varsayılan sınır yok?</h3><div class="why"><p>% 100 CPU bir program için normaldir, diğeri için arızadır; doğru sayı ancak ölçerek bulunur. Stack, pool ve mailbox'ta ise % 80 her projede dar demektir.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden en dolu çekirdek ayrı?</h3><div class="why"><p>Sekiz çekirdekten biri tamamen doluysa toplam yalnızca % 12,5'tir. Kritik thread o çekirdeğe sabitlenmişse işini yetiştiremez, ama toplama bakan bunu göremez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden "kayboldu" değil "reddedildi"?</h3><div class="why"><p>Monitor yer olmadığını görür, gönderenin sonra ne yaptığını görmez: yeniden denemiş olabilir. Gönderen sonuca bakmıyorsa reddedilen her mesaj kayıptır.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden diskte yüzde değil byte?</h3><div class="why"><p>% 90 dolu bir diskte 200 GB da kalmış olabilir, 1,6 GB da. Asıl soru kaç saatlik yer kaldığıdır; byte sınırı disk değişse de anlamını korur.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden liste elle açılıyor?</h3><div class="why"><p>Kullanmayan program bedelini ödemesin diye. Açıldıktan sonra thread'ler kendilerini yazar; sonradan eklenen bir thread unutulmaz.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden stack ölçümü isteğe bağlı?</h3><div class="why"><p>Boyanan stack'in tamamı bellekte yer tutar ve her thread'in başlaması biraz uzar. <code>mlockall()</code> kullanan bir programda stack zaten tamamıyla bellektedir.</p></div></div>

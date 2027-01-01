@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.5" data-date="2027-01-01">
+<meta name="doc-version" content="1.6" data-date="2027-01-01">
 <title>RtFramework · ResourceMonitor · ThreadList · ThisProcess</title>
 <link rel="alternate" hreflang="tr" href="../ResourceMonitor.html">
 <link rel="stylesheet" href="../Assets/RtDoc.css">
@@ -93,7 +93,7 @@ class Panel final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;Resour
 {
     void OnMessage(const ResourceWarning& warning) override
     {
-        // warning.Kind, warning.Name, warning.IsRaised, warning.Value, warning.Limit
+        // warning.Kind, warning.Name, warning.Cause, warning.IsRaised, warning.Value, warning.Limit
     }
 };
 monitor.Warnings.Subscribe(panel);                 // before Start()
@@ -172,6 +172,16 @@ void Devices::RequestMeasurement(const MeasurementRequest& request)
   <h2 style="margin-top:28px">When does a warning begin and end?</h2>
   <p class="sub">A warning begins when the value is at or above the limit in three measurements in a row. For percentages it ends 5 points below the limit; for memory and files (and for small limits) the distance is a tenth of the limit. The stack is different: it warns at the first measurement and does not go back, because a depth reached once will be reached again.</p>
   <p class="sub">The memory and the disk space that are left warn the other way round: a warning begins when the value <b>falls</b> to the limit and ends a tenth of the limit above it; the log shows the lowest value in place of the highest. A disk warns at the first measurement, as it does not fill up for a moment.</p>
+  <h2 style="margin-top:28px">And when a message is refused?</h2>
+  <p class="sub">A short burst can fill a mailbox and empty it again between two measurements; the warning about the fill does not see it, but the messages that had no room are gone already. So there is a warning of its own: when a watched component or queue refused a message, or a pool had no free block, it comes at the <b>first measurement</b>. It ends with the first measurement that finds nothing more refused and room again.</p>
+  <div class="card"><pre class="hl">// WARNING mailbox motor: 12 messages refused
+// INFO    mailbox motor: back to normal, 12 messages refused in all
+// INFO    summary: mailbox motor: 0.0 %, highest 100.0 % of 8, 12 messages refused
+
+// What tells the two warnings apart: warning.Cause == WarningCause::Limit or WarningCause::Refused
+
+// A queue that may lose messages: they are only counted
+RT_TRY(monitor.WatchQueue("frames", frames, {.WarnsOfRefused = false}));</pre></div>
   <div class="card">
     <div class="grid g2 fields">
       <label>measurements, %<input id="rValues" spellcheck="false" autocomplete="off"></label>
@@ -229,6 +239,7 @@ void Devices::RequestMeasurement(const MeasurementRequest& request)
     <div class="card dec"><span class="plus">+</span><h3>Why three measurements?</h3><div class="why"><p>One busy second is no fault. A log that warns of every short peak is soon not read any more. The peaks still show, in <code>Highest</code>.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why no default limit for CPU and memory?</h3><div class="why"><p>100 % CPU is normal for one program and a fault for another; the right number is found only by measuring. For a stack, a pool or a mailbox 80 % is tight in any project.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why a reading for the busiest core?</h3><div class="why"><p>When one of eight cores is completely full, the total is only 12.5 %. If the critical thread is pinned to that core it cannot keep up, and nobody who looks at the total sees it.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why "refused" and not "lost"?</h3><div class="why"><p>The monitor sees that there was no room, not what the sender did then: it may have tried again. When senders ignore the result, every refused message is a lost one.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why bytes and not percent for a disk?</h3><div class="why"><p>A disk that is 90 % full may have 200 GB left, or 1.6 GB. The question is for how many hours the space will do; a limit in bytes keeps its meaning when the disk changes.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why is the list opened by hand?</h3><div class="why"><p>So that a program without it pays nothing. Once it is open the threads enter themselves; a thread added later is not forgotten.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why is measuring the stack optional?</h3><div class="why"><p>A painted stack takes up memory as a whole, and each thread starts a little later. In a program that uses <code>mlockall()</code> the whole stack is in memory anyway.</p></div></div>
