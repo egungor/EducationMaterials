@@ -105,6 +105,7 @@
     ModbusTcp: ["info", '<rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="13" width="7" height="7" rx="1.5"/><path d="M10 7.5h4.5a3 3 0 0 1 3 3V13M14 16.5H9.5a3 3 0 0 1-3-3V11"/>'],
     // Guide and example applications
     RecordManagerGuide: ["file", '<path d="M4 4h6c1.2 0 2 .8 2 2v14c0-1.2-.8-2-2-2H4zM20 4h-6c-1.2 0-2 .8-2 2v14c0-1.2.8-2 2-2h6z"/>'],
+    StandardAlgorithms: ["file", '<path d="M4 20v-5M8 20v-8M12 20V9M16 20V6M20 20V3"/><path d="M4 11 15 2M11 2h4v4"/>'],
     AppThermostat: ["wire", '<path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0zM12 9v8M17 6h3M17 10h3"/>'],
     AppRecorder: ["wire", '<path d="M3 5h7v14H3zM14 5h7v14h-7zM10 12h4"/><circle cx="17.5" cy="12" r="1.5"/>'],
     // Files

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<meta name="doc-version" content="1.1" data-date="2027-01-01">
 <title>RtFramework · NetworkLogAdapters</title>
 <link rel="alternate" hreflang="tr" href="../NetworkLogAdapters.html">
 <link rel="stylesheet" href="../Assets/RtDoc.css">
@@ -128,12 +128,14 @@ RT_ASSERT(logger.AddAdapter(remote).IsOk());
 //   .Format         LogWireFormat::Text (default) or ::Binary
 //   .LineEnd        "\n" (default) or "\r\n"
 //   .BufferSize     bytes that can wait (default 64 KiB, at least 4 KiB); fills up without a connection too
-//   .RetryPeriod    interval for trying again after a connection that failed or broke (default 5_s)
+//   .RetryPeriod    the first wait after a connection that failed or broke (default 5_s)
+//   .MaxRetryPeriod the wait doubles with every try but not above this (default 30_s; 0: always RetryPeriod)
 
 // While there is no server: the lines wait in the buffer; one Warning is logged:
-//   log over TCP: cannot connect to 192.168.1.20:5514 (Connection refused); trying again every 5 s
+//   log over TCP: cannot connect to 192.168.1.20:5514 (Connection refused); trying again
+//   after 5s, later at most 30s apart
 // When the server comes: it connects, starts with "# rt-log 1" and sends the waiting lines.
-// If the connection breaks: an Info is logged, the lines wait again, it tries again after RetryPeriod.</pre></div>
+// If the connection breaks: an Info is logged, the lines wait again, it tries again after RetryPeriod, then less often.</pre></div>
     <div class="tab">
 <pre class="hl">// The same setting in all three adapters: a binary record is sent instead of a line.
 settings.Format = rt::ext::logadapters::LogWireFormat::Binary;
@@ -200,7 +202,7 @@ if (!c.IsConnected)
     <div class="step"><div><h3>1 · Write(): convert the line to the wire format</h3><p class="sub" style="margin:0">The line is built in the configured format (<code>LogWire::PutLine</code>): a line of text or a binary record. At most 1088 bytes.</p></div></div>
     <div class="step"><div><h3>2 · UDP: send at once</h3><p class="sub" style="margin:0">A single <code>SendTo()</code>. If the system does not take it (send buffer full, no route), the line is dropped and counted; the first one is reported with a Warning.</p></div></div>
     <div class="step"><div><h3>3 · TCP: put it into the buffer, send as much as the socket takes</h3><p class="sub" style="margin:0">The line goes as a whole into the buffer of that connection; then <code>TrySendSome()</code> sends as much as the socket takes. The rest goes on in the next <code>Write()</code>, <code>Flush()</code> or <code>Poll()</code>. If there is no room in the buffer, the line is dropped and counted.</p></div></div>
-    <div class="step"><div><h3>4 · Poll(): connection work</h3><p class="sub" style="margin:0">The Logger's thread calls it in every round (every <code>DrainPeriod</code> at the latest), even if no line is written. The server adapter accepts waiting connections; the client adapter starts connecting, finishes it or tries again when <code>RetryPeriod</code> is over. Both read and throw away what the other side sends and go on sending the waiting bytes.</p></div></div>
+    <div class="step"><div><h3>4 · Poll(): connection work</h3><p class="sub" style="margin:0">The Logger's thread calls it in every round (every <code>DrainPeriod</code> at the latest), even if no line is written. The server adapter accepts waiting connections; the client adapter starts connecting, finishes it or tries again when the wait is over. Both read and throw away what the other side sends and go on sending the waiting bytes.</p></div></div>
     <div class="step"><div><h3>5 · When there is room again: a notice</h3><p class="sub" style="margin:0">If lines were dropped, a notice goes out before the next line as soon as there is room in the buffer again: <code># 3 lines dropped</code>. The other side sees that there is a gap in the log and how large it is.</p></div></div>
   </div>
   <h3 style="margin-top:22px">Text format</h3>
@@ -246,7 +248,7 @@ if (!c.IsConnected)
       <tr><td>Nobody is connected to the server adapter</td><td>The lines are not kept and not counted. To see the past there is the file adapter.</td></tr>
       <tr><td><code>MaxClientCount</code> is reached and one more connects</td><td>The connection is accepted and closed at once, <code>RefusedConnectionCount</code> goes up and an Info line is logged.</td></tr>
       <tr><td>A client closed the connection</td><td>Its place becomes free, what waits in its buffer is dropped, an Info line is logged. A new client can take that place.</td></tr>
-      <tr><td>The client adapter has no server</td><td><code>StartUp()</code> still succeeds. The lines wait in the buffer; one Warning is logged; it tries again every <code>RetryPeriod</code>. A try that does not finish is given up after <code>RetryPeriod</code> too.</td></tr>
+      <tr><td>The client adapter has no server</td><td><code>StartUp()</code> still succeeds. The lines wait in the buffer; one Warning is logged; it tries again after <code>RetryPeriod</code>, and the wait doubles with every try up to <code>MaxRetryPeriod</code>. A try that does not finish is given up after <code>RetryPeriod</code> too.</td></tr>
       <tr><td>The connection of the client adapter broke</td><td>An Info line is logged; the waiting lines stay. The new connection starts with the greeting line and a complete line: a line of which half was sent is dropped and counted.</td></tr>
       <tr><td>The other side sends something</td><td>It is read and thrown away. The adapters only send; commands such as changing the level from a distance are the job of the application.</td></tr>
       <tr><td>A UDP datagram was lost on the way</td><td>The adapter cannot know. The receiver sees it from the gap in the sequence numbers.</td></tr>

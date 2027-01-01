@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.2" data-date="2026-12-30">
+<meta name="doc-version" content="1.3" data-date="2027-01-01">
 <title>RtFramework · TcpClient · TcpServer</title>
 <link rel="alternate" hreflang="tr" href="../TcpClient.html">
 <link rel="stylesheet" href="../Assets/RtDoc.css">
@@ -164,7 +164,7 @@ settings.Framing = rt::core::CustomFraming{.FindSize = &amp;FindSize};</pre></di
     </tbody></table></div>
   <h3 style="margin-top:22px">The life of a connection</h3>
   <div class="steps">
-    <div class="step"><div><h3>Connect</h3><p class="sub" style="margin:0">The client never gives up; between the beginnings of two tries there is at least <code>RetryInterval</code> (2 s). A connection that stood for long and is lost is tried again at once. The first try that fails is logged, the others are only counted.</p></div></div>
+    <div class="step"><div><h3>Connect</h3><p class="sub" style="margin:0">The client never gives up; between the beginnings of the first two tries there is <code>RetryInterval</code> (2 s), and the interval doubles with every try up to <code>MaxRetryInterval</code> (10 s). When a connection that stood at least <code>RetryInterval</code> is lost, it is tried again at once and the interval starts small again. The first try that fails is logged, the others are only counted.</p></div></div>
     <div class="step"><div><h3>Exchange messages</h3><p class="sub" style="margin:0"><code>Send()</code> copies the message into the ring buffer of the connection and wakes the thread. Only that thread writes to the socket: messages never mix.</p></div></div>
     <div class="step"><div><h3>Notice the end</h3><p class="sub" style="margin:0">A connection that is closed is seen at once. A pulled cable or a dead machine is found by keep-alive: it probes after 5 s of silence and gives up after about 10. When bytes that were sent get no answer for 10 s, the connection ends too; that includes a living receiver that reads nothing for 10 s.</p></div></div>
     <div class="step"><div><h3>Begin clean</h3><p class="sub" style="margin:0">Bytes that were not sent are dropped and counted, half a message is thrown away, <code>OnDisconnected()</code> is called. No old command is sent on the new connection.</p></div></div>
@@ -215,6 +215,7 @@ settings.Framing = rt::core::CustomFraming{.FindSize = &amp;FindSize};</pre></di
     <div class="card dec"><span class="plus">+</span><h3>Why are all clients of a server in one thread?</h3><div class="why"><p>The functions of the listener never run at the same time, so it needs no lock. More clients do not mean more threads.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why does a damaged message close the connection?</h3><div class="why"><p>TCP has no message borders. When one length is wrong, the place where the next message begins is unknown too; going on would take random bytes for commands.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why is nothing kept without a connection?</h3><div class="why"><p>A command from a minute ago would be carried out like a new one when the connection is back. The program knows the present state and decides what to send.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why do the tries become rarer?</h3><div class="why"><p>When a server starts again, all devices try to connect to it at once. The longer the interval, the smaller that load. The price: after a long outage the connection may come up to 10 seconds late. Where that is too long, <code>MaxRetryInterval</code> is set lower; with 0 the interval always stays <code>RetryInterval</code>.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why is the memory taken at the beginning?</h3><div class="why"><p>A server takes <code>MaxMessageSize + SendBufferSize</code> bytes per client, whether it comes or not. In return, memory never runs out while the program works.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why does a surplus client not wait?</h3><div class="why"><p>When it is closed at once, the other side sees that there is no place. Left waiting, it would believe that it is connected and wait for answers.</p></div></div>
   </div>
