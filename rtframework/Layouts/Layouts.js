@@ -37,7 +37,7 @@
     { id: "core", etiket: "RTCORE", ad: "RtCore", uzay: "rt::core", ne: d("Platformdan bağımsız servisler: Active Object, Logger, RecordSession.", "Services independent of the platform: Active Object, Logger, RecordSession.") },
     { id: "ext", etiket: "RTEXT", ad: "RtExt", uzay: "rt::ext", ne: d("İsteğe bağlı paketler: RecordManager ve log adapter’ları.", "Optional packages: RecordManager and the log adapters.") }
   ];
-  var KATMANSIZ = { id: "yok", etiket: "", ad: d("Katmanı yazılmamış", "No layer given"), uzay: "", ne: d("Kartında katman etiketi olmayan bileşenler.", "Components whose card has no layer label.") };
+  var KATMANSIZ = { id: "yok", etiket: "", ad: d("Katman dışı", "No layer"), uzay: "", ne: d("Bir katmana ait olmayan sayfalar: örnek uygulamalar ve C++ rehberi.", "Pages that belong to no layer: the example applications and the C++ guide.") };
 
   function sakli() { try { return localStorage.getItem(ANAHTAR); } catch (e) { return null; } }
   function sakla(id) { try { localStorage.setItem(ANAHTAR, id); } catch (e) { /* gizli sekme: seçim bu açılışta kalır */ } }
