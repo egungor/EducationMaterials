@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-01">
+<title>RtFramework · Hex text, splitting and CRC</title>
+<link rel="alternate" hreflang="tr" href="../TextBytes.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>HexDump · TextParts · Crc<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · TEXT · BYTES</div>
+  <h1>Read the bytes,<br><span class="grad">take the text apart</span></h1>
+  <p class="lead">What talking to a device always needs: writing the received bytes readably into the log, turning hex text typed by hand into bytes, splitting a line into its fields, and calculating the CRC the device wants.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>heap use</span></div>
+    <div class="stat"><b data-count="0">0</b><span>copies of the text: the parts point into it</span></div>
+    <div class="stat"><b data-count="7">0</b><span>ready CRC models</span></div>
+    <div class="stat"><b>O(n)</b><span>all <code>constexpr</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>rt/text/HexText.h</code>, <code>rt/text/Split.h</code>, <code>rt/bytes/Crc.hpp</code>; tests: <code>Src/RtBase/tests/</code>; CMake: <code>Rt::Base</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">These small jobs are written again in every project, and go wrong in the same places.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ which CRC-16?</span><span>0x1021</span></div>
+<pre class="hl">// start with 0 or 0xFFFF? you learn it when the device stays silent
+std::uint16_t crc = Crc16(frame, size);</pre></div>
+    <div class="good"><div class="codehead"><span>✓ Crc</span><span>named and checked</span></div>
+<pre class="hl">const auto crc = rt::Crc&lt;rt::Crc16Ccitt&gt;::Calculate(frame);</pre></div>
+    <div class="bad"><div class="codehead"><span>✗ strtok</span><span>an empty field gets lost</span></div>
+<pre class="hl">// "10;;up" has three fields, strtok finds two
+char* field = strtok(line, ";");   // and it changes the line</pre></div>
+    <div class="good"><div class="codehead"><span>✓ SplitExactly</span><span>an error when the number differs</span></div>
+<pre class="hl">std::array&lt;rt::StringView, 3&gt; fields;
+RT_TRY(rt::SplitExactly(line, ';', fields));</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>How is it written?</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Write hex</button><button>Read hex</button><button>Split text</button><button>CRC</button><button>Your own CRC</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/text/HexText.h&gt;
+
+RT_LOG_DEBUG("rx ", rt::HexBytes(frame));          // rx 01 03 00 0a
+RT_LOG_DEBUG("rx ", rt::HexBytes(frame, ':'));     // rx 01:03:00:0a
+
+const rt::HexDump dump{block};                     // a longer block: rows of 16 bytes
+for (std::size_t row{0}; row &lt; dump.GetRowCount(); ++row)
+{
+    RT_LOG_DEBUG(dump.GetRow(row));                // 0000  48 65 6c 6c 6f  ...  |Hello|
+}</pre></div>
+    <div class="tab">
+<pre class="hl">std::array&lt;std::byte, 16&gt; buffer{};
+RT_TRY_ASSIGN(const rt::Span&lt;const std::byte&gt; key, rt::ParseHexBytes("01 03 00 0A", buffer));
+
+// accepted:    0103000a   01 03 00 0A   01:03:00:0a   01-03-00-0a
+// InvalidArgument: 0x01   1 2   012   01,02
+// NoResources:     does not fit into the buffer</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/text/Split.h&gt;
+
+for (const rt::StringView field : rt::TextParts{"12, 7,,3", ','}) { ... }   // "12"  " 7"  ""  "3"
+for (const rt::StringView word : rt::TextWords{" set  speed 120"}) { ... }  // "set"  "speed"  "120"
+
+std::array&lt;rt::StringView, 3&gt; fields;
+RT_TRY(rt::SplitExactly("10.5; 20;up", ';', fields));
+RT_TRY_ASSIGN(const int speed, rt::ParseInteger&lt;int&gt;(fields[1]));           // Parse takes the blank off
+const rt::StringView name{rt::Trim(fields[2])};</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/bytes/Crc.hpp&gt;
+
+const std::uint16_t crc{rt::Crc&lt;rt::Crc16Ccitt&gt;::Calculate(frame)};
+
+rt::Crc&lt;rt::Crc32C&gt; running;   // piece by piece
+running.Update(header);
+running.Update(body);
+const std::uint32_t both{running.GetValue()};</pre></div>
+    <div class="tab">
+<pre class="hl">// the numbers of the device's datasheet; Check: the CRC of "123456789"
+constexpr rt::CrcModel&lt;std::uint8_t&gt; SensorCrc{
+    .Polynomial = 0x31, .Init = 0xFF, .IsReflected = false, .FinalXor = 0, .Check = 0xF7};
+
+const std::uint8_t crc{rt::Crc&lt;SensorCrc&gt;::Calculate(reading)};
+// with a wrong number Check does not match and the code does not compile</pre></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:20px"><table class="tbl">
+    <thead><tr><th>Model</th><th>Where it is used</th><th>Check</th></tr></thead>
+    <tbody>
+      <tr><td><code>Crc8Smbus</code></td><td>SMBus, many sensors</td><td><code>0xF4</code></td></tr>
+      <tr><td><code>Crc8J1850</code></td><td>SAE J1850, cars</td><td><code>0x4B</code></td></tr>
+      <tr><td><code>Crc8Maxim</code></td><td>Dallas / Maxim 1-Wire</td><td><code>0xA1</code></td></tr>
+      <tr><td><code>Crc16Ccitt</code></td><td>"CRC-16 CCITT" in most documents; starts with 0xFFFF</td><td><code>0x29B1</code></td></tr>
+      <tr><td><code>Crc16Xmodem</code></td><td>XMODEM; the same polynomial, starts with 0</td><td><code>0x31C3</code></td></tr>
+      <tr><td><code>Crc16X25</code></td><td>X.25, HDLC, PPP</td><td><code>0x906E</code></td></tr>
+      <tr><td><code>Crc32C</code></td><td>iSCSI, SCTP, ext4</td><td><code>0xE3069283</code></td></tr>
+      <tr><td><code>rt::Crc16Modbus()</code></td><td>Modbus RTU; a function in a header of its own</td><td><code>0x4B37</code></td></tr>
+      <tr><td><code>rt::Crc32()</code></td><td>Ethernet, zlib, PNG; a function in a header of its own</td><td><code>0xCBF43926</code></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>The same bytes, three views</h2>
+  <p class="sub">Change the hex text and see what is read, the rows of the dump, and the CRCs.</p>
+  <div class="card try">
+    <p class="cap"><b>TRY</b></p>
+    <div class="controls"><input id="hIn" type="text" value="31 32 33 34 35 36 37 38 39" spellcheck="false" aria-label="Hex text" style="flex:1;min-width:0;width:100%;font-family:var(--mono,monospace);font-size:16px;padding:9px 12px;border-radius:10px;border:1px solid currentColor;background:transparent;color:inherit"></div>
+    <div id="hOut"></div>
+    <pre style="margin-top:12px"><span id="hDump"></span></pre>
+  </div>
+  <div class="steps" style="margin-top:22px">
+    <div class="step"><div><h3>Hex text goes straight into the <code>TextBuilder</code></h3><p class="sub" style="margin:0"><code>HexBytes</code> and <code>HexDump</code> only point to the bytes; the text comes into being in the buffer they are written to. A byte or a row that does not fit is left out whole, never half.</p></div></div>
+    <div class="step"><div><h3>The parts point into the text</h3><p class="sub" style="margin:0">Each step looks for the next separator. Nothing is copied and the text does not change; so the text must outlive its parts.</p></div></div>
+    <div class="step"><div><h3>The CRC table is made at compile time</h3><p class="sub" style="margin:0">Each model you use gets a constant table of 256 values: 256 bytes for 8 bits, 512 bytes for 16, 1 KB for 32. Every byte is one look-up.</p></div></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What to keep to</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Look at the <code>Check</code> value, not at the name of the CRC</h3><p class="sub" style="margin:0">"CRC-16 CCITT" is the name of at least three calculations. Compare the example in the document, or the value for <code>123456789</code>.</p></div></div>
+    <div class="step"><div><h3>The byte order of the CRC depends on the device</h3><p class="sub" style="margin:0">The value is the same, the order of sending may differ: <code>PutBe</code> or <code>PutLe</code> of the <code>ByteWriter</code>.</p></div></div>
+    <div class="step"><div><h3>A CRC is no protection against intent</h3><p class="sub" style="margin:0">It finds damage on the line; somebody who changes bytes on purpose calculates the CRC again.</p></div></div>
+    <div class="step"><div><h3>Do not dump secrets into the log</h3><p class="sub" style="margin:0">The hex dump of a message with a key or a password gives it away.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe in an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Time</th></tr></thead>
+    <tbody>
+      <tr><td><code>Crc</code></td><td class="yes">✓</td><td>One look-up per byte.</td></tr>
+      <tr><td><code>TextParts</code>, <code>TextWords</code>, <code>SplitExactly()</code>, <code>Trim()</code></td><td class="yes">✓</td><td>As the length of the text; no lock, no heap.</td></tr>
+      <tr><td><code>HexBytes</code>, <code>HexDump</code>, <code>ParseHexBytes()</code></td><td class="yes">✓</td><td>As the number of bytes. Logging a large block in every cycle is a needless load all the same.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why like this?</h2>
+  <p class="sub">Short reasons: why this way and not another.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why does a CRC model have a <code>Check</code>?</h3><div class="why"><p>A wrong polynomial or start value would only show when the device stays silent. The compiler calculates the CRC of <code>123456789</code> and compares.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are empty parts not skipped?</h3><div class="why"><p>In <code>10;;up</code> the second field is empty. Skipped, the third would take its place. For words between blanks there is <code>TextWords</code>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why can a dump be taken row by row?</h3><div class="why"><p>A log line has a limited length, and a long block does not fit into one. Each row goes into a log record of its own.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is <code>0x</code> not accepted when reading?</h3><div class="why"><p><code>0x</code> begins a number, and a number raises the question of its byte order. What is read here are bytes, in the order they are written. For numbers there is <code>rt::ParseInteger</code>.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>One example from start to end</h2>
+  <p class="sub">A command line typed by hand becomes the message for the device.</p>
+  <div class="codehead"><span>TextBytesExample.cpp</span><span>a whole program: it compiles and runs</span></div>
+<pre class="hl">// Typing a command for a device on a serial port: the line "send;7;01 03 00 0A" is taken apart, its bytes are read,
+// the CRC the device expects is added, and the message to send is shown.
+#include &lt;rt/bytes/ByteWriter.h&gt;
+#include &lt;rt/bytes/Crc.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/HexText.h&gt;
+#include &lt;rt/text/Parse.h&gt;
+#include &lt;rt/text/Split.h&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+namespace
+{
+
+constexpr std::size_t MaxDataSize{32};
+constexpr std::size_t MaxMessageSize{MaxDataSize + 3}; // the device's number and the CRC
+
+rt::Status ShowMessage(rt::StringView line)
+{
+    std::array&lt;rt::StringView, 3&gt; fields;
+    RT_TRY(rt::SplitExactly(line, ';', fields)); // an error unless there are three parts
+    RT_TRY_ASSIGN(const std::uint8_t device, rt::ParseInteger&lt;std::uint8_t&gt;(fields[1]));
+    std::array&lt;std::byte, MaxDataSize&gt; buffer{};
+    RT_TRY_ASSIGN(const rt::Span&lt;const std::byte&gt; data, rt::ParseHexBytes(fields[2], buffer));
+
+    std::array&lt;std::byte, MaxMessageSize&gt; message{};
+    rt::ByteWriter writer{message};
+    writer.Put&lt;std::uint8_t&gt;(device);
+    writer.PutBytes(data);
+    writer.PutBe&lt;std::uint16_t&gt;(rt::Crc&lt;rt::Crc16Ccitt&gt;::Calculate(writer.GetWritten()));
+    RT_TRY(writer.GetStatus());
+
+    const rt::HexDump dump{writer.GetWritten()};
+    for (std::size_t row{0}; row &lt; dump.GetRowCount(); ++row)
+    {
+        rt::FixedString&lt;rt::HexDumpRow::MaxLength&gt; text;
+        rt::TextBuilder builder{text};
+        builder &lt;&lt; dump.GetRow(row);
+        std::printf("%s\n", text.GetCString());
+    }
+    return rt::Ok();
+}
+
+} // namespace
+
+int main()
+{
+    for (const rt::StringView line : {rt::StringView{"send; 7; 01 03 00 0A"},
+                                      rt::StringView{"send;7;48 65 6c 6c 6f 20 6d 6f 74 6f 72 20 31 32 33"},
+                                      rt::StringView{"send;7;01 0"}, rt::StringView{"send;7"}})
+    {
+        const rt::Status status{ShowMessage(line)};
+        if (status.HasFailed())
+        {
+            std::printf("not understood: %s\n", line.data());
+        }
+    }
+
+    // Words: how many blanks are between them does not matter.
+    int count{0};
+    for (const rt::StringView word : rt::TextWords{"  motor   speed 120 "})
+    {
+        ++count;
+        std::printf("word %d: %.*s\n", count, static_cast&lt;int&gt;(word.size()), word.data());
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>0000  07 01 03 00 0a f8 76                             |......v|
+0000  07 48 65 6c 6c 6f 20 6d 6f 74 6f 72 20 31 32 33  |.Hello motor 123|
+0010  6b e6                                            |k.|
+not understood: send;7;01 0
+not understood: send;7
+word 1: motor
+word 2: speed
+word 3: 120</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The last two bytes are the CRC. Half a byte (<code>01 0</code>) and a missing field are turned down before there is a message.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · text, bytes · code: <code>Src/RtBase/include/rt/</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: the same calculation as ParseHexBytes, HexDump and Crc.
+(function () {
+  const el = function (id) { return document.getElementById(id); };
+  const models = [["Crc8Smbus", 8, 0x07, 0, false, 0], ["Crc16Ccitt", 16, 0x1021, 0xFFFF, false, 0], ["Crc16X25", 16, 0x1021, 0xFFFF, true, 0xFFFF], ["Crc32C", 32, 0x1EDC6F41, 0xFFFFFFFF, true, 0xFFFFFFFF]];
+  function hex(value, digits) { return value.toString(16).padStart(digits, "0"); }
+  function parse(text) {
+    let rest = text.replace(/^[ \t]+|[ \t]+$/g, ""); const bytes = [];
+    while (rest !== "") {
+      if (bytes.length !== 0 && /^[:-]/.test(rest)) { rest = rest.slice(1).replace(/^[ \t]+/, ""); }
+      if (!/^[0-9a-fA-F]{2}/.test(rest)) { return null; }
+      bytes.push(parseInt(rest.slice(0, 2), 16)); rest = rest.slice(2).replace(/^[ \t]+/, "");
+    }
+    return bytes;
+  }
+  function reflect(value, width) { let out = 0; for (let i = 0; i < width; ++i) { out = out * 2 + (Math.floor(value / Math.pow(2, i)) % 2); } return out; }
+  function crc(bytes, model) { // bit by bit; the result is that of the table
+    const width = model[1], top = Math.pow(2, width - 1), mask = Math.pow(2, width) - 1; let state = model[3];
+    bytes.forEach(function (value) {
+      const input = model[4] ? reflect(value, 8) : value;
+      for (let bit = 7; bit >= 0; --bit) {
+        const isSet = (state >= top) !== (((input >> bit) & 1) === 1);
+        state = (state * 2) % (mask + 1);
+        if (isSet) { state = (state ^ model[2]) >>> 0; }
+      }
+    });
+    return ((model[4] ? reflect(state, width) : state) ^ model[5]) >>> 0;
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const bytes = parse(el("hIn").value);
+    if (bytes === null) { el("hOut").innerHTML = row("ParseHexBytes()", "InvalidArgument"); el("hDump").textContent = ""; return; }
+    let html = row("ParseHexBytes()", bytes.length + " byte");
+    models.forEach(function (model) { html += row(model[0], "0x" + hex(crc(bytes, model), model[1] / 4).toUpperCase()); });
+    el("hOut").innerHTML = html;
+    const lines = [];
+    for (let i = 0; i < bytes.length; i += 16) {
+      const part = bytes.slice(i, i + 16);
+      lines.push(hex(i, 4) + "  " + part.map(function (b) { return hex(b, 2); }).join(" ").padEnd(47) + "  |" + part.map(function (b) { return b >= 32 && b <= 126 ? String.fromCharCode(b) : "."; }).join("") + "|");
+    }
+    el("hDump").textContent = lines.join("\n");
+  }
+  el("hIn").oninput = render;
+  render();
+})();
+</script>
+</body>
+</html>

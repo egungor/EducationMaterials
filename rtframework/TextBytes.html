@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-01">
+<title>RtFramework · Hex metin, bölme ve CRC</title>
+<link rel="alternate" hreflang="en" href="en/TextBytes.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>HexDump · TextParts · Crc<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · TEXT · BYTES</div>
+  <h1>Byte'ları oku,<br><span class="grad">metni parçala</span></h1>
+  <p class="lead">Bir cihazla konuşurken hep gereken işler: gelen byte'ları loga okunur yazmak, elle yazılmış hex metni byte'a çevirmek, bir satırı alanlarına bölmek ve cihazın istediği CRC'yi hesaplamak.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="0">0</b><span>heap kullanımı</span></div>
+    <div class="stat"><b data-count="0">0</b><span>metin kopyası: parçalar metnin içini gösterir</span></div>
+    <div class="stat"><b data-count="7">0</b><span>hazır CRC modeli</span></div>
+    <div class="stat"><b>O(n)</b><span>hepsi <code>constexpr</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>rt/text/HexText.h</code>, <code>rt/text/Split.h</code>, <code>rt/bytes/Crc.hpp</code>; testler: <code>Src/RtBase/tests/</code>; CMake: <code>Rt::Base</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bu küçük işler her projede yeniden yazılır ve hatası hep aynı yerlerde çıkar.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ hangi CRC-16?</span><span>0x1021</span></div>
+<pre class="hl">// başlangıç 0 mı, 0xFFFF mi? cihaz cevap vermezse anlaşılır
+std::uint16_t crc = Crc16(frame, size);</pre></div>
+    <div class="good"><div class="codehead"><span>✓ Crc</span><span>adı belli, değeri denetli</span></div>
+<pre class="hl">const auto crc = rt::Crc&lt;rt::Crc16Ccitt&gt;::Calculate(frame);</pre></div>
+    <div class="bad"><div class="codehead"><span>✗ strtok</span><span>boş alan kaybolur</span></div>
+<pre class="hl">// "10;;up": üç alan var, strtok iki tane bulur
+char* field = strtok(line, ";");   // ve satırı değiştirir</pre></div>
+    <div class="good"><div class="codehead"><span>✓ SplitExactly</span><span>sayı tutmazsa hata</span></div>
+<pre class="hl">std::array&lt;rt::StringView, 3&gt; fields;
+RT_TRY(rt::SplitExactly(line, ';', fields));</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>Nasıl yazılır?</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Hex yaz</button><button>Hex oku</button><button>Metin böl</button><button>CRC</button><button>Kendi CRC'n</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/text/HexText.h&gt;
+
+RT_LOG_DEBUG("rx ", rt::HexBytes(frame));          // rx 01 03 00 0a
+RT_LOG_DEBUG("rx ", rt::HexBytes(frame, ':'));     // rx 01:03:00:0a
+
+const rt::HexDump dump{block};                     // uzun blok: 16'şar byte'lık satırlar
+for (std::size_t row{0}; row &lt; dump.GetRowCount(); ++row)
+{
+    RT_LOG_DEBUG(dump.GetRow(row));                // 0000  48 65 6c 6c 6f  ...  |Hello|
+}</pre></div>
+    <div class="tab">
+<pre class="hl">std::array&lt;std::byte, 16&gt; buffer{};
+RT_TRY_ASSIGN(const rt::Span&lt;const std::byte&gt; key, rt::ParseHexBytes("01 03 00 0A", buffer));
+
+// kabul edilir:    0103000a   01 03 00 0A   01:03:00:0a   01-03-00-0a
+// InvalidArgument: 0x01   1 2   012   01,02
+// NoResources:     buffer'a sığmadı</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/text/Split.h&gt;
+
+for (const rt::StringView field : rt::TextParts{"12, 7,,3", ','}) { ... }   // "12"  " 7"  ""  "3"
+for (const rt::StringView word : rt::TextWords{" set  speed 120"}) { ... }  // "set"  "speed"  "120"
+
+std::array&lt;rt::StringView, 3&gt; fields;
+RT_TRY(rt::SplitExactly("10.5; 20;up", ';', fields));
+RT_TRY_ASSIGN(const int speed, rt::ParseInteger&lt;int&gt;(fields[1]));           // boşluğu Parse atar
+const rt::StringView name{rt::Trim(fields[2])};</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/bytes/Crc.hpp&gt;
+
+const std::uint16_t crc{rt::Crc&lt;rt::Crc16Ccitt&gt;::Calculate(frame)};
+
+rt::Crc&lt;rt::Crc32C&gt; running;   // parça parça
+running.Update(header);
+running.Update(body);
+const std::uint32_t both{running.GetValue()};</pre></div>
+    <div class="tab">
+<pre class="hl">// sayılar cihazın datasheet'inden; Check: "123456789" metninin CRC'si
+constexpr rt::CrcModel&lt;std::uint8_t&gt; SensorCrc{
+    .Polynomial = 0x31, .Init = 0xFF, .IsReflected = false, .FinalXor = 0, .Check = 0xF7};
+
+const std::uint8_t crc{rt::Crc&lt;SensorCrc&gt;::Calculate(reading)};
+// bir sayı yanlışsa Check tutmaz ve kod derlenmez</pre></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:20px"><table class="tbl">
+    <thead><tr><th>Model</th><th>Nerede kullanılır</th><th>Check</th></tr></thead>
+    <tbody>
+      <tr><td><code>Crc8Smbus</code></td><td>SMBus, birçok sensör</td><td><code>0xF4</code></td></tr>
+      <tr><td><code>Crc8J1850</code></td><td>SAE J1850, araçlar</td><td><code>0x4B</code></td></tr>
+      <tr><td><code>Crc8Maxim</code></td><td>Dallas / Maxim 1-Wire</td><td><code>0xA1</code></td></tr>
+      <tr><td><code>Crc16Ccitt</code></td><td>dokümanların çoğunda "CRC-16 CCITT"; 0xFFFF ile başlar</td><td><code>0x29B1</code></td></tr>
+      <tr><td><code>Crc16Xmodem</code></td><td>XMODEM; aynı polynomial, 0 ile başlar</td><td><code>0x31C3</code></td></tr>
+      <tr><td><code>Crc16X25</code></td><td>X.25, HDLC, PPP</td><td><code>0x906E</code></td></tr>
+      <tr><td><code>Crc32C</code></td><td>iSCSI, SCTP, ext4</td><td><code>0xE3069283</code></td></tr>
+      <tr><td><code>rt::Crc16Modbus()</code></td><td>Modbus RTU; kendi header'ında bir fonksiyon</td><td><code>0x4B37</code></td></tr>
+      <tr><td><code>rt::Crc32()</code></td><td>Ethernet, zlib, PNG; kendi header'ında bir fonksiyon</td><td><code>0xCBF43926</code></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Aynı byte'lar, üç görünüş</h2>
+  <p class="sub">Hex metni değiştir; ne okunduğunu, dump satırını ve CRC'leri gör.</p>
+  <div class="card try">
+    <p class="cap"><b>DENE</b></p>
+    <div class="controls"><input id="hIn" type="text" value="31 32 33 34 35 36 37 38 39" spellcheck="false" aria-label="Hex metin" style="flex:1;min-width:0;width:100%;font-family:var(--mono,monospace);font-size:16px;padding:9px 12px;border-radius:10px;border:1px solid currentColor;background:transparent;color:inherit"></div>
+    <div id="hOut"></div>
+    <pre style="margin-top:12px"><span id="hDump"></span></pre>
+  </div>
+  <div class="steps" style="margin-top:22px">
+    <div class="step"><div><h3>Hex metin doğrudan <code>TextBuilder</code>'a yazılır</h3><p class="sub" style="margin:0"><code>HexBytes</code> ve <code>HexDump</code> yalnızca byte'ları gösterir; metin, yazıldıkları buffer'da oluşur. Sığmayan byte ya da satır yarım değil, hiç yazılmaz.</p></div></div>
+    <div class="step"><div><h3>Parçalar metnin içini gösterir</h3><p class="sub" style="margin:0">Her adımda bir sonraki ayırıcıya kadar bakılır. Kopya yoktur, metin değişmez; bu yüzden metin parçalardan uzun yaşamalıdır.</p></div></div>
+    <div class="step"><div><h3>CRC tablosu derlenirken hazırlanır</h3><p class="sub" style="margin:0">Kullandığın her model için 256 değerlik sabit bir tablo oluşur: 8 bit'te 256 byte, 16 bit'te 512 byte, 32 bit'te 1 KB. Her byte bir tablo adımıdır.</p></div></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>CRC'nin adına değil <code>Check</code> değerine bak</h3><p class="sub" style="margin:0">"CRC-16 CCITT" en az üç ayrı hesabın adıdır. Dokümandaki örneği ya da <code>123456789</code> değerini karşılaştır.</p></div></div>
+    <div class="step"><div><h3>CRC'nin byte sırası cihaza göre değişir</h3><p class="sub" style="margin:0">Hesap aynı, gönderme sırası farklı olabilir: <code>ByteWriter</code> ile <code>PutBe</code> ya da <code>PutLe</code>.</p></div></div>
+    <div class="step"><div><h3>CRC güvenlik sağlamaz</h3><p class="sub" style="margin:0">Hattaki bozulmayı bulur; byte'ları bilerek değiştiren biri CRC'yi de yeniden hesaplar.</p></div></div>
+    <div class="step"><div><h3>Gizli veriyi loga dökme</h3><p class="sub" style="margin:0">Anahtar ya da parola içeren bir mesajın hex dump'ı da onu açık eder.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Süre</th></tr></thead>
+    <tbody>
+      <tr><td><code>Crc</code></td><td class="yes">✓</td><td>Byte sayısı kadar tablo adımı.</td></tr>
+      <tr><td><code>TextParts</code>, <code>TextWords</code>, <code>SplitExactly()</code>, <code>Trim()</code></td><td class="yes">✓</td><td>Metnin uzunluğu kadar; kilit ve heap yok.</td></tr>
+      <tr><td><code>HexBytes</code>, <code>HexDump</code>, <code>ParseHexBytes()</code></td><td class="yes">✓</td><td>Byte sayısı kadar. Büyük bir bloğu her çevrimde loga yazmak yine de gereksiz yüktür.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>CRC modelinde neden <code>Check</code> var?</h3><div class="why"><p>Yanlış bir polynomial ya da başlangıç değeri ancak cihaz cevap vermeyince fark edilirdi. Derleyici <code>123456789</code>'un CRC'sini hesaplayıp karşılaştırır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Boş parça neden atlanmıyor?</h3><div class="why"><p><code>10;;up</code> satırında ikinci alan boştur. Atlansaydı üçüncü alan ikinci yerine geçerdi. Boşlukla ayrılan kelimeler için <code>TextWords</code> var.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Dump neden satır satır alınabiliyor?</h3><div class="why"><p>Bir log satırının boyu sınırlıdır; uzun bir blok tek satıra sığmaz. Her satır kendi log kaydına yazılır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Hex okurken <code>0x</code> neden kabul edilmiyor?</h3><div class="why"><p><code>0x</code> bir sayının başıdır ve sayının byte sırası sorusunu getirir. Burada okunan şey sırası yazıldığı gibi olan byte'lardır. Sayılar için <code>rt::ParseInteger</code> var.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Elle yazılmış bir komut satırı, cihaza gidecek mesaja dönüşür.</p>
+  <div class="codehead"><span>TextBytesExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Seri porttaki bir cihaza elle komut yazmak: "gönder;7;01 03 00 0A" satırı parçalanır, byte'lar okunur,
+// sonuna cihazın beklediği CRC eklenir ve gönderilecek mesaj ekrana dökülür.
+#include &lt;rt/bytes/ByteWriter.h&gt;
+#include &lt;rt/bytes/Crc.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/HexText.h&gt;
+#include &lt;rt/text/Parse.h&gt;
+#include &lt;rt/text/Split.h&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+namespace
+{
+
+constexpr std::size_t MaxDataSize{32};
+constexpr std::size_t MaxMessageSize{MaxDataSize + 3}; // cihaz numarası ve CRC
+
+rt::Status ShowMessage(rt::StringView line)
+{
+    std::array&lt;rt::StringView, 3&gt; fields;
+    RT_TRY(rt::SplitExactly(line, ';', fields)); // üç parça yoksa hata
+    RT_TRY_ASSIGN(const std::uint8_t device, rt::ParseInteger&lt;std::uint8_t&gt;(fields[1]));
+    std::array&lt;std::byte, MaxDataSize&gt; buffer{};
+    RT_TRY_ASSIGN(const rt::Span&lt;const std::byte&gt; data, rt::ParseHexBytes(fields[2], buffer));
+
+    std::array&lt;std::byte, MaxMessageSize&gt; message{};
+    rt::ByteWriter writer{message};
+    writer.Put&lt;std::uint8_t&gt;(device);
+    writer.PutBytes(data);
+    writer.PutBe&lt;std::uint16_t&gt;(rt::Crc&lt;rt::Crc16Ccitt&gt;::Calculate(writer.GetWritten()));
+    RT_TRY(writer.GetStatus());
+
+    const rt::HexDump dump{writer.GetWritten()};
+    for (std::size_t row{0}; row &lt; dump.GetRowCount(); ++row)
+    {
+        rt::FixedString&lt;rt::HexDumpRow::MaxLength&gt; text;
+        rt::TextBuilder builder{text};
+        builder &lt;&lt; dump.GetRow(row);
+        std::printf("%s\n", text.GetCString());
+    }
+    return rt::Ok();
+}
+
+} // namespace
+
+int main()
+{
+    for (const rt::StringView line : {rt::StringView{"gönder; 7; 01 03 00 0A"},
+                                      rt::StringView{"gönder;7;48 65 6c 6c 6f 20 6d 6f 74 6f 72 20 31 32 33"},
+                                      rt::StringView{"gönder;7;01 0"}, rt::StringView{"gönder;7"}})
+    {
+        const rt::Status status{ShowMessage(line)};
+        if (status.HasFailed())
+        {
+            std::printf("anlaşılmadı: %s\n", line.data());
+        }
+    }
+
+    // Kelimeler: aradaki boşlukların sayısı önemli değildir.
+    int count{0};
+    for (const rt::StringView word : rt::TextWords{"  motor   hız 120 "})
+    {
+        ++count;
+        std::printf("kelime %d: %.*s\n", count, static_cast&lt;int&gt;(word.size()), word.data());
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>0000  07 01 03 00 0a f8 76                             |......v|
+0000  07 48 65 6c 6c 6f 20 6d 6f 74 6f 72 20 31 32 33  |.Hello motor 123|
+0010  6b e6                                            |k.|
+anlaşılmadı: gönder;7;01 0
+anlaşılmadı: gönder;7
+kelime 1: motor
+kelime 2: hız
+kelime 3: 120</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Son iki byte CRC'dir. Yarım bir byte (<code>01 0</code>) ve eksik bir alan, mesaj oluşmadan geri çevrilir.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · text, bytes · kod: <code>Src/RtBase/include/rt/</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: ParseHexBytes, HexDump ve Crc ile aynı hesap.
+(function () {
+  const el = function (id) { return document.getElementById(id); };
+  const models = [["Crc8Smbus", 8, 0x07, 0, false, 0], ["Crc16Ccitt", 16, 0x1021, 0xFFFF, false, 0], ["Crc16X25", 16, 0x1021, 0xFFFF, true, 0xFFFF], ["Crc32C", 32, 0x1EDC6F41, 0xFFFFFFFF, true, 0xFFFFFFFF]];
+  function hex(value, digits) { return value.toString(16).padStart(digits, "0"); }
+  function parse(text) {
+    let rest = text.replace(/^[ \t]+|[ \t]+$/g, ""); const bytes = [];
+    while (rest !== "") {
+      if (bytes.length !== 0 && /^[:-]/.test(rest)) { rest = rest.slice(1).replace(/^[ \t]+/, ""); }
+      if (!/^[0-9a-fA-F]{2}/.test(rest)) { return null; }
+      bytes.push(parseInt(rest.slice(0, 2), 16)); rest = rest.slice(2).replace(/^[ \t]+/, "");
+    }
+    return bytes;
+  }
+  function reflect(value, width) { let out = 0; for (let i = 0; i < width; ++i) { out = out * 2 + (Math.floor(value / Math.pow(2, i)) % 2); } return out; }
+  function crc(bytes, model) { // bit bit; sonuç tabloyla aynıdır
+    const width = model[1], top = Math.pow(2, width - 1), mask = Math.pow(2, width) - 1; let state = model[3];
+    bytes.forEach(function (value) {
+      const input = model[4] ? reflect(value, 8) : value;
+      for (let bit = 7; bit >= 0; --bit) {
+        const isSet = (state >= top) !== (((input >> bit) & 1) === 1);
+        state = (state * 2) % (mask + 1);
+        if (isSet) { state = (state ^ model[2]) >>> 0; }
+      }
+    });
+    return ((model[4] ? reflect(state, width) : state) ^ model[5]) >>> 0;
+  }
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    const bytes = parse(el("hIn").value);
+    if (bytes === null) { el("hOut").innerHTML = row("ParseHexBytes()", "InvalidArgument"); el("hDump").textContent = ""; return; }
+    let html = row("ParseHexBytes()", bytes.length + " byte");
+    models.forEach(function (model) { html += row(model[0], "0x" + hex(crc(bytes, model), model[1] / 4).toUpperCase()); });
+    el("hOut").innerHTML = html;
+    const lines = [];
+    for (let i = 0; i < bytes.length; i += 16) {
+      const part = bytes.slice(i, i + 16);
+      lines.push(hex(i, 4) + "  " + part.map(function (b) { return hex(b, 2); }).join(" ").padEnd(47) + "  |" + part.map(function (b) { return b >= 32 && b <= 126 ? String.fromCharCode(b) : "."; }).join("") + "|");
+    }
+    el("hDump").textContent = lines.join("\n");
+  }
+  el("hIn").oninput = render;
+  render();
+})();
+</script>
+</body>
+</html>
