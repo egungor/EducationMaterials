@@ -1,4 +1,4 @@
-// Bileşenler arasındaki ilişkiler: ana sayfanın alternatif tasarımları kullanır (Tasarim.js).
+// Bileşenler arasındaki ilişkiler: ana sayfanın alternatif tasarımları kullanır (Layouts.js).
 // kullanir: bileşenin doğrudan üzerine kurulduğu bileşenler; RtFramework deposundaki #include satırlarından çıkarıldı (26 Aralık 2026 durumu).
 // ErrorSystem ve FaultHandler (RT_ASSERT) neredeyse her bileşenin altında olduğu için yazılmadı.
 // Yeni bir bileşen buraya yazılmasa da bütün tasarımlarda görünür; yalnızca bağlantıları boş kalır.

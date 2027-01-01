@@ -1,16 +1,16 @@
-// Tasarim.js: RtFramework ana sayfasının seçilebilir tasarımları.
+// Layouts.js: RtFramework ana sayfasının seçilebilir tasarımları.
 //
 // index.html bu dosyayı <head> içinde, ertelemeden yükler. Dosya, açık / koyu düğmesinin yanına tasarım menüsünü
 // koyar ve seçilen tasarımı sayfaya çizer. Sayfanın kendisi (kartlar) değişmez; "Şimdiki sayfa" seçiliyken görünür.
 //
 // Bileşenler her açılışta sayfadaki kartlardan okunur (a.card.doc: katman, başlık, cümle, simge). index.html'e yeni
-// bir kart eklemek yeter: bütün tasarımlarda kendiliğinden görünür. Tek ek bilgi Iliski.js içindedir (kim kimi kullanır).
+// bir kart eklemek yeter: bütün tasarımlarda kendiliğinden görünür. Tek ek bilgi Relations.js içindedir (kim kimi kullanır).
 //
-// Yeni tasarım: aşağıdaki TASARIMLAR listesine bir satır ekle, Tasarim/<dosya>.js içinde RtTasarim.kaydet(id, ciz) çağır,
-// biçimini Tasarim/<dosya>.css içine yaz. Görünen her metni iki dilde ver: d("Türkçe", "English"), tasarımın içinde y.d(...). Bir tasarımı kaldırmak için satırını ve iki dosyasını sil.
+// Yeni tasarım: aşağıdaki TASARIMLAR listesine bir satır ekle, Layouts/<dosya>.js içinde RtTasarim.kaydet(id, ciz) çağır,
+// biçimini Layouts/<dosya>.css içine yaz. Görünen her metni iki dilde ver: d("Türkçe", "English"), tasarımın içinde y.d(...). Bir tasarımı kaldırmak için satırını ve iki dosyasını sil.
 (function () {
   "use strict";
-  var SURUM = "2", ANAHTAR = "rt-ana-tasarim", MEVCUT = "mevcut";
+  var SURUM = "3", ANAHTAR = "rt-ana-tasarim", MEVCUT = "mevcut";
   var KLASOR = document.currentScript.src.replace(/[^\/]*$/, "");
   var kok = document.documentElement, INGILIZCE = kok.lang === "en";
   // Metnin sayfanın dilindeki hali: index.html Türkçe, en/index.html İngilizce.
@@ -19,15 +19,15 @@
   var TASARIMLAR = [
     { id: MEVCUT, ad: d("Şimdiki sayfa", "Current page"), alt: d("Konulara göre kartlar", "Cards by topic"),
       resim: '<rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/>' },
-    { id: "halkalar", dosya: "Halkalar", ad: d("Halkalar", "Rings"), alt: d("İçten dışa dört katman", "Four layers from the inside out"),
+    { id: "halkalar", dosya: "Rings", ad: d("Halkalar", "Rings"), alt: d("İçten dışa dört katman", "Four layers from the inside out"),
       resim: '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.2"/><circle cx="12" cy="12" r="9.4"/>' },
-    { id: "baglantilar", dosya: "Baglantilar", ad: d("Bağlantılar", "Connections"), alt: d("Kim kimi kullanıyor", "Who uses whom"),
+    { id: "baglantilar", dosya: "Connections", ad: d("Bağlantılar", "Connections"), alt: d("Kim kimi kullanıyor", "Who uses whom"),
       resim: '<circle cx="4.5" cy="6" r="2"/><circle cx="4.5" cy="18" r="2"/><circle cx="12" cy="12" r="2.6"/><circle cx="19.5" cy="6" r="2"/><circle cx="19.5" cy="18" r="2"/><path d="M6.3 7l3.6 3.4M6.3 17l3.6-3.4M17.7 7l-3.6 3.4M17.7 17l-3.6-3.4"/>' },
-    { id: "rota", dosya: "Rota", ad: d("Rota", "Route"), alt: d("Neyi hangi sırayla okumalı", "What to read in which order"),
+    { id: "rota", dosya: "Route", ad: d("Rota", "Route"), alt: d("Neyi hangi sırayla okumalı", "What to read in which order"),
       resim: '<path d="M5 20h9a3.5 3.5 0 0 0 0-7H10a3.5 3.5 0 0 1 0-7h8"/><circle cx="5" cy="20" r="1.6"/><circle cx="19.5" cy="6" r="1.6"/>' },
-    { id: "komut", dosya: "Komut", ad: d("Komut satırı", "Command line"), alt: d("Yaz, bul, aç", "Type, find, open"),
+    { id: "komut", dosya: "CommandLine", ad: d("Komut satırı", "Command line"), alt: d("Yaz, bul, aç", "Type, find, open"),
       resim: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12.5 15H17"/>' },
-    { id: "tablo", dosya: "Tablo", ad: d("Periyodik tablo", "Periodic table"), alt: d("Bütün bileşenler tek bakışta", "All components at a glance"),
+    { id: "tablo", dosya: "PeriodicTable", ad: d("Periyodik tablo", "Periodic table"), alt: d("Bütün bileşenler tek bakışta", "All components at a glance"),
       resim: '<path d="M3 5h4v14H3zM7 9h5v10H7zM12 12h5v7h-5zM17 7h4v12h-4zM3 12h4M7 14h5M17 13h4"/>' }
   ];
 
@@ -45,7 +45,7 @@
   // Adresin sonundaki #tasarim-halkalar gibi bir ek, o tasarımı açar: tek bir tasarımın bağlantısını vermek için.
   function adresten() { var m = /^#tasarim-([a-z]+)$/.exec(location.hash); return m && tasarim(m[1]) ? m[1] : null; }
 
-  // Sayfa çizilmeden: seçili tasarım varsa kartlar bir an görünüp kaybolmasın (Tasarim.css).
+  // Sayfa çizilmeden: seçili tasarım varsa kartlar bir an görünüp kaybolmasın (Layouts.css).
   var secili = adresten() || sakli();
   if (!tasarim(secili)) { secili = MEVCUT; }
   kok.setAttribute("data-tasarim", secili);
@@ -168,7 +168,7 @@
     }
     function hazir() { if (cizenler[t.id]) { ciz(t.id); } else { betik(t.dosya, function () { if (cizenler[t.id]) { ciz(t.id); } else { vazgec(); } }, vazgec); } }
     bicim(t.dosya, function () {
-      if (window.RtIliski) { hazir(); } else { betik("Iliski", hazir, function () { window.RtIliski = {}; hazir(); }); }
+      if (window.RtIliski) { hazir(); } else { betik("Relations", hazir, function () { window.RtIliski = {}; hazir(); }); }
     });
   }
   window.RtTasarim = { kaydet: function (id, f) { cizenler[id] = f; }, sec: sec };
