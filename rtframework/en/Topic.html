@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.1" data-date="2026-12-29">
+<meta name="doc-version" content="1.2" data-date="2027-01-01">
 <title>RtFramework · Topic</title>
 <link rel="alternate" hreflang="tr" href="../Topic.html">
 <link rel="stylesheet" href="../Assets/RtDoc.css">
@@ -63,7 +63,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
   <div class="eyebrow">02 · USAGE</div>
   <h2>The most common jobs</h2>
   <div class="tabs">
-    <div class="seg"><button class="on">Publisher</button><button>Subscriber</button><button>Connecting (start-up)</button><button>Results</button><button>Large data</button></div>
+    <div class="seg"><button class="on">Publisher</button><button>Subscriber</button><button>Connecting (start-up)</button><button>Control loop</button><button>Results</button><button>Large data</button></div>
     <div class="tab on">
 <pre class="hl">#include &lt;rt/core/Topic.hpp&gt;
 
@@ -107,6 +107,21 @@ motor.SpeedChangedTopic.Subscribe(recorder);
 RT_TRY(motor.Start());                           // no Subscribe() after the first Publish()
 RT_TRY(display.Start());
 RT_TRY(recorder.Start());</pre></div>
+    <div class="tab">
+<pre class="hl">// A thread that is no component, such as a tight control loop: it subscribes with a queue of its own.
+rt::os::MessageQueue&lt;SpeedChanged, 16&gt; speeds;
+RT_TRY(speeds.StartUp());                         // before Subscribe() (RT_ASSERT)
+motor.SpeedChangedTopic.Subscribe(speeds);        // does not compile if the queue holds another type
+
+// In every period of the loop: does not wait; the last one is the newest.
+SpeedChanged speed;
+while (speeds.TryReceive(speed))
+{
+    target = speed.Rpm;
+}
+
+// A full queue refuses the new message and keeps the old ones. To watch for losses:
+RT_TRY(monitor.WatchQueue("speeds", speeds));     // rt::ext::resourcemonitor::ResourceMonitor</pre></div>
     <div class="tab">
 <pre class="hl">const rt::Status status{SpeedChangedTopic.Publish(SpeedChanged{.Rpm = rpm})};
 
@@ -155,6 +170,7 @@ struct ScanReady
       <tr><td>For every subscriber add an owner + put it into the mailbox</td><td>The publisher</td><td>One atomic increment + a short mailbox mutex</td></tr>
       <tr><td><code>OnMessage(const T&amp;)</code></td><td>Each subscriber's own thread</td><td>No copy: all of them read the same object</td></tr>
       <tr><td>The last owner lets go</td><td>That subscriber's thread</td><td>Destructor + the block goes back to the pool</td></tr>
+      <tr><td>If the subscriber is a <code>MessageQueue&lt;T&gt;</code></td><td>The publisher</td><td>One copy of the message + the short mutex of the queue; no block is held</td></tr>
       </tbody></table></div>
   <div class="note" style="margin-top:16px"><b>ℹ</b><span><b>Why is there no lock?</b> The subscriber list is only written in the start-up phase and does not change after the first <code>Publish()</code> (calling <code>Subscribe()</code> later is an <code>RT_ASSERT</code>). In the run phase the list is read-only; several threads can publish at the same time.</span></div>
 </section>
@@ -167,6 +183,7 @@ struct ScanReady
     <div class="step"><div><h3><code>StartUp(pool)</code> first</h3><p class="sub" style="margin:0">A topic is not a component; it has to know in which pool to build its messages. It is given the <code>rt::core::MessagePool</code> of the process.</p></div></div>
     <div class="step"><div><h3>A subscriber only reads the message</h3><p class="sub" style="margin:0">All of them see the same object (<code>const T&amp;</code>). They copy what they need later; they do not keep its address.</p></div></div>
     <div class="step"><div><h3><code>Busy</code> is a sign about sizes</h3><p class="sub" style="margin:0">The mailbox of the subscriber that missed it is too small, or the subscriber is slow. If a loss is acceptable (e.g. a display), ignore the result on purpose; if not (e.g. a recorder), make the mailbox larger.</p></div></div>
+    <div class="step"><div><h3>Choose the queue large enough for the longest pause</h3><p class="sub" style="margin:0">A full <a href="MessageQueue.html"><code>MessageQueue</code></a> refuses the new message and keeps the old ones: a control loop that has not read for a long time does not find the newest value when it comes back, but the last one before the queue was full.</p></div></div>
     <div class="step"><div><h3>The order is per publisher</h3><p class="sub" style="margin:0">A subscriber gets what a single thread publishes in the order of publishing. There is no guaranteed order between what two threads publish.</p></div></div>
     <div class="step"><div><h3>Publications go at the normal level</h3><p class="sub" style="margin:0">They do not enter the urgent queue: a flood of data does not delay a subscriber's urgent messages.</p></div></div>
     <div class="step"><div><h3>Subscribers outlive the last <code>Publish()</code></h3><p class="sub" style="margin:0">The topic keeps the addresses of the components. A delivery to a subscriber that has stopped fails and is counted; sending to one that was destroyed is an error.</p></div></div>
@@ -195,6 +212,8 @@ struct ScanReady
     <div class="card dec"><span class="plus">+</span><h3>Why is there no global bus?</h3><div class="why"><p>With a global bus the answer to "who sends this message, who receives it" is written nowhere in the code. A topic is an object: the connections are read in a few lines of the code that sets the system up.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why no subscribing in the run phase?</h3><div class="why"><p>A list that changes needs a lock or a complicated lock-free structure, and ties the question "who is listening now" to time. In an embedded system the connections are known from the start.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why does a full subscriber not hold up the others?</h3><div class="why"><p>It is not acceptable that the recorder misses data or the publisher blocks because of a slow display. Every subscriber lives with the consequences of its own capacity.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does a queue get a copy?</h3><div class="why"><p>The control loop gets a plain struct and need not know about the pool and its owners. What waits in the queue holds no block of the pool, so a loop that hangs cannot make other components lose messages. The price is one copy on the thread that publishes: count it in for messages of several KB.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why can a <code>LatestValue</code> not subscribe?</h3><div class="why"><p>Only one thread may write a <a href="LatestValue.html"><code>LatestValue</code></a>, but <code>Publish()</code> may be called from any thread. A loop that wants only the newest value empties the queue and uses the last one.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why a type and not a number?</h3><div class="why"><p>Inside a process a publication is told apart by its type: <code>Topic&lt;SpeedChanged, 4&gt;</code>. Only messages that cross the process border get a number.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why is the capacity part of the type?</h3><div class="why"><p>The list is an array of fixed size inside the topic: no heap, not even at start-up.</p></div></div>
   </div>
@@ -204,14 +223,16 @@ struct ScanReady
 <section id="example">
   <div class="eyebrow">07 · EXAMPLE</div>
   <h2>An example from start to finish</h2>
-  <p class="sub">The motor publishes four changes of speed. The recorder gets all of them; the display, whose mailbox holds two messages, misses the third that comes while it is busy.</p>
+  <p class="sub">The motor publishes four changes of speed. The recorder gets all of them; the display, whose mailbox holds two messages, misses the third that comes while it is busy. The control loop takes all of them from its own queue.</p>
   <div class="codehead"><span>TopicExample.cpp</span><span>complete program: compiles and runs</span></div>
 <pre class="hl">// Publish / subscribe: the motor publishes every change of speed to a Topic. It does not know who listens;
-// the display and the recorder subscribe and get the message in their own threads, without a copy.
+// the display and the recorder subscribe and get the message in their own threads, without a copy. A control
+// loop that is no component subscribes with a MessageQueue of its own.
 #include &lt;rt/core/ActiveObject.hpp&gt;
 #include &lt;rt/core/MessagePool.h&gt;
 #include &lt;rt/core/Topic.hpp&gt;
 #include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/MessageQueue.hpp&gt;
 #include &lt;rt/os/Semaphore.h&gt;
 #include &lt;rt/os/ThreadPriority.h&gt;
 #include &lt;rt/time/Duration.h&gt;
@@ -323,19 +344,32 @@ rt::core::MessagePool pool;
 Motor motor;
 Listener display;
 Listener recorder;
+rt::os::MessageQueue&lt;SpeedChanged, 8&gt; controlSpeeds; // the queue of the control loop
+
+// One period of the control loop: takes the waiting messages without waiting; the last one counts.
+void RunControlStep()
+{
+    SpeedChanged speed;
+    while (controlSpeeds.TryReceive(speed)) // ends: when the queue is empty
+    {
+        std::printf("[control] speed taken: %d\n", speed.Rpm);
+    }
+    std::printf("[control] target of this period: %d\n", speed.Rpm);
+}
 
 int main()
 {
     // Start-up phase: the pool, the components, then who listens to whom. After this the list does not change.
     if (!pool.StartUp({16, 0, 0, 0}).IsOk() || !motor.StartUp(MakeSettings("motor", 8), pool).IsOk() ||
         !display.StartUp(MakeSettings("display", 2), pool).IsOk() || // a small mailbox: only 2 messages
-        !recorder.StartUp(MakeSettings("recorder", 8), pool).IsOk())
+        !recorder.StartUp(MakeSettings("recorder", 8), pool).IsOk() || !controlSpeeds.StartUp().IsOk())
     {
         return 1;
     }
     motor.SpeedChangedTopic.StartUp(pool);
     motor.SpeedChangedTopic.Subscribe(display);
     motor.SpeedChangedTopic.Subscribe(recorder);
+    motor.SpeedChangedTopic.Subscribe(controlSpeeds);
     if (!motor.Start().IsOk() || !display.Start().IsOk() || !recorder.Start().IsOk())
     {
         return 1;
@@ -381,6 +415,7 @@ int main()
 
     display.Print("display");
     recorder.Print("recorder");
+    RunControlStep(); // in main only for the example: really in an rt::os::Thread of its own, in every period
     std::printf("[main] published: %llu, missed deliveries: %u, refused by the display: %u\n",
                 static_cast&lt;unsigned long long&gt;(motor.SpeedChangedTopic.GetPublishedCount()),
                 motor.SpeedChangedTopic.GetMissedCount(), display.GetCounters().RejectedCount);
@@ -395,6 +430,11 @@ int main()
 [main] blocks out of the pool while the display waits: 3
 [display] speeds seen: 100 200 300
 [recorder] speeds seen: 100 200 300 400
+[control] speed taken: 100
+[control] speed taken: 200
+[control] speed taken: 300
+[control] speed taken: 400
+[control] target of this period: 400
 [main] published: 4, missed deliveries: 1, refused by the display: 1
 [main] blocks still out of the pool: 0</pre>
   <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The motor's code does not mention the display or the recorder: the connection is in the two <code>Subscribe()</code> lines in <code>main</code>. The fourth publish returned <code>Busy</code>, but the recorder still got it (400). While the display waited, 3 blocks were out: the <code>FreezeCommand</code> that the display was handling and the two <code>SpeedChanged</code> waiting in its mailbox; the recorder had handled the same two messages long before (it had even stopped), but the blocks stayed because of the display's owners. At the end all of them went back to the pool.</span></div>

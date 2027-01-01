@@ -47,7 +47,7 @@ window.RtIliski = {
   RecordManager: { baslik: "rt/ext/recordmanager/RecordManager.h", kullanir: ["ByteReader", "ConditionVariable", "DirectoryReader", "Duration", "File", "FileSystem", "FixedString", "MonotonicClock", "Mutex", "RecordSession", "SecureZero", "Span", "TextBytes", "ThisThread", "Thread"] },
   ActiveObject: { baslik: "rt/core/ActiveObject.hpp", kullanir: ["Duration", "FixedString", "MessagePool", "MonotonicClock", "Mutex", "Owned", "ReplyTo", "Semaphore", "Shared", "ThisThread", "Thread"] },
   ReplyTo: { baslik: "rt/core/ReplyTo.hpp", kullanir: ["Duration", "Mutex", "Semaphore"] },
-  Topic: { baslik: "rt/core/Topic.hpp", kullanir: ["ActiveObject", "IpcReceiver", "MessagePool", "NetSender", "Owned", "Shared"] },
+  Topic: { baslik: "rt/core/Topic.hpp", kullanir: ["ActiveObject", "IpcReceiver", "MessagePool", "MessageQueue", "NetSender", "Owned", "Shared"] },
   IpcReceiver: { baslik: "rt/core/IpcReceiver.hpp", kullanir: ["ActiveObject", "Duration", "FixedString", "IpcQueue", "Logger", "ReplyTo", "Thread"] },
   Logger: { baslik: "rt/core/Log.h", kullanir: ["Duration", "FixedString", "MonotonicClock", "MpscQueue", "Mutex", "Semaphore", "Span", "StaticVector", "TextBuilder", "ThisThread", "Thread", "WallClock", "WallTime"] },
   FileLogAdapter: { baslik: "rt/ext/logadapters/FileLogAdapter.h", kullanir: ["DirectoryReader", "Duration", "File", "FileSystem", "FixedString", "Logger", "MonotonicClock", "RecordSession", "Span", "TextBuilder", "WallTime"] },

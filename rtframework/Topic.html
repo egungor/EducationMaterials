@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.1" data-date="2026-12-29">
+<meta name="doc-version" content="1.2" data-date="2027-01-01">
 <title>RtFramework · Topic</title>
 <link rel="alternate" hreflang="en" href="en/Topic.html">
 <link rel="stylesheet" href="Assets/RtDoc.css">
@@ -63,7 +63,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
   <div class="eyebrow">02 · KULLANIM</div>
   <h2>En sık yapılan işler</h2>
   <div class="tabs">
-    <div class="seg"><button class="on">Publisher</button><button>Subscriber</button><button>Bağlama (startup)</button><button>Sonuçlar</button><button>Büyük veri</button></div>
+    <div class="seg"><button class="on">Publisher</button><button>Subscriber</button><button>Bağlama (startup)</button><button>Kontrol döngüsü</button><button>Sonuçlar</button><button>Büyük veri</button></div>
     <div class="tab on">
 <pre class="hl">#include &lt;rt/core/Topic.hpp&gt;
 
@@ -107,6 +107,21 @@ motor.SpeedChangedTopic.Subscribe(recorder);
 RT_TRY(motor.Start());                           // ilk Publish()'ten sonra Subscribe() yok
 RT_TRY(display.Start());
 RT_TRY(recorder.Start());</pre></div>
+    <div class="tab">
+<pre class="hl">// Component olmayan bir thread, örneğin sıkı bir kontrol döngüsü: kendi queue'suyla subscribe olur.
+rt::os::MessageQueue&lt;SpeedChanged, 16&gt; speeds;
+RT_TRY(speeds.StartUp());                         // Subscribe()'dan önce (RT_ASSERT)
+motor.SpeedChangedTopic.Subscribe(speeds);        // queue başka bir tip tutuyorsa derlenmez
+
+// Döngünün her periyodunda: beklemez, sonuncusu en yenisidir.
+SpeedChanged speed;
+while (speeds.TryReceive(speed))
+{
+    target = speed.Rpm;
+}
+
+// Queue doluysa yeni message reddedilir, eskiler kalır. Kaybı izlemek için:
+RT_TRY(monitor.WatchQueue("speeds", speeds));     // rt::ext::resourcemonitor::ResourceMonitor</pre></div>
     <div class="tab">
 <pre class="hl">const rt::Status status{SpeedChangedTopic.Publish(SpeedChanged{.Rpm = rpm})};
 
@@ -155,6 +170,7 @@ struct ScanReady
       <tr><td>Her subscriber için owner ekle + mailbox'a koy</td><td>Publish eden</td><td>Bir atomic artırma + kısa mailbox mutex'i</td></tr>
       <tr><td><code>OnMessage(const T&amp;)</code></td><td>Her subscriber'ın kendi thread'i</td><td>Kopya yok: hepsi aynı nesneyi okur</td></tr>
       <tr><td>Son owner bırakır</td><td>O subscriber'ın thread'i</td><td>Destructor + block pool'a döner</td></tr>
+      <tr><td>Subscriber bir <code>MessageQueue&lt;T&gt;</code> ise</td><td>Publish eden</td><td>Message'ın bir kopyası + queue'nun kısa mutex'i; block tutulmaz</td></tr>
       </tbody></table></div>
   <div class="note" style="margin-top:16px"><b>ℹ</b><span><b>Neden lock yok?</b> Subscriber listesi yalnızca startup phase'de yazılır ve ilk <code>Publish()</code>'ten sonra değişmez (sonradan <code>Subscribe()</code> çağırmak <code>RT_ASSERT</code>). Run phase'de liste salt okunurdur; birden çok thread aynı anda publish edebilir.</span></div>
 </section>
@@ -167,6 +183,7 @@ struct ScanReady
     <div class="step"><div><h3>Önce <code>StartUp(pool)</code></h3><p class="sub" style="margin:0">Topic bir component değildir; message'larını hangi pool'da kuracağını bilmesi gerekir. Process'in <code>rt::core::MessagePool</code>'u verilir.</p></div></div>
     <div class="step"><div><h3>Subscriber message'ı yalnızca okur</h3><p class="sub" style="margin:0">Hepsi aynı nesneyi görür (<code>const T&amp;</code>). Sonra lazım olanı kopyalar; adresini saklamaz.</p></div></div>
     <div class="step"><div><h3><code>Busy</code> bir boyutlandırma işaretidir</h3><p class="sub" style="margin:0">Kaçıran subscriber'ın mailbox'ı küçük ya da kendisi yavaştır. Kayıp kabul edilebiliyorsa (ör. display) sonucu bilerek yok say; edilemiyorsa (ör. recorder) mailbox'ı büyüt.</p></div></div>
+    <div class="step"><div><h3>Queue'yu en uzun arayı karşılayacak kadar büyük seç</h3><p class="sub" style="margin:0">Dolu bir <a href="MessageQueue.html"><code>MessageQueue</code></a> yeni message'ı reddeder ve eskileri tutar: uzun süre okumayan bir kontrol döngüsü, geri geldiğinde en yeni değeri değil, queue dolmadan önceki son değeri bulur.</p></div></div>
     <div class="step"><div><h3>Sıra publisher başınadır</h3><p class="sub" style="margin:0">Bir subscriber, tek bir thread'in publish ettiklerini publish sırasıyla alır. İki ayrı thread'in publish ettikleri arasında sıra garantisi yoktur.</p></div></div>
     <div class="step"><div><h3>Publication'lar normal seviyede gider</h3><p class="sub" style="margin:0">Urgent queue'ya girmezler: bir veri seli, subscriber'ın urgent message'larını geciktirmez.</p></div></div>
     <div class="step"><div><h3>Subscriber'lar son <code>Publish()</code>'ten uzun yaşar</h3><p class="sub" style="margin:0">Topic component'lerin adresini tutar. Durmuş bir subscriber'a teslimat başarısız olur ve sayılır; yok edilmişine göndermek hatadır.</p></div></div>
@@ -195,6 +212,8 @@ struct ScanReady
     <div class="card dec"><span class="plus">+</span><h3>Neden global bir bus yok?</h3><div class="why"><p>Global bus'ta "bu message'ı kim gönderiyor, kim alıyor" sorusunun cevabı kodda bir yerde yazmaz. Topic bir nesnedir: bağlantılar sistemi kuran kodda, birkaç satırda okunur.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden run phase'de subscribe yok?</h3><div class="why"><p>Değişen bir liste lock ya da karmaşık bir lock-free yapı ister ve "şu an kim dinliyor" sorusunu zamana bağlar. Gömülü bir sistemde bağlantılar baştan bellidir.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden dolu subscriber diğerlerini bekletmiyor?</h3><div class="why"><p>Yavaş bir display yüzünden recorder'ın veri kaçırması ya da publisher'ın bloklanması kabul edilemez. Her subscriber kendi kapasitesinin sonucunu yaşar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden queue'ya kopya konuyor?</h3><div class="why"><p>Kontrol döngüsü sade bir struct alır; pool'u ve owner'ları bilmesi gerekmez. Queue'da bekleyenler pool'dan block tutmadığı için takılan bir döngü başka component'lerin message'larını kaybettiremez. Bedeli, publish eden thread'de bir kopyadır: birkaç KB'lık message'larda bunu hesaba kat.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden <code>LatestValue</code> subscribe olamıyor?</h3><div class="why"><p><a href="LatestValue.html"><code>LatestValue</code></a>'ya yalnızca tek bir thread yazabilir, <code>Publish()</code> ise her thread'den çağrılabilir. Yalnızca en yeni değeri isteyen döngü queue'yu boşaltır ve sonuncuyu kullanır.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden numara değil tip?</h3><div class="why"><p>Process içinde bir publication'ı tipi ayırt eder: <code>Topic&lt;SpeedChanged, 4&gt;</code>. Numara yalnızca process sınırını geçen message'lara verilir.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden kapasite tipin parçası?</h3><div class="why"><p>Liste topic'in içinde sabit boylu bir dizidir: heap yok, startup'ta bile.</p></div></div>
   </div>
@@ -204,14 +223,16 @@ struct ScanReady
 <section id="example">
   <div class="eyebrow">07 · ÖRNEK</div>
   <h2>Baştan sona bir örnek</h2>
-  <p class="sub">Motor dört hız değişikliği publish eder. Recorder hepsini alır; mailbox'ı iki message'lık olan display, meşgulken gelen üçüncüyü kaçırır.</p>
+  <p class="sub">Motor dört hız değişikliği publish eder. Recorder hepsini alır; mailbox'ı iki message'lık olan display, meşgulken gelen üçüncüyü kaçırır. Kontrol döngüsü hepsini kendi queue'sundan alır.</p>
   <div class="codehead"><span>TopicExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
 <pre class="hl">// Publish / subscribe: motor her hız değişikliğini bir Topic'e publish eder. Kimin dinlediğini bilmez;
-// display ve recorder subscribe olur ve message'ı kendi thread'lerinde, kopyasız alır.
+// display ve recorder subscribe olur ve message'ı kendi thread'lerinde, kopyasız alır. Component olmayan bir
+// kontrol döngüsü ise kendi MessageQueue'suyla subscribe olur.
 #include &lt;rt/core/ActiveObject.hpp&gt;
 #include &lt;rt/core/MessagePool.h&gt;
 #include &lt;rt/core/Topic.hpp&gt;
 #include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/MessageQueue.hpp&gt;
 #include &lt;rt/os/Semaphore.h&gt;
 #include &lt;rt/os/ThreadPriority.h&gt;
 #include &lt;rt/time/Duration.h&gt;
@@ -323,19 +344,32 @@ rt::core::MessagePool pool;
 Motor motor;
 Listener display;
 Listener recorder;
+rt::os::MessageQueue&lt;SpeedChanged, 8&gt; controlSpeeds; // kontrol döngüsünün queue'su
+
+// Kontrol döngüsünün bir periyodu: bekleyen message'ları beklemeden alır, sonuncusu geçerlidir.
+void RunControlStep()
+{
+    SpeedChanged speed;
+    while (controlSpeeds.TryReceive(speed)) // biter: queue boşalınca
+    {
+        std::printf("[control] alınan hız: %d\n", speed.Rpm);
+    }
+    std::printf("[control] bu periyodun hedefi: %d\n", speed.Rpm);
+}
 
 int main()
 {
     // Startup phase: pool, component'ler, sonra kim kimi dinliyor. Bundan sonra liste değişmez.
     if (!pool.StartUp({16, 0, 0, 0}).IsOk() || !motor.StartUp(MakeSettings("motor", 8), pool).IsOk() ||
         !display.StartUp(MakeSettings("display", 2), pool).IsOk() || // küçük mailbox: yalnızca 2 message
-        !recorder.StartUp(MakeSettings("recorder", 8), pool).IsOk())
+        !recorder.StartUp(MakeSettings("recorder", 8), pool).IsOk() || !controlSpeeds.StartUp().IsOk())
     {
         return 1;
     }
     motor.SpeedChangedTopic.StartUp(pool);
     motor.SpeedChangedTopic.Subscribe(display);
     motor.SpeedChangedTopic.Subscribe(recorder);
+    motor.SpeedChangedTopic.Subscribe(controlSpeeds);
     if (!motor.Start().IsOk() || !display.Start().IsOk() || !recorder.Start().IsOk())
     {
         return 1;
@@ -381,6 +415,7 @@ int main()
 
     display.Print("display");
     recorder.Print("recorder");
+    RunControlStep(); // yalnızca örnek için main'de: gerçekte kendi rt::os::Thread'inde, her periyotta
     std::printf("[main] publish: %llu, kaçan teslimat: %u, display'in reddettiği: %u\n",
                 static_cast&lt;unsigned long long&gt;(motor.SpeedChangedTopic.GetPublishedCount()),
                 motor.SpeedChangedTopic.GetMissedCount(), display.GetCounters().RejectedCount);
@@ -395,6 +430,11 @@ int main()
 [main] display beklerken pool'da dışarıdaki block: 3
 [display] gördüğü hızlar: 100 200 300
 [recorder] gördüğü hızlar: 100 200 300 400
+[control] alınan hız: 100
+[control] alınan hız: 200
+[control] alınan hız: 300
+[control] alınan hız: 400
+[control] bu periyodun hedefi: 400
 [main] publish: 4, kaçan teslimat: 1, display'in reddettiği: 1
 [main] pool'da dışarıda kalan block: 0</pre>
   <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Motorun kodunda display ya da recorder adı geçmiyor: bağlantı <code>main</code>'deki iki <code>Subscribe()</code> satırında. Dördüncü publish <code>Busy</code> döndü ama recorder onu yine aldı (400). Display beklerken dışarıda 3 block vardı: display'in işlediği <code>FreezeCommand</code> ve mailbox'ında bekleyen iki <code>SpeedChanged</code>; recorder aynı iki message'ı çoktan handle etmişti (hatta durmuştu) ama block'lar display'in owner'ı yüzünden yerinde kaldı. Sonunda hepsi pool'a döndü.</span></div>
