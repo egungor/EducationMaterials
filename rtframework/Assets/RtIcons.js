@@ -24,6 +24,7 @@
     BuiltInTest: ["ok", '<path d="M12 3l8 3v6c0 4.5-3.4 7.6-8 9-4.6-1.4-8-4.5-8-9V6z"/><path d="M7.5 12h2l1.5-3 2 6 1.5-3h2"/>'],
     BuiltInTestGuide: ["file", '<path d="M4 4h6c1.2 0 2 .8 2 2v14c0-1.2-.8-2-2-2H4zM20 4h-6c-1.2 0-2 .8-2 2v14c0-1.2.8-2 2-2h6z"/>'],
     Configuration: ["dom", '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h7M15 17h5"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="13" cy="17" r="2"/>'],
+    Watchdog: ["ok", '<circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 2M10 2.5h4M12 2.5v3M18.5 6.5L20 5"/>'],
     ResourceMonitor: ["ok", '<path d="M4 17a8.5 8.5 0 1 1 16 0"/><path d="M12 15l4-5.5"/><circle cx="12" cy="15.5" r="1.5"/><path d="M4.5 20.5h15M12 5v2M5.5 11.5l1.8.8"/>'],
     ThreadList: ["ok", '<path d="M4 5c2 0 2 2 4 2M4 12c2 0 2 2 4 2M4 19c2 0 2 2 4 2"/><path d="M11 6h9M11 13h6M11 20h3"/>'],
     Sanitizer: ["err", '<path d="M8.5 3.5h7l4.5 4.5v5M4 13V8l4.5-4.5M4 13h16"/><path d="M6 16v2.5M10 16v4.5M14 16v2.5M18 16v4.5"/>'],
