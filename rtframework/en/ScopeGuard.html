@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.1" data-date="2027-01-01">
+<title>RtFramework · ScopeGuard and StrongId</title>
+<link rel="alternate" hreflang="tr" href="../ScopeGuard.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ScopeGuard · StrongId<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · SAFETY</div>
+  <h1>No step forgotten,<br><span class="grad">no number mixed up</span></h1>
+  <p class="lead"><code>ScopeGuard</code> undoes work that was broken off: it runs however the block is left. <code>StrongId</code> gives a number a type of its own: a motor's number cannot take the place of a sensor's.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="2">0</b><span>class templates</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use</span></div>
+    <div class="stat"><b data-count="0">0</b><span>extra bytes of a <code>StrongId</code></span></div>
+    <div class="stat"><b>O(1)</b><span>all <code>constexpr</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtBase/include/rt/safety/</code>, tests: <code>Src/RtBase/tests/safety/</code>, CMake: <code>Rt::Base</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">Both mistakes compile, and mostly work. Until one day the second step fails, or two arguments change places.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ on an error the power stays on</span><span>RT_TRY</span></div>
+<pre class="hl">RT_TRY(motor.PowerOn());
+RT_TRY(motor.Calibrate());
+// an error leaves here, the motor is on
+return rt::Ok();</pre></div>
+    <div class="good"><div class="codehead"><span>✓ ScopeGuard</span><span>undone on every way out</span></div>
+<pre class="hl">RT_TRY(motor.PowerOn());
+rt::ScopeGuard powerOff{[&amp;] { motor.PowerOff(); }};
+RT_TRY(motor.Calibrate());
+powerOff.Dismiss();
+return rt::Ok();</pre></div>
+    <div class="bad"><div class="codehead"><span>✗ both numbers are <code>uint32_t</code></span><span>compiles</span></div>
+<pre class="hl">void Attach(std::uint32_t motor, std::uint32_t sensor);
+
+Attach(sensorId, motorId);   // the wrong way round</pre></div>
+    <div class="good"><div class="codehead"><span>✓ StrongId</span><span>does not compile</span></div>
+<pre class="hl">void Attach(MotorId motor, SensorId sensor);
+
+Attach(sensorId, motorId);   // compile error</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>How is it written?</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Undo</button><button>Several steps</button><button>Define an id</button><button>Use an id</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/safety/ScopeGuard.hpp&gt;
+
+rt::ScopeGuard undo{[&amp;] { table.Remove(key); }};   // runs when the block ends
+...
+undo.Dismiss();                                    // the work is done: it does not run any more</pre></div>
+    <div class="tab">
+<pre class="hl">RT_TRY(valve.Open());
+rt::ScopeGuard closeValve{[&amp;] { valve.Close(); }};
+
+RT_TRY(pump.Start());
+rt::ScopeGuard stopPump{[&amp;] { pump.Stop(); }};
+
+RT_TRY(WaitForPressure());   // an error: the pump stops first, then the valve closes
+
+stopPump.Dismiss();
+closeValve.Dismiss();
+return rt::Ok();</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/safety/StrongId.hpp&gt;
+
+using MotorId = rt::StrongId&lt;struct MotorTag&gt;;                 // a std::uint32_t inside
+using SensorId = rt::StrongId&lt;struct SensorTag, std::uint8_t&gt;; // or the integer you want
+
+constexpr MotorId LeftMotor{1};</pre></div>
+    <div class="tab">
+<pre class="hl">if (motor == LeftMotor) { ... }                    // compares and sorts
+
+rt::StaticHashMap&lt;MotorId, MotorState, 8&gt; states;  // is the key of a map
+text &lt;&lt; "motor " &lt;&lt; motor;                         // TextBuilder writes the number
+
+driver.Select(motor.GetValue());                   // given openly where a plain number is wanted</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>When a step fails</h2>
+  <p class="sub">Choose the step that fails and watch the order of undoing.</p>
+  <div class="card try">
+    <p class="cap"><b>TRY</b></p>
+    <div class="controls" id="gSteps"></div>
+    <div id="gOut"></div>
+  </div>
+  <div class="steps" style="margin-top:22px">
+    <div class="step"><div><h3>The destructor does the work</h3><p class="sub" style="margin:0">When a block is left, C++ destroys its local objects in reverse order. The destructor of the guard calls your function.</p></div></div>
+    <div class="step"><div><h3>The function is stored in the guard</h3><p class="sub" style="margin:0">No heap; it is as large as what the lambda captures and a <code>bool</code>.</p></div></div>
+    <div class="step"><div><h3>The tag is only a name</h3><p class="sub" style="margin:0"><code>struct MotorTag</code> is never defined. It makes two <code>StrongId</code>s different types for the compiler; at run time only the number is left.</p></div></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What to keep to</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Give the guard a name</h3><p class="sub" style="margin:0">Without a name it ends on the same line and runs at once. The compiler warns.</p></div></div>
+    <div class="step"><div><h3><code>Dismiss()</code> at the end of the good way</h3><p class="sub" style="margin:0">Otherwise the work is undone although it succeeded.</p></div></div>
+    <div class="step"><div><h3>Use a class for what is always given back</h3><p class="sub" style="margin:0">There is <code>rt::os::File</code> for a file and <code>rt::os::MutexLock</code> for a lock. <code>ScopeGuard</code> is for undoing in one single place.</p></div></div>
+    <div class="step"><div><h3>It does not run on an abort</h3><p class="sub" style="margin:0"><code>RT_ASSERT</code> stops the program at once. Bringing the outputs into a safe state is the job of the fault handler.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe in an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>ScopeGuard</code></td><td class="yes">✓</td><td>One check of a <code>bool</code> and your function, which decides how long it takes.</td></tr>
+      <tr><td><code>StrongId</code></td><td class="yes">✓</td><td>As fast as a plain number.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why like this?</h2>
+  <p class="sub">Short reasons: why this way and not another.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why may the function not return a <code>Status</code>?</h3><div class="why"><p>A destructor cannot return an error; the guard would swallow it in silence. In the lambda you say what happens with it, such as a log line.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is <code>Dismiss()</code> called by hand?</h3><div class="why"><p>The guard cannot see whether the function returns an error or a success. When it is forgotten the work is undone, which is the mistake on the safe side.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does <code>StrongId</code> have no default value?</h3><div class="why"><p>In most systems 0 is a real number. Better that a forgotten id does not compile than that it starts motor 0.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>How does it differ from <code>rt::Handle</code>?</h3><div class="why"><p>A container gives a <code>Handle</code>, which knows whether its element is gone. A <code>StrongId</code> is a number you choose, and it never changes.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>One example from start to end</h2>
+  <p class="sub">Two axes are prepared; the encoder of the second does not answer.</p>
+  <div class="codehead"><span>ScopeGuardExample.cpp</span><span>a whole program: it compiles and runs</span></div>
+<pre class="hl">// Preparing an axis: the motor gets its power, then the encoder is read. When a step fails, those before are undone.
+// The numbers of motors and encoders have types of their own: mixed up, the program does not compile.
+#include &lt;rt/container/StaticHashMap.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/safety/ScopeGuard.hpp&gt;
+#include &lt;rt/safety/StrongId.hpp&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+namespace
+{
+
+using MotorId = rt::StrongId&lt;struct MotorTag&gt;;
+using EncoderId = rt::StrongId&lt;struct EncoderTag, std::uint8_t&gt;;
+
+constexpr EncoderId BrokenEncoder{9};
+constexpr std::size_t MaxAxes{4};
+
+void SetPower(MotorId motor, bool isOn)
+{
+    std::printf("motor %u: power %s\n", static_cast&lt;unsigned&gt;(motor.GetValue()), isOn ? "on" : "off");
+}
+
+rt::Status CheckEncoder(EncoderId encoder)
+{
+    if (encoder == BrokenEncoder)
+    {
+        return rt::ErrKind::Timeout;
+    }
+    return rt::Ok();
+}
+
+rt::Status PrepareAxis(MotorId motor, EncoderId encoder)
+{
+    SetPower(motor, true);
+    rt::ScopeGuard powerOff{[&amp;] { SetPower(motor, false); }};
+
+    RT_TRY(CheckEncoder(encoder)); // an error leaves the function, and powerOff runs
+
+    powerOff.Dismiss(); // all is well: the power stays on
+    return rt::Ok();
+}
+
+} // namespace
+
+int main()
+{
+    rt::StaticHashMap&lt;MotorId, EncoderId, MaxAxes&gt; encoders; // a StrongId can be the key of a map
+    if (encoders.Insert(MotorId{1}, EncoderId{4}).HasFailed() || encoders.Insert(MotorId{2}, BrokenEncoder).HasFailed())
+    {
+        return 1;
+    }
+
+    for (const MotorId motor : {MotorId{1}, MotorId{2}})
+    {
+        // PrepareAxis(*encoders.Find(motor), motor) would not compile: the wrong way round.
+        const rt::Status status{PrepareAxis(motor, *encoders.Find(motor))};
+        std::printf("axis %u: %s\n", static_cast&lt;unsigned&gt;(motor.GetValue()), status.IsOk() ? "ready" : "error");
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>motor 1: power on
+axis 1: ready
+motor 2: power on
+motor 2: power off
+axis 2: error</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> No line on the error path switches the power off: the guard runs as <code>RT_TRY</code> leaves. On the first axis the power stays on because <code>Dismiss()</code> was called.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · safety · code: <code>Src/RtBase/include/rt/safety/</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: the code of the tab "Several steps"; the guards run in reverse order.
+(function () {
+  const el = function (id) { return document.getElementById(id); };
+  const steps = ["valve.Open()", "pump.Start()", "WaitForPressure()"], undo = ["valve.Close()", "pump.Stop()"];
+  const choices = [[-1, "all succeed"]].concat(steps.map(function (name, i) { return [i, name]; }));
+  let failing = 2;
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    [].forEach.call(el("gSteps").children, function (button, i) { button.classList.toggle("pri", choices[i][0] === failing); });
+    let html = "", done = 0;
+    for (let i = 0; i < steps.length; ++i) {
+      if (i === failing) { html += row(steps[i], "error: the function is left"); break; }
+      html += row(steps[i], "Ok"); ++done;
+    }
+    if (failing < 0) { html += row("Dismiss()", "the guards do not run any more; valve open, pump running"); }
+    else {
+      for (let i = Math.min(done, undo.length) - 1; i >= 0; --i) { html += row("~ScopeGuard()", undo[i]); }
+      if (done === 0) { html += row("no guard", "nothing to undo"); }
+    }
+    el("gOut").innerHTML = html;
+  }
+  choices.forEach(function (choice) {
+    const button = document.createElement("button");
+    button.className = "btn"; button.textContent = (choice[0] < 0 ? "" : "✗ ") + choice[1];
+    button.onclick = function () { failing = choice[0]; render(); };
+    el("gSteps").appendChild(button);
+  });
+  render();
+})();
+</script>
+</body>
+</html>
