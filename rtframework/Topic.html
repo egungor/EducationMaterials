@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.2" data-date="2027-01-01">
+<meta name="doc-version" content="1.3" data-date="2027-01-01">
 <title>RtFramework · Topic</title>
 <link rel="alternate" hreflang="en" href="en/Topic.html">
 <link rel="stylesheet" href="Assets/RtDoc.css">
@@ -63,7 +63,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
   <div class="eyebrow">02 · KULLANIM</div>
   <h2>En sık yapılan işler</h2>
   <div class="tabs">
-    <div class="seg"><button class="on">Publisher</button><button>Subscriber</button><button>Bağlama (startup)</button><button>Kontrol döngüsü</button><button>Sonuçlar</button><button>Büyük veri</button></div>
+    <div class="seg"><button class="on">Publisher</button><button>Subscriber</button><button>Bağlama (startup)</button><button>Urgent</button><button>Kontrol döngüsü</button><button>Sonuçlar</button><button>Büyük veri</button></div>
     <div class="tab on">
 <pre class="hl">#include &lt;rt/core/Topic.hpp&gt;
 
@@ -107,6 +107,16 @@ motor.SpeedChangedTopic.Subscribe(recorder);
 RT_TRY(motor.Start());                           // ilk Publish()'ten sonra Subscribe() yok
 RT_TRY(display.Start());
 RT_TRY(recorder.Start());</pre></div>
+    <div class="tab">
+<pre class="hl">// Mode değişikliği ya da arıza gibi seyrek ve acil message'lar: seviyeyi subscribe eden seçer.
+controller.Modes.SubscribeUrgent(motor);     // motor hemen görür: urgent queue'suna girer
+controller.Modes.Subscribe(display);         // display sırası gelince görür
+
+// Yayınlayanın kodu aynıdır:
+static_cast&lt;void&gt;(Modes.Publish(ModeChanged{.Mode = Mode::Safe}));
+
+// Motorun urgent queue'sunda bunlara yer olmalı:
+.UrgentMailboxCapacity = 4,</pre></div>
     <div class="tab">
 <pre class="hl">// Component olmayan bir thread, örneğin sıkı bir kontrol döngüsü: kendi queue'suyla subscribe olur.
 rt::os::MessageQueue&lt;SpeedChanged, 16&gt; speeds;
@@ -185,7 +195,7 @@ struct ScanReady
     <div class="step"><div><h3><code>Busy</code> bir boyutlandırma işaretidir</h3><p class="sub" style="margin:0">Kaçıran subscriber'ın mailbox'ı küçük ya da kendisi yavaştır. Kayıp kabul edilebiliyorsa (ör. display) sonucu bilerek yok say; edilemiyorsa (ör. recorder) mailbox'ı büyüt.</p></div></div>
     <div class="step"><div><h3>Queue'yu en uzun arayı karşılayacak kadar büyük seç</h3><p class="sub" style="margin:0">Dolu bir <a href="MessageQueue.html"><code>MessageQueue</code></a> yeni message'ı reddeder ve eskileri tutar: uzun süre okumayan bir kontrol döngüsü, geri geldiğinde en yeni değeri değil, queue dolmadan önceki son değeri bulur.</p></div></div>
     <div class="step"><div><h3>Sıra publisher başınadır</h3><p class="sub" style="margin:0">Bir subscriber, tek bir thread'in publish ettiklerini publish sırasıyla alır. İki ayrı thread'in publish ettikleri arasında sıra garantisi yoktur.</p></div></div>
-    <div class="step"><div><h3>Publication'lar normal seviyede gider</h3><p class="sub" style="margin:0">Urgent queue'ya girmezler: bir veri seli, subscriber'ın urgent message'larını geciktirmez.</p></div></div>
+    <div class="step"><div><h3>Urgent yalnızca seyrek message'lar içindir</h3><p class="sub" style="margin:0"><code>Subscribe()</code> ile publication'lar normal seviyede gelir: bir veri seli, subscriber'ın urgent message'larını geciktirmez. <code>SubscribeUrgent()</code> ile gelenler ise timer'lardan ve normal message'lardan önce işlenir; sık publish eden bir topic bunların hepsini geciktirir. Urgent queue doluysa message kaçar, normal queue'ya geçmez. Yalnızca component'ler içindir; bir component ikisinden biriyle eklenir.</p></div></div>
     <div class="step"><div><h3>Subscriber'lar son <code>Publish()</code>'ten uzun yaşar</h3><p class="sub" style="margin:0">Topic component'lerin adresini tutar. Durmuş bir subscriber'a teslimat başarısız olur ve sayılır; yok edilmişine göndermek hatadır.</p></div></div>
   </div>
 </section>
@@ -212,6 +222,7 @@ struct ScanReady
     <div class="card dec"><span class="plus">+</span><h3>Neden global bir bus yok?</h3><div class="why"><p>Global bus'ta "bu message'ı kim gönderiyor, kim alıyor" sorusunun cevabı kodda bir yerde yazmaz. Topic bir nesnedir: bağlantılar sistemi kuran kodda, birkaç satırda okunur.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden run phase'de subscribe yok?</h3><div class="why"><p>Değişen bir liste lock ya da karmaşık bir lock-free yapı ister ve "şu an kim dinliyor" sorusunu zamana bağlar. Gömülü bir sistemde bağlantılar baştan bellidir.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden dolu subscriber diğerlerini bekletmiyor?</h3><div class="why"><p>Yavaş bir display yüzünden recorder'ın veri kaçırması ya da publisher'ın bloklanması kabul edilemez. Her subscriber kendi kapasitesinin sonucunu yaşar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden seviyeyi publisher seçmiyor?</h3><div class="why"><p>Aynı mode değişikliği motor için acil, display için sıradandır; bunu sistemi kuran kod bilir. Seviye message başına seçilseydi, sonraki bir urgent message öncekini geçebilir ve subscriber eski mode'u yenisinden sonra görebilirdi. Böylece bir subscriber tek bir thread'in publish ettiklerini her zaman sırasıyla alır.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden queue'ya kopya konuyor?</h3><div class="why"><p>Kontrol döngüsü sade bir struct alır; pool'u ve owner'ları bilmesi gerekmez. Queue'da bekleyenler pool'dan block tutmadığı için takılan bir döngü başka component'lerin message'larını kaybettiremez. Bedeli, publish eden thread'de bir kopyadır: birkaç KB'lık message'larda bunu hesaba kat.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden <code>LatestValue</code> subscribe olamıyor?</h3><div class="why"><p><a href="LatestValue.html"><code>LatestValue</code></a>'ya yalnızca tek bir thread yazabilir, <code>Publish()</code> ise her thread'den çağrılabilir. Yalnızca en yeni değeri isteyen döngü queue'yu boşaltır ve sonuncuyu kullanır.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden numara değil tip?</h3><div class="why"><p>Process içinde bir publication'ı tipi ayırt eder: <code>Topic&lt;SpeedChanged, 4&gt;</code>. Numara yalnızca process sınırını geçen message'lara verilir.</p></div></div>
