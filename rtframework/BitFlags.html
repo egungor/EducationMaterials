@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2026-12-31">
+<title>RtFramework · Bitler ve flag'ler</title>
+<link rel="alternate" hreflang="en" href="en/BitFlags.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+.bits { display: grid; grid-template-columns: repeat(16, 1fr); gap: 4px; margin: 14px 0 }
+.bits button { appearance: none; min-width: 0; padding: 7px 0 5px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg2); color: var(--dim); font: 600 13px var(--mono); cursor: pointer }
+.bits button small { display: block; font-size: 9px; font-weight: 500; opacity: .75 }
+.bits button.one { background: var(--btn-pri-a); border-color: var(--ok); color: var(--btn-pri-ink) }
+.bits button.free { border-style: dashed }
+@media (max-width: 560px) { .bits { grid-template-columns: repeat(8, 1fr) } }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>BitField · EnumFlags<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · BITS</div>
+  <h1>Bitlerin<br><span class="grad">adı ve tipi olsun</span></h1>
+  <p class="lead"><code>BitField</code> bir register'ın ya da mesaj word'ünün içindeki alanı okur ve yazar. <code>EnumFlags</code> aynı anda birkaçı birden geçerli olabilen durumları, örneğin arızaları tutar.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="2">0</b><span>class template</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap kullanımı</span></div>
+    <div class="stat"><b data-count="0">0</b><span>ek bellek: yalnızca bitler</span></div>
+    <div class="stat"><b>O(1)</b><span>hepsi <code>constexpr</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/bits/</code>, testler: <code>Src/RtBase/tests/bits/</code>, CMake: <code>Rt::Base</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Elle yazılan mask ve kaydırma derlenir ama ne anlama geldiğini söylemez. Yanlış mask, taşan değer ya da kaybolan eksi işareti sessizce geçer.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ elle</span><span>64, komşu alana taşar</span></div>
+<pre class="hl">control = (control &amp; ~0x3F00U) | (limit &lt;&lt; 8);
+
+const int temperature = (status &gt;&gt; 16) &amp; 0xFFF;
+// -10 yerine 4086</pre></div>
+    <div class="good"><div class="codehead"><span>✓ BitField</span><span>yer ve tip bir kez yazılır</span></div>
+<pre class="hl">control = CurrentLimit::With(control, limit);
+
+
+const auto temperature{Temperature::Get(status)};
+// -10</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>Hangisi ne zaman?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Sınıf</th><th>Ne için</th><th>Örnek</th></tr></thead>
+    <tbody>
+      <tr><td><code>BitField</code></td><td>word içinde yeri belli, bir ya da birkaç bitlik değer</td><td>çalışma modu, akım sınırı, 12 bit ölçüm</td></tr>
+      <tr><td><code>EnumFlags</code></td><td>birlikte geçerli olabilen evet / hayır bilgileri</td><td>arızalar, seçenekler, izinler</td></tr>
+      <tr><td><a href="Bitmap.html"><code>Bitmap</code></a></td><td>numarayla erişilen çok sayıda bit</td><td>boş yer arama</td></tr>
+    </tbody></table></div>
+  <div class="tabs" style="margin-top:16px">
+    <div class="seg"><button class="on">Register oku ve yaz</button><button>Alan tipleri</button><button>Flag tanımla</button><button>Flag kullan</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/bits/BitField.hpp&gt;
+
+//                           word           ilk bit, bit sayısı, tip
+using Enable = rt::BitField&lt;std::uint32_t, 0, 1, bool&gt;;
+using Mode = rt::BitField&lt;std::uint32_t, 1, 2, DriveMode&gt;;
+static_assert(rt::AreBitFieldsSeparate&lt;Enable, Mode&gt;);   // çakışan alan derlenmez
+
+std::uint32_t control{ReadControl()};      // bir kez oku
+control = Enable::With(control, true);     // kopyayı değiştir; öteki bitler kalır
+control = Mode::With(control, DriveMode::Speed);
+WriteControl(control);                     // bir kez yaz</pre></div>
+    <div class="tab">
+<pre class="hl">using Limit = rt::BitField&lt;std::uint32_t, 8, 6&gt;;                         // tip yazılmazsa word'ün tipi
+using Temperature = rt::BitField&lt;std::uint32_t, 16, 12, std::int16_t&gt;;   // signed: 0xFFF, -1 demektir
+using Ready = rt::BitField&lt;std::uint32_t, 31, 1, bool&gt;;                  // bool: tek bit
+using Mode = rt::BitField&lt;std::uint32_t, 1, 2, DriveMode&gt;;               // enum class
+
+if (!Limit::CanHold(requested))            // dışarıdan gelen değeri önce sor
+{
+    return rt::ErrKind::OutOfRange;
+}
+word = Limit::With(word, requested);</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/bits/EnumFlags.hpp&gt;
+
+enum class Faults : std::uint8_t           // unsigned bir tip; her enumerator bir bit
+{
+    OverCurrent = 1U &lt;&lt; 0U,
+    OverHeat = 1U &lt;&lt; 1U,
+    Stalled = 1U &lt;&lt; 2U,
+};
+
+// İstersen: Faults::OverCurrent | Faults::Stalled yazabilmek için.
+constexpr rt::EnumFlags&lt;Faults&gt; operator|(Faults left, Faults right) { return {left, right}; }</pre></div>
+    <div class="tab">
+<pre class="hl">rt::EnumFlags&lt;Faults&gt; faults;
+faults.Set(Faults::OverHeat);
+faults.Clear(Faults::OverHeat);
+faults.Assign(Faults::OverHeat, temperature &gt; limit);          // koşula göre koy ya da kaldır
+
+faults.Has(Faults::OverHeat);
+faults.HasAny({Faults::OverCurrent, Faults::Stalled});         // en az biri
+faults.HasAll({Faults::OverCurrent, Faults::Stalled});         // ikisi de
+
+const auto received{rt::EnumFlags&lt;Faults&gt;::FromBits(byte)};    // register'dan ya da mesajdan
+received.HasOnly(KnownFaults);                                 // false: bilinmeyen bir bit var</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Bir word, dört alan</h2>
+  <p class="sub">Bitlere tıkla ya da word'ü hex olarak yaz; alanların değeri değişir. Kesik çizgili bitler hiçbir alana ait değildir.</p>
+  <div class="card try">
+    <p class="cap"><b>DENE</b></p>
+    <div class="fields"><label>std::uint16_t word<input id="wHex" spellcheck="false" value="0xFF65"></label></div>
+    <div class="bits" id="wBits"></div>
+    <div id="wOut"></div>
+  </div>
+  <div class="steps" style="margin-top:22px">
+    <div class="step"><div><h3><code>BitField</code> bir nesne değil, bir tariftir</h3><p class="sub" style="margin:0">Yer, genişlik ve tip template parametresidir. Çalışırken geriye elle yazacağın mask ve kaydırma kalır.</p></div></div>
+    <div class="step"><div><h3>Eksi işareti geri gelir</h3><p class="sub" style="margin:0">Signed bir alanda en üst bit işarettir. <code>Get()</code> onu hedef tipin tamamına yayar: 12 bitlik <code>0xFF6</code>, -10 olur.</p></div></div>
+    <div class="step"><div><h3>Farklı enum'ların flag'leri karışmaz</h3><p class="sub" style="margin:0"><code>EnumFlags&lt;Faults&gt;</code> ayrı bir tiptir. Ona <code>Warnings::Warm</code> sormak derlenmez; düz bir <code>uint8_t</code> ise kabul ederdi.</p></div></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3><code>With()</code>'in sonucunu kullan</h3><p class="sub" style="margin:0">Verdiğin word değişmez, yenisi döner. Sonucu atarsan derleyici uyarır.</p></div></div>
+    <div class="step"><div><h3>Dışarıdan gelen değeri <code>CanHold()</code> ile sor</h3><p class="sub" style="margin:0">Sığmayan değer kesilmez; <code>With()</code> bunu programcı hatası sayar ve durur (<code>RT_ASSERT</code>).</p></div></div>
+    <div class="step"><div><h3>Okunan enum'da tanımsız değer bekle</h3><p class="sub" style="margin:0">İki bit dört değer taşır; enum'da üç tane varsa donanım dördüncüyü de gönderebilir. <code>switch</code>'ten sonra bunu ele al.</p></div></div>
+    <div class="step"><div><h3>Önce byte sırası</h3><p class="sub" style="margin:0">Mesajdan gelen word'ü <a href="ByteReader.html"><code>rt::ByteReader</code></a> ile oku, alanlara sonra bak.</p></div></div>
+    <div class="step"><div><h3>Paylaşılıyorsa koru</h3><p class="sub" style="margin:0">İkisi de atomic değildir. İki thread aynı register'ı okuyup yazıyorsa birinin değişikliği kaybolur; bir kilit ya da tek bir sahip gerekir.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>BitField::Get()</code>, <code>With()</code></td><td class="yes">✓</td><td>Bir mask, bir ya da iki kaydırma; <code>With()</code> bir de sınır denetler.</td></tr>
+      <tr><td><code>EnumFlags</code></td><td class="yes">✓</td><td>Her fonksiyon bir ya da iki bit işlemidir.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden C++'ın bit field'ı (<code>int a : 3</code>) değil?</h3><div class="why"><p>Bitlerin word içindeki yerini derleyici seçer; GCC ile MSVC farklı davranabilir. Bir donanım register'ında ya da mesajda yer kesin olmalıdır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden register'ı kendisi okuyup yazmıyor?</h3><div class="why"><p>Her okuma ve yazmanın donanımda etkisi olabilir: bazı bitler okununca temizlenir. Kaç kez erişildiği kodunda görünür kalsın diye bir kopyayla çalışır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3><code>operator|</code> neden kendiliğinden gelmiyor?</h3><div class="why"><p>Her enum'a <code>|</code> eklemek, flag olmayanları da toplanabilir yapardı. Flag olan enum bunu tek satırla söyler; <code>{a, b}</code> yazımı ise onsuz da çalışır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Bilinmeyen bitler neden silinmiyor?</h3><div class="why"><p>Yeni bir donanım sürümü yeni bir arıza biti gönderebilir. Sessizce silmek onu gizlerdi; <code>HasOnly()</code> gösterir.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Bir motor sürücüsünün control ve status register'ları.</p>
+  <div class="codehead"><span>BitFlagsExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir motor sürücüsünün iki register'ı: control register'ı yazılır, status register'ı okunur.
+#include &lt;rt/bits/BitField.hpp&gt;
+#include &lt;rt/bits/EnumFlags.hpp&gt;
+
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+namespace
+{
+
+enum class DriveMode : std::uint8_t
+{
+    Off,
+    Speed,
+    Torque,
+};
+
+enum class Faults : std::uint8_t
+{
+    OverCurrent = 1U &lt;&lt; 0U,
+    OverHeat = 1U &lt;&lt; 1U,
+    Stalled = 1U &lt;&lt; 2U,
+};
+
+constexpr rt::EnumFlags&lt;Faults&gt; operator|(Faults left, Faults right)
+{
+    return {left, right};
+}
+
+constexpr rt::EnumFlags&lt;Faults&gt; KnownFaults{Faults::OverCurrent | Faults::OverHeat | Faults::Stalled};
+
+// Control register'ı:                               ilk bit, bit sayısı, tip
+using Enable = rt::BitField&lt;std::uint32_t, 0, 1, bool&gt;;
+using Mode = rt::BitField&lt;std::uint32_t, 1, 2, DriveMode&gt;;
+using CurrentLimit = rt::BitField&lt;std::uint32_t, 8, 6&gt;;
+static_assert(rt::AreBitFieldsSeparate&lt;Enable, Mode, CurrentLimit&gt;);
+
+// Status register'ı:
+using FaultBits = rt::BitField&lt;std::uint32_t, 0, 8, std::uint8_t&gt;;
+using Temperature = rt::BitField&lt;std::uint32_t, 16, 12, std::int16_t&gt;; // signed: eksi değer olabilir
+static_assert(rt::AreBitFieldsSeparate&lt;FaultBits, Temperature&gt;);
+
+void ShowStatus(std::uint32_t status)
+{
+    const auto faults{rt::EnumFlags&lt;Faults&gt;::FromBits(FaultBits::Get(status))};
+    std::printf("status 0x%08x: sıcaklık %d, ", static_cast&lt;unsigned&gt;(status),
+                static_cast&lt;int&gt;(Temperature::Get(status)));
+    if (faults.IsEmpty())
+    {
+        std::printf("hata yok\n");
+        return;
+    }
+    std::printf("aşırı ısınma %s, motor durmalı %s, bilinmeyen bit %s\n", faults.Has(Faults::OverHeat) ? "var" : "yok",
+                faults.HasAny({Faults::OverCurrent, Faults::Stalled}) ? "evet" : "hayır",
+                faults.HasOnly(KnownFaults) ? "yok" : "var");
+}
+
+} // namespace
+
+int main()
+{
+    // Register bir kez okunur, kopya değiştirilir, bir kez yazılır. 31. bit bize ait değil: olduğu gibi kalır.
+    std::uint32_t control{0x8000'0000};
+    control = Enable::With(control, true);
+    control = Mode::With(control, DriveMode::Torque);
+    control = CurrentLimit::With(control, 40);
+    std::printf("control 0x%08x\n", static_cast&lt;unsigned&gt;(control));
+
+    // Dışarıdan gelen değer önce sorulur: 64, altı bit'e sığmaz.
+    const std::uint32_t requested{64};
+    std::printf("akım sınırı %u: %s\n", static_cast&lt;unsigned&gt;(requested),
+                CurrentLimit::CanHold(requested) ? "olur" : "sığmıyor");
+
+    ShowStatus(0x0019'0000); // 25 derece
+    ShowStatus(0x0FF6'0002); // -10 derece, OverHeat
+    ShowStatus(0x0050'0014); // 80 derece, Stalled ve bilinmeyen 4. bit
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>control 0x80002805
+akım sınırı 64: sığmıyor
+status 0x00190000: sıcaklık 25, hata yok
+status 0x0ff60002: sıcaklık -10, aşırı ısınma var, motor durmalı hayır, bilinmeyen bit yok
+status 0x00500014: sıcaklık 80, aşırı ısınma yok, motor durmalı evet, bilinmeyen bit var</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Control word'ünün baştaki 8'i, hiçbir alana ait olmayan 31. bittir ve değişmeden kaldı. Son status'ta tanımadığımız bir bit var; program bunu gizlemeden söylüyor.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · bits · kod: <code>Src/RtBase/include/rt/bits/</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: BitField::Get() ile aynı hesap.
+(function () {
+  const el = function (id) { return document.getElementById(id); };
+  const fields = [["Enable", 0, 1, "bool"], ["Mode", 1, 2, "DriveMode"], ["Limit", 4, 4, "std::uint16_t"], ["Temperature", 8, 8, "std::int8_t"]];
+  const modes = ["DriveMode::Off", "DriveMode::Speed", "DriveMode::Torque"];
+  const hasField = function (bit) { return fields.some(function (f) { return bit >= f[1] && bit < f[1] + f[2]; }); };
+  let word = 0xFF65;
+  function read(field) {
+    const raw = (word >> field[1]) & ((1 << field[2]) - 1);
+    if (field[3] === "bool") { return String(raw !== 0); }
+    if (field[3] === "DriveMode") { return modes[raw] || "3 (enumerator'ı yok)"; }
+    return String(field[3] === "std::int8_t" && raw > 127 ? raw - 256 : raw);
+  }
+  function render() {
+    el("wBits").innerHTML = "";
+    for (let bit = 15; bit >= 0; --bit) {
+      const button = document.createElement("button"), isOne = ((word >> bit) & 1) === 1;
+      button.className = (isOne ? "one" : "") + (hasField(bit) ? "" : " free");
+      button.innerHTML = (isOne ? "1" : "0") + "<small>" + bit + "</small>";
+      button.setAttribute("aria-label", "bit " + bit);
+      button.onclick = function () { word ^= 1 << bit; el("wHex").value = "0x" + word.toString(16).toUpperCase().padStart(4, "0"); render(); };
+      el("wBits").appendChild(button);
+    }
+    el("wOut").innerHTML = fields.map(function (f) { return '<div class="orow"><span>' + f[0] + " (" + f[1] + ", " + f[2] + ", " + f[3] + ")</span><b>" + read(f) + "</b></div>"; }).join("");
+  }
+  el("wHex").oninput = function () {
+    const text = el("wHex").value.trim().replace(/^0x/i, "");
+    if (/^[0-9a-f]{1,4}$/i.test(text)) { word = parseInt(text, 16); render(); }
+    else { el("wOut").innerHTML = '<div class="orow"><span>word</span><b>en çok 4 hex basamak yaz</b></div>'; }
+  };
+  render();
+})();
+</script>
+</body>
+</html>
