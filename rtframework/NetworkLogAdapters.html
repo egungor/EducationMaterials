@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<meta name="doc-version" content="1.1" data-date="2027-01-01">
 <title>RtFramework · NetworkLogAdapters</title>
 <link rel="alternate" hreflang="en" href="en/NetworkLogAdapters.html">
 <link rel="stylesheet" href="Assets/RtDoc.css">
@@ -128,12 +128,14 @@ RT_ASSERT(logger.AddAdapter(remote).IsOk());
 //   .Format         LogWireFormat::Text (varsayılan) ya da ::Binary
 //   .LineEnd        "\n" (varsayılan) ya da "\r\n"
 //   .BufferSize     bekleyebilecek byte (varsayılan 64 KiB, en az 4 KiB); bağlantı yokken de dolar
-//   .RetryPeriod    başarısız ya da kopan bağlantıdan sonra yeniden deneme aralığı (varsayılan 5_s)
+//   .RetryPeriod    başarısız ya da kopan bağlantıdan sonraki ilk bekleme (varsayılan 5_s)
+//   .MaxRetryPeriod bekleme her denemede ikiye katlanır, bunu geçmez (varsayılan 30_s; 0: hep RetryPeriod)
 
 // Server yokken: satırlar buffer'da bekler; bir kez Warning log'lanır:
-//   log over TCP: cannot connect to 192.168.1.20:5514 (Connection refused); trying again every 5 s
+//   log over TCP: cannot connect to 192.168.1.20:5514 (Connection refused); trying again
+//   after 5s, later at most 30s apart
 // Server gelince: bağlanır, "# rt-log 1" ile başlar, bekleyen satırları yollar.
-// Bağlantı koparsa: Info log'lanır, satırlar yine bekler, RetryPeriod sonra yeniden dener.</pre></div>
+// Bağlantı koparsa: Info log'lanır, satırlar yine bekler, RetryPeriod sonra yeniden dener, sonra seyrekleşir.</pre></div>
     <div class="tab">
 <pre class="hl">// Üç adapter'da da aynı ayar: satır yerine binary record gönderilir.
 settings.Format = rt::ext::logadapters::LogWireFormat::Binary;
@@ -200,7 +202,7 @@ if (!c.IsConnected)
     <div class="step"><div><h3>1 · Write(): satırı wire biçimine çevir</h3><p class="sub" style="margin:0">Satır ayarlanan biçimde kurulur (<code>LogWire::PutLine</code>): metin satırı ya da binary record. En çok 1088 byte.</p></div></div>
     <div class="step"><div><h3>2 · UDP: hemen yolla</h3><p class="sub" style="margin:0">Tek bir <code>SendTo()</code>. Sistem almazsa (send buffer dolu, route yok) satır atılır ve sayılır; ilki bir Warning ile bildirilir.</p></div></div>
     <div class="step"><div><h3>3 · TCP: buffer'a koy, socket ne kadar alırsa gönder</h3><p class="sub" style="margin:0">Satır o bağlantının buffer'ına bütün olarak girer; ardından <code>TrySendSome()</code> ile socket'in aldığı kadarı gönderilir. Kalan, sonraki <code>Write()</code>, <code>Flush()</code> ya da <code>Poll()</code>'da devam eder. Buffer'da yer yoksa satır atılır ve sayılır.</p></div></div>
-    <div class="step"><div><h3>4 · Poll(): bağlantı işleri</h3><p class="sub" style="margin:0">Logger'ın thread'i her turunda çağırır (en geç her <code>DrainPeriod</code>'da), satır yazılmasa da. Server adapter'ı bekleyen bağlantıları kabul eder; client adapter'ı bağlanmayı başlatır, bitirir ya da <code>RetryPeriod</code> dolunca yeniden dener. İkisi de karşı tarafın gönderdiğini okuyup atar ve bekleyen byte'ları göndermeyi sürdürür.</p></div></div>
+    <div class="step"><div><h3>4 · Poll(): bağlantı işleri</h3><p class="sub" style="margin:0">Logger'ın thread'i her turunda çağırır (en geç her <code>DrainPeriod</code>'da), satır yazılmasa da. Server adapter'ı bekleyen bağlantıları kabul eder; client adapter'ı bağlanmayı başlatır, bitirir ya da bekleme süresi dolunca yeniden dener. İkisi de karşı tarafın gönderdiğini okuyup atar ve bekleyen byte'ları göndermeyi sürdürür.</p></div></div>
     <div class="step"><div><h3>5 · Yer açılınca: bildirim</h3><p class="sub" style="margin:0">Satır atıldıysa, buffer'da yeniden yer olunca sıradaki satırdan önce bir bildirim gider: <code># 3 lines dropped</code>. Karşı taraf log'da boşluk olduğunu ve büyüklüğünü görür.</p></div></div>
   </div>
   <h3 style="margin-top:22px">Metin biçimi</h3>
@@ -246,7 +248,7 @@ if (!c.IsConnected)
       <tr><td>Server adapter'ına bağlı kimse yok</td><td>Satırlar tutulmaz ve sayılmaz. Geçmişi görmek için dosya adapter'ı vardır.</td></tr>
       <tr><td><code>MaxClientCount</code> dolu, biri daha bağlanıyor</td><td>Bağlantı kabul edilip hemen kapatılır, <code>RefusedConnectionCount</code> artar ve bir Info satırı log'lanır.</td></tr>
       <tr><td>Client bağlantıyı kapattı</td><td>Yeri boşalır, buffer'ında bekleyenler atılır, bir Info satırı log'lanır. Yeni bir client o yere girebilir.</td></tr>
-      <tr><td>Client adapter'ının server'ı yok</td><td><code>StartUp()</code> yine başarılıdır. Satırlar buffer'da bekler; bir kez Warning log'lanır; her <code>RetryPeriod</code>'da yeniden denenir. Bitmeyen bir deneme de <code>RetryPeriod</code> sonunda bırakılır.</td></tr>
+      <tr><td>Client adapter'ının server'ı yok</td><td><code>StartUp()</code> yine başarılıdır. Satırlar buffer'da bekler; bir kez Warning log'lanır; <code>RetryPeriod</code> sonra yeniden denenir, ara her denemede ikiye katlanıp <code>MaxRetryPeriod</code>'da durur. Bitmeyen bir deneme de <code>RetryPeriod</code> sonunda bırakılır.</td></tr>
       <tr><td>Client adapter'ının bağlantısı koptu</td><td>Bir Info satırı log'lanır; bekleyen satırlar durur. Yeni bağlantı selam satırıyla ve tam bir satırla başlar: yarısı gitmiş satır atılır ve sayılır.</td></tr>
       <tr><td>Karşı taraf bir şey gönderiyor</td><td>Okunur ve atılır. Adapter'lar yalnızca gönderir; uzaktan level değiştirmek gibi komutlar uygulamanın işidir.</td></tr>
       <tr><td>UDP datagram'ı yolda kayboldu</td><td>Adapter bilemez. Alıcı sequence numarasındaki boşluktan görür.</td></tr>
