@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-01">
+<title>RtFramework · Ping</title>
+<link rel="alternate" hreflang="en" href="en/Ping.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.pick { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px }
+.pick button { border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 13px var(--mono); padding: 8px 12px; cursor: pointer }
+.pick button.on { border-color: var(--info) }
+.look { display: grid; gap: 8px }
+.look div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; font: 500 13px var(--mono); min-width: 0; overflow-wrap: anywhere }
+.look div.ok { border-color: var(--ok) }
+.look div.no { border-color: var(--err) }
+.look div.off { color: var(--dim) }
+.look p { margin: 4px 0 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>os<span>::</span>Ping<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS</div>
+  <h1>Cihaz orada mı?<br><span class="grad">Tek çağrıda yanıt</span></h1>
+  <p class="lead"><code>rt::os::Ping</code> bir cihazın ağda yanıt verip vermediğini ve yanıtın ne kadar sürdüğünü söyler. Tek çağrı bir ICMP echo request gönderir, yanıtını verdiğin süre kadar bekler ve geçen zamanı döner.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>çağrı: gönder, bekle, ölç</span></div>
+    <div class="stat"><b data-count="24">0</b><span>byte: bir echo mesajı</span></div>
+    <div class="stat"><b data-count="0">0</b><span><code>StartUp()</code>'tan sonra heap</span></div>
+    <div class="stat"><b data-count="0">0</b><span>başlatılan program</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/include/rt/os/Ping.h</code>, platform kodu: <code>Src/RtOs/src/posix/PingNative.cpp</code> ve <code>Src/RtOs/src/windows/PingNative.cpp</code>, testler: <code>PingTest.cpp</code>, <code>EchoExchangeTest.cpp</code>, <code>EchoMessageTest.cpp</code>. Linux'ta ICMP socket'leriyle, Windows'ta sistemin IP Helper library'siyle çalışır.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Bağlantı kurulamayınca ilk soru hep aynıdır: karşı makine mi yok, yoksa üstündeki program mı? Sistemin <code>ping</code> komutunu başlatmak bunu kod için yanıtlamaz: yeni bir process açılır, çıktısı her sistemde başka bir metindir ve bazı sistemlerde sonuç yalnızca konsola yazılır.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ ping komutu</span><span>yeni process, belirsiz sonuç</span></div>
+<pre class="hl">// Bir shell ve bir process açar; süresi belli değil.
+int result = system("ping -c 1 192.168.1.10");
+
+// 0 ne demek? Sisteme göre değişir:
+// "yanıt geldi" ya da yalnızca "komut başladı".</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::Ping</span><span>süre ya da açık bir hata</span></div>
+<pre class="hl">const rt::Result&lt;rt::Duration&gt; answer{
+    ping.TryPingFor(controller, 200_ms)};
+
+// Ok: geçen süre
+// Timeout: süresinde yanıt yok
+// IoError: oraya giden yol yok</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Kur</button><button>Sor</button><button>Birkaç kez sor</button><button>İzin yoksa</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/Ping.h&gt;
+
+rt::os::Ping ping;          // constructor bir şey yapmaz
+RT_TRY(ping.StartUp());     // startup phase: sistemden ping yolunu açmasını ister</pre></div>
+    <div class="tab">
+<pre class="hl">constexpr rt::os::Ipv4Address Controller{192, 168, 1, 10};
+
+const rt::Result&lt;rt::Duration&gt; answer{ping.TryPingFor(Controller, 200_ms)};
+if (answer.IsOk())
+{
+    RT_LOG_INFO("controller: ", answer.GetValue());
+}
+else if (answer.HasFailedWith(rt::ErrKind::Timeout))
+{
+    RT_LOG_WARNING("controller: yanıt yok");
+}
+else
+{
+    // IoError: istek gönderilemedi (kablo, route). Beklemeden döner.
+    RT_LOG_ERROR("controller: ", answer.GetError());
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Sağlam bir ağda da tek paket kaybolabilir: karar tek yanıta bağlanmaz.
+bool IsReachable(rt::os::Ping&amp; ping, rt::os::Ipv4Address address)
+{
+    constexpr int TryCount{3};
+    for (int number{0}; number &lt; TryCount; ++number)
+    {
+        if (ping.TryPingFor(address, 200_ms).IsOk())
+        {
+            return true;
+        }
+    }
+    return false;   // en çok 600 ms sürdü
+}</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Status started{ping.StartUp()};
+if (started.HasFailedWith(rt::ErrKind::PermissionDenied))
+{
+    // Linux: programı çalıştıran kullanıcının grubu net.ipv4.ping_group_range
+    // aralığında değil ve programın CAP_NET_RAW yetkisi yok.
+    // Program ping olmadan da çalışabiliyorsa devam eder.
+}</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Nasıl çalışır?</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Eskileri at</h3><p class="sub" style="margin:0">Son çağrıdan beri gelmiş paketler okunup atılır. Böylece geç kalmış bir yanıt yeni isteğin yanıtı sanılmaz ve yeni yanıta yer kalır.</p></div></div>
+    <div class="step"><div><h3>İsteği gönder</h3><p class="sub" style="margin:0">Mesaj 16 byte'lık bir işaret taşır: hangi <code>Ping</code> nesnesi, kaçıncı isteği. Yanıt veren cihaz bu byte'ları olduğu gibi geri gönderir.</p></div></div>
+    <div class="step"><div><h3>Yanıtını bekle</h3><p class="sub" style="margin:0">Gelen her pakete bakılır; bu isteğin yanıtı değilse atlanır ve kalan süre kadar beklemeye devam edilir. Süre monotonic clock ile ölçülür.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">Hangi paket yanıt sayılır?</h3>
+  <p class="sub">192.168.1.10 adresine 7 numaralı istek gönderildi. Gelen paketi seç. Model, POSIX kodunun baktığı sırayı izler; Windows'ta bu ayrımı sistem yapar.</p>
+  <div class="card">
+    <div class="pick" id="pPick"></div>
+    <div class="look" id="pLook"></div>
+  </div>
+  <h3 style="margin-top:22px"><code>TryPingFor()</code> ne döner?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Sonuç</th><th>Anlamı</th></tr></thead>
+    <tbody>
+      <tr><td><code>Duration</code></td><td>Yanıt geldi. Değer, göndermeden yanıtı almaya kadar geçen zamandır; bu thread'in beklediği işlemci zamanı da içindedir.</td></tr>
+      <tr><td><code>Timeout</code></td><td>Süresinde yanıt gelmedi: cihaz kapalı, yolda paket kayboldu ya da bir firewall isteği yanıtsız bırakıyor.</td></tr>
+      <tr><td><code>IoError</code></td><td>İstek gönderilemedi: bu makineden o adrese giden yol yok. Beklemeden döner. Windows'ta bir router'ın "ulaşılamıyor" bildirimi de budur; öteki platformlarda o durum <code>Timeout</code>'tur.</td></tr>
+      <tr><td><code>InvalidArgument</code></td><td>Adres tek bir makine değil (<code>Any()</code>, multicast, broadcast) ya da süre sıfır, negatif veya <code>MaxTimeout</code>'tan (60 s) uzun.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>"Yanıt var" program çalışıyor demek değildir</h3><p class="sub" style="margin:0">Yanıtı karşı makinenin işletim sistemi verir. Üstündeki program çökmüş olabilir; onu anlamak için programın kendisiyle konuş.</p></div></div>
+    <div class="step"><div><h3>"Yanıt yok" cihaz kapalı demek değildir</h3><p class="sub" style="margin:0">Bir firewall ping'i sessizce atabilir; Windows varsayılan olarak böyledir. Tek paket kaybolmuş da olabilir: karar vermeden birkaç kez sor.</p></div></div>
+    <div class="step"><div><h3>Periyodik loop'ta çağırma</h3><p class="sub" style="margin:0">Çağrı yanıt gelene ya da süre bitene kadar bekler. Yeri bir I/O thread'idir; bir component'in handler'ı da beklemez.</p></div></div>
+    <div class="step"><div><h3>Bir nesneyi aynı anda bir thread kullanır</h3><p class="sub" style="margin:0">Birden çok cihaza aynı anda sormak için her thread'e bir <code>Ping</code> ver: nesneler birbirinin yanıtını almaz.</p></div></div>
+  </div>
+  <div class="warn"><b>!</b><span><b>Programcı hataları (<code>RT_ASSERT</code>):</b> ikinci <code>StartUp()</code> ve <code>StartUp()</code> başarılı olmadan <code>TryPingFor()</code>.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>TryPingFor()</code></td><td class="no">✗</td><td>Ağı bekler. Heap ayırmaz ve verilen sürede biter; bu yüzden bir I/O thread'inde güvenlidir.</td></tr>
+      <tr><td><code>StartUp()</code></td><td class="no">✗</td><td>Startup phase işidir: işletim sisteminden kaynak alır.</td></tr>
+      <tr><td><code>IsStarted()</code></td><td class="yes">✓</td><td>Nesnedeki bir değere bakar.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden sistemin <code>ping</code> komutu değil?</h3><div class="why"><p>Komut her sistemde başka biçimde yazar, her soru için bir process açar ve süresi koddan sınırlanamaz. Mesajın kendisi ise 24 byte'tır ve her yerde aynıdır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden göndermek ve almak ayrı çağrılar değil?</h3><div class="why"><p>Ayrı olsalardı hangi yanıtın hangi isteğe ait olduğunu çağıran bilmek zorunda kalırdı. Tek çağrıda yanlış eşleşme olamaz.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden kendisi tekrar denemiyor?</h3><div class="why"><p>Kaç kez ve ne sıklıkla sorulacağı işe bağlıdır: açılışta üç kez, çalışırken saniyede bir. Tek deneme, kaybolan paketleri saymaya da izin verir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Linux'ta neden iki tür socket deneniyor?</h3><div class="why"><p>Önce yalnızca ping için olan datagram socket denenir: ayrıcalık istemez. Sistem onu vermiyorsa raw socket denenir; o da <code>CAP_NET_RAW</code> ister. İkisi de açılmazsa bunu <code>StartUp()</code> söyler, ilk ping değil.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Henüz yok:</b> IPv6, birçok cihaza tek çağrıda sormak ve cihazları sürekli izleyip "gitti / geri geldi" diyen bir monitör.</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">Program açılırken konuşacağı üç cihazı yoklar. İkisi yanıt veriyor; üçüncünün adresi konfigürasyonda yazılmamış. İki cihaz da loopback üzerinde bu makinenin kendisidir.</p>
+  <div class="codehead"><span>PingExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Açılışta ağdaki cihazlara ping atar: hangisi yanıt veriyor, hangisi vermiyor?
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Ping.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+struct Device
+{
+    const char* Name;
+    rt::os::Ipv4Address Address;
+};
+
+// Ağda tek bir paket kaybolabilir: "cihaz yok" demeden önce birkaç kez sorulur.
+rt::Result&lt;rt::Duration&gt; AskUpTo(rt::os::Ping&amp; ping, rt::os::Ipv4Address address, int tryCount)
+{
+    rt::Result&lt;rt::Duration&gt; answer{rt::ErrKind::Timeout};
+    for (int number = 1; number &lt;= tryCount; ++number)
+    {
+        answer = ping.TryPingFor(address, 500_ms);
+        if (!answer.HasFailedWith(rt::ErrKind::Timeout))
+        {
+            break; // yanıt geldi ya da yeniden sormanın düzeltmeyeceği bir hata var
+        }
+    }
+    return answer;
+}
+
+int main()
+{
+    rt::os::Ping ping;
+    const rt::Status started = ping.StartUp(); // startup phase
+    if (!started.IsOk())
+    {
+        std::printf("bu programın ping atma izni yok\n");
+        return 77;
+    }
+
+    // Gerçek sistemde adresler konfigürasyondan gelir. Bu iki cihaz bu makinenin kendisidir.
+    const std::array&lt;Device, 3&gt; devices{{
+        {"controller", rt::os::Ipv4Address::Loopback()},
+        {"sensor", rt::os::Ipv4Address{127, 0, 0, 2}},
+        {"actuator", rt::os::Ipv4Address::Any()}, // konfigürasyonda adresi yazılmamış
+    }};
+    int answeringCount = 0;
+    for (const Device&amp; device : devices)
+    {
+        const rt::Result&lt;rt::Duration&gt; answer = AskUpTo(ping, device.Address, 3);
+        if (answer.IsOk())
+        {
+            ++answeringCount;
+            std::printf("%s: yanıt verdi, %s\n", device.Name, answer.GetValue() &lt; 500_ms ? "zamanında" : "geç");
+        }
+        else if (answer.HasFailedWith(rt::ErrKind::Timeout))
+        {
+            std::printf("%s: yanıt yok\n", device.Name);
+        }
+        else if (answer.HasFailedWith(rt::ErrKind::InvalidArgument))
+        {
+            std::printf("%s: adres geçersiz\n", device.Name);
+        }
+        else
+        {
+            std::printf("%s: istek gönderilemedi (kablo, route?)\n", device.Name);
+        }
+    }
+    std::printf("%d cihazdan %d tanesi yanıt veriyor\n", static_cast&lt;int&gt;(devices.size()), answeringCount);
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>controller: yanıt verdi, zamanında
+sensor: yanıt verdi, zamanında
+actuator: adres geçersiz
+3 cihazdan 2 tanesi yanıt veriyor</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Yalnızca <code>Timeout</code> yeniden sorulur: adres yanlışsa ya da yol yoksa tekrar sormak bir şey değiştirmez. Bir cihaz için en kötü süre bellidir: 3 × 500 ms. Ping izni yoksa bunu ilk satırda <code>StartUp()</code> söyler.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Ping · kod: <code>Src/RtOs/include/rt/os/Ping.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+// The page's own model of ExchangeEcho() and EchoMessage::IsReplyTo(): what is looked at, in which order.
+(function () {
+  const checks = [
+    ["Gönderen 192.168.1.10 mu?", "sender"],
+    ["Uzunluk 24 byte mı?", "size"],
+    ["Checksum doğru mu?", "sum"],
+    ["Türü echo reply mi?", "type"],
+    ["İşaret bu nesnenin 7 numaralı isteği mi?", "mark"]
+  ];
+  const packets = [
+    { name: "cihazın yanıtı", bad: "", value: "" },
+    { name: "geç kalan yanıt", bad: "mark", value: "6 numaralı istek" },
+    { name: "başka programın yanıtı", bad: "size", value: "64 byte" },
+    { name: "bozuk paket", bad: "sum", value: "tutmuyor" },
+    { name: "başka makineden", bad: "sender", value: "192.168.1.77" },
+    { name: "isteğin kendisi", bad: "type", value: "echo request" }
+  ];
+  const pick = document.getElementById("pPick"), look = document.getElementById("pLook");
+  function line(text, answer, kind) {
+    const row = document.createElement("div");
+    row.className = kind;
+    const a = document.createElement("span"); a.textContent = text;
+    const b = document.createElement("span"); b.textContent = answer;
+    row.appendChild(a); row.appendChild(b);
+    look.appendChild(row);
+  }
+  function show(packet) {
+    look.textContent = "";
+    let isRefused = false;
+    for (const [text, key] of checks) {
+      if (isRefused) { line(text, "–", "off"); continue; }
+      isRefused = packet.bad === key;
+      line(text, isRefused ? "hayır: " + packet.value : "evet", isRefused ? "no" : "ok");
+    }
+    const result = document.createElement("p");
+    result.textContent = isRefused ? "Atlanır: kalan süre kadar beklemeye devam edilir." : "Yanıt budur: geçen süre döner.";
+    look.appendChild(result);
+  }
+  packets.forEach(function (packet, index) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = packet.name;
+    button.addEventListener("click", function () {
+      for (const other of pick.children) { other.classList.remove("on"); }
+      button.classList.add("on");
+      show(packet);
+    });
+    pick.appendChild(button);
+    if (index === 0) { button.classList.add("on"); }
+  });
+  show(packets[0]);
+})();
+</script>
+</body>
+</html>

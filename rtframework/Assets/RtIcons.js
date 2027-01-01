@@ -97,6 +97,7 @@
     // Network
     Ipv4Address: ["info", '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.5 3 3.5 15 0 18M12 3c-3.5 3-3.5 15 0 18"/>'],
     UdpSocket: ["info", '<path d="M21 3L3 10.5l7 2.5 2.5 7L21 3zM10 13L21 3"/>'],
+    Ping: ["info", '<circle cx="5" cy="12" r="2"/><path d="M9 8.5a5 5 0 0 1 0 7M12 6a8.5 8.5 0 0 1 0 12"/><rect x="16.5" y="8" width="5" height="8" rx="1.2"/>'],
     SocketWaiter: ["info", '<circle cx="4" cy="5" r="2"/><circle cx="4" cy="12" r="2"/><circle cx="4" cy="19" r="2"/><path d="M6 5h4l4 5M6 12h8M6 19h4l4-5"/><circle cx="18" cy="12" r="3.5"/>'],
     TcpStream: ["info", '<circle cx="4" cy="12" r="2"/><circle cx="20" cy="12" r="2"/><path d="M7.5 10h9M14.5 8l2 2M16.5 14h-9M9.5 16l-2-2"/>'],
     SerialPort: ["info", '<path d="M4 6h16l-2.5 9h-11zM12 15v6"/><path d="M8 9.2h.01M12 9.2h.01M16 9.2h.01M10 12h.01M14 12h.01" stroke-width="2.4"/>'],

@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-01">
+<title>RtFramework · Ping</title>
+<link rel="alternate" hreflang="tr" href="../Ping.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.pick { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px }
+.pick button { border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 13px var(--mono); padding: 8px 12px; cursor: pointer }
+.pick button.on { border-color: var(--info) }
+.look { display: grid; gap: 8px }
+.look div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; font: 500 13px var(--mono); min-width: 0; overflow-wrap: anywhere }
+.look div.ok { border-color: var(--ok) }
+.look div.no { border-color: var(--err) }
+.look div.off { color: var(--dim) }
+.look p { margin: 4px 0 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<span>::</span>Ping<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTOS</div>
+  <h1>Is the device there?<br><span class="grad">The answer in one call</span></h1>
+  <p class="lead"><code>rt::os::Ping</code> tells whether a device answers on the network and how long its answer takes. One call sends an ICMP echo request, waits for the reply for as long as you allow, and returns the time it took.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="1">0</b><span>call: send, wait, measure</span></div>
+    <div class="stat"><b data-count="24">0</b><span>bytes: one echo message</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap after <code>StartUp()</code></span></div>
+    <div class="stat"><b data-count="0">0</b><span>programs started</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/include/rt/os/Ping.h</code>, platform code: <code>Src/RtOs/src/posix/PingNative.cpp</code> and <code>Src/RtOs/src/windows/PingNative.cpp</code>, tests: <code>PingTest.cpp</code>, <code>EchoExchangeTest.cpp</code>, <code>EchoMessageTest.cpp</code>. It works with ICMP sockets on Linux and with the system's IP Helper library on Windows.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>What problem does it solve?</h2>
+  <p class="sub">When a connection fails, the first question is always the same: is the other machine gone, or only the program on it? Starting the system's <code>ping</code> command does not answer that for code: it opens a new process, its output is a different text on every system, and on some systems the result only goes to the console.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ the ping command</span><span>a new process, an unclear result</span></div>
+<pre class="hl">// Opens a shell and a process; nobody knows for how long.
+int result = system("ping -c 1 192.168.1.10");
+
+// What does 0 mean? It depends on the system:
+// "it answered" or only "the command was started".</pre></div>
+    <div class="good"><div class="codehead"><span>✓ rt::os::Ping</span><span>a time or a clear error</span></div>
+<pre class="hl">const rt::Result&lt;rt::Duration&gt; answer{
+    ping.TryPingFor(controller, 200_ms)};
+
+// Ok: the time it took
+// Timeout: no answer in time
+// IoError: there is no way to it</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common jobs</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Set up</button><button>Ask</button><button>Ask several times</button><button>Without permission</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/os/Ping.h&gt;
+
+rt::os::Ping ping;          // the constructor does nothing
+RT_TRY(ping.StartUp());     // startup phase: asks the system for the way to ping</pre></div>
+    <div class="tab">
+<pre class="hl">constexpr rt::os::Ipv4Address Controller{192, 168, 1, 10};
+
+const rt::Result&lt;rt::Duration&gt; answer{ping.TryPingFor(Controller, 200_ms)};
+if (answer.IsOk())
+{
+    RT_LOG_INFO("controller: ", answer.GetValue());
+}
+else if (answer.HasFailedWith(rt::ErrKind::Timeout))
+{
+    RT_LOG_WARNING("controller: no answer");
+}
+else
+{
+    // IoError: the request could not be sent (cable, route). Returns without waiting.
+    RT_LOG_ERROR("controller: ", answer.GetError());
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// One packet may get lost on a healthy network too: no decision rests on one answer.
+bool IsReachable(rt::os::Ping&amp; ping, rt::os::Ipv4Address address)
+{
+    constexpr int TryCount{3};
+    for (int number{0}; number &lt; TryCount; ++number)
+    {
+        if (ping.TryPingFor(address, 200_ms).IsOk())
+        {
+            return true;
+        }
+    }
+    return false;   // took 600 ms at most
+}</pre></div>
+    <div class="tab">
+<pre class="hl">const rt::Status started{ping.StartUp()};
+if (started.HasFailedWith(rt::ErrKind::PermissionDenied))
+{
+    // Linux: the group of the user that runs the program is not inside
+    // net.ipv4.ping_group_range, and the program has no CAP_NET_RAW.
+    // A program that can do without ping goes on.
+}</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>How does it work?</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Throw away the old</h3><p class="sub" style="margin:0">Packets that arrived since the last call are read and thrown away. So a late reply is not taken for the reply to the new request, and the new reply finds room.</p></div></div>
+    <div class="step"><div><h3>Send the request</h3><p class="sub" style="margin:0">The message carries a mark of 16 bytes: which <code>Ping</code> object, and which of its requests. The device that answers sends these bytes back as they are.</p></div></div>
+    <div class="step"><div><h3>Wait for its reply</h3><p class="sub" style="margin:0">Every packet that arrives is looked at; one that is not the reply to this request is passed over, and the wait goes on for the time that is left. Time is measured on the monotonic clock.</p></div></div>
+  </div>
+  <h3 style="margin-top:22px">Which packet counts as the reply?</h3>
+  <p class="sub">Request number 7 went to 192.168.1.10. Choose the packet that arrives. The model follows the order in which the POSIX code looks; on Windows the system does this itself.</p>
+  <div class="card">
+    <div class="pick" id="pPick"></div>
+    <div class="look" id="pLook"></div>
+  </div>
+  <h3 style="margin-top:22px">What does <code>TryPingFor()</code> return?</h3>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Result</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>Duration</code></td><td>The reply came. The value is the time from sending to receiving; it includes the time this thread waited for a processor.</td></tr>
+      <tr><td><code>Timeout</code></td><td>No reply in time: the device is off, a packet was lost on the way, or a firewall leaves the request unanswered.</td></tr>
+      <tr><td><code>IoError</code></td><td>The request could not be sent: there is no way from this machine to the address. Returns without waiting. On Windows a router's report "unreachable" is this too; on the other platforms that case is <code>Timeout</code>.</td></tr>
+      <tr><td><code>InvalidArgument</code></td><td>The address is not one machine (<code>Any()</code>, multicast, broadcast), or the time limit is zero, negative or longer than <code>MaxTimeout</code> (60 s).</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What to keep to</h2>
+  <div class="steps">
+    <div class="step"><div><h3>"It answers" does not mean that the program works</h3><p class="sub" style="margin:0">The operating system of the other machine gives the answer. The program on it may have crashed; to find that out, talk to the program itself.</p></div></div>
+    <div class="step"><div><h3>"No answer" does not mean that the device is off</h3><p class="sub" style="margin:0">A firewall may drop a ping silently; Windows does so by default. And a single packet may have been lost: ask several times before you decide.</p></div></div>
+    <div class="step"><div><h3>Do not call it in a periodic loop</h3><p class="sub" style="margin:0">The call waits until the reply comes or the time is over. Its place is an I/O thread; a component's handler does not wait either.</p></div></div>
+    <div class="step"><div><h3>One thread uses an object at a time</h3><p class="sub" style="margin:0">To ask several devices at the same time, give each thread a <code>Ping</code> of its own: the objects do not take each other's replies.</p></div></div>
+  </div>
+  <div class="warn"><b>!</b><span><b>Programmer errors (<code>RT_ASSERT</code>):</b> a second <code>StartUp()</code>, and <code>TryPingFor()</code> before <code>StartUp()</code> succeeded.</span></div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe in an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>TryPingFor()</code></td><td class="no">✗</td><td>Waits for the network. It takes no heap and ends within the time given, so it is safe in an I/O thread.</td></tr>
+      <tr><td><code>StartUp()</code></td><td class="no">✗</td><td>Belongs to the startup phase: takes a resource of the operating system.</td></tr>
+      <tr><td><code>IsStarted()</code></td><td class="yes">✓</td><td>Looks at a value in the object.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why like this?</h2>
+  <p class="sub">Short reasons: why this way and no other.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why not the system's <code>ping</code> command?</h3><div class="why"><p>The command writes in a different form on every system, opens a process for each question, and code cannot limit its time. The message itself is 24 bytes and the same everywhere.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are sending and receiving not separate calls?</h3><div class="why"><p>If they were, the caller would have to know which reply belongs to which request. With one call they cannot be mixed up.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does it not try again by itself?</h3><div class="why"><p>How many times and how often to ask depends on the job: three times at start, once a second while running. Single tries also let you count the lost packets.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why two kinds of socket on Linux?</h3><div class="why"><p>First comes the datagram socket made for ping alone: it needs no privilege. Where the system does not give it, a raw socket is tried, which needs <code>CAP_NET_RAW</code>. When neither opens, <code>StartUp()</code> says so, not the first ping.</p></div></div>
+  </div>
+  <div class="pending"><b>⚠</b><span><b>Not there yet:</b> IPv6, asking many devices in one call, and a monitor that watches devices and says "gone / back".</span></div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>An example from start to end</h2>
+  <p class="sub">While it starts, a program asks the three devices it will talk to. Two of them answer; the third has no address in the configuration. Both devices are this machine itself, on loopback.</p>
+  <div class="codehead"><span>PingExample.cpp</span><span>a whole program: it compiles and runs</span></div>
+<pre class="hl">// Pings the devices on the network at start: which of them answer, and which do not?
+#include &lt;rt/error/ErrKind.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Ping.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+struct Device
+{
+    const char* Name;
+    rt::os::Ipv4Address Address;
+};
+
+// A single packet may get lost on the network: ask a few times before saying "no device".
+rt::Result&lt;rt::Duration&gt; AskUpTo(rt::os::Ping&amp; ping, rt::os::Ipv4Address address, int tryCount)
+{
+    rt::Result&lt;rt::Duration&gt; answer{rt::ErrKind::Timeout};
+    for (int number = 1; number &lt;= tryCount; ++number)
+    {
+        answer = ping.TryPingFor(address, 500_ms);
+        if (!answer.HasFailedWith(rt::ErrKind::Timeout))
+        {
+            break; // the answer came, or an error that asking again does not mend
+        }
+    }
+    return answer;
+}
+
+int main()
+{
+    rt::os::Ping ping;
+    const rt::Status started = ping.StartUp(); // startup phase
+    if (!started.IsOk())
+    {
+        std::printf("this program may not ping\n");
+        return 77;
+    }
+
+    // In a real system the addresses come from the configuration. These two devices are this machine itself.
+    const std::array&lt;Device, 3&gt; devices{{
+        {"controller", rt::os::Ipv4Address::Loopback()},
+        {"sensor", rt::os::Ipv4Address{127, 0, 0, 2}},
+        {"actuator", rt::os::Ipv4Address::Any()}, // its address is missing in the configuration
+    }};
+    int answeringCount = 0;
+    for (const Device&amp; device : devices)
+    {
+        const rt::Result&lt;rt::Duration&gt; answer = AskUpTo(ping, device.Address, 3);
+        if (answer.IsOk())
+        {
+            ++answeringCount;
+            std::printf("%s: answered, %s\n", device.Name, answer.GetValue() &lt; 500_ms ? "in time" : "late");
+        }
+        else if (answer.HasFailedWith(rt::ErrKind::Timeout))
+        {
+            std::printf("%s: no answer\n", device.Name);
+        }
+        else if (answer.HasFailedWith(rt::ErrKind::InvalidArgument))
+        {
+            std::printf("%s: the address is not valid\n", device.Name);
+        }
+        else
+        {
+            std::printf("%s: the request could not be sent (cable, route?)\n", device.Name);
+        }
+    }
+    std::printf("of %d devices, %d answer\n", static_cast&lt;int&gt;(devices.size()), answeringCount);
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>controller: answered, in time
+sensor: answered, in time
+actuator: the address is not valid
+of 3 devices, 2 answer</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> Only <code>Timeout</code> is asked again: with a wrong address or no route, asking again changes nothing. The worst time for one device is known: 3 × 500 ms. Without the permission to ping, <code>StartUp()</code> says so in the first line.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Ping · code: <code>Src/RtOs/include/rt/os/Ping.h</code> · <a href="index.html">All components</a></footer>
+<script>
+// The page's own model of ExchangeEcho() and EchoMessage::IsReplyTo(): what is looked at, in which order.
+(function () {
+  const checks = [
+    ["Is the sender 192.168.1.10?", "sender"],
+    ["Is the length 24 bytes?", "size"],
+    ["Is the checksum right?", "sum"],
+    ["Is its type echo reply?", "type"],
+    ["Is the mark request 7 of this object?", "mark"]
+  ];
+  const packets = [
+    { name: "the device's reply", bad: "", value: "" },
+    { name: "a late reply", bad: "mark", value: "request 6" },
+    { name: "another program's reply", bad: "size", value: "64 bytes" },
+    { name: "a damaged packet", bad: "sum", value: "does not match" },
+    { name: "from another machine", bad: "sender", value: "192.168.1.77" },
+    { name: "the request itself", bad: "type", value: "echo request" }
+  ];
+  const pick = document.getElementById("pPick"), look = document.getElementById("pLook");
+  function line(text, answer, kind) {
+    const row = document.createElement("div");
+    row.className = kind;
+    const a = document.createElement("span"); a.textContent = text;
+    const b = document.createElement("span"); b.textContent = answer;
+    row.appendChild(a); row.appendChild(b);
+    look.appendChild(row);
+  }
+  function show(packet) {
+    look.textContent = "";
+    let isRefused = false;
+    for (const [text, key] of checks) {
+      if (isRefused) { line(text, "–", "off"); continue; }
+      isRefused = packet.bad === key;
+      line(text, isRefused ? "no: " + packet.value : "yes", isRefused ? "no" : "ok");
+    }
+    const result = document.createElement("p");
+    result.textContent = isRefused ? "Passed over: the wait goes on for the time that is left." : "This is the reply: the time it took is returned.";
+    look.appendChild(result);
+  }
+  packets.forEach(function (packet, index) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = packet.name;
+    button.addEventListener("click", function () {
+      for (const other of pick.children) { other.classList.remove("on"); }
+      button.classList.add("on");
+      show(packet);
+    });
+    pick.appendChild(button);
+    if (index === 0) { button.classList.add("on"); }
+  });
+  show(packets[0]);
+})();
+</script>
+</body>
+</html>

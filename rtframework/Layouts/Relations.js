@@ -92,5 +92,6 @@ window.RtIliski = {
   TextBytes: { baslik: "rt/text/HexText.h", kullanir: ["Span", "TextBuilder"] },
   ThreadList: { baslik: "rt/os/ThreadList.h", kullanir: ["Duration", "FixedString", "Mutex", "Parse", "Span", "Thread"] },
   TimeStatistics: { baslik: "rt/time/Stopwatch.h", kullanir: ["Duration", "SafeNumber"] },
-  Watchdog: { baslik: "rt/ext/watchdog/Watchdog.h", kullanir: ["ActiveObject", "Duration", "FixedString", "Logger", "MessagePool", "MonotonicClock", "Mutex", "Owned", "Semaphore", "Span", "TextBuilder", "ThisThread", "Thread"] }
+  Watchdog: { baslik: "rt/ext/watchdog/Watchdog.h", kullanir: ["ActiveObject", "Duration", "FixedString", "Logger", "MessagePool", "MonotonicClock", "Mutex", "Owned", "Semaphore", "Span", "TextBuilder", "ThisThread", "Thread"] },
+  Ping: { baslik: "rt/os/Ping.h", kullanir: ["Duration", "Ipv4Address", "MonotonicClock"] }
 };
