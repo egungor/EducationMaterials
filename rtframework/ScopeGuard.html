@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.1" data-date="2027-01-01">
+<title>RtFramework · ScopeGuard ve StrongId</title>
+<link rel="alternate" hreflang="en" href="en/ScopeGuard.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+main .tbl td:first-child > code { white-space: nowrap }
+.fields label { display: flex; flex-direction: column; gap: 4px; font: 500 12px var(--mono); color: var(--dim) }
+.fields input { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--ink); font: 500 14px var(--mono); padding: 8px 10px }
+.controls { flex-wrap: wrap; margin: 12px 0 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>ScopeGuard · StrongId<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTBASE · SAFETY</div>
+  <h1>Unutulan adım yok,<br><span class="grad">karışan numara yok</span></h1>
+  <p class="lead"><code>ScopeGuard</code> yarıda kalan bir işi geri alır: bloktan nasıl çıkılırsa çıkılsın çalışır. <code>StrongId</code> bir numaraya kendi tipini verir: motor numarası sensör numarasının yerine geçemez.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="2">0</b><span>class template</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap kullanımı</span></div>
+    <div class="stat"><b data-count="0">0</b><span><code>StrongId</code>'nin ek byte'ı</span></div>
+    <div class="stat"><b>O(1)</b><span>hepsi <code>constexpr</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtBase/include/rt/safety/</code>, testler: <code>Src/RtBase/tests/safety/</code>, CMake: <code>Rt::Base</code>.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">İki hata da derlenir ve çoğu zaman çalışır. Ta ki ikinci adım bir gün başarısız olana ya da iki parametrenin yeri karışana kadar.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ hata yolunda güç açık kalır</span><span>RT_TRY</span></div>
+<pre class="hl">RT_TRY(motor.PowerOn());
+RT_TRY(motor.Calibrate());
+// hata: buradan çıkılır, motor açık
+return rt::Ok();</pre></div>
+    <div class="good"><div class="codehead"><span>✓ ScopeGuard</span><span>her çıkışta geri alınır</span></div>
+<pre class="hl">RT_TRY(motor.PowerOn());
+rt::ScopeGuard powerOff{[&amp;] { motor.PowerOff(); }};
+RT_TRY(motor.Calibrate());
+powerOff.Dismiss();
+return rt::Ok();</pre></div>
+    <div class="bad"><div class="codehead"><span>✗ iki numara da <code>uint32_t</code></span><span>derlenir</span></div>
+<pre class="hl">void Attach(std::uint32_t motor, std::uint32_t sensor);
+
+Attach(sensorId, motorId);   // yerleri ters</pre></div>
+    <div class="good"><div class="codehead"><span>✓ StrongId</span><span>derlenmez</span></div>
+<pre class="hl">void Attach(MotorId motor, SensorId sensor);
+
+Attach(sensorId, motorId);   // derleme hatası</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>Nasıl yazılır?</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Geri al</button><button>Birkaç adım</button><button>Id tanımla</button><button>Id kullan</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/safety/ScopeGuard.hpp&gt;
+
+rt::ScopeGuard undo{[&amp;] { table.Remove(key); }};   // blok bitince çalışır
+...
+undo.Dismiss();                                    // iş tamam: artık çalışmaz</pre></div>
+    <div class="tab">
+<pre class="hl">RT_TRY(valve.Open());
+rt::ScopeGuard closeValve{[&amp;] { valve.Close(); }};
+
+RT_TRY(pump.Start());
+rt::ScopeGuard stopPump{[&amp;] { pump.Stop(); }};
+
+RT_TRY(WaitForPressure());   // hata: önce pompa durur, sonra vana kapanır
+
+stopPump.Dismiss();
+closeValve.Dismiss();
+return rt::Ok();</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/safety/StrongId.hpp&gt;
+
+using MotorId = rt::StrongId&lt;struct MotorTag&gt;;                 // içinde std::uint32_t
+using SensorId = rt::StrongId&lt;struct SensorTag, std::uint8_t&gt;; // ya da istediğin tamsayı
+
+constexpr MotorId LeftMotor{1};</pre></div>
+    <div class="tab">
+<pre class="hl">if (motor == LeftMotor) { ... }                    // karşılaştırılır, sıralanır
+
+rt::StaticHashMap&lt;MotorId, MotorState, 8&gt; states;  // bir map'in key'i olur
+text &lt;&lt; "motor " &lt;&lt; motor;                         // TextBuilder numarayı yazar
+
+driver.Select(motor.GetValue());                   // düz sayı isteyen yere açıkça verilir</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Bir adım başarısız olursa</h2>
+  <p class="sub">Hangi adımın hata vereceğini seç; geri alma sırasını izle.</p>
+  <div class="card try">
+    <p class="cap"><b>DENE</b></p>
+    <div class="controls" id="gSteps"></div>
+    <div id="gOut"></div>
+  </div>
+  <div class="steps" style="margin-top:22px">
+    <div class="step"><div><h3>Destructor işi yapar</h3><p class="sub" style="margin:0">C++ bir bloktan çıkarken yerel nesneleri ters sırada yok eder. Guard'ın destructor'ı da verdiğin fonksiyonu çağırır.</p></div></div>
+    <div class="step"><div><h3>Fonksiyon guard'ın içinde durur</h3><p class="sub" style="margin:0">Heap yoktur; boyutu lambda'nın yakaladıkları ve bir <code>bool</code> kadardır.</p></div></div>
+    <div class="step"><div><h3>Tag yalnızca isimdir</h3><p class="sub" style="margin:0"><code>struct MotorTag</code> hiçbir yerde tanımlanmaz. İki <code>StrongId</code>'yi derleyici için farklı tip yapar; program çalışırken geriye yalnızca sayı kalır.</p></div></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Guard'a isim ver</h3><p class="sub" style="margin:0">İsimsiz bir guard aynı satırda biter ve hemen çalışır. Derleyici bunu uyarır.</p></div></div>
+    <div class="step"><div><h3>Başarılı yolun sonunda <code>Dismiss()</code> et</h3><p class="sub" style="margin:0">Yoksa iş başarıyla bitse de geri alınır.</p></div></div>
+    <div class="step"><div><h3>Hep geri verilen şey için class kullan</h3><p class="sub" style="margin:0">Dosya için <code>rt::os::File</code>, kilit için <code>rt::os::MutexLock</code> var. <code>ScopeGuard</code> tek bir yerde gereken geri alma içindir.</p></div></div>
+    <div class="step"><div><h3>Abort'ta çalışmaz</h3><p class="sub" style="margin:0"><code>RT_ASSERT</code> programı hemen durdurur. Çıkışları güvenli hale getirmek fault handler'ın işidir.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td><code>ScopeGuard</code></td><td class="yes">✓</td><td>Bir <code>bool</code> denetimi ve verdiğin fonksiyon; süreyi o belirler.</td></tr>
+      <tr><td><code>StrongId</code></td><td class="yes">✓</td><td>Düz bir sayı kadar hızlıdır.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Fonksiyon neden <code>Status</code> döndüremiyor?</h3><div class="why"><p>Destructor'dan hata döndürülemez; guard onu sessizce yutardı. Lambda'nın içinde hatayla ne yapılacağını sen yazarsın, örneğin loglarsın.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3><code>Dismiss()</code> neden elle çağrılıyor?</h3><div class="why"><p>Guard, fonksiyonun hata mı başarı mı döndürdüğünü göremez. Unutulursa iş geri alınır: güvenli tarafta kalan hata budur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3><code>StrongId</code>'nin neden varsayılan değeri yok?</h3><div class="why"><p>0 çoğu sistemde gerçek bir numaradır. Unutulmuş bir id'nin 0 numaralı motoru çalıştırmasındansa derlenmemesi iyidir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3><code>rt::Handle</code>'dan farkı ne?</h3><div class="why"><p><code>Handle</code>'ı bir container verir ve öğenin silinip silinmediğini bilir. <code>StrongId</code> senin belirlediğin, hiç değişmeyen bir numaradır.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">İki eksen hazırlanır; ikincisinin encoder'ı cevap vermez.</p>
+  <div class="codehead"><span>ScopeGuardExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Bir ekseni hazırlamak: motora güç verilir, sonra encoder okunur. Bir adım başarısız olursa öncekiler geri alınır.
+// Motor ve encoder numaralarının kendi tipi vardır: yerleri karışırsa program derlenmez.
+#include &lt;rt/container/StaticHashMap.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/safety/ScopeGuard.hpp&gt;
+#include &lt;rt/safety/StrongId.hpp&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+namespace
+{
+
+using MotorId = rt::StrongId&lt;struct MotorTag&gt;;
+using EncoderId = rt::StrongId&lt;struct EncoderTag, std::uint8_t&gt;;
+
+constexpr EncoderId BrokenEncoder{9};
+constexpr std::size_t MaxAxes{4};
+
+void SetPower(MotorId motor, bool isOn)
+{
+    std::printf("motor %u: güç %s\n", static_cast&lt;unsigned&gt;(motor.GetValue()), isOn ? "açık" : "kapalı");
+}
+
+rt::Status CheckEncoder(EncoderId encoder)
+{
+    if (encoder == BrokenEncoder)
+    {
+        return rt::ErrKind::Timeout;
+    }
+    return rt::Ok();
+}
+
+rt::Status PrepareAxis(MotorId motor, EncoderId encoder)
+{
+    SetPower(motor, true);
+    rt::ScopeGuard powerOff{[&amp;] { SetPower(motor, false); }};
+
+    RT_TRY(CheckEncoder(encoder)); // hata: fonksiyondan çıkılır, powerOff çalışır
+
+    powerOff.Dismiss(); // her şey yolunda: güç açık kalır
+    return rt::Ok();
+}
+
+} // namespace
+
+int main()
+{
+    rt::StaticHashMap&lt;MotorId, EncoderId, MaxAxes&gt; encoders; // StrongId bir map'in key'i olabilir
+    if (encoders.Insert(MotorId{1}, EncoderId{4}).HasFailed() || encoders.Insert(MotorId{2}, BrokenEncoder).HasFailed())
+    {
+        return 1;
+    }
+
+    for (const MotorId motor : {MotorId{1}, MotorId{2}})
+    {
+        // PrepareAxis(*encoders.Find(motor), motor) derlenmezdi: yerleri ters.
+        const rt::Status status{PrepareAxis(motor, *encoders.Find(motor))};
+        std::printf("eksen %u: %s\n", static_cast&lt;unsigned&gt;(motor.GetValue()), status.IsOk() ? "hazır" : "hata");
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>motor 1: güç açık
+eksen 1: hazır
+motor 2: güç açık
+motor 2: güç kapalı
+eksen 2: hata</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Hata yolunda güç kapatan bir satır yoktur: <code>RT_TRY</code> çıkarken guard çalışır. Birinci eksende <code>Dismiss()</code> çağrıldığı için güç açık kalır.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · safety · kod: <code>Src/RtBase/include/rt/safety/</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: "Birkaç adım" sekmesindeki kod; guard'lar ters sırada çalışır.
+(function () {
+  const el = function (id) { return document.getElementById(id); };
+  const steps = ["valve.Open()", "pump.Start()", "WaitForPressure()"], undo = ["valve.Close()", "pump.Stop()"];
+  const choices = [[-1, "hepsi başarılı"]].concat(steps.map(function (name, i) { return [i, name]; }));
+  let failing = 2;
+  function row(label, value) { return '<div class="orow"><span>' + label + "</span><b>" + value + "</b></div>"; }
+  function render() {
+    [].forEach.call(el("gSteps").children, function (button, i) { button.classList.toggle("pri", choices[i][0] === failing); });
+    let html = "", done = 0;
+    for (let i = 0; i < steps.length; ++i) {
+      if (i === failing) { html += row(steps[i], "hata: fonksiyondan çıkılır"); break; }
+      html += row(steps[i], "Ok"); ++done;
+    }
+    if (failing < 0) { html += row("Dismiss()", "guard'lar artık çalışmaz; vana açık, pompa çalışıyor"); }
+    else {
+      for (let i = Math.min(done, undo.length) - 1; i >= 0; --i) { html += row("~ScopeGuard()", undo[i]); }
+      if (done === 0) { html += row("guard yok", "geri alınacak bir şey yok"); }
+    }
+    el("gOut").innerHTML = html;
+  }
+  choices.forEach(function (choice) {
+    const button = document.createElement("button");
+    button.className = "btn"; button.textContent = (choice[0] < 0 ? "" : "✗ ") + choice[1];
+    button.onclick = function () { failing = choice[0]; render(); };
+    el("gSteps").appendChild(button);
+  });
+  render();
+})();
+</script>
+</body>
+</html>

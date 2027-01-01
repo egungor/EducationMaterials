@@ -56,6 +56,7 @@
     Control: ["info", '<path d="M3 17h5l4-10h9"/><path d="M3 20.5h18" stroke-opacity=".5"/><path d="M3 12.5l2-2 2 3 2-5" stroke-opacity=".6"/><circle cx="12" cy="7" r="1.6" fill="currentColor" fill-opacity=".28"/>'],
     TimeStatistics: ["ok", '<circle cx="9.5" cy="11" r="6"/><path d="M9.5 11V7.8M8 2.8h3M9.5 2.8V5"/><path d="M14 20v-3M17.5 20v-7M21 20v-4.5" /><circle cx="9.5" cy="11" r="1.4" fill="currentColor" fill-opacity=".28"/>'],
     BitFlags: ["ok", '<rect x="3" y="8" width="18" height="8" rx="1.5"/><path d="M7.5 8v8M12 8v8M16.5 8v8"/><rect x="7.5" y="8" width="9" height="8" fill="currentColor" fill-opacity=".28" stroke="none"/><path d="M7.5 19.5h9" stroke-opacity=".6"/>'],
+    ScopeGuard: ["ok", '<path d="M12 3l7.5 2.8v5.4c0 4.6-3 7.9-7.5 9.8-4.5-1.9-7.5-5.2-7.5-9.8V5.8z"/><path d="M15 9.5H10.5a2.5 2.5 0 0 0 0 5H13"/><path d="M13.2 7.5l2 2-2 2"/>'],
     SafeNumber: ["ok", '<path d="M4 19h16M4 5h16" /><path d="M6 16l4-4 3 2 3.5-6.5" /><path d="M16.5 7.5V5M14.6 7h3.8" stroke-opacity=".6"/><circle cx="10" cy="12" r="1.5" fill="currentColor" fill-opacity=".28"/>'],
     StateMachine: ["dom", '<circle cx="6" cy="7" r="3" fill="currentColor" fill-opacity=".28"/><circle cx="18" cy="7" r="3"/><circle cx="12" cy="18" r="3"/><path d="M9 6h6M13.5 4.5L15 6l-1.5 1.5M17 10l-3 5.2M10.2 15.4L7.4 10"/>'],
     StaticQueue: ["dom", '<path d="M3 8h18M3 16h18M8 10.5v3M12 10.5v3M16 10.5v3"/>'],
