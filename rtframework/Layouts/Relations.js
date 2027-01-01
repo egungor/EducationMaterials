@@ -73,7 +73,7 @@ window.RtIliski = {
   Parse: { baslik: "rt/text/Parse.h", kullanir: ["Duration", "Span", "TextBuilder"] },
   Process: { baslik: "rt/os/Process.h", kullanir: ["Duration", "Span"] },
   RecordManagerGuide: { baslik: "", kullanir: ["RecordManager"] },
-  ResourceMonitor: { baslik: "rt/ext/resourcemonitor/ResourceMonitor.h", kullanir: ["ActiveObject", "Duration", "FixedString", "Logger", "MessagePool", "MessageQueue", "MonotonicClock", "Mutex", "SharedPool", "Span", "TextBuilder", "ThreadList", "Topic"] },
+  ResourceMonitor: { baslik: "rt/ext/resourcemonitor/ResourceMonitor.h", kullanir: ["ActiveObject", "Duration", "FileSystem", "FixedString", "Logger", "MessagePool", "MessageQueue", "MonotonicClock", "Mutex", "SharedPool", "Span", "TextBuilder", "ThreadList", "Topic"] },
   SafeNumber: { baslik: "rt/number/NumberCast.hpp", kullanir: ["TextBuilder"] },
   Sanitizer: { baslik: "rt/ext/sanitizer/Sanitizer.h", kullanir: ["ActiveObject", "DirectoryReader", "Duration", "File", "FileSystem", "FixedString", "Logger", "MonotonicClock", "Mutex", "SecureZero", "Span", "TextBuilder", "Topic"] },
   ScopeGuard: { baslik: "rt/safety/ScopeGuard.hpp", kullanir: ["TextBuilder"] },

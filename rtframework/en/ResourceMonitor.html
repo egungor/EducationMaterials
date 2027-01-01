@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.4" data-date="2027-01-01">
+<meta name="doc-version" content="1.5" data-date="2027-01-01">
 <title>RtFramework · ResourceMonitor · ThreadList · ThisProcess</title>
 <link rel="alternate" hreflang="tr" href="../ResourceMonitor.html">
 <link rel="stylesheet" href="../Assets/RtDoc.css">
@@ -28,14 +28,14 @@ main .tbl td:first-child > code { white-space: nowrap }
 <section class="hero" id="top">
   <div class="eyebrow">RTFRAMEWORK · RTEXT</div>
   <h1>What does the program use?<br><span class="grad">It tells you before it runs out</span></h1>
-  <p class="lead"><code>rt::ext::resourcemonitor::ResourceMonitor</code> is an Active Object that measures the program's own resources once a second: CPU, memory, open files, the CPU and the stack of each thread, how full pools, mailboxes and queues are. It keeps the last and the highest of each value and warns when one reaches its limit.</p>
+  <p class="lead"><code>rt::ext::resourcemonitor::ResourceMonitor</code> is an Active Object that measures the program's own resources once a second: CPU, memory, open files, the CPU and the stack of each thread, how full pools, mailboxes and queues are. It keeps the last and the highest of each value and warns when one reaches its limit. Where asked for it looks at the whole machine too: its processor cores, the memory and the disk space that are left.</p>
   <div class="stats">
-    <div class="stat"><b data-count="11">0</b><span>kinds of values</span></div>
+    <div class="stat"><b data-count="15">0</b><span>kinds of values</span></div>
     <div class="stat"><b data-count="1">0</b><span>second between measurements; can be set</span></div>
     <div class="stat"><b data-count="3">0</b><span>measurements in a row at the limit: a warning</span></div>
     <div class="stat"><b data-count="0">0</b><span>heap use after <code>StartUp()</code></span></div>
   </div>
-  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtExt/ResourceMonitor/</code>, the measuring functions: <a href="ThreadList.html">ThreadList, ThisProcess</a>, CMake: <code>Rt::Ext::ResourceMonitor</code>. Tested on Linux and Windows. It does not watch the whole machine (total CPU, free memory, disk).</span></div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtExt/ResourceMonitor/</code>, the measuring functions: <a href="ThreadList.html">ThreadList, ThisProcess, ThisMachine</a>, CMake: <code>Rt::Ext::ResourceMonitor</code>. Tested on Linux and Windows, the values of the machine only on Linux so far.</span></div>
 </section>
 
 <section id="why">
@@ -65,7 +65,7 @@ INFO    summary: thread stack motor: 34.2 %,
   <div class="eyebrow">02 · USAGE</div>
   <h2>The most common jobs</h2>
   <div class="tabs">
-    <div class="seg"><button class="on">Set-up</button><button>Getting warnings</button><button>Reading a value</button><button>Built-In Test</button></div>
+    <div class="seg"><button class="on">Set-up</button><button>Getting warnings</button><button>Reading a value</button><button>The whole machine</button><button>Built-In Test</button></div>
     <div class="tab on">
 <pre class="hl">#include &lt;rt/ext/resourcemonitor/ResourceMonitor.h&gt;
 
@@ -117,6 +117,22 @@ const auto memory{monitor.GetReading(ResourceKind::ProcessMemory)};   // no name
 std::array&lt;ResourceReading, 64&gt; all;
 const std::size_t count{monitor.GetReadings(all)};</pre></div>
     <div class="tab">
+<pre class="hl">static ResourceMonitor monitor{{.Threads = &threads,
+                                .BusiestCoreWarnPercent = 95.0,                      // when a single core is full
+                                .MachineFreeMemoryWarnBytes = 500.0 * 1024 * 1024}}; // when 500 MB or less are left
+RT_TRY(monitor.StartUp(settings, pool));
+// with 2 GB of records an hour this limit tells two and a half hours ahead
+RT_TRY(monitor.WatchDisk("records", "/data/records", {.WarnFreeBytes = 5.0 * 1024 * 1024 * 1024}));
+RT_TRY(monitor.Start());
+
+// log:
+//   WARNING disk free records: 4.98 GB (limit 5.00 GB)
+//   INFO    summary: machine cpu: 31.0 %, highest 64.2 %
+//   INFO    summary: busiest core: 97.5 %, highest 100.0 %
+//   INFO    summary: machine free memory: 5.10 GB, lowest 4.82 GB of 15.71 GB
+
+const auto disk{monitor.GetReading(ResourceKind::DiskFree, "records")};   // Last, Lowest, Capacity</pre></div>
+    <div class="tab">
 <pre class="hl">// An ordinary limit test in the table:
 //   MakeLimitTest(Device::Memory, "Memory", {.WarnAbove = 200.0F, .FailAbove = 400.0F}, {.Unit = "MB"})
 
@@ -148,9 +164,14 @@ void Devices::RequestMeasurement(const MeasurementRequest& request)
       <tr><td><code>ThreadCpu</code></td><td>%; 100 = one core</td><td>CPU time of the thread, from the <code>ThreadList</code></td><td>none</td></tr>
       <tr><td><code>ThreadStack</code></td><td>% of the stack</td><td>The deepest place reached so far</td><td>80 %</td></tr>
       <tr><td><code>Pool</code>, <code>Mailbox</code>, <code>UrgentMailbox</code>, <code>Queue</code></td><td>% of the capacity</td><td>The counter of the object; its highest also counts between measurements</td><td>80 %</td></tr>
+      <tr><td><code>MachineCpu</code></td><td>%; 100 = all cores</td><td>All cores of the machine, with every program on it; measured where asked for</td><td>none</td></tr>
+      <tr><td><code>BusiestCore</code></td><td>% of that core</td><td>The one core that was busiest at the time, whichever it was</td><td>none</td></tr>
+      <tr><td><code>MachineFreeMemory</code></td><td>byte, what is left</td><td>Memory that programs can still get; on Linux <code>MemAvailable</code></td><td>none</td></tr>
+      <tr><td><code>DiskFree</code></td><td>byte, what is left</td><td>What this program can still write to the disk; asked every <code>DiskPeriod</code> (10 s)</td><td>none</td></tr>
     </tbody></table></div>
   <h2 style="margin-top:28px">When does a warning begin and end?</h2>
   <p class="sub">A warning begins when the value is at or above the limit in three measurements in a row. For percentages it ends 5 points below the limit; for memory and files (and for small limits) the distance is a tenth of the limit. The stack is different: it warns at the first measurement and does not go back, because a depth reached once will be reached again.</p>
+  <p class="sub">The memory and the disk space that are left warn the other way round: a warning begins when the value <b>falls</b> to the limit and ends a tenth of the limit above it; the log shows the lowest value in place of the highest. A disk warns at the first measurement, as it does not fill up for a moment.</p>
   <div class="card">
     <div class="grid g2 fields">
       <label>measurements, %<input id="rValues" spellcheck="false" autocomplete="off"></label>
@@ -176,6 +197,8 @@ void Devices::RequestMeasurement(const MeasurementRequest& request)
     <div class="step"><div><h3>Say what to watch before <code>Start()</code></h3><p class="sub" style="margin:0"><code>WatchPool()</code>, <code>WatchQueue()</code>, <code>WatchComponent()</code> and <code>SetThreadLimit()</code> are called between the monitor's <code>StartUp()</code> and <code>Start()</code>. The monitor starts after what it watches and stops before it; added last to an <code>rt::core::System</code>, that happens by itself.</p></div></div>
     <div class="step"><div><h3>Give the threads different names</h3><p class="sub" style="margin:0">Threads of one name keep separate values, but a search by the name finds one of those that run; <code>SetThreadLimit()</code> applies to all of them.</p></div></div>
     <div class="step"><div><h3>Do not have a pool of one thread watched</h3><p class="sub" style="margin:0">Only their owner may read the counters of an <code>ObjectPool</code> or a <code>ResourcePool</code>; <code>WatchPool()</code> does not compile with them. <code>MessagePool</code>, <code>SharedPool</code> and <code>DynamicSharedPool</code> can be watched.</p></div></div>
+    <div class="step"><div><h3>Let one program measure the machine</h3><p class="sub" style="margin:0">With several programs on one machine, switch <code>WatchesMachine</code> and the limits of the machine on in one of them; the others would only measure the same number and give the same warning again.</p></div></div>
+    <div class="step"><div><h3><code>WatchDisk()</code> is for local disks</h3><p class="sub" style="margin:0">A question to a network disk that does not answer can take minutes, and the whole monitor waits for it. A wrong path is an error of <code>WatchDisk()</code> itself.</p></div></div>
     <div class="step"><div><h3>Look at <code>HasValue</code></h3><p class="sub" style="margin:0">It is <code>false</code> for what the operating system does not tell, what was not measured yet and a thread that has ended; the rest goes on. <code>Highest</code> stays.</p></div></div>
   </div>
 </section>
@@ -205,6 +228,8 @@ void Devices::RequestMeasurement(const MeasurementRequest& request)
     <div class="card dec"><span class="plus">+</span><h3>Why does it not act itself?</h3><div class="why"><p>Only the project knows what to do about a full mailbox (wait, go to a safe mode, restart). The monitor tells; for serious reactions the value goes to Built-In Test as a measurement.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why three measurements?</h3><div class="why"><p>One busy second is no fault. A log that warns of every short peak is soon not read any more. The peaks still show, in <code>Highest</code>.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why no default limit for CPU and memory?</h3><div class="why"><p>100 % CPU is normal for one program and a fault for another; the right number is found only by measuring. For a stack, a pool or a mailbox 80 % is tight in any project.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a reading for the busiest core?</h3><div class="why"><p>When one of eight cores is completely full, the total is only 12.5 %. If the critical thread is pinned to that core it cannot keep up, and nobody who looks at the total sees it.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why bytes and not percent for a disk?</h3><div class="why"><p>A disk that is 90 % full may have 200 GB left, or 1.6 GB. The question is for how many hours the space will do; a limit in bytes keeps its meaning when the disk changes.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why is the list opened by hand?</h3><div class="why"><p>So that a program without it pays nothing. Once it is open the threads enter themselves; a thread added later is not forgotten.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why is measuring the stack optional?</h3><div class="why"><p>A painted stack takes up memory as a whole, and each thread starts a little later. In a program that uses <code>mlockall()</code> the whole stack is in memory anyway.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why does <code>GetReading()</code> want a kind too?</h3><div class="why"><p>One name stands for several things: "motor" has a CPU value, a stack and a mailbox.</p></div></div>
@@ -218,7 +243,8 @@ void Devices::RequestMeasurement(const MeasurementRequest& request)
 <pre class="hl">// Example: a component that is too slow is noticed before its mailbox overflows.
 //
 //   motor     handles commands; slow on purpose here, so its mailbox fills up
-//   monitor   measures the threads, the pool and the mailbox of motor every 100 ms (1 s is enough in practice)
+//   monitor   measures the threads, the pool and the mailbox of motor every 100 ms (1 s is enough in practice);
+//             it also looks at the space left on the disk of its folder
 //   panel     is subscribed to the warnings of the monitor and prints them on its own thread
 #include &lt;rt/Macros.h&gt;
 #include &lt;rt/core/ActiveObject.hpp&gt;
@@ -247,6 +273,7 @@ struct Limits
     static constexpr double MailboxWarnPercent{50.0};
     static constexpr double MotorCpuPercent{60.0};
     static constexpr double MotorStackPercent{70.0};
+    static constexpr double DiskWarnFreeBytes{1024.0}; // in practice the space for a few hours of records
     static constexpr rt::Duration Period{100_ms};
     static constexpr rt::Duration WorkTime{100_ms};
     static constexpr rt::Duration LongestWait{10_s};
@@ -305,6 +332,14 @@ void PrintReading(const ResourceMonitor&amp; monitor, ResourceKind kind, rt::Str
     std::printf("%s %s: %s\n", GetKindName(kind).data(), name.data(), isBelow ? "below the limit" : "?");
 }
 
+void PrintFree(const ResourceMonitor&amp; monitor, ResourceKind kind, rt::StringView name)
+{
+    const rt::Result&lt;ResourceReading&gt; reading{monitor.GetReading(kind, name)};
+    const bool isAbove{reading.IsOk() &amp;&amp; reading-&gt;HasValue &amp;&amp;
+                       reading-&gt;Lowest &gt; reading-&gt;Limit}; // here the lowest counts
+    std::printf("%s %s: %s\n", GetKindName(kind).data(), name.data(), isAbove ? "enough" : "?");
+}
+
 rt::Status Run()
 {
     // Before the first thread: each thread that starts while the list is open enters itself (the Logger's too).
@@ -333,6 +368,7 @@ rt::Status Run()
     RT_TRY(monitor.WatchComponent("motor", motor, {.WarnPercent = Limits::MailboxWarnPercent}));
     RT_TRY(monitor.SetThreadLimit("motor",
                                   {.CpuPercent = Limits::MotorCpuPercent, .StackPercent = Limits::MotorStackPercent}));
+    RT_TRY(monitor.WatchDisk("records", ".", {.WarnFreeBytes = Limits::DiskWarnFreeBytes}));
     RT_TRY(system.Start());
 
     for (int index = 0; index &lt; Limits::CommandCount; ++index)
@@ -344,6 +380,7 @@ rt::Status Run()
     PrintReading(monitor, ResourceKind::ThreadCpu, "motor");
     PrintReading(monitor, ResourceKind::ThreadStack, "motor");
     PrintReading(monitor, ResourceKind::Pool, "messages/64");
+    PrintFree(monitor, ResourceKind::DiskFree, "records");
     system.Stop();
     logger.RequestStop();
     logger.Join();
@@ -365,7 +402,8 @@ int main()
 mailbox motor: back to normal
 thread cpu motor: below the limit
 thread stack motor: below the limit
-pool messages/64: below the limit</pre>
+pool messages/64: below the limit
+disk free records: enough</pre>
   <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> <code>motor</code> knows nothing of the monitor: its thread enters itself into the list, and <code>WatchComponent()</code> has its mailbox watched. The monitor is added to the system last, so it stops first.</span></div>
 </section>
 </main>

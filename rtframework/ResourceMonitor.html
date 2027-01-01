@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.4" data-date="2027-01-01">
+<meta name="doc-version" content="1.5" data-date="2027-01-01">
 <title>RtFramework · ResourceMonitor · ThreadList · ThisProcess</title>
 <link rel="alternate" hreflang="en" href="en/ResourceMonitor.html">
 <link rel="stylesheet" href="Assets/RtDoc.css">
@@ -28,14 +28,14 @@ main .tbl td:first-child > code { white-space: nowrap }
 <section class="hero" id="top">
   <div class="eyebrow">RTFRAMEWORK · RTEXT</div>
   <h1>Program ne kullanıyor?<br><span class="grad">Dolmadan önce haber verir</span></h1>
-  <p class="lead"><code>rt::ext::resourcemonitor::ResourceMonitor</code> programın kendi kaynaklarını saniyede bir ölçen bir Active Object'tir: CPU, bellek, açık dosyalar, her thread'in CPU'su ve stack'i, pool, mailbox ve queue'ların doluluğu. Her değerin sonuncusunu ve en yükseğini tutar; sınıra ulaşan bir değer için uyarır.</p>
+  <p class="lead"><code>rt::ext::resourcemonitor::ResourceMonitor</code> programın kendi kaynaklarını saniyede bir ölçen bir Active Object'tir: CPU, bellek, açık dosyalar, her thread'in CPU'su ve stack'i, pool, mailbox ve queue'ların doluluğu. Her değerin sonuncusunu ve en yükseğini tutar; sınıra ulaşan bir değer için uyarır. İstenirse makinenin tamamına da bakar: işlemci çekirdekleri, kalan bellek, diskte kalan yer.</p>
   <div class="stats">
-    <div class="stat"><b data-count="11">0</b><span>tür değer</span></div>
+    <div class="stat"><b data-count="15">0</b><span>tür değer</span></div>
     <div class="stat"><b data-count="1">0</b><span>saniye: ölçüm aralığı, ayarlanabilir</span></div>
     <div class="stat"><b data-count="3">0</b><span>ölçüm üst üste sınırda: uyarı</span></div>
     <div class="stat"><b data-count="0">0</b><span><code>StartUp()</code>'tan sonra heap kullanımı</span></div>
   </div>
-  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtExt/ResourceMonitor/</code>, ölçen fonksiyonlar: <a href="ThreadList.html">ThreadList, ThisProcess</a>, CMake: <code>Rt::Ext::ResourceMonitor</code>. Linux'ta ve Windows'ta test edildi. Makinenin tamamını (toplam CPU, boş bellek, disk) izlemez.</span></div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtExt/ResourceMonitor/</code>, ölçen fonksiyonlar: <a href="ThreadList.html">ThreadList, ThisProcess, ThisMachine</a>, CMake: <code>Rt::Ext::ResourceMonitor</code>. Linux'ta ve Windows'ta test edildi; makine ölçümleri şimdilik yalnızca Linux'ta.</span></div>
 </section>
 
 <section id="why">
@@ -65,7 +65,7 @@ INFO    summary: thread stack motor: 34.2 %,
   <div class="eyebrow">02 · KULLANIM</div>
   <h2>En sık yapılan işler</h2>
   <div class="tabs">
-    <div class="seg"><button class="on">Kurulum</button><button>Uyarı almak</button><button>Değer okumak</button><button>Built-In Test</button></div>
+    <div class="seg"><button class="on">Kurulum</button><button>Uyarı almak</button><button>Değer okumak</button><button>Bütün makine</button><button>Built-In Test</button></div>
     <div class="tab on">
 <pre class="hl">#include &lt;rt/ext/resourcemonitor/ResourceMonitor.h&gt;
 
@@ -117,6 +117,22 @@ const auto memory{monitor.GetReading(ResourceKind::ProcessMemory)};   // adı yo
 std::array&lt;ResourceReading, 64&gt; all;
 const std::size_t count{monitor.GetReadings(all)};</pre></div>
     <div class="tab">
+<pre class="hl">static ResourceMonitor monitor{{.Threads = &threads,
+                                .BusiestCoreWarnPercent = 95.0,                      // tek bir çekirdek dolarsa
+                                .MachineFreeMemoryWarnBytes = 500.0 * 1024 * 1024}}; // 500 MB ya da azı kalırsa
+RT_TRY(monitor.StartUp(settings, pool));
+// bir saatlik kayıt 2 GB ise bu sınır iki buçuk saat önceden haber verir
+RT_TRY(monitor.WatchDisk("records", "/data/records", {.WarnFreeBytes = 5.0 * 1024 * 1024 * 1024}));
+RT_TRY(monitor.Start());
+
+// log:
+//   WARNING disk free records: 4.98 GB (limit 5.00 GB)
+//   INFO    summary: machine cpu: 31.0 %, highest 64.2 %
+//   INFO    summary: busiest core: 97.5 %, highest 100.0 %
+//   INFO    summary: machine free memory: 5.10 GB, lowest 4.82 GB of 15.71 GB
+
+const auto disk{monitor.GetReading(ResourceKind::DiskFree, "records")};   // Last, Lowest, Capacity</pre></div>
+    <div class="tab">
 <pre class="hl">// Tabloda sıradan bir limit testi:
 //   MakeLimitTest(Device::Memory, "Memory", {.WarnAbove = 200.0F, .FailAbove = 400.0F}, {.Unit = "MB"})
 
@@ -148,9 +164,14 @@ void Devices::RequestMeasurement(const MeasurementRequest& request)
       <tr><td><code>ThreadCpu</code></td><td>%; 100 = bir core</td><td>Thread'in CPU zamanı; <code>ThreadList</code> verir</td><td>yok</td></tr>
       <tr><td><code>ThreadStack</code></td><td>stack'in %'si</td><td>Şimdiye kadar inilen en derin yer</td><td>80 %</td></tr>
       <tr><td><code>Pool</code>, <code>Mailbox</code>, <code>UrgentMailbox</code>, <code>Queue</code></td><td>kapasitenin %'si</td><td>Nesnenin kendi sayacı; en yükseği iki ölçüm arasında da sayılır</td><td>80 %</td></tr>
+      <tr><td><code>MachineCpu</code></td><td>%; 100 = bütün core'lar</td><td>Makinenin bütün core'ları, üzerindeki bütün programlarla; istenirse ölçülür</td><td>yok</td></tr>
+      <tr><td><code>BusiestCore</code></td><td>o core'un %'si</td><td>O sırada en dolu olan tek core, hangisiyse</td><td>yok</td></tr>
+      <tr><td><code>MachineFreeMemory</code></td><td>byte, kalan</td><td>Programların hâlâ alabileceği bellek; Linux'ta <code>MemAvailable</code></td><td>yok</td></tr>
+      <tr><td><code>DiskFree</code></td><td>byte, kalan</td><td>Bu programın o diske yazabileceği miktar; <code>DiskPeriod</code>'da (10 s) bir sorulur</td><td>yok</td></tr>
     </tbody></table></div>
   <h2 style="margin-top:28px">Uyarı ne zaman başlar, ne zaman biter?</h2>
   <p class="sub">Değer üst üste üç ölçümde sınırda ya da üstündeyse uyarı başlar. Yüzdelerde sınırın 5 puan altına inince biter; bellek ve dosya sayısında (ve küçük sınırlarda) aradaki mesafe sınırın onda biridir. Stack farklıdır: ilk ölçümde uyarır ve geri dönmez, çünkü bir kez inilen yere yeniden inilir.</p>
+  <p class="sub">Kalan bellek ve disk ters yönde uyarır: değer sınıra <b>indiğinde</b> başlar, sınırın onda bir üstüne çıkınca biter; log'da en yüksek yerine en düşük değer yazılır. Disk ilk ölçümde uyarır, çünkü bir anlığına dolup boşalmaz.</p>
   <div class="card">
     <div class="grid g2 fields">
       <label>ölçümler, %<input id="rValues" spellcheck="false" autocomplete="off"></label>
@@ -176,6 +197,8 @@ void Devices::RequestMeasurement(const MeasurementRequest& request)
     <div class="step"><div><h3>İzlenecekleri <code>Start()</code>'tan önce söyle</h3><p class="sub" style="margin:0"><code>WatchPool()</code>, <code>WatchQueue()</code>, <code>WatchComponent()</code> ve <code>SetThreadLimit()</code>, monitor'ün <code>StartUp()</code>'ı ile <code>Start()</code>'ı arasında çağrılır. Monitor izlediklerinden sonra başlar, onlardan önce durur; <code>rt::core::System</code>'a en son eklenirse bu kendiliğinden olur.</p></div></div>
     <div class="step"><div><h3>Thread'lere farklı adlar ver</h3><p class="sub" style="margin:0">Aynı adı taşıyan thread'lerin değerleri ayrı tutulur ama adla ararken çalışanlardan biri bulunur; <code>SetThreadLimit()</code> hepsine uygulanır.</p></div></div>
     <div class="step"><div><h3>Tek thread'in pool'unu izletme</h3><p class="sub" style="margin:0"><code>ObjectPool</code> ve <code>ResourcePool</code>'un sayaçlarını yalnızca sahibi okuyabilir; <code>WatchPool()</code> onlarla derlenmez. <code>MessagePool</code>, <code>SharedPool</code> ve <code>DynamicSharedPool</code> izlenir.</p></div></div>
+    <div class="step"><div><h3>Makineyi tek program ölçsün</h3><p class="sub" style="margin:0">Aynı makinede birkaç programın varsa <code>WatchesMachine</code>'i ve makine sınırlarını birinde aç; ötekiler aynı sayıyı bir daha ölçer, aynı uyarıyı bir daha verir.</p></div></div>
+    <div class="step"><div><h3><code>WatchDisk()</code> yerel diskler için</h3><p class="sub" style="margin:0">Yanıt vermeyen bir ağ diskine sorulan soru dakikalarca dönmeyebilir ve bütün monitor onu bekler. Yol yanlışsa hata hemen <code>WatchDisk()</code>'ten gelir.</p></div></div>
     <div class="step"><div><h3><code>HasValue</code>'ya bak</h3><p class="sub" style="margin:0">İşletim sisteminin söylemediği, henüz ölçülmemiş ya da thread'i bitmiş bir değer <code>false</code>'tur; gerisi çalışmaya devam eder. <code>Highest</code> kalır.</p></div></div>
   </div>
 </section>
@@ -205,6 +228,8 @@ void Devices::RequestMeasurement(const MeasurementRequest& request)
     <div class="card dec"><span class="plus">+</span><h3>Neden kendisi bir şey yapmıyor?</h3><div class="why"><p>Dolu bir mailbox'ta ne yapılacağını (bekle, güvenli moda geç, yeniden başlat) yalnızca proje bilir. Monitor söyler; ciddi tepkiler için değer Built-In Test'e bir ölçüm olarak verilir.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden üç ölçüm?</h3><div class="why"><p>Tek bir yoğun saniye arıza değildir. Her kısa tepe için uyarı veren bir log bir süre sonra okunmaz. Tepeler yine de görünür: <code>Highest</code>'ta.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden CPU ve bellek için varsayılan sınır yok?</h3><div class="why"><p>% 100 CPU bir program için normaldir, diğeri için arızadır; doğru sayı ancak ölçerek bulunur. Stack, pool ve mailbox'ta ise % 80 her projede dar demektir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden en dolu çekirdek ayrı?</h3><div class="why"><p>Sekiz çekirdekten biri tamamen doluysa toplam yalnızca % 12,5'tir. Kritik thread o çekirdeğe sabitlenmişse işini yetiştiremez, ama toplama bakan bunu göremez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden diskte yüzde değil byte?</h3><div class="why"><p>% 90 dolu bir diskte 200 GB da kalmış olabilir, 1,6 GB da. Asıl soru kaç saatlik yer kaldığıdır; byte sınırı disk değişse de anlamını korur.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden liste elle açılıyor?</h3><div class="why"><p>Kullanmayan program bedelini ödemesin diye. Açıldıktan sonra thread'ler kendilerini yazar; sonradan eklenen bir thread unutulmaz.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden stack ölçümü isteğe bağlı?</h3><div class="why"><p>Boyanan stack'in tamamı bellekte yer tutar ve her thread'in başlaması biraz uzar. <code>mlockall()</code> kullanan bir programda stack zaten tamamıyla bellektedir.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden <code>GetReading()</code> tür de istiyor?</h3><div class="why"><p>Bir ad birkaç şeyi anlatır: "motor"un CPU'su, stack'i ve mailbox'ı vardır.</p></div></div>
@@ -218,7 +243,8 @@ void Devices::RequestMeasurement(const MeasurementRequest& request)
 <pre class="hl">// Örnek: yavaş kalan bir component, mailbox'ı taşmadan önce fark edilir.
 //
 //   motor     komutları işler; burada bilerek yavaştır, mailbox'ı dolar
-//   monitor   thread'leri, pool'u ve motor'un mailbox'ını 100 ms'de bir ölçer (gerçekte 1 s yeter)
+//   monitor   thread'leri, pool'u ve motor'un mailbox'ını 100 ms'de bir ölçer (gerçekte 1 s yeter);
+//             çalıştığı klasörün diskinde kalan yere de bakar
 //   panel     monitor'ün uyarılarına abonedir, kendi thread'inde yazar
 #include &lt;rt/Macros.h&gt;
 #include &lt;rt/core/ActiveObject.hpp&gt;
@@ -247,6 +273,7 @@ struct Limits
     static constexpr double MailboxWarnPercent{50.0};
     static constexpr double MotorCpuPercent{60.0};
     static constexpr double MotorStackPercent{70.0};
+    static constexpr double DiskWarnFreeBytes{1024.0}; // gerçekte birkaç saatlik kayıt kadar yer
     static constexpr rt::Duration Period{100_ms};
     static constexpr rt::Duration WorkTime{100_ms};
     static constexpr rt::Duration LongestWait{10_s};
@@ -305,6 +332,14 @@ void PrintReading(const ResourceMonitor&amp; monitor, ResourceKind kind, rt::Str
     std::printf("%s %s: %s\n", GetKindName(kind).data(), name.data(), isBelow ? "sınırın altında" : "?");
 }
 
+void PrintFree(const ResourceMonitor&amp; monitor, ResourceKind kind, rt::StringView name)
+{
+    const rt::Result&lt;ResourceReading&gt; reading{monitor.GetReading(kind, name)};
+    const bool isAbove{reading.IsOk() &amp;&amp; reading-&gt;HasValue &amp;&amp;
+                       reading-&gt;Lowest &gt; reading-&gt;Limit}; // burada en düşüğü önemli
+    std::printf("%s %s: %s\n", GetKindName(kind).data(), name.data(), isAbove ? "yeterli" : "?");
+}
+
 rt::Status Run()
 {
     // İlk thread'den önce: liste açıkken başlayan her thread kendini yazar (Logger'ınki de).
@@ -333,6 +368,7 @@ rt::Status Run()
     RT_TRY(monitor.WatchComponent("motor", motor, {.WarnPercent = Limits::MailboxWarnPercent}));
     RT_TRY(monitor.SetThreadLimit("motor",
                                   {.CpuPercent = Limits::MotorCpuPercent, .StackPercent = Limits::MotorStackPercent}));
+    RT_TRY(monitor.WatchDisk("records", ".", {.WarnFreeBytes = Limits::DiskWarnFreeBytes}));
     RT_TRY(system.Start());
 
     for (int index = 0; index &lt; Limits::CommandCount; ++index)
@@ -344,6 +380,7 @@ rt::Status Run()
     PrintReading(monitor, ResourceKind::ThreadCpu, "motor");
     PrintReading(monitor, ResourceKind::ThreadStack, "motor");
     PrintReading(monitor, ResourceKind::Pool, "messages/64");
+    PrintFree(monitor, ResourceKind::DiskFree, "records");
     system.Stop();
     logger.RequestStop();
     logger.Join();
@@ -365,7 +402,8 @@ int main()
 mailbox motor: normale döndü
 thread cpu motor: sınırın altında
 thread stack motor: sınırın altında
-pool messages/64: sınırın altında</pre>
+pool messages/64: sınırın altında
+disk free records: yeterli</pre>
   <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>motor</code> monitor'den habersizdir: thread'i kendini listeye yazar, mailbox'ını <code>WatchComponent()</code> izletir. Monitor sisteme son eklenir, böylece ilk o durur.</span></div>
 </section>
 </main>
