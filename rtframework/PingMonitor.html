@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-01">
+<title>RtFramework · PingMonitor</title>
+<link rel="alternate" hreflang="en" href="en/PingMonitor.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.controls { flex-wrap: wrap }
+.controls label { flex: 1 1 200px; min-width: 0; font: 500 13px var(--mono) }
+.controls input { width: 100%; display: block; margin-top: 6px }
+.qrow { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 }
+.qrow button { width: 38px; height: 38px; border-radius: 9px; border: 1px solid var(--line); background: transparent; color: var(--ink); font: 600 14px var(--mono); cursor: pointer }
+.qrow button.no { border-style: dashed; color: var(--dim) }
+.qrow button.lost { box-shadow: inset 0 -5px 0 #d64045 }
+.qrow button.here { box-shadow: inset 0 -5px 0 #17a673 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>ext<span>::</span>PingMonitor<small>v0.1</small></a>
+  <a href="#why">Neden</a><a href="#use">Kullanım</a><a href="#how">Nasıl çalışır</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT</div>
+  <h1>Cihaz gitti mi,<br><span class="grad">geri mi geldi?</span></h1>
+  <p class="lead"><code>rt::ext::pingmonitor::PingMonitor</code> ağdaki cihazlara düzenli olarak ping atan bir Active Object'tir. Her yanıtı değil, yalnızca değişikliği bildirir: cihaz kayboldu, cihaz geri geldi.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="3">0</b><span>art arda yanıtsız soru: kayıp (ayarlanabilir)</span></div>
+    <div class="stat"><b data-count="1">0</b><span>yanıt: geri geldi</span></div>
+    <div class="stat"><b data-count="1">0</b><span>thread, bütün cihazlar için</span></div>
+    <div class="stat"><b data-count="0">0</b><span><code>StartUp()</code>'tan sonra heap kullanımı</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtExt/PingMonitor/</code>, CMake: <code>Rt::Ext::PingMonitor</code>. İsteğe bağlıdır: bağlanmayan programda hiçbir maliyeti yoktur. Tek bir soru için <a href="Ping.html">Ping</a> yeter.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Hangi sorunu çözüyor?</h2>
+  <p class="sub">Ağda tek bir paket kaybolabilir. İlk yanıtsız soruda alarm veren kod yanlış alarm üretir; her sonucu loga yazan kod da asıl olayı satırların arasında kaybeder.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ elle yazılmış döngü</span><span>log</span></div>
+<pre>12:04:07 INFO  controller: ok 0.3 ms
+12:04:08 ERROR controller: timeout
+12:04:09 INFO  controller: ok 0.4 ms
+12:04:10 INFO  controller: ok 0.3 ms
+...
+(gerçekten gitti mi, tek paket mi kayboldu?)</pre></div>
+    <div class="good"><div class="codehead"><span>✓ PingMonitor</span><span>log</span></div>
+<pre>12:00:01 INFO    controller (192.168.1.10): answers
+12:31:45 WARNING controller (192.168.1.10): lost (timed out)
+12:32:10 INFO    controller (192.168.1.10): back after 25s</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · KULLANIM</div>
+  <h2>En sık yapılan işler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Kurulum</button><button>Abone olmak</button><button>Durumu sormak</button><button>Yavaş bağlantı</button><button>Listener</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/pingmonitor/PingMonitor.h&gt;
+
+static PingMonitor monitor{{.Period = 1_s, .Timeout = 200_ms, .LostAfterCount = 3}};
+RT_TRY(monitor.StartUp({.Thread = {.Name = "ping", .Priority = rt::os::ThreadPriority::Normal()},
+                        .MailboxCapacity = 1,
+                        .UrgentMailboxCapacity = 1,
+                        .TimerCapacity = 1,           // soru timer'ı
+                        .PendingRequestCapacity = 0}, pool));
+
+RT_TRY(monitor.AddDevice("controller", controllerAddress));   // StartUp() ile Start() arasında
+RT_TRY(monitor.AddDevice("camera", cameraAddress));
+RT_TRY(monitor.Start());</pre></div>
+    <div class="tab">
+<pre class="hl">class Panel final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;DeviceChange&gt;&gt;
+{
+    void OnMessage(const DeviceChange&amp; change) override       // Panel'in kendi thread'inde
+    {
+        SetLamp(change.Name.GetView(), change.State == DeviceState::Reachable);
+        if (change.Cause.HasFailedWith(rt::ErrKind::IoError))
+        {
+            ShowText("ağ bağlantısı yok");                 // cihaz değil, bizim taraf
+        }
+    }
+};
+
+monitor.Changes.Subscribe(panel);                             // monitor.Start()'tan önce</pre></div>
+    <div class="tab">
+<pre class="hl">// her thread'den; ağdan yanıt beklemez
+const rt::Result&lt;DeviceReading&gt; reading{monitor.GetReading("controller")};
+if (reading.IsOk())
+{
+    reading-&gt;State;              // Unknown, Reachable, Lost
+    reading-&gt;LastAnswerTime;     // son yanıtın süresi
+    reading-&gt;AnswerTimes;        // en kısa, en uzun, ortalama
+    reading-&gt;AskedCount;
+    reading-&gt;UnansweredCount;    // State Reachable iken de artar: zayıflayan bağlantı
+}
+
+RT_LOG_INFO(*reading);           // controller (192.168.1.10): reachable, 99 of 100 answered, ...</pre></div>
+    <div class="tab">
+<pre class="hl">// uydu ya da radyo bağlantısı: yalnızca bu cihaz için farklı
+RT_TRY(monitor.AddDevice("remote", remoteAddress, {.Timeout = 2_s, .LostAfterCount = 5}));</pre></div>
+    <div class="tab">
+<pre class="hl">// monitor'ün thread'inde çalışır: hemen dönmeli
+class Lamp final : public IDeviceListener
+{
+    void OnDeviceChanged(const DeviceChange&amp; change) override { SetLamp(change.State == DeviceState::Reachable); }
+};
+
+Lamp lamp;
+const std::array&lt;IDeviceListener*, 1&gt; listeners{&amp;lamp};
+PingMonitor monitor{{.Listeners = listeners}};</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · İÇ YAPI</div>
+  <h2>Ne zaman kayıp, ne zaman geri gelmiş sayılır?</h2>
+  <p class="sub">Her kutu saniyede bir sorulan bir sorudur. Kutuya basıp yanıtı var ya da yok yap; monitor'ün loga ne yazdığını gör.</p>
+  <div class="card try">
+    <p class="cap"><b>DENE</b></p>
+    <div class="controls">
+      <label>LostAfterCount: <b id="pNv"></b><input id="pN" type="range" min="1" max="6" step="1" value="3"></label>
+    </div>
+    <div id="pQ" class="qrow"></div>
+    <div id="pOut"></div>
+  </div>
+  <div class="steps" style="margin-top:22px">
+    <div class="step"><div><h3>Cihazlar sırayla sorulur</h3><p class="sub" style="margin:0">Her cihaza <code>Period</code> içinde bir soru gider; sorular bu süreye eşit yayılır. 10 cihaz ve 1 saniyede, 100 ms'de bir soru.</p></div></div>
+    <div class="step"><div><h3>Sessiz cihaz turu uzatır</h3><p class="sub" style="margin:0">Yanıt vermeyen cihaz <code>Timeout</code> kadar bekletir. 10 cihazın hepsi 200 ms susarsa bir tur 2 saniye sürer; sorular ara vermeden devam eder, üst üste birikmez.</p></div></div>
+    <div class="step"><div><h3>İlk kesin sonuç da bildirilir</h3><p class="sub" style="margin:0">Cihaz <code>Unknown</code> ile başlar. Açılışta kapalı olan cihaz da böylece duyulur: <code>no answer</code>.</p></div></div>
+    <div class="step"><div><h3>Neden de yazılır</h3><p class="sub" style="margin:0"><code>Timeout</code>: cihaz sustu. <code>IoError</code>: bu makineden o adrese yol yok (kablo çıkmış, route yok). İkisi de yanıtsız sayılır.</p></div></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · KURALLAR</div>
+  <h2>Uyulması gerekenler</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Programın ping izni olmalı</h3><p class="sub" style="margin:0">Yoksa <code>StartUp()</code> <code>PermissionDenied</code> döner. Linux'ta ne gerektiği <a href="Ping.html">Ping</a> sayfasındadır.</p></div></div>
+    <div class="step"><div><h3>Yanıt, programın çalıştığını göstermez</h3><p class="sub" style="margin:0">Yanıtı karşı makinenin işletim sistemi verir. Programın kendisini, onunla konuştuğun bağlantı gösterir.</p></div></div>
+    <div class="step"><div><h3>Cihazları <code>Start()</code>'tan önce ekle</h3><p class="sub" style="margin:0">Liste çalışırken değişmez. Abonelikler de <code>Start()</code>'tan önce yapılır.</p></div></div>
+    <div class="step"><div><h3>Watchdog ile izliyorsan sınırı <code>Timeout</code>'tan uzun seç</h3><p class="sub" style="margin:0">Monitor bir yanıtı beklerken <a href="Watchdog.html">Watchdog</a>'a cevap veremez. En uzun cihaz <code>Timeout</code>'una pay ekle.</p></div></div>
+    <div class="step"><div><h3><code>LostAfterCount</code> 1 yanlış alarm verir</h3><p class="sub" style="margin:0">Daha hızlı fark etmek için önce <code>Period</code>'u kısalt.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · GERÇEK ZAMAN</div>
+  <h2>Hangi çağrı RT thread'de güvenli?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Not</th></tr></thead>
+    <tbody>
+      <tr><td><code>GetReading()</code></td><td class="yes">✓</td><td>Kısa bir mutex ve bir kopya; ağ beklenirken mutex tutulmaz.</td></tr>
+      <tr><td><code>GetReadings()</code></td><td class="yes">✓</td><td>Aynısı; cihaz sayısı kadar kopya.</td></tr>
+      <tr><td><code>Changes</code> aboneliği</td><td class="yes">✓</td><td>Message abonenin thread'ine gelir.</td></tr>
+      <tr><td>Monitor'ün thread'i</td><td class="no">✗</td><td>Her soruda en çok <code>Timeout</code> kadar bekler: normal öncelikli bir I/O thread'i.</td></tr>
+      <tr><td><code>AddDevice()</code></td><td class="no">✗</td><td>Yalnızca <code>StartUp()</code> ile <code>Start()</code> arasında.</td></tr>
+      <tr><td><code>RequestStop()</code> + <code>Join()</code></td><td class="no">✗</td><td>Süren soruyu bekler: en çok bir <code>Timeout</code>.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <p class="sub">Kısa gerekçeler: neden böyle, neden başka türlü değil.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Kaybolmak için üç, geri gelmek için neden bir?</h3><div class="why"><p>Yanıtsızlık belirsizdir: paket kaybolmuş olabilir. Gelen bir yanıt ise cihaza ulaşıldığının kanıtıdır; ikincisini beklemek yalnızca geciktirir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden bütün cihazlara aynı anda sorulmuyor?</h3><div class="why"><p>Birkaç saniyede fark etmek yettiğinde tek tek sormak çok daha basittir ve her platformda aynı çalışır. Çok sayıda sessiz cihazda tur uzar; bu kadar çok cihaz için <code>Timeout</code>'u kısalt ya da listeyi iki monitor'e böl.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden her cihazın kendi <code>Period</code>'u yok?</h3><div class="why"><p>Cihazlar sırayla sorulur; farklı periyotlar sırayı ve en kötü gecikmeyi hesaplanamaz hale getirirdi. Gerçekten farklı bir hız gerekiyorsa ikinci bir monitor kur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Yavaşlayan bağlantı için neden uyarı yok?</h3><div class="why"><p>Doğru sınır ağdan ağa değişir ve ölçüm ister. Sayılar hazırdır: <code>AnswerTimes</code> ve <code>UnansweredCount</code>.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Baştan sona bir örnek</h2>
+  <p class="sub">İki cihazdan biri yanıt verir, öteki hiç vermez; panel ikisini de öğrenir.</p>
+  <div class="codehead"><span>PingMonitorExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Örnek: ağdaki cihazlar izlenir; yanıt veren ve kaybolan cihaz bir panelde görünür.
+//
+//   monitor   iki cihaza 100 ms'de bir ping atar (gerçekte 1 s yeter)
+//   panel     monitor'ün bildirimlerine abonedir, kendi thread'inde yazar
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/System.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/pingmonitor/PingMonitor.h&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::pingmonitor;
+
+struct Limits
+{
+    static constexpr std::size_t ComponentCount{2};
+    static constexpr std::size_t DeviceCount{2};
+    static constexpr rt::Duration Period{100_ms};
+    static constexpr rt::Duration Timeout{50_ms};
+    static constexpr rt::Duration LongestWait{10_s};
+    static constexpr int NoPermission{77};
+};
+
+class Panel final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;DeviceChange&gt;&gt;
+{
+public:
+    [[nodiscard]] bool WaitForChange() { return hasChanged.TryTakeFor(Limits::LongestWait); }
+
+private:
+    [[nodiscard]] virtual rt::Status OnInit() override { return hasChanged.StartUp(0, Limits::DeviceCount); }
+
+    virtual void OnMessage(const DeviceChange&amp; change) override
+    {
+        std::printf("panel: %s %s\n", change.Name.GetCString(),
+                    change.State == DeviceState::Reachable ? "yanıt veriyor" : "kayıp");
+        hasChanged.Give();
+    }
+
+    rt::os::Semaphore hasChanged;
+};
+
+rt::core::ActiveObjectSettings MakeSettings(rt::StringView name, std::size_t timerCapacity)
+{
+    return {.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+            .MailboxCapacity = 8,
+            .UrgentMailboxCapacity = 1,
+            .TimerCapacity = timerCapacity,
+            .PendingRequestCapacity = 0};
+}
+
+void PrintReading(const PingMonitor&amp; monitor, rt::StringView name)
+{
+    const rt::Result&lt;DeviceReading&gt; reading{monitor.GetReading(name)};
+    if (reading.IsOk())
+    {
+        std::printf("%s: %s, %s\n", name.data(), GetStateName(reading-&gt;State).data(),
+                    reading-&gt;UnansweredCount == 0 ? "kayıp paket yok" : "yanıtsız soru var");
+    }
+}
+
+rt::Status Run()
+{
+    // Bildirimler ve kapanıştaki özet log'a da gider. Bu örnekte adapter yok: satırlar hiçbir yere gitmez.
+    static rt::core::Logger logger;
+    RT_TRY(logger.StartUp(rt::core::LoggerSettings{}));
+
+    static rt::core::MessagePool pool;
+    RT_TRY(pool.StartUp({16, 0, 0, 0}));
+    static Panel panel;
+    static PingMonitor monitor{{.Period = Limits::Period, .Timeout = Limits::Timeout}};
+
+    static rt::core::System&lt;Limits::ComponentCount&gt; system;
+    system.Add(panel, MakeSettings("panel", 0));
+    system.Add(monitor, MakeSettings("monitor", 1)); // bir timer
+    RT_TRY(system.StartUp(pool));                    // ping izni yoksa burada PermissionDenied
+
+    monitor.Changes.Subscribe(panel);
+    // Gerçek sistemde adresler konfigürasyondan gelir. İlki bu makinenin kendisi; ikincisi hiçbir cihaza
+    // verilemeyen, ayrılmış bir adres.
+    RT_TRY(monitor.AddDevice("controller", rt::os::Ipv4Address::Loopback()));
+    RT_TRY(monitor.AddDevice("camera", rt::os::Ipv4Address{240, 0, 0, 1}, {.LostAfterCount = 2}));
+    RT_TRY(logger.Start());
+    RT_TRY(system.Start());
+
+    const bool hasBoth{panel.WaitForChange() &amp;&amp; panel.WaitForChange()};
+    PrintReading(monitor, "controller");
+    PrintReading(monitor, "camera");
+    system.Stop();
+    logger.RequestStop();
+    logger.Join();
+    return hasBoth ? rt::Ok() : rt::Status{rt::ErrKind::Timeout};
+}
+
+int main()
+{
+    const rt::Status status{Run()};
+    if (status.HasFailedWith(rt::ErrKind::PermissionDenied))
+    {
+        std::printf("bu programın ping atma izni yok\n");
+        return Limits::NoPermission;
+    }
+    if (status.HasFailed())
+    {
+        std::printf("hata: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>panel: controller yanıt veriyor
+panel: camera kayıp
+controller: reachable, kayıp paket yok
+camera: lost, yanıtsız soru var</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> Panel'in monitor'den haberi yoktur; yalnızca <code>DeviceChange</code> message'ını işler. Kim kimi duyacak, sistemi kuran kodda yazar.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · RtExt · kod: <code>Src/RtExt/PingMonitor/</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+"use strict";
+// Model: DeviceTable::Note() ile aynı hesap.
+(function () {
+  const el = function (id) { return document.getElementById(id); };
+  const answers = [1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 1];
+  function row(second, text, bad) { return '<div class="orow"><span>' + second + " s</span><b" + (bad ? ' style="color:var(--bad,#c0392b)"' : "") + ">" + text + "</b></div>"; }
+  function render() {
+    const limit = Number(el("pN").value);
+    el("pNv").textContent = limit;
+    let state = "unknown", silent = 0, since = 0, html = "", boxes = "";
+    answers.forEach(function (hasAnswer, second) {
+      silent = hasAnswer ? 0 : Math.min(silent + 1, limit);
+      const next = hasAnswer ? "here" : (silent === limit ? "lost" : state);
+      if (next !== state) {
+        const text = next === "lost" ? "WARNING controller: " + (state === "unknown" ? "no answer" : "lost") + " (timed out)"
+          : "INFO controller: " + (state === "lost" ? "back after " + (second - since) + "s" : "answers");
+        html += row(second, text, next === "lost");
+        state = next; since = second;
+      }
+      const says = hasAnswer ? "yanıt var" : "yanıt yok";
+      boxes += '<button type="button" data-i="' + second + '" class="' + (hasAnswer ? "" : "no ") + state + '" aria-label="' + second + " s: " + says + '">' + (hasAnswer ? "✓" : "–") + "</button>";
+    });
+    el("pQ").innerHTML = boxes;
+    el("pOut").innerHTML = html || row(0, "henüz bildirilecek bir şey yok");
+  }
+  el("pQ").addEventListener("click", function (event) {
+    const button = event.target.closest("button");
+    if (!button) { return; }
+    const index = Number(button.dataset.i);
+    answers[index] = answers[index] ? 0 : 1;
+    render();
+    el("pQ").children[index].focus();
+  });
+  el("pN").oninput = render;
+  render();
+})();
+</script>
+</body>
+</html>
