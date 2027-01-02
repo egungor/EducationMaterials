@@ -8,7 +8,7 @@
   "use strict";
   var FOLDER = document.currentScript.src.replace(/[^/]*$/, "");
   var VERSION = "1c78a20512";
-  var SOURCE = "0.1.0 · 399e223"; // the framework's version and commit these pages were made from
+  var SOURCE = "0.1.0 · 993096f"; // the framework's version and commit these pages were made from
   var language = document.documentElement.lang === "en" ? "en" : "tr";
   var ROOT = FOLDER + "../" + (language === "en" ? "en/" : "");
   var PAGE_SIZE = 40;
