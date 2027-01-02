@@ -108,6 +108,7 @@
     // Guide and example applications
     RecordManagerGuide: ["file", '<path d="M4 4h6c1.2 0 2 .8 2 2v14c0-1.2-.8-2-2-2H4zM20 4h-6c-1.2 0-2 .8-2 2v14c0-1.2.8-2 2-2h6z"/>'],
     StandardAlgorithms: ["file", '<path d="M4 20v-5M8 20v-8M12 20V9M16 20V6M20 20V3"/><path d="M4 11 15 2M11 2h4v4"/>'],
+    GettingStarted: ["dom", '<path d="M5 21V4M5 4h12l-3 4 3 4H5"/>'],
     MessagingGuide: ["dom", '<path d="M12 21v-7M12 14L5 7M12 14l7-7M5 12V7h5M14 7h5v5"/>'],
     AppThermostat: ["wire", '<path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0zM12 9v8M17 6h3M17 10h3"/>'],
     AppRecorder: ["wire", '<path d="M3 5h7v14H3zM14 5h7v14h-7zM10 12h4"/><circle cx="17.5" cy="12" r="1.5"/>'],

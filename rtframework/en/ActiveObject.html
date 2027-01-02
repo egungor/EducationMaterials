@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.2" data-date="2027-01-01">
+<meta name="doc-version" content="1.3" data-date="2027-01-02">
 <title>RtFramework · ActiveObject</title>
 <link rel="alternate" hreflang="tr" href="../ActiveObject.html">
 <link rel="stylesheet" href="../Assets/RtDoc.css">
@@ -42,7 +42,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
 <main>
 <section class="hero" id="top">
   <div class="eyebrow">RTFRAMEWORK · RTCORE · ACTIVEOBJECT</div>
-  <h1>A component with a thread of its own:<br><span class="grad">messages arrive, are handled in order, no locks</span></h1>
+  <h1>A component with a thread of its own:<br><span class="grad">messages arrive, are handled in order, no lock for its own state</span></h1>
   <p class="lead"><code>rt::core::ActiveObject</code> is the skeleton of a component with a thread: one thread, one mailbox and an <code>OnMessage(const T&amp;)</code> for every type of message it handles. Other threads call the public functions of the component; those functions only <code>Post</code> a message and return at once.</p>
   <div class="stats">
     <div class="stat"><b data-count="1">0</b><span>thread + 1 mailbox</span></div><div class="stat"><b data-count="2">0</b><span>levels: urgent, normal</span></div><div class="stat"><b data-count="0">0</b><span>heap: run phase</span></div><div class="stat"><b data-count="0">0</b><span>locks: inside the component</span></div>
@@ -173,7 +173,8 @@ RT_TRY(system.Start());                   // the threads run
 ...
 system.Stop();                            // in reverse order, one by one: panel, motor, logger
 
-// If one of them fails: system.GetFailedName() tells which one.</pre></div>
+// If one of them fails: system.GetFailedName() tells which one. When Start() fails, the running ones are
+// stopped, and none accepts a Post() any more, also those that never started.</pre></div>
   </div>
 </section>
 
@@ -200,7 +201,7 @@ system.Stop();                            // in reverse order, one by one: panel
       <tr><td><code>OnMessage(const T&amp;)</code></td><td>The component's own thread</td><td>One at a time: urgent, timers that are due, then one normal message</td></tr>
       <tr><td>A public function (<code>motor.SetSpeed()</code>)</td><td>The caller's</td><td>Returns at once</td></tr>
       </tbody></table></div>
-  <div class="flow"><div><b>StartUp(settings, pool)</b>The mailbox and the timer list are allocated, <code>OnInit()</code> runs. There is no thread; a <code>Post()</code> is accepted and waits.</div><div><b>Start()</b>The thread is created: <code>OnStart()</code>, then the loop.</div><div><b>RequestStop()</b>A new <code>Post()</code> is refused, timers do not run; what is in the queues is handled.</div><div><b>Join()</b><code>OnStop()</code> has run, the thread has ended. A component lives once.</div></div>
+  <div class="flow"><div><b>StartUp(settings, pool)</b>The mailbox and the timer list are allocated, <code>OnInit()</code> runs. There is no thread; a <code>Post()</code> is accepted and waits.</div><div><b>Start()</b>The thread is created: <code>OnStart()</code>, then the loop.</div><div><b>RequestStop()</b>A new <code>Post()</code> is refused; no further timer or reply timeout is handled, also none that is due in the same turn. A handler that has begun is finished, what is in the queues is handled.</div><div><b>Join()</b><code>OnStop()</code> has run, the thread has ended. A component lives once.</div></div>
   <div class="note" style="margin-top:16px"><b>ℹ</b><span><b>Timers.</b> There is no separate timer thread: the loop waits "until a message comes or until the nearest timer". The message of a timer is built once, when the timer is started; when it is due it needs neither a block from the pool nor a place in the mailbox, so a tick cannot be lost. A periodic timer stays on the grid of its first tick (no drift); if the component is late by more than a period, the missed ticks are not run one after the other but skipped, and counted by <code>GetTimerOverrunCount()</code>.</span></div>
 </section>
 
@@ -226,7 +227,7 @@ system.Stop();                            // in reverse order, one by one: panel
   <div class="card" style="overflow:auto"><table class="tbl">
     <thead><tr><th>Operation</th><th>RT-safe</th><th>Why</th></tr></thead>
     <tbody>
-      <tr><td><code>Post()</code>, <code>PostUrgent()</code></td><td class="yes">✓</td><td>Does not wait, uses no heap. The pool is lock-free; the mutex of the mailbox is held for a few instructions and has priority inheritance.</td></tr>
+      <tr><td><code>Post()</code>, <code>PostUrgent()</code></td><td class="yes">✓</td><td>Does not wait for room when the queue is full, it returns <code>Busy</code>; uses no heap, the pool is lock-free. The <a href="Mutex.html">mutex</a> of the mailbox is held for a few instructions: a short wait is possible when another thread has it. On POSIX priority inheritance limits that wait; Windows has no priority inheritance.</td></tr>
       <tr><td><code>OnMessage()</code> dispatch</td><td class="yes">✓</td><td>A call through a function pointer; no <code>switch</code> and no search.</td></tr>
       <tr><td>Start / cancel / restart a timer</td><td class="yes">✓</td><td>Walks through a list of fixed size (as many steps as the capacity); no heap.</td></tr>
       <tr><td><code>RequestStop()</code>, <code>GetCounters()</code></td><td class="yes">✓</td><td>Does not wait.</td></tr>

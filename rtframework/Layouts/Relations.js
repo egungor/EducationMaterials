@@ -95,5 +95,6 @@ window.RtIliski = {
   Watchdog: { baslik: "rt/ext/watchdog/Watchdog.h", kullanir: ["ActiveObject", "Duration", "FixedString", "Logger", "MessagePool", "MonotonicClock", "Mutex", "Owned", "Semaphore", "Span", "TextBuilder", "ThisThread", "Thread"] },
   Ping: { baslik: "rt/os/Ping.h", kullanir: ["Duration", "Ipv4Address", "MonotonicClock"] },
   PingMonitor: { baslik: "rt/ext/pingmonitor/PingMonitor.h", kullanir: ["ActiveObject", "Duration", "FixedString", "Ipv4Address", "Logger", "MonotonicClock", "Mutex", "Ping", "Span", "TextBuilder", "TimeStatistics", "Topic"] },
-  MessagingGuide: { baslik: "", kullanir: ["ActiveObject", "Duration", "LatestValue", "MessagePool", "MessageQueue", "ReplyTo", "Semaphore", "SpscQueue", "Thread", "Topic"] }
+  MessagingGuide: { baslik: "", kullanir: ["ActiveObject", "Duration", "LatestValue", "MessagePool", "MessageQueue", "ReplyTo", "Semaphore", "SpscQueue", "Thread", "Topic"] },
+  GettingStarted: { baslik: "", kullanir: ["ActiveObject", "Duration", "MessagePool", "Semaphore", "Thread"] }
 };

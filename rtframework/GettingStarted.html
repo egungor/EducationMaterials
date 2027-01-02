@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Başlarken</title>
+<link rel="alternate" hreflang="en" href="en/GettingStarted.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere }
+.stage { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 4px 0 14px }
+@media (max-width: 800px) { .stage { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+.node { border: 1px solid var(--line); background: var(--inset); border-radius: 12px; padding: 12px; min-height: 92px; transition: .2s }
+.node b { display: block; color: var(--strong); font: 700 13.5px var(--mono); margin-bottom: 4px } .node span { color: var(--muted); font-size: 13.5px }
+.node.on { border-color: var(--ok); background: var(--ok-bg) } .node.off { opacity: .45 }
+.told { border-left: 4px solid var(--ok); padding: 2px 0 2px 14px; min-height: 98px }
+.told h3 { margin: 0 0 6px; overflow-wrap: anywhere }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px }
+.fields label { display: block; font-size: 13.5px; color: var(--muted) }
+.fields input { display: block; width: 100%; box-sizing: border-box; margin-top: 5px; padding: 9px 11px; font: 15px var(--mono); color: var(--ink); background: var(--inset); border: 1px solid var(--line); border-radius: 9px }
+.total { font: 700 20px/1.4 var(--mono); color: var(--ok); margin: 16px 0 4px; overflow-wrap: anywhere }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>başlarken<small>rehber</small></a>
+  <a href="#setup">Kur</a><a href="#write">Yaz</a><a href="#run">Çalıştır</a><a href="#inside">Ne oldu</a><a href="#try">Dene</a><a href="#numbers">Sayılar</a><a href="#trouble">Sorunlar</a><a href="#next">Sonra</a><a href="#example">Program</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · REHBER · İLK ADIM</div>
+  <h1>Boş klasörden<br><span class="grad">çalışan ilk programa</span></h1>
+  <p class="lead">Bu rehber RtFramework'ü hiç kullanmamış biri içindir. Projene ekler, iki component'li küçük bir program yazar, çalıştırır ve içeride ne olduğunu adım adım gösterir. C++ bilmek yeter.</p>
+  <div class="grid g3">
+    <div class="card"><h3>Ne yapacağız?</h3><p class="sub" style="margin:0">Bir <b>Sensor</b> 20 ms'de bir sıcaklık ölçer. Bir <b>Cooler</b> 70 derecenin üstünde fan'ı açar. Her birinin kendi thread'i vardır.</p></div>
+    <div class="card"><h3>Ne öğreneceksin?</h3><p class="sub" style="margin:0">Component, message, timer, başlatma ve durdurma, hata kontrolü. Bir programın iskeleti bunlardır.</p></div>
+    <div class="card"><h3>Mutex nerede?</h3><p class="sub" style="margin:0">Programda yok. Thread'ler aynı değişkene dokunmaz, birbirine <b>message</b> gönderir.</p></div>
+  </div>
+</section>
+
+<section id="setup">
+  <div class="eyebrow">01 · KUR</div>
+  <h2>Projene ekle</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Gereken</th><th>Linux</th><th>Windows</th></tr></thead>
+    <tbody>
+      <tr><td>C++23 derleyicisi</td><td>GCC 13 ya da yenisi; Clang da olur</td><td>Visual Studio 2022, "Desktop development with C++"</td></tr>
+      <tr><td>CMake</td><td>3.21 ya da yenisi</td><td>3.21 ya da yenisi; Visual Studio ile gelir</td></tr>
+      <tr><td>İnternet</td><td colspan="2">Derlerken gerekmez: framework dışarıdan paket indirmez.</td></tr>
+    </tbody></table></div>
+  <p class="sub" style="margin-top:22px">RtFramework'ü projenin içine bir klasör olarak koy (kopya ya da git submodule). Yanına iki dosya gelir:</p>
+<pre>FirstApp/
+  CMakeLists.txt
+  Main.cpp
+  RtFramework/        framework'ün kendisi: içinde Src/ var</pre>
+  <div class="codehead" style="margin-top:18px"><span>CMakeLists.txt</span></div>
+<pre>cmake_minimum_required(VERSION 3.21)
+project(FirstApp LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+set(RT_BUILD_TESTS OFF CACHE BOOL "" FORCE)                    # framework'ün kendi testleri bu projede derlenmez
+add_subdirectory(RtFramework/Src RtFramework EXCLUDE_FROM_ALL) # yalnızca kullandığın modüller derlenir
+
+add_executable(FirstApp Main.cpp)
+target_link_libraries(FirstApp PRIVATE Rt::Core)               # RtOs ve RtBase kendiliğinden gelir
+rt_log_unit(FirstApp "FirstApp")                               # log satırlarında görünecek ad</pre>
+  <div class="note"><b>ℹ</b><span><b>Hangi target?</b> <code>Rt::Core</code> component'ler, message'lar ve Logger içindir. Yalnızca veri yapıları gerekiyorsa <code>Rt::Base</code>, thread ve mutex gibi işletim sistemi araçları için <code>Rt::Os</code> yeter. Eklentilerin her birinin kendi target'ı vardır.</span></div>
+</section>
+
+<section id="write">
+  <div class="eyebrow">02 · YAZ</div>
+  <h2>Programı parça parça yaz</h2>
+  <p class="sub">Tam program sayfanın sonundadır; <code>Main.cpp</code> olarak kopyalayabilirsin. Burada her parçanın ne işe yaradığına bakıyoruz.</p>
+  <div class="card tabs">
+    <div class="seg"><button class="on">1 · Message</button><button>2 · Cooler</button><button>3 · Sensor</button><button>4 · Ayarlar</button><button>5 · Başlat, durdur</button></div>
+    <div class="tab on">
+<pre class="hl">struct TemperatureMeasured
+{
+    int Celsius{0};
+};
+struct SampleTick
+{
+};</pre>
+      <p class="sub" style="margin:14px 0 0">Message sade bir struct'tır: taban sınıf, kayıt ya da numara yok. İçi boş da olabilir; <code>SampleTick</code> yalnızca "zamanı geldi" der.</p>
+    </div>
+    <div class="tab">
+<pre class="hl">class Cooler final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;TemperatureMeasured&gt;&gt;
+{
+public:
+    rt::Status Report(int celsius) { return Post(TemperatureMeasured{.Celsius = celsius}); }
+
+private:
+    virtual void OnMessage(const TemperatureMeasured&amp; message) override;
+
+    bool isFanOn{false};
+};</pre>
+      <p class="sub" style="margin:14px 0 0"><code>Handles&lt;...&gt;</code> component'in aldığı message'ların listesidir. Listedeki her tip için bir <code>OnMessage()</code> yazmazsan program derlenmez. <code>Report()</code>'u başka thread'ler çağırır: message'ı bırakır ve hemen döner. <code>OnMessage()</code> ise hep Cooler'ın thread'inde, tek tek çalışır. <code>isFanOn</code> bu yüzden lock istemez.</p>
+    </div>
+    <div class="tab">
+<pre class="hl">virtual void OnStart() override
+{
+    if (!StartPeriodicTimer(20_ms, SampleTick{}).IsValid()) { /* TimerCapacity yetmedi */ }
+}
+
+virtual void OnMessage(const SampleTick&amp;) override
+{
+    const rt::Status reported{cooler.Report(Measurements[next])};
+    if (!reported.IsOk()) { /* Busy: Cooler'ın mailbox'ı dolu */ }
+}</pre>
+      <p class="sub" style="margin:14px 0 0"><code>OnStart()</code> thread başlayınca bir kez çalışır. Timer da bir message'dır: 20 ms'de bir <code>OnMessage(const SampleTick&amp;)</code> gelir. Döngü ya da <code>sleep</code> yazmazsın. <code>Report()</code>'un sonucu kontrol edilir: dolu bir mailbox göndereni bekletmez, <code>Busy</code> döner.</p>
+    </div>
+    <div class="tab">
+<pre class="hl">rt::core::ActiveObjectSettings{
+    .Thread = {.Name = "sensor", .Priority = rt::os::ThreadPriority::Normal()},
+    .MailboxCapacity = 8,       // bekleyebilecek en çok message
+    .UrgentMailboxCapacity = 2, // öne geçen message'lar için
+    .TimerCapacity = 1,         // aynı anda çalışan en çok timer
+    .PendingRequestCapacity = 0 // cevap beklenen en çok soru
+};</pre>
+      <p class="sub" style="margin:14px 0 0">Bütün boyutlar baştan verilir ve bellek başlangıçta bir kez ayrılır. Program çalışırken heap kullanılmaz; bu yüzden "bellek bitti" sürprizi saatler sonra gelmez. Sayıları nasıl seçeceğin <a href="#numbers">aşağıda</a>.</p>
+    </div>
+    <div class="tab">
+<pre class="hl">rt::core::MessagePool pool;              // component'lerden önce tanımlanır
+RT_TRY(pool.StartUp({32, 0, 0, 0}));     // 64 byte'lık 32 block; büyük message yok
+
+rt::core::System&lt;2&gt; system;
+system.Add(cooler, GetSettings("cooler", 0)); // önce alan
+system.Add(sensor, GetSettings("sensor", 1));
+RT_TRY(system.StartUp(pool));            // bellek ayrılır, thread yok
+RT_TRY(system.Start());                  // thread'ler çalışır
+// ...
+system.Stop();                           // ters sırada: sensor, sonra cooler</pre>
+      <p class="sub" style="margin:14px 0 0"><code>RT_TRY</code>: çağrı başarısızsa fonksiyondan o hatayla döner. Exception yoktur. <code>System</code> component'leri ekleme sırasıyla başlatır, ters sırayla durdurur: Sensor sustuktan sonra Cooler elindekileri bitirir.</p>
+    </div>
+  </div>
+</section>
+
+<section id="run">
+  <div class="eyebrow">03 · ÇALIŞTIR</div>
+  <h2>Derle ve çalıştır</h2>
+  <div class="grid g2">
+    <div class="card"><h3>Linux</h3>
+<pre>cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build --parallel
+./build/FirstApp</pre></div>
+    <div class="card"><h3>Windows</h3><p class="sub" style="margin:0 0 10px">"x64 Native Tools Command Prompt for VS 2022" penceresinde:</p>
+<pre>cmake -S . -B build
+cmake --build build --config Debug
+build\Debug\FirstApp.exe</pre></div>
+  </div>
+  <p class="sub" style="margin-top:22px">Şunu görmelisin:</p>
+<pre>[cooler] 65 derece
+[cooler] 69 derece
+[cooler] 74 derece
+[cooler] fan açıldı
+[cooler] 78 derece
+[cooler] 66 derece
+[cooler] fan kapandı
+[main] bitti: evet, reddedilen message: 0</pre>
+  <div class="tip"><b>✓</b><span><b>Çalıştıysa kurulum tamamdır.</b> Son satır önemli: <code>evet</code> bütün ölçümlerin yapıldığını, <code>0</code> hiçbir message'ın reddedilmediğini söyler.</span></div>
+</section>
+
+<section id="inside">
+  <div class="eyebrow">04 · NE OLDU</div>
+  <h2>Program çalışırken içeride</h2>
+  <p class="sub">Adımları tek tek ilerlet. Yanan kutu o an iş yapandır.</p>
+  <div class="card">
+    <div class="stage">
+      <div class="node" id="nMain"><b>main</b><span>başlatır, bekler, durdurur</span></div>
+      <div class="node" id="nSensor"><b>sensor thread</b><span>timer ve ölçüm</span></div>
+      <div class="node" id="nBox"><b>cooler mailbox</b><span id="boxText"></span></div>
+      <div class="node" id="nCooler"><b>cooler thread</b><span id="fanText"></span></div>
+    </div>
+    <div class="told" aria-live="polite"><h3 id="stepTitle"></h3><p class="sub" style="margin:0" id="stepText"></p></div>
+    <div style="display:flex; gap:8px; margin-top:14px"><button class="btn" id="stepBack">Geri</button><button class="btn pri" id="stepNext">İleri</button></div>
+  </div>
+</section>
+
+<section id="try">
+  <div class="eyebrow">05 · DENE</div>
+  <h2>Bir şeyi bilerek boz</h2>
+  <p class="sub">En hızlı öğrenme yolu budur. Her satırı ayrı dene, sonra geri al.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Değişiklik</th><th>Ne olur?</th><th>Neyi gösterir?</th></tr></thead>
+    <tbody>
+      <tr><td>Cooler'ın listesinde <code>TemperatureMeasured</code> yerine <code>SampleTick</code> yaz</td><td>Derlenmez: <code>OnMessage</code> için "does not override", <code>Post</code> için "no matching function"</td><td>Kimsenin işlemediği bir message gönderilemez.</td></tr>
+      <tr><td>Sensor'un <code>TimerCapacity</code>'sini 0 yap</td><td>"timer başlamadı" yazar; 5 saniye sonra <code>bitti: hayır</code></td><td>Kapasite yetmezse program çökmez; çağrının sonucu söyler.</td></tr>
+      <tr><td><code>MailboxCapacity = 1</code> yap ve Cooler'ın handler'ına <code>rt::os::ThisThread::SleepFor(50_ms)</code> koy</td><td>Bazı ölçümler için "ölçüm verilemedi"; son satırda reddedilen sayısı 0'dan büyük</td><td>Yavaş bir alıcı göndereni yavaşlatmaz. Kayıp gizlenmez, sayılır.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="numbers">
+  <div class="eyebrow">06 · SAYILAR</div>
+  <h2>Kapasiteleri nasıl seçerim?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Sayı</th><th>İlk değer için sor</th><th>Çalışırken bak</th></tr></thead>
+    <tbody>
+      <tr><td><code>MailboxCapacity</code></td><td>En uzun handler sürerken en çok kaç message gelir? İki katını al.</td><td><code>GetCounters().MailboxPeak</code>, <code>RejectedCount</code></td></tr>
+      <tr><td><code>UrgentMailboxCapacity</code></td><td>Acil command'lar seyrektir: 2 - 4</td><td><code>GetCounters().UrgentMailboxPeak</code></td></tr>
+      <tr><td><code>TimerCapacity</code></td><td>Aynı anda kaç timer çalışır? Tam sayısı.</td><td><code>StartPeriodicTimer()</code> geçersiz handle döndürüyor mu</td></tr>
+      <tr><td><code>PendingRequestCapacity</code></td><td>Bu component aynı anda kaç soruya cevap bekler?</td><td><code>MakeReplyTo()</code> geçersiz adres döndürüyor mu</td></tr>
+      <tr><td><code>MessagePool::StartUp({a, b, c, d})</code></td><td>Her boy için (64, 256, 1024, 4096 byte) aynı anda yaşayan message sayısı: aşağıdaki hesap</td><td><code>GetPeakUsedCount(0)</code>, <code>GetExhaustedCount(0)</code></td></tr>
+    </tbody></table></div>
+  <h3 style="margin-top:28px">Pool hesabı</h3>
+  <p class="sub">Bekleyen her message bir block tutar. Çalışan her timer ve o an işlenen her message da birer block tutar. En kötü an, bütün mailbox'ların aynı anda dolu olduğu andır.</p>
+  <div class="card">
+    <div class="fields">
+      <label>Component sayısı<input id="cParts" type="number" min="1" max="200" value="2"></label>
+      <label>MailboxCapacity<input id="cNormal" type="number" min="1" max="5000" value="8"></label>
+      <label>UrgentMailboxCapacity<input id="cUrgent" type="number" min="0" max="5000" value="2"></label>
+      <label>Çalışan timer, toplam<input id="cTimers" type="number" min="0" max="5000" value="1"></label>
+    </div>
+    <div class="total" id="cTotal"></div>
+    <p class="sub" style="margin:0" id="cText"></p>
+  </div>
+  <p class="sub" style="margin-top:16px">Hesap bütün component'lerin aynı ayarda ve bütün message'ların aynı boyda olduğunu varsayar. Büyük message kullanıyorsan her boyu ayrı hesapla: boylar birbirinden block ödünç almaz. Gönderilmeye hazırlanan message'lar için birkaç block daha ekle. Sonra sistemi yük altında çalıştır ve <code>GetPeakUsedCount()</code> ile karşılaştır.</p>
+</section>
+
+<section id="trouble">
+  <div class="eyebrow">07 · SORUNLAR</div>
+  <h2>Belirti, neden, çözüm</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Belirti</th><th>Neden</th><th>Çözüm</th></tr></thead>
+    <tbody>
+      <tr><td>"marked 'override', but does not override" ya da "abstract type"</td><td><code>Handles</code> listesi ile <code>OnMessage()</code> fonksiyonları aynı değil</td><td>Listedeki her tip için bir <code>OnMessage(const T&amp;)</code> yaz</td></tr>
+      <tr><td><code>Post()</code>: "no matching function"</td><td>Alıcı bu message'ı listesine yazmamış</td><td>Alıcının <code>Handles</code> listesine ekle</td></tr>
+      <tr><td><code>ErrKind::Busy</code></td><td>Mailbox dolu: alıcı yetişemiyor</td><td>Önce handler'da bekleme var mı bak, sonra kapasiteyi artır</td></tr>
+      <tr><td><code>ErrKind::NoResources</code></td><td>Pool'da o boyda block kalmadı</td><td><a href="#numbers">Pool hesabını</a> yap; message'ın boyu sandığından büyük olabilir</td></tr>
+      <tr><td><code>ErrKind::InvalidState</code></td><td>Component daha başlatılmadı ya da durduruldu</td><td><code>StartUp()</code>'tan sonra gönder; kapanışta alıcıyı en son durdur</td></tr>
+      <tr><td><code>System::Start()</code> başarısız</td><td>Çoğu zaman real-time priority için izin yok</td><td><code>GetFailedName()</code> hangi component olduğunu söyler. Geliştirirken <code>ThreadPriority::Normal()</code> kullan. İzinler: <a href="Thread.html">Thread</a></td></tr>
+      <tr><td>Program <code>RT_ASSERT</code> mesajıyla kapanıyor</td><td>Bir kural bozuldu, örneğin timer başka bir thread'den başlatıldı</td><td>Mesajdaki dosya ve satıra bak: koşulun kendisi kuralı söyler. <a href="FaultHandler.html">FaultHandler</a></td></tr>
+      <tr><td>Bir component hiç tepki vermiyor</td><td>Handler'larından biri bekliyor ya da sonsuz döngüde</td><td>Handler'da bekleme olmaz: timer ya da <a href="ReplyTo.html">ReplyTo</a> kullan. Otomatik bulmak için <a href="Watchdog.html">Watchdog</a></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="next">
+  <div class="eyebrow">08 · SONRA</div>
+  <h2>Buradan sonra hangi sayfa?</h2>
+  <div class="steps">
+    <div class="step"><div><h3><a href="ErrorSystem.html">Hata sistemi</a></h3><p class="sub" style="margin:0"><code>Status</code>, <code>Result&lt;T&gt;</code> ve <code>RT_TRY</code>: her çağrıda karşına çıkacak.</p></div></div>
+    <div class="step"><div><h3><a href="ActiveObject.html">ActiveObject</a></h3><p class="sub" style="margin:0">Bu rehberdeki component'in tamamı: urgent message'lar, timer iptali, yaşam döngüsü, kurallar.</p></div></div>
+    <div class="step"><div><h3><a href="Logger.html">Logger</a></h3><p class="sub" style="margin:0"><code>printf</code> yerine <code>RT_LOG_INFO("fan ", isFanOn)</code>: çağıran thread dosyayı ya da ekranı beklemez. Gerçek bir programda <code>printf</code>'i ilk bununla değiştir.</p></div></div>
+    <div class="step"><div><h3><a href="MessagingGuide.html">Mesajlaşma rehberi</a></h3><p class="sub" style="margin:0">Birden çok alıcı, soru ve cevap, interrupt'tan veri: hangi durumda hangi yol.</p></div></div>
+    <div class="step"><div><h3><a href="AppThermostat.html">Tank ısıtma kontrolü</a></h3><p class="sub" style="margin:0">Dört component'li gerçek bir uygulama. Arıza olunca sistemin güvenli duruma geçişini de gösterir.</p></div></div>
+  </div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">09 · PROGRAM</div>
+  <h2>Main.cpp, tamamı</h2>
+  <div class="codehead"><span>Main.cpp</span><span>Src/RtCore/examples/GettingStartedExample.cpp</span></div>
+<pre class="hl">// İlk uygulama: sıcaklığı periyodik ölçen bir Sensor, sınır aşılınca fan'ı açan bir Cooler ve ikisini başlatan main.
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/System.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+
+using namespace rt::literals;
+
+// --- Message'lar: sade struct'lar ---
+
+struct TemperatureMeasured
+{
+    int Celsius{0};
+};
+struct SampleTick
+{
+};
+
+// --- Cooler: ölçümü message olarak alır ---
+
+class Cooler final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;TemperatureMeasured&gt;&gt;
+{
+public:
+    // Başka thread'ler bunu çağırır. Yalnızca message bırakır ve hemen döner.
+    rt::Status Report(int celsius) { return Post(TemperatureMeasured{.Celsius = celsius}); }
+
+private:
+    virtual void OnMessage(const TemperatureMeasured&amp; message) override
+    {
+        const bool isHot{message.Celsius &gt; 70};
+        std::printf("[cooler] %d derece\n", message.Celsius);
+        if (isHot != isFanOn)
+        {
+            isFanOn = isHot; // yalnızca bu thread dokunur: lock gerekmez
+            std::printf("[cooler] fan %s\n", isFanOn ? "açıldı" : "kapandı");
+        }
+    }
+
+    bool isFanOn{false};
+};
+
+// --- Sensor: timer'la ölçer, sonucu Cooler'a verir ---
+
+class Sensor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SampleTick&gt;&gt;
+{
+public:
+    Sensor(Cooler&amp; cooler, rt::os::Semaphore&amp; finished) :
+        cooler(cooler),
+        finished(finished)
+    { }
+
+private:
+    virtual void OnStart() override
+    {
+        if (!StartPeriodicTimer(20_ms, SampleTick{}).IsValid())
+        {
+            std::printf("[sensor] timer başlamadı: TimerCapacity yetmiyor\n");
+        }
+    }
+
+    virtual void OnMessage(const SampleTick&amp; /*message*/) override
+    {
+        if (next == Measurements.size())
+        {
+            return;
+        }
+        const rt::Status reported{cooler.Report(Measurements[next])};
+        if (!reported.IsOk())
+        {
+            std::printf("[sensor] ölçüm verilemedi\n"); // Busy: Cooler'ın mailbox'ı dolu
+        }
+        ++next;
+        if (next == Measurements.size())
+        {
+            finished.Give();
+        }
+    }
+
+    static constexpr std::array&lt;int, 5&gt; Measurements{65, 69, 74, 78, 66}; // gerçekte bir sürücüden okunur
+
+    Cooler&amp; cooler;
+    rt::os::Semaphore&amp; finished;
+    std::size_t next{0};
+};
+
+rt::core::ActiveObjectSettings GetSettings(rt::StringView name, std::size_t timerCapacity)
+{
+    return rt::core::ActiveObjectSettings{.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+                                          .MailboxCapacity = 8,
+                                          .UrgentMailboxCapacity = 2,
+                                          .TimerCapacity = timerCapacity,
+                                          .PendingRequestCapacity = 0};
+}
+
+rt::Status Run()
+{
+    rt::os::Semaphore finished;
+    RT_TRY(finished.StartUp(0, 1));
+
+    rt::core::MessagePool pool; // component'lerden önce tanımlanır, onlardan sonra yok edilir
+    RT_TRY(pool.StartUp({32, 0, 0, 0}));
+
+    Cooler cooler;
+    Sensor sensor{cooler, finished};
+
+    rt::core::System&lt;2&gt; system;
+    system.Add(cooler, GetSettings("cooler", 0)); // önce alan: son duran da odur
+    system.Add(sensor, GetSettings("sensor", 1));
+    RT_TRY(system.StartUp(pool));
+    RT_TRY(system.Start());
+
+    const bool isFinished{finished.TryTakeFor(5_s)};
+    system.Stop(); // önce sensor, sonra cooler; kuyrukta kalanlar işlenir
+    std::printf("[main] bitti: %s, reddedilen message: %u\n", isFinished ? "evet" : "hayır",
+                static_cast&lt;unsigned&gt;(cooler.GetCounters().RejectedCount));
+    return rt::Ok();
+}
+
+int main()
+{
+    const rt::Status result{Run()};
+    if (!result.IsOk())
+    {
+        std::printf("[main] başlatılamadı\n");
+        return EXIT_FAILURE;
+    }
+    return EXIT_SUCCESS;
+}</pre>
+</section>
+</main>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var WAITS = "boş", OFF = "fan kapalı", ON = "fan açık", NONE = "daha yok";
+  // who is at work, whether the threads exist, what waits in the mailbox, the fan, the two texts
+  var STEPS = [
+    { at: "nMain", live: false, box: NONE, fan: NONE, t: "StartUp", d: "Mailbox'lar, timer listeleri ve pool için bellek ayrılır. Thread daha yok ama message kabul edilir: başlangıç sırasında gönderilen bir message kaybolmaz." },
+    { at: "nMain", live: true, box: WAITS, fan: OFF, t: "Start", d: "Önce cooler, sonra sensor thread'i yaratılır. Sensor'un OnStart() fonksiyonu 20 ms'lik timer'ı başlatır. main artık yalnızca bitmesini bekler." },
+    { at: "nSensor", live: true, box: WAITS, fan: OFF, t: "SampleTick", d: "Timer'ın zamanı geldi. Sensor'un thread'i uyanır ve OnMessage(const SampleTick&) çalışır: sıcaklık ölçülür." },
+    { at: "nBox", live: true, box: "TemperatureMeasured{74}", fan: OFF, t: "cooler.Report(74)", d: "Post() pool'dan bir block alır, message'ı içine koyar ve mailbox'a bırakır. Hepsi Sensor'un thread'inde olur ve hemen biter; Sensor sonucu beklemez." },
+    { at: "nCooler", live: true, box: WAITS, fan: ON, t: "OnMessage(TemperatureMeasured)", d: "Cooler'ın thread'i uyanır, message'ı alır. 74 > 70: fan açılır. Handler dönünce block pool'a geri gider." },
+    { at: "nMain", live: true, box: "TemperatureMeasured{66}", fan: ON, t: "Stop: sensor", d: "Son ölçümden sonra main uyanır ve önce Sensor'u durdurur. Artık yeni ölçüm gelmez. Son message mailbox'ta bekliyor olabilir." },
+    { at: "nCooler", live: true, box: WAITS, fan: OFF, t: "Stop: cooler", d: "Cooler durması istenince yeni message almaz ama bekleyeni işler: 66 derece, fan kapanır. Sonra thread biter. Hiçbir message kaybolmaz." }
+  ];
+  var at = 0;
+  function show() {
+    var s = STEPS[at];
+    ["nMain", "nSensor", "nBox", "nCooler"].forEach(function (id) {
+      $(id).className = "node" + (id === s.at ? " on" : "") + (id !== "nMain" && !s.live ? " off" : "");
+    });
+    $("boxText").textContent = s.box; $("fanText").textContent = s.fan;
+    $("stepTitle").textContent = (at + 1) + " / " + STEPS.length + " · " + s.t; $("stepText").textContent = s.d;
+    $("stepBack").disabled = at === 0; $("stepNext").disabled = at === STEPS.length - 1;
+  }
+  $("stepBack").onclick = function () { if (at > 0) { at--; show(); } };
+  $("stepNext").onclick = function () { if (at < STEPS.length - 1) { at++; show(); } };
+  show();
+
+  function read(id) { var v = parseInt($(id).value, 10); return isFinite(v) && v > 0 ? v : 0; }
+  function count() {
+    var parts = read("cParts"), box = read("cNormal") + read("cUrgent"), timers = read("cTimers");
+    var need = parts * box + timers + parts, give = 8;
+    while (give < need) { give *= 2; }
+    $("cTotal").textContent = "pool.StartUp({" + give + ", 0, 0, 0})";
+    $("cText").textContent = parts + " × " + box + " bekleyen + " + timers + " timer + " + parts + " işlenen = " + need + " block · " + "yuvarlanmış: " + give + " · " + (give * 64 / 1024) + " KB";
+  }
+  ["cParts", "cNormal", "cUrgent", "cTimers"].forEach(function (id) { $(id).oninput = count; });
+  count();
+})();
+</script>
+</body>
+</html>
