@@ -7,7 +7,8 @@
 (function () {
   "use strict";
   var FOLDER = document.currentScript.src.replace(/[^/]*$/, "");
-  var VERSION = "5ac6db9543";
+  var VERSION = "1c78a20512";
+  var SOURCE = "0.1.0 · 399e223"; // the framework's version and commit these pages were made from
   var language = document.documentElement.lang === "en" ? "en" : "tr";
   var ROOT = FOLDER + "../" + (language === "en" ? "en/" : "");
   var PAGE_SIZE = 40;
@@ -17,13 +18,13 @@
       button: "Ara", wide: "Bütün sayfalarda ara", placeholder: "Tip, fonksiyon, hata kodu ya da bir kelime", close: "Kapat", all: "Hepsi",
       kinds: ["Anlatım", "API", "Hata kodu", "Sayaç"], loading: "Yükleniyor…", failed: "Arama dosyası yüklenemedi.",
       none: "Eşleşen bir şey yok. Daha az ya da daha kısa bir kelime deneyin.", start: "Anlatım sayfalarında, API'de, hata kodlarında ve sayaçlarda birlikte arar. Örneğin:",
-      more: "Daha fazla göster", move: "gez", open: "aç"
+      more: "Daha fazla göster", move: "gez", open: "aç", source: "Framework sürümü "
     },
     en: {
       button: "Search", wide: "Search all pages", placeholder: "A type, a function, an error code or a word", close: "Close", all: "All",
       kinds: ["Guide", "API", "Error code", "Counter"], loading: "Loading…", failed: "The search file could not be loaded.",
       none: "Nothing matches. Try fewer or shorter words.", start: "Searches the guide pages, the API, the error codes and the counters together. For example:",
-      more: "Show more", move: "move", open: "open"
+      more: "Show more", move: "move", open: "open", source: "Framework version "
     }
   }[language];
   var EXAMPLES = { tr: ["RingBuffer Push", "DiskFull", "timeout", "priority inheritance", "sayaç"], en: ["RingBuffer Push", "DiskFull", "timeout", "priority inheritance", "counter"] }[language];
@@ -236,7 +237,15 @@
     button.title = WORDS.wide + " (Ctrl+K)"; button.setAttribute("aria-label", WORDS.wide); button.onclick = open;
     return button;
   }
+  function addSource() {
+    var footer = document.querySelector("footer");
+    if (!footer) { return; }
+    var line = document.createElement("span");
+    line.className = "rtsource"; line.textContent = WORDS.source + SOURCE;
+    footer.appendChild(line);
+  }
   function addButtons() {
+    addSource();
     var style = document.createElement("link");
     style.rel = "stylesheet"; style.href = FOLDER + "Search.css?v=" + VERSION;
     document.head.appendChild(style);

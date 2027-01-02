@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Troubleshooting</title>
+<link rel="alternate" hreflang="tr" href="../Troubleshooting.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+.sieve { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-bottom: 14px; font-size: 14.5px }
+.sieve input, .sieve select { padding: 8px 11px; font: 600 14px var(--sans); color: var(--ink); background: var(--inset); border: 1px solid var(--line); border-radius: 9px; max-width: 100% } .sieve input { min-width: 190px; flex: 1 } .sieve label { min-width: 0; max-width: 100% }
+.sieve output { color: var(--muted) }
+main :not(pre) > code { overflow-wrap: anywhere }
+.step > div { min-width: 0 }
+.scroll { overflow: auto } .sym { font: 600 13px/1.55 var(--mono); color: var(--strong); width: 28% } .sym code { font-size: inherit }
+.fix td { vertical-align: top } .fix tr.head td { font: 700 12.5px var(--mono); color: var(--dim); padding-top: 22px } .fix td:last-child > a:last-child { white-space: nowrap }
+@media (max-width: 700px) { .fix, .fix tbody, .fix tr, .fix td { display: block; width: auto } .fix tr[hidden] { display: none } .fix thead { display: none } .fix tr { padding: 10px 0; border-bottom: 1px solid var(--line) } .fix td { border: 0; padding: 3px 0 } }
+.answer { min-height: 86px } .pick { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>trouble<small>guide</small></a>
+  <a href="#first">First five minutes</a><a href="#line">Read the line</a><a href="#table">Table</a><a href="#kinds">ErrKind</a><a href="#counters">Counters</a><a href="#report">Reporting</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · GUIDE · TROUBLESHOOTING</div>
+  <h1>Something went wrong.<br><span class="grad">Where to look?</span></h1>
+  <p class="lead">Search for the line you see in the log or for the symptom you have; beside it stand the likely cause and what to do. If it is not there, the <code>ErrKind</code> of the error shows the way too: every error belongs to one of these twenty meanings.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="54">0</b><span>symptoms</span></div>
+    <div class="stat"><b data-count="10">0</b><span>topics: from the build to the shutdown</span></div>
+    <div class="stat"><b data-count="20">0</b><span>meanings of an error: <code>ErrKind</code></span></div>
+    <div class="stat"><b data-count="5">0</b><span>minutes: the first steps</span></div>
+  </div>
+</section>
+
+<section id="first">
+  <div class="eyebrow">01 · THE FIRST FIVE MINUTES</div>
+  <h2>These first</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Look at the first error, not the last</h3><p class="sub" style="margin:0">One fault brings others after it. Go up in the log and find the first <code>ERROR</code> or <code>WARNING</code> line; the cause is mostly there.</p></div></div>
+    <div class="step"><div><h3>Who says it?</h3><p class="sub" style="margin:0"><code>Unit/Object</code> in the line shows which code wrote it, the name of the error which module returned it.</p></div></div>
+    <div class="step"><div><h3>Look at the counters</h3><p class="sub" style="margin:0">A queue that is full or a pool that is empty does not stop the program, it is only counted. <a href="#counters">Which counter tells what?</a></p></div></div>
+    <div class="step"><div><h3>Turn up the detail</h3><p class="sub" style="margin:0">Raise the level of the place you suspect only; it works while the program runs.</p>
+<pre class="hl">logger.SetLevel("CommManager", "TcpServer", rt::core::LogLevel::Debug);</pre></div></div>
+    <div class="step"><div><h3>Make it small</h3><p class="sub" style="margin:0">Does it still happen with one component, one message, one device? Each component page ends with a small program that works: start from there.</p></div></div>
+  </div>
+</section>
+
+<section id="line">
+  <div class="eyebrow">02 · READ THE LINE</div>
+  <h2>What does an error line say?</h2>
+  <div class="codehead"><span>from the log</span><span>a usual line</span></div>
+<pre>2027-01-02 09:14:07.251377+03:00 WARNING CommManager/Plc: cannot connect to 192.168.1.20:502: Connection refused</pre>
+  <div class="card" style="margin-top:14px">
+    <div class="orow"><span>CommManager/Plc</span><b>Who wrote it: the unit (the CMake target) and the object (the file name).</b></div>
+    <div class="orow"><span>Connection refused</span><b>The text of the error itself: the other machine is on, but nobody listens on that port.</b></div>
+  </div>
+  <p class="sub" style="margin-top:18px">When the text is not enough, write out the whole error: it tells whose error it is, its number and its name.</p>
+<pre class="hl">const rt::ErrCode error{status.GetError()};
+RT_LOG_WARNING(error, " [", error.GetDomain().GetName(), '/', error.GetCode(), ' ', error.GetName(), ']');
+// Connection refused [os.errno.linux/111 ECONNREFUSED]</pre>
+  <p class="sub">The program itself looks at <code>error.GetKind()</code>, not at the text or the number; here it is <code>IoError</code>. <a href="#kinds">The meanings</a></p>
+</section>
+
+<section id="table">
+  <div class="eyebrow">03 · TABLE</div>
+  <h2>Symptom, cause, cure</h2>
+  <div class="card">
+    <div class="sieve">
+      <input id="find" type="search" placeholder="A few words of the log line or the symptom" aria-label="Find a symptom">
+      <label>Topic: <select id="show"><option value="all">all</option><option value="build">Build</option><option value="start">Startup</option><option value="messages">Messages and components</option><option value="log">Log</option><option value="records">Records and disk</option><option value="network">Network</option><option value="serial">Serial line and Modbus</option><option value="ipc">Programs on one machine</option><option value="watch">Monitoring and supervision</option><option value="stop">Shutdown</option></select></label>
+      <output id="count"></output>
+    </div>
+    <table class="tbl fix">
+      <thead><tr><th>Symptom or line</th><th>Likely cause</th><th>What to do</th></tr></thead>
+      <tbody id="rows">
+        <tr class="head" data-group="build"><td colspan="3">Build</td></tr>
+        <tr><td class="sym">marked 'override', but does not override<br>cannot declare variable … to be of abstract type</td><td>The <code>Handles</code> list and the <code>OnMessage()</code> functions are not the same.</td><td>Write one <code>OnMessage(const T&amp;)</code> for each type of the list. <a href="ActiveObject.html">ActiveObject</a></td></tr>
+        <tr><td class="sym">no matching function for call to … Post(…)</td><td>The receiver does not have this message in its list.</td><td>Add the message type to the <code>Handles</code> list of the receiver. <a href="ActiveObject.html">ActiveObject</a></td></tr>
+        <tr><td class="sym">sizeof(T) &lt;= MaxBlockSize (static_assert)</td><td>The message is larger than the largest block of the pool: 4096 bytes.</td><td>Do not carry large data in the message; send the handle of a pool block or a view of it. <a href="MessagePool.html">MessagePool</a></td></tr>
+        <tr><td class="sym">A build error at an <code>RT_LOG_…</code> line</td><td>The type of an argument cannot be logged: it is not trivially copyable, or has no <code>Put()</code> function.</td><td>Write <code>void Put(rt::TextBuilder&amp;, const T&amp;)</code> for the type; give text as an <code>rt::StringView</code>. <a href="Logger.html">Logger</a></td></tr>
+        <tr><td class="sym">two messages of the catalog have the same Id</td><td>Two messages were given the same number.</td><td>Give the new message an unused <code>Id</code>; do not change the old one's. <a href="MessageCatalog.html">MessageCatalog</a></td></tr>
+        <tr><td class="sym">undefined reference to rt::…</td><td>The program's CMake target is not linked to the RtFramework target in question.</td><td><code>target_link_libraries(App PRIVATE Rt::Core)</code>; each extension has a target of its own. <a href="GettingStarted.html">GettingStarted</a></td></tr>
+        <tr class="head" data-group="start"><td colspan="3">Startup</td></tr>
+        <tr><td class="sym"><code>System::Start()</code> or <code>Start()</code>: <code>PermissionDenied</code></td><td>The program may not use a real-time priority. Common on Linux.</td><td><code>GetFailedName()</code> tells which component. Give the program the right on the target (<code>RLIMIT_RTPRIO</code> or <code>CAP_SYS_NICE</code>). In development only: <code>Thread::AllowPriorityFallback()</code>. <a href="Thread.html">Thread</a></td></tr>
+        <tr><td class="sym"><code>StartUp()</code>: <code>NoResources</code></td><td>The memory asked for could not be had, or the process's limit of open files or threads is reached.</td><td>Make the capacities smaller; look at the limits with <code>ulimit -a</code>. Do not go on with the startup. <a href="CapacityCalculator.html">CapacityCalculator</a></td></tr>
+        <tr><td class="sym"><code>StartUp()</code>: <code>AlreadyExists</code> (<span>port</span>)</td><td>Another program holds the port; most often a second copy of this one.</td><td><code>ss -lntup</code> shows who holds the port. End the second copy or change the port. <a href="UdpSocket.html">UdpSocket</a></td></tr>
+        <tr><td class="sym">[rt] FATAL: assertion failed: … (file:line)</td><td>A rule of use was broken; a timer was started from another thread, for example.</td><td>Go to the line: the condition itself is the rule. Install a fault handler of your own for a lasting record. <a href="FaultHandler.html">FaultHandler</a></td></tr>
+        <tr><td class="sym">The settings file is refused</td><td>A value is out of its limits, a key is misspelled, or a required key is missing.</td><td>Print the report: it names all errors at once with file and line. No struct is left half filled. <a href="Configuration.html">Configuration</a></td></tr>
+        <tr><td class="sym">the system definition is wrong, row …</td><td>That row of the SysMode table is not valid.</td><td>Read the reason at the end of the line. Checked with a <code>static_assert</code>, the table fails at compile time. <a href="SysMode.html">SysMode</a></td></tr>
+        <tr class="head" data-group="messages"><td colspan="3">Messages and components</td></tr>
+        <tr><td class="sym"><code>Post()</code>: <code>Busy</code></td><td>The mailbox of the receiver is full: it cannot keep up.</td><td>First look for a wait in a handler. If there is none, raise the capacity by <code>GetCounters().MailboxPeak</code>. <a href="ActiveObject.html">ActiveObject</a></td></tr>
+        <tr><td class="sym"><code>Post()</code>: <code>NoResources</code></td><td>The pool has no block of that size left.</td><td><code>GetExhaustedCount()</code> tells which size. Raise the number of that size; the sizes do not borrow from each other. <a href="CapacityCalculator.html">CapacityCalculator</a></td></tr>
+        <tr><td class="sym"><code>Post()</code>: <code>InvalidState</code></td><td>The component has not started yet, or is stopping.</td><td>Normal during the shutdown: drop the message. At the start, correct the order: first the receiver, then the sender. <a href="ActiveObject.html">ActiveObject</a></td></tr>
+        <tr><td class="sym">A component does not react at all</td><td>One of its handlers waits or loops forever.</td><td>No waiting in a handler: use a timer or <code>ReplyTo</code>. The Watchdog finds it for you. <a href="Watchdog.html">Watchdog</a></td></tr>
+        <tr><td class="sym"><i>name</i>: silent for … ms (limit …)</td><td>A line of the Watchdog: this component or thread gave no sign of life in time.</td><td>Attach a debugger and look at the stack of that thread. If the work really takes long, split it. <a href="Watchdog.html">Watchdog</a></td></tr>
+        <tr><td class="sym"><code>ReplyTimeout</code> comes in place of the reply every time</td><td>The responder is too slow, refused the request, or forgot to reply.</td><td>If <code>GetCounters().LateReplyCount</code> goes up, the time is too short. If not, see that every path of the responder replies. <a href="ReplyTo.html">ReplyTo</a></td></tr>
+        <tr><td class="sym">Timer periods are skipped: <code>TimerOverrunCount</code> goes up</td><td>The component was busy for longer than one period.</td><td>Find the longest handler, split it or move it to another component. <a href="ActiveObject.html">ActiveObject</a></td></tr>
+        <tr><td class="sym"><code>Publish()</code> reports that not everyone got it</td><td>The mailbox of one subscriber is full. The others got the message.</td><td>Find the slow subscriber by its <code>GetCounters().RejectedCount</code>. <a href="Topic.html">Topic</a></td></tr>
+        <tr class="head" data-group="log"><td colspan="3">Log</td></tr>
+        <tr><td class="sym">No lines at all, or on the console only</td><td>The Logger was not started: lines then go to the console only. Or the level is off.</td><td>Check the order <code>StartUp()</code>, <code>AddAdapter()</code>, <code>Start()</code>. The default level is <code>Info</code>; Debug lines do not show. <a href="Logger.html">Logger</a></td></tr>
+        <tr><td class="sym">… log calls dropped: the queue was full</td><td>The Logger's thread could not keep up: too many lines, or a slow adapter.</td><td>Thin out the frequent line with <code>RT_LOG_EVERY_N</code>. Then raise <code>QueueCapacity</code>. <a href="ALogsLife.html">ALogsLife</a></td></tr>
+        <tr><td class="sym">[cut] at the end of a line</td><td>The arguments did not fit in 216 bytes, or the text in 512 characters.</td><td>Split the line in two; put a long buffer into a record, not into the log. <a href="Logger.html">Logger</a></td></tr>
+        <tr><td class="sym">log file: … failed (…); trying again every …</td><td>The file cannot be written: the disk is full, no permission, or the disk was removed.</td><td>Look at the reason in brackets. It goes on by itself when that is put right, and tells how many lines were lost. <a href="FileLogAdapter.html">FileLogAdapter</a></td></tr>
+        <tr><td class="sym">log file: the disk is nearly full</td><td>The free space is below <code>LowSpaceThreshold</code>.</td><td>Move old files away, or turn on overwrite in the session: the oldest files are removed. <a href="FileLogAdapter.html">FileLogAdapter</a></td></tr>
+        <tr><td class="sym">log over TCP: cannot connect to …<br>log over UDP: a line to … was not sent</td><td>The log server is off, the address is wrong, or there is no network.</td><td>The program is not affected. TCP tries again by itself; over UDP a lost line does not come back. <a href="NetworkLogAdapters.html">NetworkLogAdapters</a></td></tr>
+        <tr><td class="sym">The last lines of the program are missing</td><td>The Logger was stopped before the threads that log, or the program was ended by force.</td><td>Stop the components first, then the Logger: <code>RequestStop()</code>, <code>Join()</code>. For the last lines in a crash use <code>Logger::WriteNow()</code> in the fault handler. <a href="ALogsLife.html">ALogsLife</a></td></tr>
+        <tr class="head" data-group="records"><td colspan="3">Records and disk</td></tr>
+        <tr><td class="sym">record …: no space, recording stopped</td><td>The disk is full and overwrite is off.</td><td>Make room, or use <code>MaxChunks</code> or overwrite for the channel. With room again it goes on in a new file. <a href="RecordManagerGuide.html">RecordManagerGuide</a></td></tr>
+        <tr><td class="sym">record …: write failed (…), attempt …</td><td>The disk could not write at that moment; it is tried again.</td><td>A single line does not matter. If it goes on, check the disk and how it is mounted. <a href="RecordManager.html">RecordManager</a></td></tr>
+        <tr><td class="sym"><code>Record()</code>: <code>BufferFull</code>, records are dropped</td><td>The disk cannot keep up with the data, or a slot was left open.</td><td>Make the buffer larger; see that nothing waits between <code>Reserve()</code> and <code>Commit()</code>. <a href="RecordManager.html">RecordManager</a></td></tr>
+        <tr><td class="sym">record session: … files are named by the system clock</td><td>The session does not know the real time yet.</td><td>Call <code>SetUtcTime()</code> when the time is known: the files are renamed by themselves. <a href="RecordSession.html">RecordSession</a></td></tr>
+        <tr class="head" data-group="network"><td colspan="3">Network</td></tr>
+        <tr><td class="sym">… cannot connect to …; trying again after …</td><td>The other side is off, does not listen on that port, or the address is wrong.</td><td>It tries again by itself. If it takes long, try <code>ping</code> and <code>nc -vz address port</code> from the same machine. <a href="TcpClient.html">TcpClient</a></td></tr>
+        <tr><td class="sym">The connection stands, but no message arrives</td><td>The two programs were built with different catalogs, or the message has no route.</td><td><code>NetReceiver::GetStatistics()</code>: with a growing <code>VersionCount</code> build both programs from the same source; with <code>UnknownCount</code> add a route; with <code>DroppedCount</code> the mailbox of the receiver is full. <a href="NetSender.html">NetSender</a></td></tr>
+        <tr><td class="sym">Multicast does not arrive</td><td>The machine has several network interfaces and listens on the wrong one; or the switch does not pass multicast.</td><td>Give <code>MulticastInterface</code> explicitly. Try both programs on one machine first. <a href="UdpSocket.html">UdpSocket</a></td></tr>
+        <tr><td class="sym">Messages get lost over UDP: <code>LostCount</code></td><td>UDP promises no delivery. The receive buffer may have been full too.</td><td>Make the receive buffer larger. If none may be lost, use TCP. <a href="NetSender.html">NetSender</a></td></tr>
+        <tr><td class="sym"><code>StartUp()</code>: <code>NoResources</code> (<span>socket buffer</span>)</td><td>The operating system did not give the buffer size asked for.</td><td>Linux: raise the limits <code>net.core.rmem_max</code> and <code>net.core.wmem_max</code>, or make the buffer smaller. <a href="UdpSocket.html">UdpSocket</a></td></tr>
+        <tr><td class="sym"><code>Ping</code>: <code>PermissionDenied</code></td><td>On Linux the user may not ping.</td><td>Put the user's group into <code>net.ipv4.ping_group_range</code> or give <code>CAP_NET_RAW</code>. <a href="Ping.html">Ping</a></td></tr>
+        <tr class="head" data-group="serial"><td colspan="3">Serial line and Modbus</td></tr>
+        <tr><td class="sym"><code>SerialPort::StartUp()</code>: <code>PermissionDenied</code></td><td>The user has no access to the serial port.</td><td>Linux: add the user to the group <code>dialout</code> and log in again. <a href="SerialPort.html">SerialPort</a></td></tr>
+        <tr><td class="sym">Damaged bytes, the count of line errors goes up</td><td>The speed, the parity or the stop bits differ between the two ends; or the line is noisy.</td><td>Give exactly the settings of the device's manual. On RS-485 check the termination and the A/B wires. <a href="SerialPort.html">SerialPort</a></td></tr>
+        <tr><td class="sym">Modbus: <code>Timeout</code></td><td>The device is off, has another address or speed, or the wires are swapped.</td><td>Try one device and one register. If all get <code>Timeout</code> check the line, if one does check that device. <a href="ModbusRtuMaster.html">ModbusRtuMaster</a></td></tr>
+        <tr><td class="sym">Modbus: <code>NotFound</code> (<code>IllegalAddress</code>)</td><td>The device does not have this register. Manuals mostly count from 1, the protocol from 0.</td><td>Try the address minus one; a number such as 40001 means holding register 0. <a href="ModbusRtuMaster.html">ModbusRtuMaster</a></td></tr>
+        <tr class="head" data-group="ipc"><td colspan="3">Programs on one machine</td></tr>
+        <tr><td class="sym">IPC <code>StartUp()</code>: <code>AlreadyExists</code></td><td>There is an object of this name with another size or capacity: the two programs were built differently, or it is left from an earlier run.</td><td>Build both programs from the same source; delete the old one with <code>Remove()</code>. <a href="IpcQueue.html">IpcQueue</a></td></tr>
+        <tr><td class="sym">IPC <code>StartUp()</code>: <code>PermissionDenied</code></td><td>Another user created the object.</td><td>Run the programs as the same user. <a href="IpcQueue.html">IpcQueue</a></td></tr>
+        <tr><td class="sym"><code>SharedMemory</code> / <code>IpcPool</code>: <code>NoSpace</code></td><td>On Linux <code>/dev/shm</code> is full or small. In a container it is mostly 64 MB.</td><td><code>df -h /dev/shm</code>. Make the size smaller or <code>/dev/shm</code> larger. <a href="SharedMemory.html">SharedMemory</a></td></tr>
+        <tr><td class="sym">IPC: <code>NotSupported</code></td><td>There are no queues and no shared memory between processes on Windows.</td><td>Use <code>NetSender</code> / <code>NetReceiver</code> or TCP over loopback there. <a href="Platforms.html">Platforms</a></td></tr>
+        <tr><td class="sym"><code>Process::StartUp()</code>: <code>NotFound</code></td><td>The program file, the working folder or the folder of the output does not exist.</td><td>Give full paths and check the installation. <a href="Process.html">Process</a></td></tr>
+        <tr class="head" data-group="watch"><td colspan="3">Monitoring and supervision</td></tr>
+        <tr><td class="sym">supervision: the supervisor is lost</td><td>No status message came from the supervisor in time: it crashed or was stopped.</td><td>The program goes on. If the operating system does not start the supervisor again, look at the service settings. <a href="HealthClient.html">HealthClient</a></td></tr>
+        <tr><td class="sym">The supervisor keeps restarting the program</td><td>The program does not call <code>ReportReady()</code>, or does not touch a checkpoint.</td><td>Look for the name of the silent checkpoint in the log. Call <code>Touch()</code> during long work too. <a href="HealthClient.html">HealthClient</a></td></tr>
+        <tr><td class="sym"><i>pool, mailbox or queue</i> … (limit …)</td><td>A warning of the ResourceMonitor: a resource is near its limit, or refused a request.</td><td>Work out the capacity again from the highest value. <a href="ResourceMonitor.html">ResourceMonitor</a></td></tr>
+        <tr><td class="sym">… is NOT erased</td><td>The Sanitizer could not erase a target: the data may still be there.</td><td>The result is <code>Incomplete</code>. Put the reason right and run it again; do not take the device as clean. <a href="Sanitizer.html">Sanitizer</a></td></tr>
+        <tr><td class="sym">restart: the record of the last run cannot be read</td><td>The restart record of SysMode is damaged, or its disk is not mounted.</td><td>The system starts in the mode set for this case. Check that the disk is mounted. <a href="SysMode.html">SysMode</a></td></tr>
+        <tr class="head" data-group="stop"><td colspan="3">Shutdown</td></tr>
+        <tr><td class="sym">The program does not end</td><td>A thread waits forever, or a handler does not return: <code>Join()</code> waits for it.</td><td>Give the waits a time limit and look at the stop request. Stop the Watchdog last: it tells which one. <a href="Thread.html">Thread</a></td></tr>
+        <tr><td class="sym"><code>assertion failed</code> at the end: pool</td><td>The pool is destroyed before those that hold its blocks.</td><td>Define the pool before the components; C++ destroys in the reverse order. <a href="MessagePool.html">MessagePool</a></td></tr>
+        <tr><td class="sym">The end takes one second longer</td><td>A thread is stuck inside a log call; the Logger waits for it for at most 1 second.</td><td>Find the thread that was ended by force. The last line of the log tells how many lines were lost. <a href="Logger.html">Logger</a></td></tr>
+      </tbody></table>
+  </div>
+</section>
+
+<section id="kinds">
+  <div class="eyebrow">04 · ERRKIND</div>
+  <h2>What does the meaning of an error tell?</h2>
+  <p class="sub">Look here for an error that is not in the table. The last column tells whether the same call can help a little later. More: <a href="ErrorSystem.html">the error system</a>.</p>
+  <div class="card scroll"><table class="tbl">
+    <thead><tr><th>ErrKind</th><th>Meaning</th><th>What is mostly done</th><th>Again?</th></tr></thead>
+    <tbody>
+      <tr><td><code>Timeout</code></td><td>Time ran out.</td><td>Try again; several in a row mean the other side is gone.</td><td>yes</td></tr>
+      <tr><td><code>WouldBlock</code></td><td>A call that does not wait cannot go on now.</td><td>Not a failure; go on with the loop.</td><td>yes</td></tr>
+      <tr><td><code>Busy</code></td><td>The resource is full or taken: mailbox, port, device.</td><td>Skip this round and count it. If it happens often, look at the capacity.</td><td>yes</td></tr>
+      <tr><td><code>Cancelled</code></td><td>The work was cancelled on purpose.</td><td>Do nothing.</td><td>no</td></tr>
+      <tr><td><code>DeadlineMissed</code></td><td>A period or deadline was missed.</td><td>Count it; if it grows find the longest work.</td><td>yes</td></tr>
+      <tr><td><code>InvalidArgument</code></td><td>A given value is not valid.</td><td>Correct the call or the setting; trying again changes nothing.</td><td>no</td></tr>
+      <tr><td><code>OutOfRange</code></td><td>A value or index is out of its range.</td><td>Correct or refuse the input.</td><td>no</td></tr>
+      <tr><td><code>InvalidState</code></td><td>The object is not ready for the call: not started, stopped, broken.</td><td>Look at the order of startup and shutdown.</td><td>no</td></tr>
+      <tr><td><code>NotFound</code></td><td>What was asked for is not there: file, address, port, name.</td><td>Correct the path or the name. If it may come later, wait and try.</td><td>no</td></tr>
+      <tr><td><code>AlreadyExists</code></td><td>The thing to make is there already: file, port, IPC name.</td><td>See whether a second copy runs; give another name.</td><td>no</td></tr>
+      <tr><td><code>PermissionDenied</code></td><td>Not allowed.</td><td>Give the right at installation; the program cannot solve it.</td><td>no</td></tr>
+      <tr><td><code>NoResources</code></td><td>Memory, blocks, handles or threads are used up.</td><td>In the run phase: skip and count. At the start: do not start.</td><td>yes</td></tr>
+      <tr><td><code>NotSupported</code></td><td>This platform, device or setting cannot do it.</td><td>Use another way: <a href="Platforms.html#missing">in place of the missing</a>.</td><td>no</td></tr>
+      <tr><td><code>IoError</code></td><td>A general input or output error: cable, disk, route.</td><td>It may pass: log it and try in the next round.</td><td>yes</td></tr>
+      <tr><td><code>ProtocolError</code></td><td>The data that came is damaged or breaks the rules.</td><td>Throw the data away. If it goes on, look at the versions of both ends.</td><td>yes</td></tr>
+      <tr><td><code>ConnectionClosed</code></td><td>The other side closed, or the connection is gone.</td><td><code>Close()</code> and connect again.</td><td>yes</td></tr>
+      <tr><td><code>EndOfFile</code></td><td>The data ended before all that was asked for.</td><td>The last record is incomplete: leave it out.</td><td>no</td></tr>
+      <tr><td><code>NoSpace</code></td><td>The disk or the quota is full.</td><td>Make room; delete old files.</td><td>yes</td></tr>
+      <tr><td><code>Internal</code></td><td>A state that cannot be: a fault of the program.</td><td>Keep the log and report it.</td><td>no</td></tr>
+      <tr><td><code>Unknown</code></td><td>The error was given no common meaning.</td><td>Look at the name and the domain of the error.</td><td>no</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="counters">
+  <div class="eyebrow">05 · COUNTERS</div>
+  <h2>Silent trouble shows in the counters</h2>
+  <p class="sub">All these counters can be read from any thread. To have them watched once a second: <a href="ResourceMonitor.html">ResourceMonitor</a>.</p>
+  <div class="card scroll"><table class="tbl">
+    <thead><tr><th>Read</th><th>If it goes up</th><th>First step</th></tr></thead>
+    <tbody>
+      <tr><td><code>component.GetCounters().RejectedCount</code></td><td>Messages to the component are refused.</td><td>Is <code>MailboxPeak</code> equal to the capacity? If not, the pool was empty.</td></tr>
+      <tr><td><code>component.GetCounters().LateReplyCount</code></td><td>Replies come after their time.</td><td>Look at the time limit or the load of the responder.</td></tr>
+      <tr><td><code>pool.GetExhaustedCount(i)</code></td><td>There are not enough blocks of this size.</td><td><a href="CapacityCalculator.html">Work out the capacity again</a>.</td></tr>
+      <tr><td><code>logger.GetCounters().DroppedCount</code></td><td>Log lines are lost.</td><td>Find the place that logs the most and thin it out.</td></tr>
+      <tr><td><code>fileLog.GetCounters().LostLineCount</code></td><td>Lines did not reach the file.</td><td>Look at the free space and the permission.</td></tr>
+      <tr><td><code>receiver.GetStatistics().VersionCount</code></td><td>The other program was built with another catalog.</td><td>Build both from the same source.</td></tr>
+      <tr><td><code>sender.GetRejectedCount()</code></td><td>The IPC queue is full: the other process is gone or slow.</td><td>See whether the other process runs.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="report">
+  <div class="eyebrow">06 · REPORTING</div>
+  <h2>What to collect when you could not solve it?</h2>
+  <div class="grid g3">
+    <div class="card"><h3>What happened?</h3><p class="sub" style="margin:0">The log of one minute before and after the first error, with the first line of the file: it holds the start of the session.</p></div>
+    <div class="card"><h3>Where?</h3><p class="sub" style="margin:0">The operating system, the compiler and the version of the framework. The program can write the version itself: <a href="ReleaseNotes.html#version">version</a>.</p></div>
+    <div class="card"><h3>How does it happen again?</h3><p class="sub" style="margin:0">Every time, now and then, under load? Trying it with the smallest program possible mostly finds the answer too.</p></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Read the log before you send it: it may hold addresses, names and data of the project.</span></div>
+  <div class="tip"><b>✓</b><span>Known gaps and open topics: <a href="ReleaseNotes.html#known">known issues</a>.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Troubleshooting · <a href="index.html">All components</a></footer>
+
+<script>
+"use strict";
+const byId = function (id) { return document.getElementById(id); };
+// The rows stand in the page itself; this only hides those that were not asked for.
+function sieve() {
+  const words = byId("find").value.trim().toLowerCase().split(/\s+/), wish = byId("show").value;
+  let shown = 0, head = null, isHeadUsed = false;
+  Array.from(byId("rows").rows).forEach(function (row) {
+    if (row.classList.contains("head")) {
+      if (head !== null) { head.hidden = !isHeadUsed; }
+      head = row; isHeadUsed = false;
+      return;
+    }
+    const text = row.textContent.toLowerCase();
+    row.hidden = (wish !== "all" && wish !== head.dataset.group) || !words.every(function (word) { return text.includes(word); });
+    if (!row.hidden) { shown += 1; isHeadUsed = true; }
+  });
+  if (head !== null) { head.hidden = !isHeadUsed; }
+  byId("count").textContent = shown + " " + "symptoms";
+}
+byId("find").oninput = sieve;
+byId("show").onchange = sieve;
+sieve();
+</script>
+</body>
+</html>
