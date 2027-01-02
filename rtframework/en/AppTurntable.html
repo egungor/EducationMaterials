@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Example application · SysMode · Turntable</title>
+<link rel="alternate" hreflang="tr" href="../AppTurntable.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere } .tbl code { overflow-wrap: break-word }
+section > .card + .card, section > pre + .steps, section > .card + .steps, section > .steps + .card, section > .grid + .card, section > .steps + .codehead, section > .card + .codehead, section > .card + .good, section > .bad + .good, section > .good + .bad, section > .code + .bad, section > .note + .good, section > .warn + .steps, section > .good + .steps, section > .card + .bad, section > .good + .card, section > .bad + .card, section > .tabs + .card, section > .card + .tabs, section > pre + .card, section > pre + .grid { margin-top: 18px }
+ .step > div { min-width: 0 }
+.say { font-size: 15px; line-height: 1.55; color: var(--muted); min-height: 50px; margin-top: 12px } .say b { color: var(--strong) }
+.plot { overflow-x: auto } .plot svg { width: 100%; min-width: 660px; display: block; cursor: crosshair }
+.plot text { font-family: var(--mono); font-size: 12px; fill: var(--ink) } .plot .mu { fill: var(--muted); font-size: 11px }
+.plot .gr { stroke: var(--line); stroke-dasharray: 2 5 } .plot .ax { stroke: var(--muted); stroke-width: 1.5 } .plot .se { fill: none; stroke-width: 2.5; stroke-linejoin: round }
+.plot .ref { stroke-width: 1.5; stroke-dasharray: 7 5 } .plot .cur { stroke: var(--strong); stroke-width: 1 }
+.keys { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13.5px; color: var(--muted); margin-top: 10px } .keys i { display: inline-block; width: 20px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle }
+.read { font-family: var(--mono); font-size: 13px; min-height: 22px; margin-top: 8px; color: var(--ink) }
+.map { overflow-x: auto } .map svg { width: 100%; min-width: 640px; display: block }
+.map text { font-family: var(--mono); font-size: 12.5px; fill: var(--ink) } .map .mu { fill: var(--muted); font-size: 11px }
+.map .nd { fill: var(--inset); stroke: var(--line); stroke-width: 1.5 } .map .on .nd { stroke: var(--ok); stroke-width: 3; fill: var(--ok-bg) }
+.map .pa { fill: none; stroke: var(--line); stroke-width: 2 } .map .on .pa { stroke: var(--ok); stroke-width: 3.5 } .map .on .mu { fill: var(--ok-ink); font-weight: 700 }
+.map .frame { fill: none; stroke: var(--line); stroke-dasharray: 6 5 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ext::sysmode<small>example app</small></a>
+  <a href="#story">Scenario</a><a href="#arch">Architecture</a><a href="#tour">Code tour</a><a href="#notes">Design notes</a><a href="#try">Try</a><a href="#example">Program</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · EXAMPLE APPLICATION · SYSMODE</div>
+  <h1>SysMode · Turntable:<br><span class="grad">the moment a hand enters the curtain</span></h1>
+  <p class="lead">A small machine that turns a part to the angle asked for: it finds its zero point, turns, brakes, stops when the light curtain is broken and goes to a fault when the motor jams. What is allowed when is in one <a href="SysMode.html">SysMode</a> table; the code that drives the motor knows none of these rules.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="2">0</b><span>mode</span></div>
+    <div class="stat"><b data-count="7">0</b><span>state</span></div>
+    <div class="stat"><b data-count="9">0</b><span>rules</span></div>
+    <div class="stat"><b data-count="0">0</b><span><code>if (mode == …)</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span>New to SysMode? Start with the <a href="SysModeGuide.html">SysMode guide</a>: it explains the ideas one by one with a smaller machine. Here the same parts work together with an axis that really moves.</span></div>
+
+</section>
+
+<section id="story">
+  <div class="eyebrow">01 · SCENARIO</div>
+  <h2>What happens to it in one shift</h2>
+  <p class="sub">The line is the real output of the program: one sample every 10 ms while the motor runs. The times when it stands still are not drawn. Move along the line.</p>
+  <div class="card" id="move"><div class="plot"><svg viewBox="0 0 940 320" role="img" aria-label="angle"><rect x="64.0" y="26" width="57.5" height="254" fill="var(--info-bg)"/><text class="mu" x="92.7" y="17" text-anchor="middle">find zero</text>
+<rect x="121.5" y="26" width="229.9" height="254" fill="var(--ok-bg)"/><text class="mu" x="236.4" y="17" text-anchor="middle">1: to 90°</text>
+<rect x="351.3" y="26" width="76.6" height="254" fill="var(--busy-bg)"/><text class="mu" x="389.6" y="17" text-anchor="middle">2: up to the curtain</text>
+<rect x="428.0" y="26" width="268.2" height="254" fill="var(--ok-bg)"/><text class="mu" x="562.0" y="17" text-anchor="middle">3: to -45°</text>
+<rect x="696.1" y="26" width="229.9" height="254" fill="var(--err-bg)"/><text class="mu" x="811.1" y="17" text-anchor="middle">4: to 90°, jammed</text>
+<line class="gr" x1="64" y1="280.0" x2="926" y2="280.0"/><text class="mu" x="57" y="284.0" text-anchor="end">-60°</text>
+<line class="gr" x1="64" y1="248.2" x2="926" y2="248.2"/><text class="mu" x="57" y="252.2" text-anchor="end">-40°</text>
+<line class="gr" x1="64" y1="216.5" x2="926" y2="216.5"/><text class="mu" x="57" y="220.5" text-anchor="end">-20°</text>
+<line class="gr" x1="64" y1="184.8" x2="926" y2="184.8"/><text class="mu" x="57" y="188.8" text-anchor="end">0°</text>
+<line class="gr" x1="64" y1="153.0" x2="926" y2="153.0"/><text class="mu" x="57" y="157.0" text-anchor="end">20°</text>
+<line class="gr" x1="64" y1="121.2" x2="926" y2="121.2"/><text class="mu" x="57" y="125.2" text-anchor="end">40°</text>
+<line class="gr" x1="64" y1="89.5" x2="926" y2="89.5"/><text class="mu" x="57" y="93.5" text-anchor="end">60°</text>
+<line class="gr" x1="64" y1="57.8" x2="926" y2="57.8"/><text class="mu" x="57" y="61.8" text-anchor="end">80°</text>
+<line class="gr" x1="64" y1="26.0" x2="926" y2="26.0"/><text class="mu" x="57" y="30.0" text-anchor="end">100°</text>
+<line class="ref" stroke="var(--busy)" x1="64" y1="89.5" x2="926" y2="89.5"/><text x="70" y="83.5" style="fill:var(--busy)">where the curtain breaks</text>
+<text class="mu" x="236.4" y="297" text-anchor="middle">100</text>
+<text class="mu" x="428.0" y="297" text-anchor="middle">200</text>
+<text class="mu" x="619.5" y="297" text-anchor="middle">300</text>
+<text class="mu" x="811.1" y="297" text-anchor="middle">400</text>
+<line class="ax" x1="64" y1="280" x2="926" y2="280"/><text class="mu" x="926" y="314" text-anchor="end">motor running time (ms)</text>
+<path class="se" stroke="var(--ok)" d="M64.0 219.7L83.2 208.6L102.3 195.9L121.5 184.8L140.6 173.6L159.8 160.9L178.9 149.8L198.1 137.1L217.2 126.0L236.4 113.3L255.6 102.2L274.7 89.5L293.9 78.4L313.0 65.7L332.2 54.6L351.3 41.9L370.5 54.6L389.6 65.7L408.8 78.4L428.0 89.5L447.1 102.2L466.3 113.3L485.4 126.0L504.6 137.1L523.7 149.8L542.9 160.9L562.0 173.6L581.2 184.8L600.4 195.9L619.5 208.6L638.7 219.7L657.8 232.4L677.0 243.5L696.1 256.2L715.3 243.5L734.4 232.4L753.6 219.7L772.8 208.6L791.9 195.9L811.1 184.8L830.2 173.6L849.4 160.9L868.5 149.8L887.7 137.1L906.8 137.1L926.0 137.1"/>
+<line class="cur" y1="26" y2="280" x1="0" x2="0" style="visibility:hidden"/></svg></div>
+    <div class="read" aria-live="off"></div>
+    <div class="keys"><span><i style="background:var(--ok)"></i>angle</span></div></div>
+
+  <div class="steps">
+    <div class="step"><div><h3>Start: the command is refused</h3><p class="sub" style="margin:0">The machine has just been switched on and does not know where the table is. The guard <code>IsReachable</code> refuses "turn to 90 degrees". The zero point comes first.</p></div></div>
+    <div class="step"><div><h3>90 degrees; 200 is not possible</h3><p class="sub" style="margin:0">The first move ends. 200 degrees is outside the mechanical limit: the same guard refuses it too, and the table stays where it is.</p></div></div>
+    <div class="step"><div><h3>A hand enters the curtain</h3><p class="sub" style="margin:0">On the way to -45 degrees the light curtain is broken at 60. The motor stops <i>at once</i>, and SysMode goes to <code>Paused</code> after that. To go on the operator has to say <code>Resume</code>; the target has not been forgotten.</p></div></div>
+    <div class="step"><div><h3>Nobody gives a command</h3><p class="sub" style="margin:0">In <code>Holding</code> the table does not waste power: when the time is over it parks by itself and the brake goes on.</p></div></div>
+    <div class="step"><div><h3>The motor jams</h3><p class="sub" style="margin:0">The table does not get past 30 degrees. A critical fault is reported and the machine goes to <code>Parked/Failed</code>. The fault latches: no move starts until service has confirmed. A jammed table may have slipped; that is why the zero point is asked for again too.</p></div></div>
+  </div>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Part</th><th>Where</th><th>Its page</th></tr></thead>
+    <tbody>
+      <tr><td>Mode and state table</td><td><code>Turntable::Definition</code>; with a mistake in it, it would not compile</td><td><a href="SysMode.html">SysMode</a></td></tr>
+      <tr><td>Ready-made health states</td><td><code>JoinRows(CommonHealth::…, …)</code>: Healthy, Degraded, Failed</td><td><a href="SysMode.html">SysMode</a></td></tr>
+      <tr><td>A latched fault</td><td><code>DriveStalled</code>, <code>ReportFault</code> / <code>ResetFault</code></td><td><a href="SysMode.html">SysMode</a></td></tr>
+      <tr><td>Urgent event</td><td><code>CurtainBroken</code>: goes ahead of those waiting</td><td><a href="ActiveObject.html">ActiveObject</a></td></tr>
+      <tr><td>Topic</td><td><code>Axis::Stops</code>, <code>SysMode::Transitions</code>: the panel listens to both</td><td><a href="Topic.html">Topic</a></td></tr>
+      <tr><td><code>StaticVector</code></td><td>the track drawn above: 128 samples, no heap in the run phase</td><td><a href="StaticVector.html">StaticVector</a></td></tr>
+    </tbody></table></div>
+
+</section>
+
+<section id="arch">
+  <div class="eyebrow">02 · ARCHITECTURE</div>
+  <h2>Deciding and moving are apart</h2>
+  <p class="sub">SysMode decides <i>what</i> to do, Axis <i>how</i> to do it. Between them are three commands and four pieces of news. Choose a flow.</p>
+  <div class="card" id="parts">
+    <div class="controls flows"></div>
+    <div class="map"><svg viewBox="0 0 980 300" role="img" aria-label="The parts and the ways between them"><defs><marker id="arparts" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+      <g data-m="op"><rect class="nd" x="20" y="30" width="170" height="80" rx="11"/><text x="105" y="68" text-anchor="middle">operator</text><text class="mu" x="105" y="85" text-anchor="middle">main</text></g>
+<g data-m="sm"><rect class="nd" x="370" y="30" width="240" height="80" rx="11"/><text x="490" y="68" text-anchor="middle">SysMode</text><text class="mu" x="490" y="85" text-anchor="middle">table: 9 rules</text></g>
+<g data-m="pan"><rect class="nd" x="790" y="30" width="170" height="250" rx="11"/><text x="875" y="153" text-anchor="middle">Panel</text><text class="mu" x="875" y="170" text-anchor="middle">ActiveObject</text></g>
+<g data-m="ax"><rect class="nd" x="370" y="200" width="240" height="80" rx="11"/><text x="490" y="238" text-anchor="middle">Axis</text><text class="mu" x="490" y="255" text-anchor="middle">motor, encoder, tick 2 ms</text></g>
+<g data-m="hw"><rect class="nd" x="20" y="200" width="170" height="80" rx="11"/><text x="105" y="238" text-anchor="middle">curtain, motor</text><text class="mu" x="105" y="255" text-anchor="middle">a simulation here</text></g>
+<g data-m="cmd"><path class="pa" d="M190 70L367 70" marker-end="url(#arparts)"/><text class="mu" x="278.5" y="63" text-anchor="middle">PostEvent</text></g>
+<g data-m="act"><path class="pa" d="M445 110L445 197" marker-end="url(#arparts)"/><text class="mu" x="438" y="157.5" text-anchor="end">commands</text></g>
+<g data-m="ev"><path class="pa" d="M535 200L535 113" marker-end="url(#arparts)"/><text class="mu" x="542" y="160.5" text-anchor="start">IAxisEvents</text></g>
+<g data-m="tr"><path class="pa" d="M610 70L787 70" marker-end="url(#arparts)"/><text class="mu" x="698.5" y="63" text-anchor="middle">Transitions</text></g>
+<g data-m="st"><path class="pa" d="M610 240L787 240" marker-end="url(#arparts)"/><text class="mu" x="698.5" y="233" text-anchor="middle">Stops</text></g>
+<g data-m="io"><path class="pa" d="M190 240L367 240" marker-end="url(#arparts)"/><text class="mu" x="278.5" y="233" text-anchor="middle">every tick</text></g>
+    </svg></div>
+    <div class="say" aria-live="polite"></div>
+    <div class="controls" style="margin:10px 0 0"><button class="btn back">← Back</button><button class="btn pri next">Next →</button></div>
+  </div>
+
+
+</section>
+
+<section id="tour">
+  <div class="eyebrow">03 · CODE TOUR</div>
+  <h2>The places that matter</h2>
+  <p class="sub">The pieces are from the program at the end of the page.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">The rules</button><button>Stop first, tell after</button><button>Old news</button><button>The exit action</button><button>The translator</button></div>
+    <div class="tab on">
+<pre class="hl">// One row: where, on what, on which condition, do what, go where.
+TransitionRule{.FromMode = Parked, .FromState = CommonHealth::Healthy, .Event = MoveTo,
+               .Guard = &amp;IsReachable, .Action = &amp;KeepTarget, .ToMode = Active, .ToState = Turning},
+TransitionRule{.FromMode = Active, .FromState = Turning, .Event = Arrived,
+               .Guard = &amp;IsThisMove, .ToState = Holding},
+
+// No FromState: in whatever state of Active it happens.
+TransitionRule{.FromMode = Active, .Event = CurtainBroken, .ToState = Paused},
+TransitionRule{.FromMode = Active, .FromState = Paused, .Event = Resume, .ToState = Turning},</pre></div>
+    <div class="tab">
+<pre class="hl">void Finish(StopReason reason)
+{
+    CancelTimer(ticks);                 // the motor has stopped
+    static_cast&lt;void&gt;(Stops.Publish(AxisStopped{.Reason = reason, .Angle = angle}));
+    switch (reason)
+    {
+    case StopReason::AtHome:
+        events.OnAtHome();
+        break;
+    case StopReason::Arrived:
+        events.OnArrived(move);
+        break;
+    case StopReason::Curtain:
+        events.OnCurtainBroken();       // the decision is up to SysMode now
+        break;
+    case StopReason::Stalled:
+        events.OnStalled();
+        break;
+    }
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Counted on the way out, checked on the way in: the "arrived" of a move cut short cannot end the new one.
+static rt::Status BeginTurning(Context&amp; context, const Event&amp;)
+{
+    Machine&amp; machine{context.GetUserAs&lt;Machine&gt;()};
+    return machine.Motor-&gt;MoveTo(machine.Target, ++machine.Move);
+}
+
+static bool IsThisMove(const Context&amp; context, const Event&amp; event)
+{
+    return event.Argument == context.GetUserAs&lt;Machine&gt;().Move;
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// There are three ways out of Active: the time is over, a fault, a failed action. The brake goes on in all three,
+// because it is not in a rule but in the exit of the mode.
+ModeDescriptor{.Id = Active,
+               .Name = "Active",
+               .AllowedStates = StateSet::Of(Homing, Turning, Holding, Paused),
+               .Initial = Holding,
+               .Failsafe = Paused,
+               .OnEntry = &amp;ReleaseBrake,
+               .OnExit = &amp;Park},</pre></div>
+    <div class="tab">
+<pre class="hl">// Here the language of the axis meets that of SysMode. You can test Axis without SysMode, and the table without Axis.
+class AxisLink final : public IAxisEvents
+{
+    virtual void OnArrived(std::uint32_t move) override { Send(target-&gt;PostEvent(Turntable::Arrived, move)); }
+    virtual void OnCurtainBroken() override { Send(target-&gt;PostEvent(Turntable::CurtainBroken)); }
+    virtual void OnStalled() override { Send(target-&gt;ReportFault(Turntable::DriveStalled)); }
+    …
+};</pre></div>
+  </div>
+
+</section>
+
+<section id="notes">
+  <div class="eyebrow">04 · DESIGN NOTES</div>
+  <h2>Why is it written this way?</h2>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why is the safety stop not in the table?</h3><div class="why"><p>SysMode may have other work in its mailbox at that moment. A reaction whose time matters is made in the component that sees the danger, in the same tick; SysMode only decides <i>what comes next</i>. A real machine goes one step further: the curtain cuts the motor power in hardware as well, and software only hears about it.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is Resume a command of its own?</h3><div class="why"><p>A machine that goes on by itself when the hand is gone catches the one who reaches in a second time. The table does not even have an event "curtain free"; so there is no <code>if</code> to forget.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does MoveTo have two rules?</h3><div class="why"><p>One from the parked table, one while holding. A <code>MoveTo</code> that comes during <code>Turning</code> has no rule: the outcome is <code>NoRule</code> and the table goes on. If you want to change the target on the way you add one row.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is the angle a whole number?</h3><div class="why"><p><code>905</code> is 90.5 degrees. The <code>Argument</code> of an event is a 64-bit number; tenths of a degree fit without loss. And equality (<code>angle == target</code>) can be asked safely.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does Axis talk to an interface?</h3><div class="why"><p><code>IAxisEvents</code> is four functions. A test of Axis writes its own and needs no SysMode at all. When the motor changes the table stays, when a rule changes Axis stays.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the panel start first?</h3><div class="why"><p><code>System</code> starts the components in the order they were added and stops them in reverse. The listener starts first and stops last: the first and the last line are on the screen too.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span><b>This is not a safety system.</b> The safety of people is left to certified hardware (a safety relay, an emergency stop chain). The code here makes the machine behave.</span></div>
+
+</section>
+
+<section id="try">
+  <div class="eyebrow">05 · TRY</div>
+  <h2>Change it and watch</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Delete a rule</h3><p class="sub" style="margin:0">Remove the row of <code>Arrived</code>: it compiles, but the table stays in <code>Turning</code> and you see <code>NoRule</code> in the output. Names and outcomes are written anyway, so there is nothing to hunt for.</p></div></div>
+    <div class="step"><div><h3>Break the table</h3><p class="sub" style="margin:0">Take <code>Paused</code> out of <code>AllowedStates</code>: <code>static_assert(Validate(…))</code> stops the build.</p></div></div>
+    <div class="step"><div><h3>Change the target on the way</h3><p class="sub" style="margin:0">Add a <code>MoveTo</code> rule for <code>Turning</code>. <code>ToState = Turning</code> runs the entry action again and the number of the move goes up.</p></div></div>
+    <div class="step"><div><h3>Make the fault smaller</h3><p class="sub" style="margin:0">Make <code>DriveStalled</code> a <code>FaultSeverity::Minor</code>: no <code>HealthFailed</code> comes and the table waits in <code>Turning</code> where it is stuck. How severe a fault is changes what happens.</p></div></div>
+    <div class="step"><div><h3>Cut the power</h3><p class="sub" style="margin:0">Add a <code>StateKeeper</code>: the latched fault stays latched when the program starts again. The <a href="SysMode.html">SysMode</a> page shows how.</p></div></div>
+  </div>
+
+</section>
+
+<section id="example">
+  <div class="eyebrow">06 · PROGRAM</div>
+  <h2>All of it together</h2>
+  <p class="sub">Every <code>ctest</code> runs this program and compares its code and its output with this page.</p>
+  <div class="codehead"><span>AppTurntableExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A turntable: a machine that turns a part to the angle asked for, with its modes in a SysMode table.
+//
+//   Axis      drives motor and encoder (a simulation here); when it sees a danger it stops itself first and reports
+//   then SysMode   what is allowed and what comes next: the rules of the table Panel     writes every step main gives
+//   the commands in place of an operator
+//
+// Axis does not know SysMode, and SysMode does not know the inside of Axis: between them are IAxisEvents and three
+// commands.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/container/StaticVector.hpp&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/System.hpp&gt;
+#include &lt;rt/core/Topic.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/sysmode/CommonHealth.h&gt;
+#include &lt;rt/ext/sysmode/CommonMode.h&gt;
+#include &lt;rt/ext/sysmode/JoinRows.hpp&gt;
+#include &lt;rt/ext/sysmode/SysMode.h&gt;
+#include &lt;rt/ext/sysmode/Validate.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::sysmode;
+
+// Angles are whole tenths of a degree: 905 = 90.5°. This way the simulation gives the same result on every machine.
+struct Limits
+{
+    static constexpr int TenthsPerDegree{10};
+    static constexpr int MaxAngle{1700};
+    static constexpr int StepPerTick{15};
+    static constexpr int StallTicks{10}; // has not moved for so many ticks: it is stuck
+    static constexpr int TicksPerSample{5};
+    static constexpr rt::Duration Tick{2_ms};
+    static constexpr rt::Duration HoldTime{500_ms}; // minutes in real life
+    static constexpr rt::Duration Patience{5_s};
+};
+
+struct Scene // the simulated world: what happens where is settled
+{
+    static constexpr int FirstAngle{-300};
+    static constexpr int CurtainAngle{600}; // in the second move a hand enters the curtain here
+    static constexpr int JamAngle{300};     // in the fourth move the table jams here
+    static constexpr int CurtainMove{2};
+    static constexpr int JamMove{4};
+};
+
+// ---- Axis ----
+enum class StopReason : std::uint8_t
+{
+    AtHome,
+    Arrived,
+    Curtain,
+    Stalled,
+};
+
+struct AxisStopped
+{
+    StopReason Reason{StopReason::AtHome};
+    int Angle{0};
+};
+
+class IAxisEvents // what the axis tells the outside; called on its thread
+{
+public:
+    virtual ~IAxisEvents() = default;
+    virtual void OnAtHome() = 0;
+    virtual void OnArrived(std::uint32_t move) = 0;
+    virtual void OnCurtainBroken() = 0;
+    virtual void OnStalled() = 0;
+};
+
+struct HomeCommand
+{
+};
+struct MoveCommand
+{
+    int Target{0};
+    std::uint32_t Move{0};
+};
+struct StopCommand
+{
+};
+struct MotorTick
+{
+};
+
+class Axis final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;HomeCommand, MoveCommand, StopCommand, MotorTick&gt;&gt;
+{
+public:
+    explicit Axis(IAxisEvents&amp; listener) :
+        events(listener)
+    { }
+
+    rt::Status Home() { return Post(HomeCommand{}); }
+    rt::Status MoveTo(int angleToReach, std::uint32_t moveNumber)
+    {
+        return Post(MoveCommand{.Target = angleToReach, .Move = moveNumber});
+    }
+    rt::Status StopMotor() { return Post(StopCommand{}); }
+
+    rt::core::Topic&lt;AxisStopped, 1&gt; Stops; // NOLINT(*-non-private-member-variables-in-classes)
+
+    using Track = rt::StaticVector&lt;int, 128&gt;;
+    [[nodiscard]] const Track&amp; GetTrack() const { return track; } // after the thread has ended
+
+private:
+    virtual void OnMessage(const HomeCommand&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        isHoming = true;
+        StartMotor(0);
+    }
+
+    virtual void OnMessage(const MoveCommand&amp; message) override
+    {
+        isHoming = false;
+        move = message.Move;
+        StartMotor(message.Target);
+    }
+
+    virtual void OnMessage(const StopCommand&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        CancelTimer(ticks);
+    }
+
+    virtual void OnMessage(const MotorTick&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        const int before{angle};
+        if (!(move == Scene::JamMove &amp;&amp; angle == Scene::JamAngle)) // one step, unless it is jammed
+        {
+            angle += std::clamp(target - angle, -Limits::StepPerTick, Limits::StepPerTick);
+        }
+        if (++tickCount % Limits::TicksPerSample == 0)
+        {
+            static_cast&lt;void&gt;(track.PushBack(angle)); // when full the drawing ends early; the control is not affected
+        }
+        stillTicks = angle == before ? stillTicks + 1 : 0;
+
+        if (move == Scene::CurtainMove &amp;&amp; angle == Scene::CurtainAngle &amp;&amp; !wasCurtainBroken)
+        {
+            wasCurtainBroken = true;
+            Finish(StopReason::Curtain);
+        }
+        else if (angle == target)
+        {
+            Finish(isHoming ? StopReason::AtHome : StopReason::Arrived);
+        }
+        else if (stillTicks &gt;= Limits::StallTicks)
+        {
+            Finish(StopReason::Stalled);
+        }
+        // otherwise the move goes on
+    }
+
+    void StartMotor(int newTarget)
+    {
+        target = newTarget;
+        stillTicks = 0;
+        CancelTimer(ticks);
+        ticks = StartPeriodicTimer(Limits::Tick, MotorTick{});
+        RT_ASSERT(ticks.IsValid()); // TimerCapacity 1: there is always room
+    }
+
+    // The motor stops first, the news goes out after that: in danger nobody waits for the answer of SysMode.
+    void Finish(StopReason reason)
+    {
+        CancelTimer(ticks);
+        static_cast&lt;void&gt;(Stops.Publish(AxisStopped{.Reason = reason, .Angle = angle}));
+        switch (reason)
+        {
+        case StopReason::AtHome:
+            events.OnAtHome();
+            break;
+        case StopReason::Arrived:
+            events.OnArrived(move);
+            break;
+        case StopReason::Curtain:
+            events.OnCurtainBroken();
+            break;
+        case StopReason::Stalled:
+            events.OnStalled();
+            break;
+        }
+    }
+
+    IAxisEvents&amp; events;
+    rt::core::TimerHandle ticks;
+    Track track;
+    std::uint32_t move{0};
+    int angle{Scene::FirstAngle};
+    int target{0};
+    int tickCount{0};
+    int stillTicks{0};
+    bool isHoming{false};
+    bool wasCurtainBroken{false};
+};
+
+// ---- The table of the machine: modes, states, rules ----
+struct Turntable
+{
+    struct Machine // what guards and actions see; touched by the thread of SysMode only
+    {
+        Axis* Motor{nullptr};
+        int Target{0};
+        std::uint32_t Move{0};
+        bool IsHomed{false};
+        bool IsBrakeOn{true};
+    };
+
+    static constexpr ModeId Parked{CommonMode::Standby};
+    static constexpr ModeId Active{CommonMode::FirstProjectMode};
+
+    static constexpr StateId Homing{CommonHealth::FirstProjectState};
+    static constexpr StateId Turning{CommonHealth::FirstProjectState + 1};
+    static constexpr StateId Holding{CommonHealth::FirstProjectState + 2};
+    static constexpr StateId Paused{CommonHealth::FirstProjectState + 3};
+
+    static constexpr EventId Home{0};
+    static constexpr EventId MoveTo{1}; // Argument: the angle (EncodeAngle)
+    static constexpr EventId Resume{2};
+    static constexpr EventId AtHome{3};
+    static constexpr EventId Arrived{4}; // Argument: the number of the move
+    static constexpr EventId CurtainBroken{5};
+    static constexpr EventId HoldOver{6};
+
+    static constexpr FaultId DriveStalled{0};
+    static constexpr TimerId HoldTimer{0};
+
+    static constexpr std::uint64_t EncodeAngle(int angle) { return static_cast&lt;std::uint64_t&gt;(std::int64_t{angle}); }
+    static constexpr int DecodeAngle(std::uint64_t argument)
+    {
+        return static_cast&lt;int&gt;(static_cast&lt;std::int64_t&gt;(argument));
+    }
+
+    // ---- Guards: they only look ----
+    static bool IsHealthy(const Context&amp; context, const Event&amp; /*event*/)
+    {
+        return context.GetStatus().State != CommonHealth::Failed;
+    }
+    static bool IsReachable(const Context&amp; context, const Event&amp; event)
+    {
+        const int angle{DecodeAngle(event.Argument)};
+        return context.GetUserAs&lt;Machine&gt;().IsHomed &amp;&amp; angle &gt;= -Limits::MaxAngle &amp;&amp; angle &lt;= Limits::MaxAngle;
+    }
+    static bool IsThisMove(const Context&amp; context, const Event&amp; event)
+    {
+        return event.Argument == context.GetUserAs&lt;Machine&gt;().Move;
+    }
+
+    // ---- Actions: they give a command and return, they do not wait ----
+    static rt::Status KeepTarget(Context&amp; context, const Event&amp; event)
+    {
+        context.GetUserAs&lt;Machine&gt;().Target = DecodeAngle(event.Argument);
+        return rt::Ok();
+    }
+    static rt::Status KeepHome(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.GetUserAs&lt;Machine&gt;().IsHomed = true;
+        return rt::Ok();
+    }
+    static rt::Status BeginHoming(Context&amp; context, const Event&amp; /*event*/)
+    {
+        return context.GetUserAs&lt;Machine&gt;().Motor-&gt;Home();
+    }
+    static rt::Status BeginTurning(Context&amp; context, const Event&amp; /*event*/)
+    {
+        Machine&amp; machine{context.GetUserAs&lt;Machine&gt;()};
+        return machine.Motor-&gt;MoveTo(machine.Target, ++machine.Move);
+    }
+    static rt::Status BeginHolding(Context&amp; context, const Event&amp; /*event*/)
+    {
+        return context.StartTimer(HoldTimer, Limits::HoldTime, HoldOver);
+    }
+    static rt::Status EndHolding(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.CancelTimer(HoldTimer);
+        return rt::Ok();
+    }
+    static rt::Status StopMotor(Context&amp; context, const Event&amp; /*event*/)
+    {
+        return context.GetUserAs&lt;Machine&gt;().Motor-&gt;StopMotor();
+    }
+    static rt::Status ReleaseBrake(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.GetUserAs&lt;Machine&gt;().IsBrakeOn = false;
+        return rt::Ok();
+    }
+    static rt::Status Park(Context&amp; context, const Event&amp; /*event*/) // however Active is left
+    {
+        Machine&amp; machine{context.GetUserAs&lt;Machine&gt;()};
+        machine.IsBrakeOn = true;
+        return machine.Motor-&gt;StopMotor();
+    }
+    static rt::Status ForgetHome(
+        Context&amp; context,
+        const Event&amp; event) // a jammed table may have slipped: its position is not to be trusted
+    {
+        context.GetUserAs&lt;Machine&gt;().IsHomed = false;
+        return StopMotor(context, event);
+    }
+
+    static constexpr std::array Modes{
+        ModeDescriptor{.Id = Parked,
+                       .Name = "Parked",
+                       .AllowedStates = CommonHealth::AllStates,
+                       .Initial = CommonHealth::Healthy,
+                       .Failsafe = CommonHealth::Failed},
+        ModeDescriptor{.Id = Active,
+                       .Name = "Active",
+                       .AllowedStates = StateSet::Of(Homing, Turning, Holding, Paused),
+                       .Initial = Holding,
+                       .Failsafe = Paused,
+                       .OnEntry = &amp;ReleaseBrake,
+                       .OnExit = &amp;Park},
+    };
+    static constexpr std::array OwnStates{
+        StateDescriptor{.Id = Homing, .Name = "Homing", .OnEntry = &amp;BeginHoming},
+        StateDescriptor{.Id = Turning, .Name = "Turning", .OnEntry = &amp;BeginTurning},
+        StateDescriptor{.Id = Holding, .Name = "Holding", .OnEntry = &amp;BeginHolding, .OnExit = &amp;EndHolding},
+        StateDescriptor{.Id = Paused, .Name = "Paused", .OnEntry = &amp;StopMotor},
+    };
+    static constexpr std::array OwnEvents{
+        EventDescriptor{.Id = Home, .Name = "Home"},
+        EventDescriptor{.Id = MoveTo, .Name = "MoveTo"},
+        EventDescriptor{.Id = Resume, .Name = "Resume"},
+        EventDescriptor{.Id = AtHome, .Name = "AtHome"},
+        EventDescriptor{.Id = Arrived, .Name = "Arrived"},
+        EventDescriptor{.Id = CurtainBroken, .Name = "CurtainBroken", .Level = EventLevel::Urgent},
+        EventDescriptor{.Id = HoldOver, .Name = "HoldOver"},
+    };
+    static constexpr std::array Faults{
+        FaultDescriptor{.Id = DriveStalled, .Name = "DriveStalled", .Severity = FaultSeverity::Critical},
+    };
+
+    // clang-format off
+    static constexpr std::array OwnRules{
+        TransitionRule{.FromMode = Parked, .Event = Home, .Guard = &amp;IsHealthy, .ToMode = Active, .ToState = Homing},
+        TransitionRule{.FromMode = Active, .FromState = Homing, .Event = AtHome, .Action = &amp;KeepHome, .ToState = Holding},
+
+        TransitionRule{.FromMode = Parked, .FromState = CommonHealth::Healthy, .Event = MoveTo, .Guard = &amp;IsReachable, .Action = &amp;KeepTarget, .ToMode = Active, .ToState = Turning},
+        TransitionRule{.FromMode = Active, .FromState = Holding, .Event = MoveTo, .Guard = &amp;IsReachable, .Action = &amp;KeepTarget, .ToState = Turning},
+        TransitionRule{.FromMode = Active, .FromState = Turning, .Event = Arrived, .Guard = &amp;IsThisMove, .ToState = Holding},
+
+        // It does not go on by itself when the curtain is free: the operator says Resume, the target is the same.
+        TransitionRule{.FromMode = Active, .Event = CurtainBroken, .ToState = Paused},
+        TransitionRule{.FromMode = Active, .FromState = Paused, .Event = Resume, .ToState = Turning},
+
+        TransitionRule{.FromMode = Active, .FromState = Holding, .Event = HoldOver, .ToMode = Parked, .Policy = StatePolicy::FromHealth},
+        TransitionRule{.FromMode = Active, .Event = CommonHealth::HealthFailed, .Action = &amp;ForgetHome, .ToMode = Parked, .Policy = StatePolicy::FromHealth},
+    };
+    // clang-format on
+
+    static constexpr std::array States{JoinRows(CommonHealth::States, OwnStates)};
+    static constexpr std::array Events{JoinRows(CommonHealth::Events, OwnEvents)};
+    static constexpr std::array Rules{JoinRows(CommonHealth::Rules, OwnRules)};
+
+    static constexpr SystemDefinition Definition{
+        .Modes = Modes,
+        .States = States,
+        .Events = Events,
+        .Rules = Rules,
+        .Faults = Faults,
+        .InitialMode = Parked,
+        .HealthStates = CommonHealth::StateMap,
+        .HealthEvents = CommonHealth::EventMap,
+        .TimerCount = 1,
+    };
+};
+
+static_assert(Validate(Turntable::Definition).IsOk());
+
+// Turns what the axis says into events of SysMode.
+class AxisLink final : public IAxisEvents
+{
+public:
+    void Connect(SysMode&amp; newTarget) { target = &amp;newTarget; } // before Start()
+
+    virtual void OnAtHome() override { Send(target-&gt;PostEvent(Turntable::AtHome)); }
+    virtual void OnArrived(std::uint32_t move) override { Send(target-&gt;PostEvent(Turntable::Arrived, move)); }
+    virtual void OnCurtainBroken() override { Send(target-&gt;PostEvent(Turntable::CurtainBroken)); }
+    virtual void OnStalled() override { Send(target-&gt;ReportFault(Turntable::DriveStalled)); }
+
+private:
+    static void Send(rt::Status queued)
+    {
+        RT_ASSERT(queued.IsOk());
+    } // if the mailbox cannot take so few events its size is wrong
+
+    SysMode* target{nullptr};
+};
+
+// ---- Panel ----
+class Panel final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;TransitionRecord, AxisStopped&gt;&gt;
+{
+public:
+    // For the scenario only: main waits until the panel has written this event.
+    bool WaitFor(EventId event)
+    {
+        while (written.TryTakeFor(Limits::Patience)) // ends: with the event, or when nothing happens for 5 s
+        {
+            if (events[nextToRead++ % events.size()] == event)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    [[nodiscard]] virtual rt::Status OnInit() override { return written.StartUp(0, EventCapacity); }
+
+    virtual void OnMessage(const AxisStopped&amp; message) override
+    {
+        constexpr std::array Names{"the home switch", "the target", "the light curtain", "it is stuck"};
+        std::printf("  [axis]  %6.1f degrees: stopped: %s\n",
+                    static_cast&lt;double&gt;(message.Angle) / Limits::TenthsPerDegree,
+                    Names.at(static_cast&lt;std::size_t&gt;(message.Reason)));
+    }
+
+    virtual void OnMessage(const TransitionRecord&amp; record) override
+    {
+        const EventDescriptor* const event = FindEvent(Turntable::Definition, record.Event);
+        std::printf("  [mode]  %-15s %-13s -&gt; %s/%s\n", event != nullptr ? event-&gt;Name.data() : "-",
+                    GetOutcomeName(record.Outcome).data(), FindMode(Turntable::Definition, record.To.Mode)-&gt;Name.data(),
+                    FindState(Turntable::Definition, record.To.State)-&gt;Name.data());
+        events[nextToWrite++ % events.size()] = record.Event;
+        written.Give();
+    }
+
+    static constexpr std::uint32_t EventCapacity{64};
+
+    rt::os::Semaphore written;
+    std::array&lt;EventId, EventCapacity&gt; events{}; // handed over by the semaphore
+    std::size_t nextToWrite{0};
+    std::size_t nextToRead{0};
+};
+
+// The objects are large and live as long as the program: they are not on the stack.
+AxisLink axisLink;
+Axis axis{axisLink};
+Turntable::Machine machine{.Motor = &amp;axis};
+SysMode sysMode{Turntable::Definition, {.User = &amp;machine}};
+Panel panel;
+rt::core::Logger logger; // SysMode writes to the log too; there is no adapter here
+rt::core::MessagePool pool;
+constexpr std::size_t ComponentCount{3};
+rt::core::System&lt;ComponentCount&gt; components;
+
+// A command of the operator: send it and wait for the last event expected from it.
+rt::Status Command(const char* text, EventId event, EventId last, std::uint64_t argument = 0)
+{
+    std::printf("operator: %s\n", text);
+    std::fflush(stdout);
+    RT_TRY(sysMode.PostEvent(event, argument));
+    return panel.WaitFor(last) ? rt::Ok() : rt::Status{rt::ErrKind::Timeout};
+}
+
+rt::Status PlayScenario()
+{
+    using T = Turntable;
+    constexpr int QuarterTurn{900};
+    RT_TRY(Command("turn to 90 degrees", T::MoveTo, T::MoveTo,
+                   T::EncodeAngle(QuarterTurn))); // the position is unknown: the guard refuses
+    RT_TRY(Command("find the zero point", T::Home, T::AtHome));
+    RT_TRY(Command("turn to 90 degrees", T::MoveTo, T::Arrived, T::EncodeAngle(QuarterTurn))); // move 1
+    RT_TRY(Command("turn to 200 degrees", T::MoveTo, T::MoveTo, T::EncodeAngle(2000)));        // outside the limits
+    RT_TRY(Command("turn to -45 degrees", T::MoveTo, T::CurtainBroken, T::EncodeAngle(-450))); // move 2: cut short
+    RT_TRY(Command("go on", T::Resume, T::Arrived)); // move 3: the same target
+    std::printf("(nobody gives a command)\n");
+    std::fflush(stdout);
+    if (!panel.WaitFor(T::HoldOver)) // after 500 ms
+    {
+        return rt::ErrKind::Timeout;
+    }
+    RT_TRY(Command("turn to 90 degrees", T::MoveTo, CommonHealth::HealthFailed,
+                   T::EncodeAngle(QuarterTurn)));             // move 4: it jams
+    RT_TRY(Command("find the zero point", T::Home, T::Home)); // not while it is broken
+    std::printf("service: the obstacle is gone, the fault is reset\n");
+    std::fflush(stdout);
+    RT_TRY(sysMode.ReportFaultCleared(T::DriveStalled));
+    RT_TRY(sysMode.ResetFault(T::DriveStalled));
+    if (!panel.WaitFor(CommonHealth::HealthRecovered))
+    {
+        return rt::ErrKind::Timeout;
+    }
+    return Command("turn to 90 degrees", T::MoveTo, T::MoveTo,
+                   T::EncodeAngle(QuarterTurn)); // the zero point comes first again
+}
+
+rt::Status RunTurntable()
+{
+    RT_TRY(logger.StartUp(rt::core::LoggerSettings{}));
+    RT_TRY(pool.StartUp({128, 0, 0, 0}));
+    const auto makeSettings = [](const char* name, std::size_t timerCapacity) {
+        return rt::core::ActiveObjectSettings{.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+                                              .MailboxCapacity = 32,
+                                              .UrgentMailboxCapacity = 4,
+                                              .TimerCapacity = timerCapacity,
+                                              .PendingRequestCapacity = 0};
+    };
+    components.Add(panel, makeSettings("panel", 0)); // starts first and stops last: it sees everything
+    components.Add(axis, makeSettings("axis", 2));   // drives the motor: RealTime(20) in real life
+    components.Add(sysMode, makeSettings("sysmode", SysMode::GetTimerCapacity(Turntable::Definition)));
+    axisLink.Connect(sysMode);
+    RT_TRY(components.StartUp(pool));
+    axis.Stops.StartUp(pool);
+    axis.Stops.Subscribe(panel);
+    sysMode.Transitions.Subscribe(panel);
+    RT_TRY(components.Start());
+    const rt::Status played{PlayScenario()};
+    components.Stop();
+    return played;
+}
+
+int main()
+{
+    if (const rt::Status status{RunTurntable()}; status.HasFailed())
+    {
+        std::printf("error: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    std::printf("brake: %s\nthe track (degrees):", machine.IsBrakeOn ? "on" : "RELEASED");
+    for (const int angle : axis.GetTrack())
+    {
+        std::printf(" %d", angle / Limits::TenthsPerDegree);
+    }
+    std::printf("\n");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>output</span><span>AppTurntableExample</span></div>
+<pre>operator: turn to 90 degrees
+  [mode]  -               Applied       -&gt; Parked/Healthy
+  [mode]  MoveTo          Rejected      -&gt; Parked/Healthy
+operator: find the zero point
+  [mode]  Home            Applied       -&gt; Active/Homing
+  [axis]     0.0 degrees: stopped: the home switch
+  [mode]  AtHome          Applied       -&gt; Active/Holding
+operator: turn to 90 degrees
+  [mode]  MoveTo          Applied       -&gt; Active/Turning
+  [axis]    90.0 degrees: stopped: the target
+  [mode]  Arrived         Applied       -&gt; Active/Holding
+operator: turn to 200 degrees
+  [mode]  MoveTo          Rejected      -&gt; Active/Holding
+operator: turn to -45 degrees
+  [mode]  MoveTo          Applied       -&gt; Active/Turning
+  [axis]    60.0 degrees: stopped: the light curtain
+  [mode]  CurtainBroken   Applied       -&gt; Active/Paused
+operator: go on
+  [mode]  Resume          Applied       -&gt; Active/Turning
+  [axis]   -45.0 degrees: stopped: the target
+  [mode]  Arrived         Applied       -&gt; Active/Holding
+(nobody gives a command)
+  [mode]  HoldOver        Applied       -&gt; Parked/Healthy
+operator: turn to 90 degrees
+  [mode]  MoveTo          Applied       -&gt; Active/Turning
+  [axis]    30.0 degrees: stopped: it is stuck
+  [mode]  -               HealthChanged -&gt; Active/Turning
+  [mode]  HealthFailed    Applied       -&gt; Parked/Failed
+operator: find the zero point
+  [mode]  Home            Rejected      -&gt; Parked/Failed
+service: the obstacle is gone, the fault is reset
+  [mode]  -               HealthChanged -&gt; Parked/Failed
+  [mode]  HealthRecovered Applied       -&gt; Parked/Healthy
+operator: turn to 90 degrees
+  [mode]  MoveTo          Rejected      -&gt; Parked/Healthy
+brake: on
+the track (degrees): -22 -15 -7 0 7 15 22 30 37 45 52 60 67 75 82 90 82 75 67 60 52 45 37 30 22 15 7 0 -7 -15 -22 -30 -37 -45 -37 -30 -22 -15 -7 0 7 15 22 30 30 30</pre>
+
+</section>
+</main>
+<footer>RtFramework · SysMode · Turntable · code: <code>Src/RtExt/examples/AppTurntableExample.cpp</code> · <a href="index.html">All components</a></footer>
+<script>
+function startMap(id, flows) {
+  var box = document.getElementById(id), flow = 0, step = 0;
+  box.querySelector(".flows").innerHTML = flows.map(function (f, i) { return '<button class="btn sm" data-f="' + i + '">' + f[0] + "</button>"; }).join("");
+  function show() {
+    var s = flows[flow][1][step], on = s[0].split(" ");
+    box.querySelectorAll("[data-m]").forEach(function (e) { e.classList.toggle("on", on.indexOf(e.dataset.m) >= 0); });
+    box.querySelectorAll("[data-f]").forEach(function (e) { e.classList.toggle("on", +e.dataset.f === flow); });
+    box.querySelector(".say").innerHTML = "<b>" + (step + 1) + "/" + flows[flow][1].length + "</b> " + s[1];
+    box.querySelector(".back").disabled = step === 0; box.querySelector(".next").disabled = step === flows[flow][1].length - 1;
+  }
+  box.querySelectorAll("[data-f]").forEach(function (e) { e.onclick = function () { flow = +e.dataset.f; step = 0; show(); }; });
+  box.querySelector(".back").onclick = function () { step -= 1; show(); };
+  box.querySelector(".next").onclick = function () { step += 1; show(); };
+  show();
+}
+function startPlot(id, P) {
+  var box = document.getElementById(id), svg = box.querySelector("svg"), cur = box.querySelector(".cur"), out = box.querySelector(".read");
+  function at(n) {
+    n = Math.max(0, Math.min(P.n - 1, n));
+    var x = P.l + (P.r - P.l) * n / (P.n - 1);
+    cur.setAttribute("x1", x); cur.setAttribute("x2", x); cur.style.visibility = "visible";
+    var b = P.bands.filter(function (q) { return n * P.dx >= q[0] && n * P.dx < q[1] && q[2]; }).map(function (q) { return q[2]; });
+    out.textContent = P.xn + " " + +(P.x0 + n * P.dx).toFixed(3) + P.xu + " · " + P.s.map(function (s) { return s[0] + " " + (s[1][n] == null ? "–" : s[1][n] + P.yu); }).join(" · ") + (b.length ? " · " + b.join(", ") : "");
+  }
+  function move(e) { var r = svg.getBoundingClientRect(), x = (e.clientX - r.left) * P.w / r.width; at(Math.round((x - P.l) / (P.r - P.l) * (P.n - 1))); }
+  svg.addEventListener("pointermove", move); svg.addEventListener("pointerdown", move); at(P.start);
+}
+startPlot("move", {"w": 940, "l": 64, "r": 926, "n": 46, "x0": 10.0, "dx": 10.0, "xn": "motor running time", "xu": " ms", "yu": "°", "s": [["angle", [-22, -15, -7, 0, 7, 15, 22, 30, 37, 45, 52, 60, 67, 75, 82, 90, 82, 75, 67, 60, 52, 45, 37, 30, 22, 15, 7, 0, -7, -15, -22, -30, -37, -45, -37, -30, -22, -15, -7, 0, 7, 15, 22, 30, 30, 30]]], "bands": [[0.0, 30.0, "find zero"], [30.0, 150.0, "1: to 90°"], [150.0, 190.0, "2: up to the curtain"], [190.0, 330.0, "3: to -45°"], [330.0, 450.0, "4: to 90°, jammed"]], "start": 23});
+startMap("parts", [["A move", [["op cmd sm", "<code>PostEvent(MoveTo, angle)</code>: queued, and it returns at once."], ["sm", "The rule is found and the guard looks: is the zero point known, is the angle within the limits? If so <code>KeepTarget</code> keeps the target."], ["sm act ax", "Entering the state <code>Turning</code> runs <code>BeginTurning</code>: <code>Axis::MoveTo()</code> is only a message too. SysMode does not wait and is open for the next event."], ["ax io hw", "The axis makes a step every 2 ms."], ["ax ev sm st pan", "At the target the motor stops; <code>Arrived</code> is sent with the number of the move. If the number is an old one the guard <code>IsThisMove</code> ignores it."], ["sm tr pan", "<code>Holding</code>: the hold timer starts. The panel writes the step."]]], ["The light curtain", [["hw io ax", "A hand enters the curtain. The axis sees it at the next tick, 2 ms later at most."], ["ax", "<b>The motor stops first.</b> Nobody is asked, nobody is waited for."], ["ax ev sm", "Then <code>CurtainBroken</code> is sent at the urgent level; it goes ahead of the normal messages that wait."], ["sm act ax tr pan", "<code>Paused</code>. The <code>StopMotor</code> on entry is a second safety: the motor stands still already."]]], ["A jam", [["hw io ax", "For ten ticks the encoder does not move."], ["ax ev sm", "The motor stops, <code>ReportFault(DriveStalled)</code>. The axis does not ask for a mode; it only says what it has seen."], ["sm", "A critical fault makes the health <code>Failed</code>; SysMode makes its own <code>HealthFailed</code> event and runs its rule: <code>ForgetHome</code>, then <code>Parked</code>."], ["sm act ax tr pan", "The exit action <code>Park</code> of Active always runs: brake on, motor off. It does not matter which way Active is left."]]]]);
+</script>
+</body>
+</html>

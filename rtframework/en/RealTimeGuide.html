@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Real-time guide</title>
+<link rel="alternate" hreflang="tr" href="../RealTimeGuide.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere } .tbl code { overflow-wrap: break-word }
+section > .card + .card, section > pre + .steps, section > .card + .steps, section > .steps + .card, section > .grid + .card, section > .steps + .codehead, section > .card + .codehead, section > .card + .good, section > .bad + .good, section > .note + .good, section > .warn + .steps, section > .good + .steps, section > .card + .bad, section > .good + .card, section > .bad + .card, section > .tabs + .card, section > .card + .tabs, section > pre + .card, section > pre + .grid { margin-top: 18px }
+ .step > div { min-width: 0 }
+.say { font-size: 15px; line-height: 1.55; color: var(--muted); min-height: 50px; margin-top: 12px } .say b { color: var(--strong) }
+.sl { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px 16px; align-items: center; font-size: 14px; color: var(--dim) } .sl b { color: var(--ink); font-family: var(--mono) } .sl input { width: 100% }
+.cap { margin: 14px 0 6px; font: 600 13px var(--mono); color: var(--dim) } .lane { position: relative; height: 40px; background: var(--inset); border: 1px solid var(--line); border-radius: 8px; overflow: hidden } .lane i { position: absolute; top: 6px; bottom: 6px; background: var(--info-bg); border: 1px solid var(--info-line); border-radius: 4px } .lane u { position: absolute; top: 0; bottom: 0; border-left: 2px dashed var(--line) }
+.opr { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 14px; align-items: start; margin-top: 16px; min-height: 84px } #opR { font-size: 34px; text-align: center } .opr b { font-family: var(--mono) } .opr p { margin: 4px 0 0; color: var(--dim) } .ok { color: var(--ok) } .no { color: var(--err) } .mid { color: var(--busy) }
+@media (max-width: 700px) { .sl { grid-template-columns: minmax(0, 1fr) } }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>realtime<small>guide</small></a>
+  <a href="#why">Why</a><a href="#loop">Period</a><a href="#priority">Priority</a><a href="#cycle">Inside</a><a href="#measure">Measure</a><a href="#list">Checklist</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · GUIDE · RTOS</div>
+  <h1>Not fast,<br><span class="grad">but on time, every time</span></h1>
+  <p class="lead">That a control loop takes 0.1 ms on average helps nobody; that it takes 9 ms once shakes the motor. Real-time work means knowing the worst case and bounding it. This guide takes a loop there step by step: period, priority, core, heap and locks, then the measurement.</p>
+
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · WHY</div>
+  <h2>The same loop, four measurements</h2>
+  <p class="sub">A thread that wakes every 1 ms, 5000 times. Measured is how late it woke: idle, and while eight threads keep the processor busy; with normal and with real-time priority.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Priority</th><th>Load</th><th>Median</th><th>99 %</th><th>Worst</th></tr></thead>
+    <tbody>
+      <tr><td><code>Normal()</code></td><td>idle</td><td>102 µs</td><td>259 µs</td><td>1734 µs</td></tr>
+      <tr><td><code>Normal()</code></td><td>8 busy threads</td><td>65 µs</td><td>1113 µs</td><td><b>8980 µs</b></td></tr>
+      <tr><td><code>RealTime(20)</code></td><td>idle</td><td>51 µs</td><td>159 µs</td><td>2787 µs</td></tr>
+      <tr><td><code>RealTime(20)</code></td><td>8 busy threads</td><td>13 µs</td><td>17 µs</td><td><b>109 µs</b></td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Measured on a shared cloud machine with 4 cores, an ordinary Linux kernel, g++ Release. The bad values of the idle rows come from the machine itself: a sleeping core wakes late. On your target the numbers differ; the method is the same.</span></div>
+  <div class="grid g3" style="margin:16px 0">
+    <div class="card"><h3>Do not look at the average</h3><p class="sub" style="margin:0">The median of the second row is better than the first, its worst is five times worse. Decide by the worst value.</p></div>
+    <div class="card"><h3>Measure under load</h3><p class="sub" style="margin:0">On an idle machine every program looks real-time. Let the log, the recording and the network run while you measure.</p></div>
+    <div class="card"><h3>How much is enough?</h3><p class="sub" style="margin:0">10 % of the period is a good first aim: a worst delay of 200 µs in a loop of 2 ms.</p></div>
+  </div>
+
+</section>
+
+<section id="loop">
+  <div class="eyebrow">02 · PERIOD</div>
+  <h2>The loop sleeps until an absolute time</h2>
+  <p class="sub">Change the duration of the work. The upper loop sleeps for the period after the work, the lower one until the next <i>moment</i>.</p>
+<div class="card">
+  <div class="sl"><label for="pdW">the work <b id="pdWv"></b></label><input type="range" id="pdW" min="1" max="14" step="1" value="3"></div>
+  <p class="cap">SleepFor(10_ms)</p><div class="lane" id="pdA"></div>
+  <p class="cap">SleepUntil(next)</p><div class="lane" id="pdB"></div>
+  <div class="say" id="pdSay" aria-live="polite"></div>
+</div>
+<div class="good"><div class="codehead"><span>✓ a loop that does not drift</span><span>and it is clear what happens when it is late</span></div>
+<pre class="hl">rt::TimePoint next{rt::os::MonotonicClock::Now() + Period};
+while (isRunning.load(std::memory_order_relaxed))
+{
+    rt::os::ThisThread::SleepUntil(next);
+    RunCycle();
+    next += Period;                                        // the previous moment + the period
+    const rt::TimePoint now{rt::os::MonotonicClock::Now()};
+    while (next &lt;= now)                                    // when late, leave out the missed periods and count them
+    {
+        next += Period;
+        ++skippedCount;
+    }
+}</pre></div>
+  <div class="tip"><b>✓</b><span><b>In a component.</b> Work with a period of 5 ms or more, where some jitter does no harm, needs no thread of its own: the periodic timer of an ActiveObject is enough and does not drift either. A separate loop is for when no other message may run on the same thread.</span></div>
+
+</section>
+
+<section id="priority">
+  <div class="eyebrow">03 · PRIORITY</div>
+  <h2>The deadline sets the priority, not the importance</h2>
+  <p class="sub">The shortest deadline gets the highest priority. Not the "most important" one: a recording thread that matters but is in no hurry must not hold the control loop up.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Level</th><th>Thread</th><th>Why there?</th></tr></thead>
+    <tbody>
+      <tr><td><code>RealTime(30)</code></td><td>Watchdog</td><td>it must see anything that hangs; its work is a few µs</td></tr>
+      <tr><td><code>RealTime(20)</code></td><td>the control loop, 1-2 ms</td><td>the shortest deadline</td></tr>
+      <tr><td><code>RealTime(15)</code></td><td>a device driver, 5-10 ms</td><td>it must read before its buffer overflows</td></tr>
+      <tr><td><code>RealTime(10)</code></td><td>SysMode and decisions, 20-50 ms</td><td>does not interrupt the loop, does not wait for the recording</td></tr>
+      <tr><td><code>Normal()</code></td><td>recording, network, display</td><td>system calls of unknown length</td></tr>
+      <tr><td><code>Background()</code></td><td>Logger, ResourceMonitor</td><td>in the spare time</td></tr>
+    </tbody></table></div>
+  <div class="warn"><b>⚠</b><span><b>A real-time thread that never waits locks the machine up.</b> Priority is the right to stop everyone below. Each real-time loop must wait somewhere at least once per cycle; <code>while (!ready) {}</code> is not waiting.</span></div>
+  <div class="steps">
+    <div class="step"><div><h3>Check the permission</h3><p class="sub" style="margin:0">On Linux real-time priority needs a permission (<code>CAP_SYS_NICE</code> or an <code>rtprio</code> limit). Without it <code>StartUp()</code> returns <code>PermissionDenied</code>. In the product treat this as an error; <code>AllowPriorityFallback()</code> is for a developer's machine only.</p></div></div>
+    <div class="step"><div><h3>Give it a core if needed</h3><p class="sub" style="margin:0"><code>.Cpus = rt::os::CpuSet{2}</code> ties the thread to a core. That alone does not empty the core: keep the others away with <code>CpuSet{0, 1}</code>. Measure first; in most systems the priority is enough.</p></div></div>
+    <div class="step"><div><h3>Lock the memory</h3><p class="sub" style="margin:0">On Linux call <code>mlockall(MCL_CURRENT | MCL_FUTURE)</code> at the end of the start: a page that was swapped out or never touched holds the loop up at its first use. The project makes the call.</p></div></div>
+  </div>
+
+</section>
+
+<section id="cycle">
+  <div class="eyebrow">04 · INSIDE THE LOOP</div>
+  <h2>What is allowed inside the cycle?</h2>
+  <p class="sub">There is one test: does its time have an upper bound? Pick an operation.</p>
+<div class="card"><div class="controls" id="opB"></div><div class="opr"><span id="opR"></span><div><b id="opN"></b><p id="opT"></p></div></div></div>
+<div class="bad"><div class="codehead"><span>✗ each line sometimes takes very long</span><span>its average is perfect</span></div>
+<pre class="hl">void RunCycle()
+{
+    std::vector&lt;float&gt; samples(64);                        // heap
+    const std::lock_guard lock{settingsMutex};             // waits while the display thread is inside
+    std::printf("position %f\n", position);                // a terminal, a pipe or a disk
+    file.Write(samples);                                   // a disk: 1 ms or 300 ms
+}</pre></div>
+<div class="good"><div class="codehead"><span>✓ bounded time</span><span>the slow work goes to another thread</span></div>
+<pre class="hl">void RunCycle()
+{
+    const float target{wanted.Read()};                     // LatestValue: does not wait
+    position += (target - position) * Gain;
+    if (!samples.TryPush(position)) { /* ... */ }          // SpscQueue: counts when full, does not wait
+    report.Write({.Position = position});                  // the display reads whenever it likes
+    RT_LOG_DEBUG("position ", position);                   // only writes into a ring; formatting and disk are on another thread
+}</pre></div>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Not allowed</th><th>Instead</th></tr></thead>
+    <tbody>
+      <tr><td><code>new</code>, <code>std::vector</code>, <code>std::string</code></td><td><a href="StaticVector.html">StaticVector</a>, a <a href="ObjectPool.html">pool</a>, memory taken at the start</td></tr>
+      <tr><td>a <code>Mutex</code> shared with others</td><td><a href="LatestValue.html">LatestValue</a>, <a href="SpscQueue.html">SpscQueue</a>. If a mutex it must be: the time inside is short and known</td></tr>
+      <tr><td>a file, a socket, <code>printf</code></td><td><a href="Logger.html">Logger</a>, <a href="RecordManagerGuide.html">RecordManager</a>, a component by <code>Post()</code></td></tr>
+      <tr><td>an unbounded loop</td><td>a fixed number of steps; the rest in the next cycle</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>Mutex and priority.</b> On Linux and POSIX systems <code>rt::os::Mutex</code> uses priority inheritance (Windows has none): while a low-priority thread holds the lock it runs with your priority, so the threads in between cannot stop it. You still wait for as long as it stays inside. Details: <a href="Mutex.html">Mutex</a>.</span></div>
+
+</section>
+
+<section id="measure">
+  <div class="eyebrow">05 · MEASURE</div>
+  <h2>Let the loop measure itself</h2>
+  <p class="sub">Two numbers are enough: how late it woke and how long its work took. Keep both in the field too; one day they tell you what has changed.</p>
+<div class="codehead"><span>in each cycle</span><span>RunningStatistics</span></div>
+<pre class="hl">const rt::TimePoint woken{rt::os::MonotonicClock::Now()};
+DoWork();
+const rt::TimePoint done{rt::os::MonotonicClock::Now()};
+static_cast&lt;void&gt;(lateMs.Add((woken - next).GetSecondsAsDouble() * 1000.0)); // lateness: a matter of priority and machine
+static_cast&lt;void&gt;(workMs.Add((done - woken).GetSecondsAsDouble() * 1000.0)); // work: a matter of your code</pre>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>What you see</th><th>Most likely</th></tr></thead>
+    <tbody>
+      <tr><td>lateness always large</td><td>no priority: what does <code>HasRequestedPriority()</code> say?</td></tr>
+      <tr><td>lateness large now and then</td><td>a thread above runs long, or the processor enters sleep states</td></tr>
+      <tr><td>work long now and then</td><td>the heap, a shared mutex, a page fault, a system call</td></tr>
+      <tr><td>work slowly longer</td><td>a growing list, a filling table</td></tr>
+      <tr><td>the first cycle long</td><td>the first touch: run it once during the start</td></tr>
+    </tbody></table></div>
+<div class="good"><div class="codehead"><span>✓ prove that it does not use the heap</span><span>GoogleTest</span></div>
+<pre class="hl">TEST(ControlLoopTest, DoesNotAllocateInTheRunPhase)
+{
+    ControlLoop loop;
+    ASSERT_TRUE(loop.StartUp().IsOk());                    // may allocate: before the guard
+    const rt::AllocGuard guard;
+    for (int cycle = 0; cycle &lt; 1000; ++cycle)
+    {
+        loop.RunCycle();
+    }
+    EXPECT_EQ(guard.GetAllocationCount(), 0U);
+}</pre></div>
+
+</section>
+
+<section id="list">
+  <div class="eyebrow">06 · CHECKLIST</div>
+  <h2>Before it goes to the field</h2>
+  <div class="steps">
+    <div class="step"><div><h3>The period, deadline and priority of each real-time thread are written down</h3><p class="sub" style="margin:0">In one table. A new thread is added with that table in view.</p></div></div>
+    <div class="step"><div><h3><code>AllowPriorityFallback()</code> is not called in the product</h3><p class="sub" style="margin:0">When the permission is missing the program says so at the start, not under load three months later.</p></div></div>
+    <div class="step"><div><h3>The worst values were measured under the real load</h3><p class="sub" style="margin:0">For at least an hour, with recording and network on. A few seconds do not show the worst.</p></div></div>
+    <div class="step"><div><h3>Missed periods are counted</h3><p class="sub" style="margin:0">And the number shows somewhere: the log, <a href="ResourceMonitor.html">ResourceMonitor</a> or a display.</p></div></div>
+    <div class="step"><div><h3>The Watchdog watches the loop</h3><p class="sub" style="margin:0"><code>AddThread()</code> and a <code>Touch()</code> inside the loop: see the <a href="RobustnessGuide.html">robustness guide</a>.</p></div></div>
+  </div>
+
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>A loop that measures itself</h2>
+  <p class="sub">The measured times differ on every machine, so they go to <code>stderr</code>; the output below is the same everywhere.</p>
+  <div class="codehead"><span>RealTimeGuideExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A control loop with a period of 2 ms, and the measurement of its own timing.
+//
+// The loop waits for nothing: target and result go through LatestValue. Slow work such as printing is in main.
+// Numbers that differ from machine to machine go to stderr; stdout is the same on every run.
+#include &lt;rt/container/LatestValue.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/number/RunningStatistics.hpp&gt;
+#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/os/Thread.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/test/AllocGuard.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+struct Limits
+{
+    static constexpr rt::Duration Period{2_ms};
+    static constexpr int CycleCount{400};
+    static constexpr float Gain{0.05F};
+    static constexpr float Target{100.0F};
+};
+
+struct LoopReport // what the loop leaves and main reads
+{
+    float Position{0.0F};
+    int CycleCount{0};
+    int SkippedCount{0};    // periods left out because the loop was too late
+    double MeanLateMs{0.0}; // how late the wake-ups were
+    double WorstLateMs{0.0};
+    double WorstWorkMs{0.0}; // the cycle whose work took longest
+};
+
+class ControlLoop
+{
+public:
+    rt::Status StartUp()
+    {
+        RT_TRY(finished.StartUp(0, 1));
+        // 128 KB of stack, a name and a priority. To choose a core: .Cpus = rt::os::CpuSet{2}
+        return thread.StartUp(
+            {.Name = "control", .Priority = rt::os::ThreadPriority::RealTime(20), .StackSize = std::size_t{128} * 1024},
+            &amp;ControlLoop::RunEntry, this);
+    }
+    void SetTarget(float value) { target.Write(value); }
+    bool WaitUntilDone() { return finished.TryTakeFor(30_s); }
+    void Join() { thread.Join(); }
+    [[nodiscard]] LoopReport GetReport() const { return report.Read(); }
+    [[nodiscard]] bool HasPriority() const { return thread.HasRequestedPriority(); }
+
+private:
+    static void RunEntry(void* context) { static_cast&lt;ControlLoop*&gt;(context)-&gt;Run(); }
+
+    void Run()
+    {
+        rt::TimePoint next{rt::os::MonotonicClock::Now() + Limits::Period};
+        for (int cycle = 0; cycle &lt; Limits::CycleCount; ++cycle)
+        {
+            rt::os::ThisThread::SleepUntil(next); // an absolute time: the work does not add to the period
+            const rt::TimePoint woken{rt::os::MonotonicClock::Now()};
+
+            position += (target.Read() - position) * Limits::Gain; // the real work
+
+            const rt::TimePoint done{rt::os::MonotonicClock::Now()};
+            Measure(woken - next, done - woken, cycle + 1);
+            next += Limits::Period;
+            while (next &lt;= done) // ends: at the first period in the future; missed ones are not caught up
+            {
+                next += Limits::Period;
+                ++skippedCount;
+            }
+        }
+        finished.Give();
+    }
+
+    void Measure(rt::Duration late, rt::Duration work, int cycleCount)
+    {
+        static_cast&lt;void&gt;(
+            lateMs.Add(late.GetSecondsAsDouble() * 1000.0)); // takes finite numbers only; these always are
+        static_cast&lt;void&gt;(workMs.Add(work.GetSecondsAsDouble() * 1000.0));
+        report.Write({.Position = position,
+                      .CycleCount = cycleCount,
+                      .SkippedCount = skippedCount,
+                      .MeanLateMs = lateMs.GetMean().GetValueOr(0.0),
+                      .WorstLateMs = lateMs.GetMax().GetValueOr(0.0),
+                      .WorstWorkMs = workMs.GetMax().GetValueOr(0.0)});
+    }
+
+    rt::LatestValue&lt;float&gt; target{0.0F};
+    rt::LatestValue&lt;LoopReport&gt; report{LoopReport{}};
+    float position{0.0F};
+    int skippedCount{0};
+    rt::RunningStatistics&lt;double&gt; lateMs;
+    rt::RunningStatistics&lt;double&gt; workMs;
+    rt::os::Semaphore finished;
+    rt::os::Thread thread;
+};
+
+int main()
+{
+    rt::os::Thread::AllowPriorityFallback(); // for a developer's machine only: run without the permission too
+    static ControlLoop loop;
+    loop.SetTarget(Limits::Target);
+    if (const rt::Status status{loop.StartUp()}; status.HasFailed())
+    {
+        std::printf("error: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+
+    const rt::AllocGuard guard; // how often does the program use the heap from here on?
+    const bool isDone{loop.WaitUntilDone()};
+    const std::size_t allocationCount{guard.GetAllocationCount()};
+    loop.Join();
+
+    const LoopReport report{loop.GetReport()};
+    std::printf("cycles: %d\n", report.CycleCount);
+    std::printf("target reached: %s\n", report.Position &gt; Limits::Target * 0.99F ? "yes" : "NO");
+    std::printf("heap use while running: %zu\n", allocationCount);
+    std::fprintf(stderr, "real-time priority: %s\n", loop.HasPriority() ? "yes" : "no (not permitted)");
+    std::fprintf(stderr, "late: mean %.3f ms, worst %.3f ms; longest work %.3f ms; periods left out %d\n",
+                 report.MeanLateMs, report.WorstLateMs, report.WorstWorkMs, report.SkippedCount);
+    return isDone ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>output</span><span>RealTimeGuideExample</span></div>
+<pre>cycles: 400
+target reached: yes
+heap use while running: 0</pre>
+  <div class="note"><b>ℹ</b><span>On the machine above, <code>stderr</code> says: priority yes, longest work a few µs. For a loop of real size, with queues, filters, log and recording, see the <a href="AppMotorLoop.html">motor loop</a>.</span></div>
+
+</section>
+</main>
+<footer>RtFramework · Real-time guide · code: <code>Src/RtOs/examples/RealTimeGuideExample.cpp</code> · <a href="index.html">All components</a></footer>
+<script>
+function drawLoop() {
+  var w = +document.getElementById("pdW").value, span = 80, html = ["", ""], t = 0, n = 0, skipped = 0, i;
+  document.getElementById("pdWv").textContent = w + " ms";
+  for (i = 0; i <= span; i += 10) { var g = '<u style="left:' + i / span * 100 + '%"></u>'; html[0] += g; html[1] += g; }
+  while (t < span) { html[0] += '<i style="left:' + t / span * 100 + "%;width:" + w / span * 100 + '%"></i>'; t += w + 10; n++; }
+  for (t = 0; t < span;) { html[1] += '<i style="left:' + t / span * 100 + "%;width:" + w / span * 100 + '%"></i>'; var next = t + 10; while (next < t + w) { next += 10; skipped++; } t = next; }
+  document.getElementById("pdA").innerHTML = html[0]; document.getElementById("pdB").innerHTML = html[1];
+  document.getElementById("pdSay").innerHTML = "The real period of the upper loop is <b>" + (w + 10) + " ms</b>. " + (skipped ? "The lower one cannot keep up: it leaves out every second period and counts it. The work must get shorter or the period longer." : "The lower one always starts on a dashed line: 10 ms.");
+}
+document.getElementById("pdW").oninput = drawLoop; drawLoop();
+var OPS = [["SleepUntil()", 1, "Let this be the only place where the loop waits."], ["new / delete", 0, "Mostly 100 ns. Sometimes it waits for the lock of the heap or asks the kernel for memory; there is no upper bound."], ["LatestValue::Read()", 1, "No lock. When the writer writes at that very moment a few more steps; about the time of a copy."], ["SpscQueue::TryPush()", 1, "Two atomic operations and a copy. When full, false at once."], ["Mutex::Lock()", 2, "Waits for the longest work inside. All right if you know that time and can keep it short."], ["Post()", 2, "A short lock and a system call that wakes the receiver: in the order of 10 µs. In a loop of 1 ms not in each cycle but when something happened."], ["RT_LOG_INFO()", 1, "Writes into the ring of the thread; formatting, disk and network are on the logger's thread."], ["printf()", 0, "stdout is a terminal, a pipe or a file; a full pipe waits for ever."], ["File::Write()", 0, "When the kernel's write buffer is full you wait for the disk: hundreds of ms."]];
+document.getElementById("opB").innerHTML = OPS.map(function (o, i) { return '<button class="btn sm" data-o="' + i + '">' + o[0] + "</button>"; }).join("");
+function showOp(i) { var o = OPS[i], r = document.getElementById("opR"); r.textContent = ["✗", "✓", "~"][o[1]]; r.className = ["no", "ok", "mid"][o[1]]; document.getElementById("opN").textContent = o[0]; document.getElementById("opT").textContent = o[2]; document.querySelectorAll("[data-o]").forEach(function (b, j) { b.setAttribute("aria-pressed", i === j); }); }
+document.querySelectorAll("[data-o]").forEach(function (b) { b.onclick = function () { showOp(+b.dataset.o); }; }); showOp(1);
+
+</script>
+</body>
+</html>

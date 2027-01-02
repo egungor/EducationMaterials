@@ -78,7 +78,8 @@ code, pre, kbd { font-family: var(--mono) }
 .search kbd { position: absolute; right: 9px; top: 8px; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; background: var(--rail) }
 .nav { flex: 1; overflow-y: auto; padding: 4px 10px 24px; scrollbar-width: thin; scrollbar-color: var(--line) transparent }
 .nav-module { font: 700 10.5px var(--mono); letter-spacing: .18em; color: var(--faint); padding: 16px 12px 4px }
-.nav-group { display: block; text-decoration: none; font-weight: 650; font-size: 13.5px; color: var(--strong); padding: 8px 12px 3px }
+.nav-group { display: block; text-decoration: none; font-weight: 650; font-size: 13.5px; color: var(--strong); padding: 7px 12px 3px 10px; margin-top: 1px; border-radius: 8px; border-left: 2px solid transparent }
+.nav-group.on { color: var(--accent-ink); background: var(--accent-soft); border-left-color: var(--accent) }
 .nav-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-decoration: none; font: 500 12.75px var(--mono); color: var(--muted); padding: 4px 12px 4px 22px; border-radius: 8px; border-left: 2px solid transparent }
 .nav-item span { font-size: 10.5px; color: var(--faint) }
 .nav-item:hover { color: var(--strong); background: var(--line-soft) }
@@ -708,7 +709,7 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line);
 <main id="top"><div class="wrap">
   <header class="hero">
     <div class="eyebrow">RTFRAMEWORK · C++23 · NO EXCEPTIONS, NO RTTI</div>
-    <div class="docver">Document version 1.44 · 2 January 2027</div>
+    <div class="docver">Document version 1.45 · 2 January 2027</div>
     <h1>API <span>reference</span></h1>
     <p>All public types, functions and macros in one index: the signature and what it does. Parameters, errors, rules and examples are behind "Details and examples". The "Guide page" links explain why a component is designed the way it is and how to use it step by step.</p>
     <div class="facts">
@@ -5890,6 +5891,68 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line);
   const toTop = document.getElementById("toTop");
   window.addEventListener("scroll", function () { toTop.classList.toggle("show", window.scrollY > 900); }, { passive: true });
   toTop.addEventListener("click", function () { window.scrollTo({ top: 0 }); });
+
+  // ---- mark in the menu where you are ----
+  // The last target above a line near the top of the window is marked. One chosen in the menu stays marked until the page is scrolled by hand:
+  // those at the end of the page cannot get up to that line.
+  // Headings count earlier, in the upper third of the window.
+  const LINE = 90;
+  const nav = document.getElementById("nav");
+  const spots = [];
+  document.querySelectorAll(".nav-item, .nav-group").forEach(function (link) {
+    (link.dataset.targets || link.getAttribute("href").slice(1)).split(" ").forEach(function (id) {
+      const node = document.getElementById(id);
+      if (node) { spots.push({ node: node, link: link }); }
+    });
+  });
+  let marked = null;
+  let chosen = null;
+  let isWaiting = false;
+  function mark(link) {
+    if (link === marked) { return; }
+    if (marked) { marked.classList.remove("on"); }
+    marked = link;
+    if (!link) { return; }
+    link.classList.add("on");
+    const box = nav.getBoundingClientRect();
+    const place = link.getBoundingClientRect();
+    if (place.top < box.top) { nav.scrollTop -= box.top - place.top; }
+    if (place.bottom > box.bottom) { nav.scrollTop += place.bottom - box.bottom; }
+  }
+  function markPlace() {
+    isWaiting = false;
+    const headingLine = window.innerHeight / 3;
+    let best = null;
+    let bestTop = -Infinity;
+    spots.forEach(function (spot) {
+      if (!spot.node.getClientRects().length) { return; }   // hidden by the filter
+      const top = spot.node.getBoundingClientRect().top;
+      const line = spot.link.classList.contains("nav-group") ? headingLine : LINE;
+      if (top <= line && top >= bestTop) { best = spot.link; bestTop = top; }
+    });
+    mark(chosen || best);
+  }
+  function choose(id) {
+    const spot = spots.find(function (one) { return one.node.id === id; });
+    chosen = spot ? spot.link : null;
+    markPlace();
+  }
+  function release() { chosen = null; }
+  function update() { if (!isWaiting) { isWaiting = true; requestAnimationFrame(markPlace); } }
+  nav.addEventListener("click", function (event) {
+    const link = event.target.closest("a");
+    if (link && link.hash) { choose(link.hash.slice(1)); }
+  });
+  window.addEventListener("hashchange", function () { choose(decodeURIComponent(location.hash.slice(1))); });
+  window.addEventListener("wheel", function (event) { if (!nav.contains(event.target)) { release(); } }, { passive: true });
+  window.addEventListener("touchmove", function (event) { if (!nav.contains(event.target)) { release(); } }, { passive: true });
+  window.addEventListener("pointerdown", function (event) { if (!nav.contains(event.target)) { release(); } });
+  window.addEventListener("keydown", function (event) {
+    if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) { release(); }
+  });
+  window.addEventListener("scroll", update, { passive: true });
+  window.addEventListener("resize", update);
+  choose(decodeURIComponent(location.hash.slice(1)));
 })();
 </script>
 <script src="../Search/Search.js"></script>
@@ -5956,22 +6019,6 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line);
     if (event.key === "/" && document.activeElement !== query) { event.preventDefault(); document.body.classList.add("open"); query.focus(); query.select(); }
     if (event.key === "Escape" && document.activeElement === query) { query.value = ""; filter(); query.blur(); document.body.classList.remove("open"); }
   });
-
-  // ---- mark the component you are at in the menu ----
-  const links = {};
-  document.querySelectorAll(".nav-item").forEach(function (link) { links[link.dataset.target] = link; });
-  let current = null;
-  if ("IntersectionObserver" in window) {
-    const observer = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
-        if (!entry.isIntersecting) { return; }
-        if (current) { current.classList.remove("on"); }
-        current = links[entry.target.id];
-        if (current) { current.classList.add("on"); current.scrollIntoView({ block: "nearest" }); }
-      });
-    }, { rootMargin: "-80px 0px -75% 0px" });
-    document.querySelectorAll(".comp").forEach(function (comp) { observer.observe(comp); });
-  }
 
 })();
 </script>

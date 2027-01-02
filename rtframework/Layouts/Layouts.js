@@ -10,7 +10,7 @@
 // biçimini Layouts/<dosya>.css içine yaz. Görünen her metni iki dilde ver: d("Türkçe", "English"), tasarımın içinde y.d(...). Bir tasarımı kaldırmak için satırını ve iki dosyasını sil.
 (function () {
   "use strict";
-  var SURUM = "4", ANAHTAR = "rt-ana-tasarim", MEVCUT = "mevcut";
+  var SURUM = "5", ANAHTAR = "rt-ana-tasarim", MEVCUT = "mevcut";
   var KLASOR = document.currentScript.src.replace(/[^\/]*$/, "");
   var kok = document.documentElement, INGILIZCE = kok.lang === "en";
   // Metnin sayfanın dilindeki hali: index.html Türkçe, en/index.html İngilizce.

@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Active Object rehberi</title>
+<link rel="alternate" hreflang="en" href="en/ActiveObjectGuide.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere } .tbl code { overflow-wrap: break-word }
+section > .card + .card, section > pre + .steps, section > .card + .steps, section > .steps + .card, section > .grid + .card, section > .steps + .codehead, section > .card + .codehead, section > .card + .good, section > .bad + .good, section > .note + .good, section > .warn + .steps, section > .good + .steps, section > .card + .bad, section > .good + .card, section > .bad + .card, section > .tabs + .card, section > .card + .tabs, section > pre + .card, section > pre + .grid { margin-top: 18px }
+ .step > div { min-width: 0 }
+.say { font-size: 15px; line-height: 1.55; color: var(--muted); min-height: 50px; margin-top: 12px } .say b { color: var(--strong) }
+.crumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; min-height: 30px }
+.crumb { appearance: none; border: 1px solid var(--dom-line); background: var(--dom-bg); color: var(--dom-ink); border-radius: 999px; font: 600 12.5px var(--sans); padding: 5px 12px; cursor: pointer; text-align: left }
+.ask { font-size: 21px; font-weight: 700; color: var(--strong); margin: 0 0 12px }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px }
+.choice { appearance: none; text-align: left; border: 1px solid var(--line); background: var(--inset); color: var(--ink); border-radius: 12px; padding: 14px 16px; cursor: pointer; font: 15px/1.45 var(--sans) }
+.choice:hover, .choice:focus-visible { border-color: var(--ok); background: var(--ok-bg) }
+.choice b { display: block; color: var(--strong) } .choice span { color: var(--muted); font-size: 13.5px }
+.answer { border-left: 4px solid var(--ok); padding-left: 16px } .answer .name { font: 700 23px/1.3 var(--mono); color: var(--ok); overflow-wrap: anywhere; margin-bottom: 6px }
+.map { overflow-x: auto } .map svg { width: 100%; min-width: 640px; display: block }
+.map text { font-family: var(--mono); font-size: 12.5px; fill: var(--ink) } .map .mu { fill: var(--muted); font-size: 11px }
+.map .nd { fill: var(--inset); stroke: var(--line); stroke-width: 1.5 } .map .on .nd { stroke: var(--ok); stroke-width: 3; fill: var(--ok-bg) }
+.map .pa { fill: none; stroke: var(--line); stroke-width: 2 } .map .on .pa { stroke: var(--ok); stroke-width: 3.5 } .map .on .mu { fill: var(--ok-ink); font-weight: 700 }
+.map .frame { fill: none; stroke: var(--line); stroke-dasharray: 6 5 }
+.sl { display: flex; flex-wrap: wrap; gap: 8px 26px } .sl label { display: flex; align-items: center; gap: 10px; font: 600 14px var(--mono) } .sl output { min-width: 60px; color: var(--info) }
+input[type="range"] { accent-color: var(--info); height: 28px }
+.cells { display: flex; flex-wrap: wrap; gap: 5px; margin: 14px 0 } .cell { width: 26px; height: 26px; border-radius: 7px; border: 1px solid var(--line); background: var(--inset); display: grid; place-items: center; font: 700 11px var(--mono) }
+.cell.wait { background: var(--ok-bg); border-color: var(--ok-line); color: var(--ok-ink) } .cell.lost { background: var(--err-bg); border-color: var(--err); color: var(--err) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>active object<small>rehber</small></a>
+  <a href="#split">Böl</a><a href="#messages">Message'lar</a><a href="#time">Zaman</a><a href="#life">Başla, dur</a><a href="#test">Test</a><a href="#mistakes">Hatalar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · REHBER · RTCORE</div>
+  <h1>Component<br><span class="grad">nasıl tasarlanır?</span></h1>
+  <p class="lead"><code>ActiveObject</code>'in sayfası bir component'in <b>nasıl yazıldığını</b> anlatır. Bu rehber bir önceki soruyla başlar: iş component'lere <b>nasıl bölünür</b>, hangi message'lar gerekir, ne beklenir, nasıl durdurulur ve nasıl test edilir? Hepsini tek bir örnekle yapacağız: kartla açılan otomatik bir kapı.</p>
+  <div class="grid g3" style="margin:16px 0">
+    <div class="card"><h3>Bir thread, bir sahip</h3><p class="sub" style="margin:0">Component'in verisine yalnızca <b>kendi thread'i</b> dokunur. Lock yoktur, çünkü paylaşılan bir şey yoktur.</p></div>
+    <div class="card"><h3>Dışarıdan yalnızca istek</h3><p class="sub" style="margin:0">Public fonksiyon işi yapmaz, bir <b>message</b> bırakır ve döner. Ne zaman yapılacağına component karar verir.</p></div>
+    <div class="card"><h3>Hiçbir handler beklemez</h3><p class="sub" style="margin:0">Süre bir <b>timer</b>, cevap bir <b>message</b>'dır. Bekleyen bir handler bütün component'i durdurur.</p></div>
+  </div>
+
+</section>
+
+<section id="split">
+  <div class="eyebrow">01 · BÖL</div>
+  <h2>Bu iş ayrı bir component olmalı mı?</h2>
+  <p class="sub">Her class component değildir. Aklındaki işi düşün ve soruları cevapla.</p>
+  <div class="card" id="splitTree"><div class="crumbs"></div><div class="stage" aria-live="polite"></div></div>
+
+  <p>Kapıda bu sorular dört component verir:</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Component</th><th>Sahip olduğu</th><th>Neden ayrı?</th></tr></thead>
+    <tbody>
+      <tr><td><code>Door</code></td><td>kapının state'i, motor</td><td>Kendi zamanı var: açılır, bekler, kapanır.</td></tr>
+      <tr><td><code>CardReader</code></td><td>sorulan kart</td><td>Cevap beklerken kapı çalışmaya devam etmeli.</td></tr>
+      <tr><td><code>CardStore</code></td><td>kart listesi</td><td>İleride bir dosyaya ya da sunucuya gidecek: yavaşlayabilir.</td></tr>
+      <tr><td><code>Display</code></td><td>gösterilen metin</td><td>Kapı onu tanımaz; yerine bir log ya da ekran gelebilir.</td></tr>
+    </tbody></table></div>
+
+</section>
+
+<section id="messages">
+  <div class="eyebrow">02 · MESSAGE'LAR</div>
+  <h2>Kim kime ne söyler?</h2>
+  <p class="sub">Bir akış seç ve adım adım ilerle. Her ok bir message'dır; alan onu kendi thread'inde işler.</p>
+  <div class="card" id="doorMap">
+    <div class="controls flows"></div>
+    <div class="map"><svg viewBox="0 0 760 330" role="img" aria-label="Parçalar ve aralarındaki yollar"><defs><marker id="ardoorMap" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+      <g data-m="main"><rect class="nd" x="20" y="40" width="110" height="60" rx="11"/><text x="75" y="74" text-anchor="middle">main</text></g>
+<g data-m="reader"><rect class="nd" x="210" y="40" width="150" height="60" rx="11"/><text x="285" y="74" text-anchor="middle">CardReader</text></g>
+<g data-m="store"><rect class="nd" x="560" y="40" width="150" height="60" rx="11"/><text x="635" y="74" text-anchor="middle">CardStore</text></g>
+<g data-m="door"><rect class="nd" x="210" y="220" width="150" height="70" rx="11"/><text x="285" y="253" text-anchor="middle">Door</text><text class="mu" x="285" y="270" text-anchor="middle">state, 1 timer</text></g>
+<g data-m="display"><rect class="nd" x="560" y="220" width="150" height="70" rx="11"/><text x="635" y="259" text-anchor="middle">Display</text></g>
+<g data-m="show"><path class="pa" d="M130 70L207 70" marker-end="url(#ardoorMap)"/><text class="mu" x="168.5" y="63" text-anchor="middle">CardShown</text></g>
+<g data-m="ask"><path class="pa" d="M360 56L557 56" marker-end="url(#ardoorMap)"/><text class="mu" x="458.5" y="49" text-anchor="middle">CardRequest</text></g>
+<g data-m="reply"><path class="pa" d="M560 84L363 84" marker-end="url(#ardoorMap)"/><text class="mu" x="461.5" y="99" text-anchor="middle">CardReply</text></g>
+<g data-m="open"><path class="pa" d="M285 100L285 217" marker-end="url(#ardoorMap)"/><text class="mu" x="292" y="162.5" text-anchor="start">OpenCommand</text></g>
+<g data-m="changed"><path class="pa" d="M360 241L557 241" marker-end="url(#ardoorMap)"/><text class="mu" x="458.5" y="234" text-anchor="middle">DoorChanged (topic)</text></g>
+<g data-m="obstacle"><path class="pa" d="M560 271L363 271" marker-end="url(#ardoorMap)"/><text class="mu" x="461.5" y="286" text-anchor="middle">ObstacleSeen (urgent)</text></g>
+    </svg></div>
+    <div class="say" aria-live="polite"></div>
+    <div class="controls" style="margin:10px 0 0"><button class="btn back">← Geri</button><button class="btn pri next">İleri →</button></div>
+  </div>
+
+  <div class="steps">
+    <div class="step"><div><h3>Emir ile olayı ayır</h3><p class="sub" style="margin:0"><code>OpenCommand</code> tek bir alıcıya gider, reddedilebilir ve gönderen sonucuna bakar. <code>DoorChanged</code> olmuş bir şeydir: <a href="Topic.html">Topic</a> ile duyurulur, kimse reddedemez.</p></div></div>
+    <div class="step"><div><h3>Message'a karar değil bilgi koy</h3><p class="sub" style="margin:0"><code>ObstacleSeen</code> "engel var" der, "yeniden aç" demez. Ne yapılacağını kapı kendi state'ine bakarak seçer.</p></div></div>
+    <div class="step"><div><h3>Her command'ı her state'te düşün</h3><p class="sub" style="margin:0"><code>Open()</code> kapı açılırken de gelebilir. Handler önce state'e bakar; anlamı olmayan message'ı yok sayar.</p></div></div>
+    <div class="step"><div><h3>Urgent'ı gerçekten acile sakla</h3><p class="sub" style="margin:0">Bütün component'te bir iki tane olur. Urgent message bekleyenleri <b>silmez</b>: arkasından eski bir <code>OpenCommand</code> hâlâ gelebilir.</p></div></div>
+  </div>
+
+</section>
+
+<section id="time">
+  <div class="eyebrow">03 · ZAMAN</div>
+  <h2>Beklemek yerine timer</h2>
+  <p class="sub">"20 ms bekle, sonra dur" cümlesi bir component'te iki parçadır: timer'ı kur ve çık; süre dolunca devam et.</p>
+<div class="grid g2">
+<div class="bad"><div class="codehead"><span>✗ handler içinde bekler</span><span>engel görülmez</span></div>
+<pre class="hl">void OnMessage(const OpenCommand&amp; message) override
+{
+    motor.Open();
+    rt::os::ThisThread::SleepFor(20_ms); // bu sürede ObstacleSeen mailbox'ta kalır
+    motor.Stop();
+}</pre></div>
+<div class="good"><div class="codehead"><span>✓ state + timer</span><span>her an cevap verir</span></div>
+<pre class="hl">void OnMessage(const OpenCommand&amp; message) override
+{
+    StartMove(DoorState::Opening, 20_ms); // timer'ı kurar, hemen döner
+}
+void OnMessage(const MoveDone&amp; message) override
+{
+    // süre doldu: state'e göre sıradaki adım
+}</pre></div>
+</div>
+  <p><b>Ne olur, gör.</b> Bir component her 10 ms'de bir message alıyor; bir handler bir kez uzun sürüyor. Mailbox dolarsa yeni message'lar reddedilir.</p>
+<div class="card">
+  <div class="sl"><label>uzun handler <input type="range" id="hLong" min="0" max="300" step="10" value="120"> <output id="hLongO"></output></label>
+  <label>MailboxCapacity <input type="range" id="hCap" min="1" max="32" value="8"> <output id="hCapO"></output></label></div>
+  <div class="cells" id="hCells"></div>
+  <div class="say" id="hSay" aria-live="polite"></div>
+</div>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İhtiyaç</th><th>Yol</th></tr></thead>
+    <tbody>
+      <tr><td>Periyodik iş</td><td><code>StartPeriodicTimer(100_ms, PollTick{})</code>: gecikse bile kaymaz</td></tr>
+      <tr><td>Bir süre sonra</td><td><code>StartOneShotTimer(20_ms, MoveDone{})</code></td></tr>
+      <tr><td>"Veri kesildi mi?"</td><td>one-shot timer, her veride <code>RestartTimer()</code></td></tr>
+      <tr><td>Vazgeçmek</td><td><code>CancelTimer()</code>: eski handle zararsızdır</td></tr>
+    </tbody></table></div>
+  <div class="warn"><b>⚠</b><span><b>Kendi handler'ında yeni timer başlatan timer iki yer ister.</b> One-shot timer yerini handler'ı döndükten sonra bırakır. <code>MoveDone</code> sıradaki hareketi başlattığı için kapının <code>TimerCapacity</code> değeri 1 değil <b>2</b>'dir. 1 olsaydı <code>StartOneShotTimer()</code> geçersiz bir handle döner ve kapı açık kalırdı: bu yüzden <code>IsValid()</code> denetlenir.</span></div>
+
+</section>
+
+<section id="life">
+  <div class="eyebrow">04 · YAŞAM</div>
+  <h2>Başlatma ve durdurma sırası</h2>
+  <p class="sub">Bütün component'ler önce hazırlanır, sonra çalışır. Böylece ilk thread başladığında herkesin mailbox'ı vardır.</p>
+  <div class="steps">
+    <div class="step"><div><h3><code>pool.StartUp({32, 0, 0, 0})</code></h3><p class="sub" style="margin:0">Message'ların belleği. Sayıları <a href="CapacityCalculator.html">kapasite hesaplayıcı</a> ile bul.</p></div></div>
+    <div class="step"><div><h3><code>components.StartUp(pool)</code></h3><p class="sub" style="margin:0">Her component'in <code>OnInit()</code>'i çalışır. Hata verebilen her şey burada yapılır: dosya açmak, cihazı bulmak, bellek ayırmak. Hata olursa <code>GetFailedName()</code> kimin başaramadığını söyler.</p></div></div>
+    <div class="step"><div><h3>Bağlantılar</h3><p class="sub" style="margin:0"><code>Subscribe()</code> satırları tek yerde, <code>main</code>'de durur: kimin kimi dinlediği oradan okunur.</p></div></div>
+    <div class="step"><div><h3><code>components.Start()</code></h3><p class="sub" style="margin:0">Thread'ler <code>Add()</code> sırasıyla başlar. Önce dinleyeni ekle: kapı konuşmaya başladığında <code>Display</code> dinliyordur.</p></div></div>
+    <div class="step"><div><h3><code>components.Stop()</code></h3><p class="sub" style="margin:0">Ters sırayla, teker teker. Her component mailbox'ında bekleyenleri bitirir, <code>OnStop()</code>'u çalışır, thread'i biter.</p></div></div>
+  </div>
+  <div class="tip"><b>✓</b><span><b>Durmak istisna değildir.</b> Handler'ların kısa olması durmayı da kısaltır: <code>Stop()</code> en çok o an çalışan handler'ın ve sırada bekleyenlerin süresi kadar sürer.</span></div>
+
+</section>
+
+<section id="test">
+  <div class="eyebrow">05 · TEST</div>
+  <h2>Component'i zamana bağlı kalmadan test et</h2>
+  <p class="sub">Thread'li kodun testi çoğu zaman <code>sleep</code> ile yazılır ve arada bir kırılır. İki özellik bunu gereksiz kılar: <code>Start()</code>'tan <b>önce</b> gönderilen message mailbox'ta bekler, <code>RequestStop()</code> ise bekleyenleri bitirmeden durdurmaz.</p>
+<div class="codehead"><span>DoorTest.cpp</span><span>sleep yok, yarış yok</span></div>
+<pre class="hl">TEST(DoorTest, OpensOnCommand)
+{
+    rt::core::MessagePool pool;
+    Door door;
+    Listener listener;                       // DoorChanged'leri bir diziye yazan küçük bir component
+    ASSERT_TRUE(pool.StartUp({8, 0, 0, 0}).IsOk());
+    ASSERT_TRUE(listener.StartUp(settings, pool).IsOk());
+    ASSERT_TRUE(door.StartUp(settings, pool).IsOk());
+    door.Changes.StartUp(pool);
+    door.Changes.Subscribe(listener);
+
+    ASSERT_TRUE(door.Open().IsOk());         // thread yok: message bekler
+    ASSERT_TRUE(door.Start().IsOk());
+    door.RequestStop();                      // önce bekleyeni işler, sonra durur
+    door.Join();
+
+    ASSERT_TRUE(listener.Start().IsOk());    // şimdi dinleyen: duyurular mailbox'ında
+    listener.RequestStop();
+    listener.Join();
+    EXPECT_EQ(listener.States[0], DoorState::Opening); // thread bitti: veriye bakmak güvenli
+}</pre>
+  <div class="steps">
+    <div class="step"><div><h3>Karar kodunu component'ten çıkar</h3><p class="sub" style="margin:0">Karmaşık kurallar sade bir class'ta ya da <a href="StateMachine.html">StateMachine</a>'de durursa thread'siz test edilir.</p></div></div>
+    <div class="step"><div><h3>Timer'ı da message olarak dene</h3><p class="sub" style="margin:0"><code>RequestStop()</code>'tan sonra timer çalışmaz. Süre dolunca olanı denemek için thread'i çalışır bırak ve sonucu bir <code>Semaphore</code> ile, üst sınırlı bekle: <code>TryTakeFor(5_s)</code>.</p></div></div>
+    <div class="step"><div><h3>Heap'e bak</h3><p class="sub" style="margin:0"><a href="AllocGuard.html">AllocGuard</a> çalışma evresinde hiç bellek ayrılmadığını testte gösterir.</p></div></div>
+  </div>
+
+</section>
+
+<section id="mistakes">
+  <div class="eyebrow">06 · HATALAR</div>
+  <h2>Sık yapılan hatalar</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Hata</th><th>Ne olur?</th><th>Doğrusu</th></tr></thead>
+    <tbody>
+      <tr><td>Public fonksiyonda üyeye dokunmak</td><td>Data race: iki thread aynı veride.</td><td>Yalnızca <code>Post()</code>. Değeri başkası da okuyacaksa <code>LatestValue</code> ya da bir soru.</td></tr>
+      <tr><td>Cevabı handler'da beklemek</td><td>İki component birbirini beklerse ikisi de durur.</td><td><code>MakeReplyTo&lt;T&gt;(timeout)</code></td></tr>
+      <tr><td>Message'ın adresini saklamak</td><td>Handler dönünce block pool'a döner; sonra başka bir message olur.</td><td>Değeri üyeye kopyala.</td></tr>
+      <tr><td><code>Busy</code>'yi sessizce yutmak</td><td>Emir kaybolur, kimse bilmez.</td><td>Emirse yukarı bildir; ölçümse <code>static_cast&lt;void&gt;</code> ile açıkça vazgeç.</td></tr>
+      <tr><td>Her class'ı component yapmak</td><td>Thread, stack ve uyandırma bedeli; akış okunmaz olur.</td><td><a href="#split">Bölüm 1</a>'deki sorular.</td></tr>
+      <tr><td>Component'i stack'te tutmak</td><td>Büyük nesneler küçük bir stack'i taşırabilir.</td><td><code>static</code> ya da global: programla birlikte yaşar.</td></tr>
+    </tbody></table></div>
+
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Kapının tamamı</h2>
+  <p class="sub">Dört component ve <code>main</code>. Üç kart gösterilir: biri geçemez, biri cevapsız kalır, biri geçer. İlk kapanışta araya biri girer.</p>
+  <div class="codehead"><span>ActiveObjectGuideExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Otomatik kapı: kartı okuyan, kapıyı açan, engeli gören ve durumu gösteren dört component.
+//
+//   CardStore  hangi kartın geçebileceğini bilir; bir kartta cevap vermez (arızalı bir okuyucu gibi)
+//   CardReader kartı CardStore'a sorar, izin varsa kapıyı açtırır; cevap gelmezse kapı kapalı kalır
+//   Door       motoru sürer: açılma, bekleme ve kapanma birer timer'dır; engel görünce yeniden açar
+//   Display    kapının her değişikliğini yazar
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/ReplyTo.hpp&gt;
+#include &lt;rt/core/System.hpp&gt;
+#include &lt;rt/core/Topic.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+enum class DoorState : std::uint8_t
+{
+    Closed,
+    Opening,
+    Open,
+    Closing
+};
+
+const char* ToText(DoorState state)
+{
+    switch (state)
+    {
+    case DoorState::Closed:
+        return "kapalı";
+    case DoorState::Opening:
+        return "açılıyor";
+    case DoorState::Open:
+        return "açık";
+    case DoorState::Closing:
+        return "kapanıyor";
+    }
+    return "?";
+}
+
+// ---- Message'lar: küçük, kopyalanabilir struct'lar. Command emir verir, Changed olmuş bir şeyi duyurur. ----
+struct CardReply
+{
+    bool MayPass{false};
+};
+struct CardRequest
+{
+    int Card{0};
+    rt::core::ReplyTo&lt;CardReply&gt; ReplyTo;
+};
+struct CardShown
+{
+    int Card{0};
+};
+struct OpenCommand
+{
+};
+struct ObstacleSeen
+{
+};
+struct MoveDone // Door'un one-shot timer'ı: hareket bitti ya da açık bekleme süresi doldu
+{
+};
+struct DoorChanged
+{
+    DoorState State{DoorState::Closed};
+};
+
+class CardStore final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;CardRequest&gt;&gt;
+{
+public:
+    rt::Status Ask(int card, const rt::core::ReplyTo&lt;CardReply&gt;&amp; replyTo)
+    {
+        return Post(CardRequest{.Card = card, .ReplyTo = replyTo});
+    }
+
+private:
+    virtual void OnMessage(const CardRequest&amp; message) override
+    {
+        if (message.Card == FaultyCard)
+        {
+            return; // arızayı taklit eder: soran hiçbir cevap almaz
+        }
+        static_cast&lt;void&gt;(message.ReplyTo.Send(CardReply{.MayPass = message.Card &lt; 100}));
+    }
+
+    static constexpr int FaultyCard{99};
+};
+
+class Door final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;OpenCommand, ObstacleSeen, MoveDone&gt;&gt;
+{
+public:
+    rt::Status Open() { return Post(OpenCommand{}); }
+    rt::Status ReportObstacle() { return PostUrgent(ObstacleSeen{}); } // sıradakilerin önüne geçer
+
+    rt::core::Topic&lt;DoorChanged, 2&gt; Changes; // NOLINT(*-non-private-member-variables-in-classes)
+
+private:
+    virtual void OnMessage(const OpenCommand&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        if (state == DoorState::Closed || state == DoorState::Closing)
+        {
+            StartMove(DoorState::Opening, 20_ms);
+        }
+    }
+
+    virtual void OnMessage(const ObstacleSeen&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        if (state == DoorState::Closing) // başka bir state'te engelin anlamı yoktur
+        {
+            StartMove(DoorState::Opening, 20_ms);
+        }
+    }
+
+    virtual void OnMessage(const MoveDone&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        if (state == DoorState::Opening)
+        {
+            StartMove(DoorState::Open, 50_ms);
+        }
+        else if (state == DoorState::Open)
+        {
+            StartMove(DoorState::Closing, 500_ms);
+        }
+        else
+        {
+            ChangeState(DoorState::Closed);
+        }
+    }
+
+    // Beklemek yok: süre dolunca MoveDone gelir, bu arada component her message'a bakabilir.
+    void StartMove(DoorState newState, rt::Duration duration)
+    {
+        CancelTimer(move); // yarım kalan hareketin timer'ı geçersizdir
+        move = StartOneShotTimer(duration, MoveDone{});
+        RT_ASSERT(move.IsValid()); // yer kalmadıysa TimerCapacity küçüktür: çalışırken düzelmez
+        ChangeState(newState);
+    }
+
+    void ChangeState(DoorState newState)
+    {
+        state = newState;
+        static_cast&lt;void&gt;(Changes.Publish(DoorChanged{.State = newState}));
+    }
+
+    rt::core::TimerHandle move;
+    DoorState state{DoorState::Closed};
+};
+
+class CardReader final
+    : public rt::core::ActiveObject&lt;rt::core::Handles&lt;CardShown, CardReply, rt::core::ReplyTimeout&lt;CardReply&gt;&gt;&gt;
+{
+public:
+    CardReader(CardStore&amp; storeToUse, Door&amp; doorToUse) :
+        store{storeToUse},
+        door{doorToUse}
+    {
+        static_cast&lt;void&gt;(decided.StartUp(0, 1));
+    }
+
+    rt::Status ShowCard(int card) { return Post(CardShown{.Card = card}); }
+    bool WaitForDecision() { return decided.TryTakeFor(5_s); } // yalnızca örnek için: main bekler
+
+private:
+    virtual void OnMessage(const CardShown&amp; message) override
+    {
+        std::printf("[reader]  kart %d soruldu\n", message.Card);
+        // Handler burada biter; cevap ya da timeout ayrı bir message olarak gelir.
+        static_cast&lt;void&gt;(store.Ask(message.Card, MakeReplyTo&lt;CardReply&gt;(100_ms)));
+    }
+
+    virtual void OnMessage(const CardReply&amp; message) override
+    {
+        std::printf("[reader]  %s\n", message.MayPass ? "geçebilir, kapı açılsın" : "geçemez");
+        if (message.MayPass &amp;&amp; !door.Open().IsOk())
+        {
+            std::printf("[reader]  kapı command'ı almadı\n");
+        }
+        decided.Give();
+    }
+
+    virtual void OnMessage(const rt::core::ReplyTimeout&lt;CardReply&gt;&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        std::printf("[reader]  100 ms'de cevap yok: kapı kapalı kalır\n");
+        decided.Give();
+    }
+
+    CardStore&amp; store;
+    Door&amp; door;
+    rt::os::Semaphore decided;
+};
+
+class Display final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;DoorChanged&gt;&gt;
+{
+public:
+    explicit Display(Door&amp; doorToUse) :
+        door{doorToUse}
+    {
+        static_cast&lt;void&gt;(closed.StartUp(0, 1));
+    }
+
+    bool WaitUntilClosed() { return closed.TryTakeFor(5_s); }
+
+private:
+    virtual void OnMessage(const DoorChanged&amp; message) override
+    {
+        std::printf("[display] %s\n", ToText(message.State));
+        if (message.State == DoorState::Closing &amp;&amp; !hasObstacleBeenSeen)
+        {
+            hasObstacleBeenSeen = true; // örnekte ışık perdesinin yerini tutar: ilk kapanışta biri araya girer
+            std::printf("[display] araya biri girdi\n");
+            static_cast&lt;void&gt;(door.ReportObstacle());
+        }
+        if (message.State == DoorState::Closed)
+        {
+            closed.Give();
+        }
+    }
+
+    Door&amp; door;
+    bool hasObstacleBeenSeen{false};
+    rt::os::Semaphore closed;
+};
+
+rt::core::ActiveObjectSettings MakeSettings(const char* name, std::size_t timerCapacity, std::size_t requestCapacity)
+{
+    return rt::core::ActiveObjectSettings{.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+                                          .MailboxCapacity = 8,
+                                          .UrgentMailboxCapacity = 2,
+                                          .TimerCapacity = timerCapacity,
+                                          .PendingRequestCapacity = requestCapacity};
+}
+
+rt::core::MessagePool pool;
+CardStore store;
+Door door;
+CardReader reader{store, door};
+Display display{door};
+rt::core::System&lt;4&gt; components;
+
+int main()
+{
+    // Dinleyen önce, konuşan sonra: kapı ilk değişikliğini duyurduğunda display hazırdır.
+    components.Add(display, MakeSettings("display", 0, 0));
+    components.Add(door, MakeSettings("door", 2, 0)); // 2: MoveDone işlenirken eski timer yerini daha bırakmamıştır
+    components.Add(store, MakeSettings("store", 0, 0));
+    components.Add(reader, MakeSettings("reader", 0, 2));
+    if (!pool.StartUp({32, 0, 0, 0}).IsOk() || !components.StartUp(pool).IsOk())
+    {
+        return 1;
+    }
+    door.Changes.StartUp(pool);
+    door.Changes.Subscribe(display);
+    if (!components.Start().IsOk())
+    {
+        return 1;
+    }
+
+    // Üç kart: tanınmayan, cevapsız kalan ve geçebilen.
+    for (const int card : {250, 99, 7}) // biter: üç kart
+    {
+        if (!reader.ShowCard(card).IsOk() || !reader.WaitForDecision())
+        {
+            return 1;
+        }
+    }
+    if (!display.WaitUntilClosed())
+    {
+        return 1;
+    }
+
+    components.Stop(); // ters sırayla: reader, store, door, display
+    const rt::core::ActiveObjectCounters counters{door.GetCounters()};
+    std::printf("[main]    kapı %llu message işledi, mailbox'ta en çok %zu message bekledi, reddedilen %u\n",
+                static_cast&lt;unsigned long long&gt;(counters.HandledCount), counters.MailboxPeak, counters.RejectedCount);
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>çıktı</span><span>ActiveObjectGuideExample</span></div>
+<pre>[reader]  kart 250 soruldu
+[reader]  geçemez
+[reader]  kart 99 soruldu
+[reader]  100 ms'de cevap yok: kapı kapalı kalır
+[reader]  kart 7 soruldu
+[reader]  geçebilir, kapı açılsın
+[display] açılıyor
+[display] açık
+[display] kapanıyor
+[display] araya biri girdi
+[display] açılıyor
+[display] açık
+[display] kapanıyor
+[display] kapalı
+[main]    kapı 7 message işledi, mailbox'ta en çok 1 message bekledi, reddedilen 0</pre>
+  <div class="note"><b>ℹ</b><span><b>Dikkat et.</b> Kapı tam 7 message işledi: bir <code>OpenCommand</code>, bir <code>ObstacleSeen</code> ve beş <code>MoveDone</code>. Yarım kalan ilk kapanışın timer'ı iptal edildiği için altıncısı gelmedi. Devamı: bir component'e mode'lar kazandırmak için <a href="SysModeGuide.html">SysMode rehberi</a>, message yolunu seçmek için <a href="MessagingGuide.html">mesajlaşma rehberi</a>, daha büyük bir uygulama için <a href="AppThermostat.html">tank ısıtma kontrolü</a>.</span></div>
+
+</section>
+</main>
+<footer>RtFramework · Active Object rehberi · kod: <code>Src/RtCore/examples/ActiveObjectGuideExample.cpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+function startMap(id, flows) {
+  var box = document.getElementById(id), flow = 0, step = 0;
+  box.querySelector(".flows").innerHTML = flows.map(function (f, i) { return '<button class="btn sm" data-f="' + i + '">' + f[0] + "</button>"; }).join("");
+  function show() {
+    var s = flows[flow][1][step], on = s[0].split(" ");
+    box.querySelectorAll("[data-m]").forEach(function (e) { e.classList.toggle("on", on.indexOf(e.dataset.m) >= 0); });
+    box.querySelectorAll("[data-f]").forEach(function (e) { e.classList.toggle("on", +e.dataset.f === flow); });
+    box.querySelector(".say").innerHTML = "<b>" + (step + 1) + "/" + flows[flow][1].length + "</b> " + s[1];
+    box.querySelector(".back").disabled = step === 0; box.querySelector(".next").disabled = step === flows[flow][1].length - 1;
+  }
+  box.querySelectorAll("[data-f]").forEach(function (e) { e.onclick = function () { flow = +e.dataset.f; step = 0; show(); }; });
+  box.querySelector(".back").onclick = function () { step -= 1; show(); };
+  box.querySelector(".next").onclick = function () { step += 1; show(); };
+  show();
+}
+function startTree(id, tree) {
+  var box = document.getElementById(id), crumbs = box.querySelector(".crumbs"), stage = box.querySelector(".stage"), path = [], at = "start";
+  function show() {
+    crumbs.innerHTML = path.map(function (p, i) { return '<button class="crumb" data-i="' + i + '">' + p[1] + "</button>"; }).join("");
+    crumbs.querySelectorAll("button").forEach(function (b) { b.onclick = function () { at = path[+b.dataset.i][0]; path = path.slice(0, +b.dataset.i); show(); }; });
+    var n = tree[at];
+    if (n.q) {
+      stage.innerHTML = '<p class="ask">' + n.q + '</p><div class="choices">' + n.c.map(function (c, i) { return '<button class="choice" data-i="' + i + '"><b>' + c[0] + "</b><span>" + c[1] + "</span></button>"; }).join("") + "</div>";
+      stage.querySelectorAll("button").forEach(function (b) { b.onclick = function () { var c = n.c[+b.dataset.i]; path.push([at, c[0]]); at = c[2]; show(); }; });
+    } else {
+      stage.innerHTML = '<div class="answer"><div class="name">' + n.n + "</div><p>" + n.t + "</p>" + (n.h ? '<a href="' + n.h + '">Sayfasını aç →</a>' : "") + "</div>";
+    }
+  }
+  show();
+}
+// One message each 10 ms; the handler of the first one runs for `long` ms, then the mailbox is emptied at once.
+function drawMailbox() {
+  var long = +document.getElementById("hLong").value, capacity = +document.getElementById("hCap").value;
+  var arrived = Math.floor(long / 10), waiting = Math.min(arrived, capacity), lost = arrived - waiting, cells = "";
+  document.getElementById("hLongO").textContent = long + " ms"; document.getElementById("hCapO").textContent = capacity;
+  for (var i = 0; i < arrived; i += 1) { cells += '<span class="cell ' + (i < waiting ? "wait" : "lost") + '">' + (i < waiting ? "✓" : "✗") + "</span>"; }
+  document.getElementById("hCells").innerHTML = cells || '<span class="cell"></span>';
+  document.getElementById("hSay").innerHTML = lost
+    ? "<b>" + lost + " message kayboldu.</b> Gönderen <code>Busy</code> aldı. Mailbox'ı büyütmek yerine önce uzun işi böl ya da yavaş bir component'e taşı."
+    : "<b>Kayıp yok:</b> en çok " + waiting + " message bekledi. Ama her biri en çok " + long + " ms gecikti; bir engel message'ı da öyle.";
+}
+["hLong", "hCap"].forEach(function (id) { document.getElementById(id).oninput = drawMailbox; });
+drawMailbox();
+startTree("splitTree", {"start": {"q": "İşin kendi zamanı var mı? (kendi periyodu, kendi beklediği olaylar)", "c": [["Hayır", "çağrılınca hesaplar, döner", "plain"], ["Evet", "kendi başına da bir şey yapar", "fast"]]}, "fast": {"q": "Periyodu 1 ms'nin altında mı, ya da birkaç µs sapma bile önemli mi?", "c": [["Evet", "sıkı kontrol döngüsü", "thread"], ["Hayır", "milisaniye ve üstü", "shared"]]}, "shared": {"q": "Başka bir component'in verisini sürekli okuyup yazması gerekiyor mu?", "c": [["Evet", "ikisi hep birlikte değişir", "merge"], ["Hayır", "arada bir bir şey sorar ya da söyler", "slow"]]}, "slow": {"q": "Uzun süren bir iş yapıyor mu? (dosya, ağ, büyük hesap)", "c": [["Evet", "onlarca ms sürebilir", "alone"], ["Hayır", "kısa kararlar verir", "yes"]]}, "plain": {"n": "Sade bir class", "t": "Thread'i yoktur; onu kullanan component'in içinde bir üyedir. Test etmesi de en kolay olan budur. Örnek: bir filtre, bir hesap, bir <code>StateMachine</code>.", "h": "StateMachine.html"}, "thread": {"n": "<code>rt::os::Thread</code> + <code>SleepUntil()</code>", "t": "Timer'lar milisaniye ve üstü içindir. Sıkı döngü sade bir thread'dir; component'lerle <code>SpscQueue</code> ve <code>LatestValue</code> üzerinden konuşur. <a href=\"RealTimeGuide.html\">Real-time rehberi</a> bunu anlatır.", "h": "Thread.html"}, "merge": {"n": "Aynı component'te kalsın", "t": "İkiye bölersen her adımda soru ve cevap gider gelir. Birlikte değişen veri tek bir sahipte durur; içini sade class'lara böl.", "h": "ActiveObject.html"}, "alone": {"n": "Evet, ve tek başına", "t": "Yavaş iş kendi component'inde yavaş olsun: öncekiler onu beklemez. Mailbox'ını en uzun işi kadar büyük tut ve önceliğini düşük ver.", "h": "ActiveObject.html"}, "yes": {"n": "Evet, bir component", "t": "Kendi state'i, kendi zamanı ve az sayıda message'ı var. Adını işinden al: <code>Door</code>, <code>CardReader</code>, <code>Recorder</code>.", "h": "ActiveObject.html"}});
+startMap("doorMap", [["Kart geçer", [["main show", "<code>reader.ShowCard(7)</code>: <code>main</code> message'ı bırakır ve hemen döner."], ["reader ask", "<code>CardReader</code> soruyu bir cevap adresiyle gönderir: <code>MakeReplyTo&lt;CardReply&gt;(100_ms)</code>. Handler burada <b>biter</b>."], ["store reply", "<code>CardStore</code> kimin sorduğunu bilmeden cevaplar."], ["reader open", "Cevap yeni bir message olarak gelir; <code>OnMessage(const CardReply&amp;)</code> kapıya emir verir."], ["door changed", "Kapı <code>Opening</code> olur, 20 ms'lik timer'ını kurar ve değişikliği duyurur. Kimin dinlediğini bilmez."]]], ["Cevap gelmez", [["reader ask", "99 numaralı kart sorulur, ama <code>CardStore</code> arızalı gibi davranır."], ["store", "Cevap yok. <code>CardReader</code> beklemez: bu arada başka bir kartı da işleyebilir."], ["reader", "100 ms sonra <code>ReplyTimeout&lt;CardReply&gt;</code> gelir. Güvenli karar burada verilir: kapı <b>kapalı</b> kalır."]]], ["Araya biri girer", [["door changed", "Kapı kapanmaya başlar: 500 ms'lik timer kurulur."], ["display obstacle", "Engel <code>PostUrgent()</code> ile bildirilir: kapının mailbox'ında bekleyen ne varsa önüne geçer."], ["door", "Kapı eski timer'ı iptal eder, yeniden açar. Eski kapanma artık tamamlanamaz."]]]]);
+</script>
+</body>
+</html>

@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Example application · Network · Remote station</title>
+<link rel="alternate" hreflang="tr" href="../AppRemoteStation.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere } .tbl code { overflow-wrap: break-word }
+section > .card + .card, section > pre + .steps, section > .card + .steps, section > .steps + .card, section > .grid + .card, section > .steps + .codehead, section > .card + .codehead, section > .card + .good, section > .bad + .good, section > .good + .bad, section > .code + .bad, section > .note + .good, section > .warn + .steps, section > .good + .steps, section > .card + .bad, section > .good + .card, section > .bad + .card, section > .tabs + .card, section > .card + .tabs, section > pre + .card, section > pre + .grid { margin-top: 18px }
+ .step > div { min-width: 0 }
+.say { font-size: 15px; line-height: 1.55; color: var(--muted); min-height: 50px; margin-top: 12px } .say b { color: var(--strong) }
+.plot { overflow-x: auto } .plot svg { width: 100%; min-width: 660px; display: block; cursor: crosshair }
+.plot text { font-family: var(--mono); font-size: 12px; fill: var(--ink) } .plot .mu { fill: var(--muted); font-size: 11px }
+.plot .gr { stroke: var(--line); stroke-dasharray: 2 5 } .plot .ax { stroke: var(--muted); stroke-width: 1.5 } .plot .se { fill: none; stroke-width: 2.5; stroke-linejoin: round }
+.plot .ref { stroke-width: 1.5; stroke-dasharray: 7 5 } .plot .cur { stroke: var(--strong); stroke-width: 1 }
+.keys { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13.5px; color: var(--muted); margin-top: 10px } .keys i { display: inline-block; width: 20px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle }
+.read { font-family: var(--mono); font-size: 13px; min-height: 22px; margin-top: 8px; color: var(--ink) }
+.map { overflow-x: auto } .map svg { width: 100%; min-width: 640px; display: block }
+.map text { font-family: var(--mono); font-size: 12.5px; fill: var(--ink) } .map .mu { fill: var(--muted); font-size: 11px }
+.map .nd { fill: var(--inset); stroke: var(--line); stroke-width: 1.5 } .map .on .nd { stroke: var(--ok); stroke-width: 3; fill: var(--ok-bg) }
+.map .pa { fill: none; stroke: var(--line); stroke-width: 2 } .map .on .pa { stroke: var(--ok); stroke-width: 3.5 } .map .on .mu { fill: var(--ok-ink); font-weight: 700 }
+.map .frame { fill: none; stroke: var(--line); stroke-dasharray: 6 5 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>core<small>example app</small></a>
+  <a href="#story">Scenario</a><a href="#promise">The promise</a><a href="#arch">Architecture</a><a href="#tour">Code tour</a><a href="#notes">Design notes</a><a href="#try">Try</a><a href="#example">Program</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · EXAMPLE APPLICATION · NETWORK</div>
+  <h1>Network · Remote station:<br><span class="grad">the line may drop, the measurements stay</span></h1>
+  <p class="lead">A box alone by a river measures the level and sends it to a centre. The line drops most often on the very day when storm and flood come together. This application keeps the measurements, empties them in order when the line is back, does not let a lost answer store data twice, and <i>says so</i> when something really is lost.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="2">0</b><span>programs, one catalog</span></div>
+    <div class="stat"><b data-count="24">0</b><span>measurements fit</span></div>
+    <div class="stat"><b data-count="1">0</b><span>batch on the way at most</span></div>
+    <div class="stat"><b data-count="1">0</b><span>place that deletes: the answer handler</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span>For the connection itself, the version check and request / reply see the <a href="CommunicationGuide.html">communication guide</a> first. Here a <i>promise of delivery</i> is built on top of them.</span></div>
+
+</section>
+
+<section id="story">
+  <div class="eyebrow">01 · SCENARIO</div>
+  <h2>The day of the storm</h2>
+  <p class="sub">A measurement is taken every ten minutes. Before the 7th the line drops and stays down for 34 measurements; the station has room for only 24. The two lines below are the real output of the program.</p>
+  <div class="card" id="backlog"><div class="plot"><svg viewBox="0 0 940 270" role="img" aria-label="waiting at the station"><rect x="64.0" y="26" width="170.9" height="204" fill="var(--ok-bg)"/><text class="mu" x="149.5" y="17" text-anchor="middle">line up</text>
+<rect x="234.9" y="26" width="505.3" height="204" fill="var(--err-bg)"/><text class="mu" x="487.6" y="17" text-anchor="middle">line down: 34 measurements</text>
+<rect x="740.2" y="26" width="185.8" height="204" fill="var(--ok-bg)"/><text class="mu" x="833.1" y="17" text-anchor="middle">line is back</text>
+<line class="gr" x1="64" y1="230.0" x2="926" y2="230.0"/><text class="mu" x="57" y="234.0" text-anchor="end">0</text>
+<line class="gr" x1="64" y1="196.0" x2="926" y2="196.0"/><text class="mu" x="57" y="200.0" text-anchor="end">5</text>
+<line class="gr" x1="64" y1="162.0" x2="926" y2="162.0"/><text class="mu" x="57" y="166.0" text-anchor="end">10</text>
+<line class="gr" x1="64" y1="128.0" x2="926" y2="128.0"/><text class="mu" x="57" y="132.0" text-anchor="end">15</text>
+<line class="gr" x1="64" y1="94.0" x2="926" y2="94.0"/><text class="mu" x="57" y="98.0" text-anchor="end">20</text>
+<line class="gr" x1="64" y1="60.0" x2="926" y2="60.0"/><text class="mu" x="57" y="64.0" text-anchor="end">25</text>
+<line class="gr" x1="64" y1="26.0" x2="926" y2="26.0"/><text class="mu" x="57" y="30.0" text-anchor="end">30</text>
+<line class="ref" stroke="var(--err)" x1="64" y1="66.8" x2="926" y2="66.8"/><text x="70" y="60.8" style="fill:var(--err)">full: the oldest measurement is overwritten</text>
+<text class="mu" x="197.8" y="247" text-anchor="middle">10</text>
+<text class="mu" x="346.4" y="247" text-anchor="middle">20</text>
+<text class="mu" x="495.0" y="247" text-anchor="middle">30</text>
+<text class="mu" x="643.6" y="247" text-anchor="middle">40</text>
+<text class="mu" x="792.2" y="247" text-anchor="middle">50</text>
+<line class="ax" x1="64" y1="230" x2="926" y2="230"/><text class="mu" x="926" y="264" text-anchor="end">event</text>
+<path class="se" stroke="var(--busy)" d="M64.0 223.2H78.9V230.0H93.7V223.2H108.6V230.0H123.4V223.2H138.3V230.0H153.2V223.2H168.0V230.0H182.9V223.2H197.8V230.0H212.6V223.2H227.5V230.0H242.3V223.2H257.2V216.4H272.1V209.6H286.9V202.8H301.8V196.0H316.7V189.2H331.5V182.4H346.4V175.6H361.2V168.8H376.1V162.0H391.0V155.2H405.8V148.4H420.7V141.6H435.6V134.8H450.4V128.0H465.3V121.2H480.1V114.4H495.0V107.6H509.9V100.8H524.7V94.0H539.6V87.2H554.4V80.4H569.3V73.6H584.2V66.8H599.0V66.8H613.9V66.8H628.8V66.8H643.6V66.8H658.5V66.8H673.3V66.8H688.2V66.8H703.1V66.8H717.9V66.8H732.8V66.8H747.7V121.2H762.5V175.6H777.4V230.0H792.2V223.2H807.1V230.0H822.0V223.2H836.8V230.0H851.7V223.2H866.6V230.0H881.4V223.2H896.3V230.0H911.1V223.2H926.0V230.0"/>
+<line class="cur" y1="26" y2="230" x1="0" x2="0" style="visibility:hidden"/></svg></div>
+    <div class="read" aria-live="off"></div>
+    <div class="keys"><span><i style="background:var(--busy)"></i>waiting at the station</span></div></div>
+
+  <div class="card" id="level"><div class="plot"><svg viewBox="0 0 940 270" role="img" aria-label="the level as the centre sees it"><rect x="171.8" y="26" width="195.9" height="204" fill="var(--err-bg)"/><text class="mu" x="269.7" y="17" text-anchor="middle">never came: 7 … 16</text>
+<rect x="367.7" y="26" width="470.2" height="204" fill="var(--info-bg)"/><text class="mu" x="602.8" y="17" text-anchor="middle">came late: 17 … 40</text>
+<line class="gr" x1="64" y1="230.0" x2="926" y2="230.0"/><text class="mu" x="57" y="234.0" text-anchor="end">100 cm</text>
+<line class="gr" x1="64" y1="179.0" x2="926" y2="179.0"/><text class="mu" x="57" y="183.0" text-anchor="end">140 cm</text>
+<line class="gr" x1="64" y1="128.0" x2="926" y2="128.0"/><text class="mu" x="57" y="132.0" text-anchor="end">180 cm</text>
+<line class="gr" x1="64" y1="77.0" x2="926" y2="77.0"/><text class="mu" x="57" y="81.0" text-anchor="end">220 cm</text>
+<line class="gr" x1="64" y1="26.0" x2="926" y2="26.0"/><text class="mu" x="57" y="30.0" text-anchor="end">260 cm</text>
+<text class="mu" x="240.3" y="247" text-anchor="middle">10</text>
+<text class="mu" x="436.2" y="247" text-anchor="middle">20</text>
+<text class="mu" x="632.1" y="247" text-anchor="middle">30</text>
+<text class="mu" x="828.0" y="247" text-anchor="middle">40</text>
+<line class="ax" x1="64" y1="230" x2="926" y2="230"/><text class="mu" x="926" y="264" text-anchor="end">measurement</text>
+<path class="se" stroke="var(--ok)" d="M64.0 204.5L83.6 204.5L103.2 204.5L122.8 204.5L142.4 204.5L162.0 204.5M377.5 147.1L397.0 138.2L416.6 130.6L436.2 121.6L455.8 114.0L475.4 105.0L495.0 97.4L514.6 88.5L534.2 80.8L553.8 71.9L573.4 64.2L593.0 55.3L612.5 59.2L632.1 63.0L651.7 66.8L671.3 70.6L690.9 74.4L710.5 78.3L730.1 82.1L749.7 85.9L769.3 89.8L788.9 93.6L808.5 97.4L828.0 101.2L847.6 105.0L867.2 108.9L886.8 112.7L906.4 116.5L926.0 120.3"/>
+<line class="cur" y1="26" y2="230" x1="0" x2="0" style="visibility:hidden"/></svg></div>
+    <div class="read" aria-live="off"></div>
+    <div class="keys"><span><i style="background:var(--ok)"></i>the level as the centre sees it</span></div></div>
+
+  <div class="note"><b>ℹ</b><span><b>The peak of the flood was saved.</b> The 237 cm of measurement 28 were taken with the line down and reached the centre hours later, with the right time. The centre also knows about the ten it lost: it can show a gap there instead of joining the line as if nothing had happened.</span></div>
+
+</section>
+
+<section id="promise">
+  <div class="eyebrow">02 · THE PROMISE</div>
+  <h2>Why is "I sent it" not enough?</h2>
+  <p class="sub">When <code>Send()</code> returns <code>Ok</code> the message has been taken to be sent. Only the other program knows that it has stored it.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>If this happens</th><th>Deleting at once</th><th>Waiting for the answer (this program)</th></tr></thead>
+    <tbody>
+      <tr><td>a measurement with no line</td><td>lost</td><td>waits</td></tr>
+      <tr><td>the batch is lost on the way</td><td>lost, nobody knows</td><td>a timeout comes, it is sent again</td></tr>
+      <tr><td>the centre stored it, the <i>answer</i> is lost</td><td>–</td><td>sent again; the centre knows it by its sequence number and skips it</td></tr>
+      <tr><td>the room runs out</td><td>–</td><td>the oldest goes; the centre sees the gap</td></tr>
+    </tbody></table></div>
+  <p>This scheme is called <b>at least once</b>: every measurement goes out once or more. When the receiver skips the repeats, the result is <i>stored exactly once</i>. Each side has one duty:</p>
+  <div class="grid g2" style="margin:16px 0">
+    <div class="card"><h3>The sender: no deleting before the answer</h3><p class="sub" style="margin:0">The measurements stay in the <code>RingBuffer</code>. When <code>BatchStored</code> says "stored up to 24", those up to 24 are deleted.</p></div>
+    <div class="card"><h3>The receiver: know what you have</h3><p class="sub" style="margin:0">It knows the last sequence number it stored. It skips what is smaller or equal; if the number is larger than the next one there is a gap.</p></div>
+  </div>
+
+</section>
+
+<section id="arch">
+  <div class="eyebrow">03 · ARCHITECTURE</div>
+  <h2>The way of a batch</h2>
+  <div class="card" id="parts">
+    <div class="controls flows"></div>
+    <div class="map"><svg viewBox="0 0 980 250" role="img" aria-label="The parts and the ways between them"><defs><marker id="arparts" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+      <rect class="frame" x="20" y="20" width="400" height="210" rx="14"/><text class="mu" x="32" y="38">the station program</text>
+<rect class="frame" x="560" y="20" width="400" height="210" rx="14"/><text class="mu" x="572" y="38">the centre program</text>
+<g data-m="sta"><rect class="nd" x="40" y="60" width="160" height="70" rx="11"/><text x="120" y="93" text-anchor="middle">Station</text><text class="mu" x="120" y="110" text-anchor="middle">24 places</text></g>
+<g data-m="snd"><rect class="nd" x="250" y="60" width="150" height="70" rx="11"/><text x="325" y="93" text-anchor="middle">NetSender</text><text class="mu" x="325" y="110" text-anchor="middle">thread</text></g>
+<g data-m="rcv"><rect class="nd" x="580" y="60" width="150" height="70" rx="11"/><text x="655" y="93" text-anchor="middle">NetReceiver</text><text class="mu" x="655" y="110" text-anchor="middle">thread</text></g>
+<g data-m="cen"><rect class="nd" x="780" y="60" width="160" height="70" rx="11"/><text x="860" y="93" text-anchor="middle">Centre</text><text class="mu" x="860" y="110" text-anchor="middle">sequence</text></g>
+<g data-m="arc"><rect class="nd" x="780" y="160" width="160" height="50" rx="11"/><text x="860" y="189" text-anchor="middle">archive</text></g>
+<g data-m="p1"><path class="pa" d="M200 95L247 95" marker-end="url(#arparts)"/><text class="mu" x="223.5" y="88" text-anchor="middle"></text></g>
+<g data-m="p2"><path class="pa" d="M400 95L577 95" marker-end="url(#arparts)"/><text class="mu" x="488.5" y="88" text-anchor="middle">TCP</text></g>
+<g data-m="p3"><path class="pa" d="M730 95L777 95" marker-end="url(#arparts)"/><text class="mu" x="753.5" y="88" text-anchor="middle"></text></g>
+<g data-m="p4"><path class="pa" d="M860 130L860 157" marker-end="url(#arparts)"/><text class="mu" x="867" y="147.5" text-anchor="start">store</text></g>
+    </svg></div>
+    <div class="say" aria-live="polite"></div>
+    <div class="controls" style="margin:10px 0 0"><button class="btn back">← Back</button><button class="btn pri next">Next →</button></div>
+  </div>
+
+
+</section>
+
+<section id="tour">
+  <div class="eyebrow">04 · CODE TOUR</div>
+  <h2>The places that matter</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">One way to send</button><button>One place that deletes</button><button>Repeat and gap</button><button>Data with its own time</button></div>
+    <div class="tab on">
+<pre class="hl">// All four handlers call this. The question "should I send now?" is in one place.
+void SendNextBatch()
+{
+    if (isWaitingForAnswer)
+    {
+        return; // one batch at a time: an answer or a timeout is sure to come
+    }
+    if (!isConnected || backlog.empty())
+    {
+        return;
+    }
+    StoreBatch batch;
+    …                               // the oldest eight are copied, they stay in the backlog
+    batch.ReplyTo = MakeReplyTo&lt;BatchStored&gt;(Limits::AnswerTimeout);
+    isWaitingForAnswer = true;
+    static_cast&lt;void&gt;(toCentre.Send(batch)); // if it did not go out the timeout tells
+}</pre></div>
+    <div class="tab">
+<pre class="hl">virtual void OnMessage(const BatchStored&amp; message) override
+{
+    isWaitingForAnswer = false;
+    while (!backlog.empty() &amp;&amp; backlog.GetOldest().Sequence &lt;= message.LastSequence)
+    {
+        backlog.PopOldest();
+    }
+    SendNextBatch();
+}</pre></div>
+    <div class="tab">
+<pre class="hl">bool Store(const Measurement&amp; measurement)
+{
+    if (measurement.Sequence &lt;= archive.LastSequence)
+    {
+        ++archive.RepeatedCount;    // we have it: our answer did not get there
+        return false;
+    }
+    const std::uint32_t missing{measurement.Sequence - archive.LastSequence - 1};
+    if (missing &gt; 0)
+    {
+        archive.MissingCount += static_cast&lt;int&gt;(missing);
+    }
+    archive.LastSequence = measurement.Sequence;
+    static_cast&lt;void&gt;(archive.Measurements.PushBack(measurement));
+    return true;
+}</pre></div>
+    <div class="tab">
+<pre class="hl">struct Measurement
+{
+    std::uint32_t Sequence{0};   // starts at 1, never repeats
+    std::uint32_t Minute{0};     // when it was measured, not when it reached the centre
+    std::int32_t Millimetres{0};
+};
+// If the centre wrote the time of arrival, the peak of the flood would seem to be six hours late.</pre></div>
+  </div>
+
+</section>
+
+<section id="notes">
+  <div class="eyebrow">05 · DESIGN NOTES</div>
+  <h2>Why is it written this way?</h2>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why does the oldest go when the room runs out?</h3><div class="why"><p>In a flood the level <i>now</i> is worth more than the one six hours ago. For a box that reads a meter the opposite may be right: then drop the new one when full. A third way is to thin out: delete every second measurement and keep the whole time in coarse strokes.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why only one batch at a time?</h3><div class="why"><p>The order stays right by itself and a centre that has just come back is not flooded. On a line that is fast but has a long delay (satellite) you need two or three batches in flight; then each one's answer is tracked on its own.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>What if the station restarts?</h3><div class="why"><p>In this example the backlog is in RAM and is lost. To keep it, write each measurement to a file with the <a href="AppVibration.html">RecordManager</a> and the last answered number to a small file. The sequence must go on where it was: if it starts at 1 the centre takes everything for repeats.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does the centre store first and answer after?</h3><div class="why"><p>If it did the opposite and the power failed in between, the station could not send again what it had deleted. The promise is made after it has been kept.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>And with UDP?</h3><div class="why"><p>The promise would stay the same, but <code>ReplyTo</code> does not work over UDP: the centre sends <code>BatchStored</code> as a message of its own, the station gets it with a <code>NetReceiver</code>, and a one-shot timer keeps the waiting time. The sequence number, the one place that deletes and the check for repeats do not change.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why wait 1 second?</h3><div class="why"><p>Plenty for loopback. In real life choose a few times the round trip; if it is too short the centre gets repeats for nothing, but <i>nothing wrong is stored</i>.</p></div></div>
+  </div>
+
+</section>
+
+<section id="try">
+  <div class="eyebrow">06 · TRY</div>
+  <h2>Change it and watch</h2>
+  <div class="steps">
+    <div class="step"><div><h3>More room</h3><p class="sub" style="margin:0">Set <code>BacklogCapacity</code> to 64: the "GAP" line disappears and the centre gets all 45 measurements.</p></div></div>
+    <div class="step"><div><h3>Delete too early</h3><p class="sub" style="margin:0">Call <code>backlog.Clear()</code> at the end of <code>SendNextBatch()</code>: for a while everything seems to work, then the missing count grows.</p></div></div>
+    <div class="step"><div><h3>Take out the check for repeats</h3><p class="sub" style="margin:0">Delete the first <code>if</code> in <code>Store()</code>: measurement 45 is in the archive twice. For a rain gauge that means twice the rain.</p></div></div>
+    <div class="step"><div><h3>Two real programs</h3><p class="sub" style="margin:0">Split <code>CentreProgram</code> and <code>StationProgram</code> into two <code>main()</code>s, take the address from the command line, put a periodic timer in place of <code>River</code>. Stop the centre with Ctrl-C and start it again.</p></div></div>
+  </div>
+
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · PROGRAM</div>
+  <h2>All of it together</h2>
+  <p class="sub">Every <code>ctest</code> runs this program and compares its code and its output with this page.</p>
+  <div class="codehead"><span>AppRemoteStationExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A remote station: it measures a river level and sends it to a centre. The line can be down for days; the measurements
+// wait.
+//
+//   Station  measures, keeps, sends in order; deletes no measurement before the centre has said "stored"
+//   Centre   stores, and sees repeats and gaps by the sequence number
+//
+// In real life these are two programs on two machines; here they talk over loopback inside one process.
+#include &lt;rt/container/RingBuffer.hpp&gt;
+#include &lt;rt/container/StaticVector.hpp&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/LogLevel.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessageCatalog.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/NetReceiver.hpp&gt;
+#include &lt;rt/core/NetSender.hpp&gt;
+#include &lt;rt/core/ReplyTo.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Ipv4Endpoint.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/Thread.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;optional&gt;
+
+using namespace rt::literals;
+
+// ---- StationCatalog.h: both programs are compiled with it ----
+struct Measurement
+{
+    std::uint32_t Sequence{0}; // starts at 1, never repeats
+    std::uint32_t Minute{0};   // when it was measured, not when it reached the centre
+    std::int32_t Millimetres{0};
+};
+
+constexpr std::size_t BatchCapacity{8};
+
+struct BatchStored // "stored up to here"
+{
+    static constexpr rt::core::MessageId Id{0x0301};
+    std::uint32_t LastSequence{0};
+};
+
+struct StoreBatch
+{
+    static constexpr rt::core::MessageId Id{0x0302};
+    std::uint32_t Count{0};
+    std::array&lt;Measurement, BatchCapacity&gt; Measurements{};
+    rt::core::ReplyTo&lt;BatchStored&gt; ReplyTo;
+};
+
+using Catalog = rt::core::MessageCatalog&lt;BatchStored, StoreBatch&gt;;
+static_assert(Catalog::Ok);
+
+struct Protocol
+{
+    static constexpr std::uint32_t Version{Catalog::GetProtocolVersion(1)};
+};
+
+struct Limits
+{
+    static constexpr std::size_t BacklogCapacity{24}; // thousands in real life; small, so that the example overflows
+    static constexpr std::uint32_t MinutesPerMeasurement{10};
+    static constexpr rt::Duration AnswerTimeout{1_s};
+    static constexpr rt::Duration RetryInterval{50_ms}; // in real life the default will do: 2 s
+    static constexpr rt::Duration Patience{20_s};
+};
+
+rt::os::ThreadSettings MakeThread(rt::StringView name)
+{
+    return {.Name = name, .Priority = rt::os::ThreadPriority::Normal()};
+}
+
+rt::core::ActiveObjectSettings MakeSettings(rt::StringView name)
+{
+    return {.Thread = MakeThread(name),
+            .MailboxCapacity = 8,
+            .UrgentMailboxCapacity = 1,
+            .TimerCapacity = 0,
+            .PendingRequestCapacity = 1};
+}
+
+// ---- The centre ----
+struct Archive // the database of the centre: it is still there when the program starts again
+{
+    static constexpr std::size_t Capacity{64};
+
+    rt::StaticVector&lt;Measurement, Capacity&gt; Measurements;
+    std::uint32_t LastSequence{0};
+    int RepeatedCount{0};
+    int MissingCount{0};
+};
+
+struct LoseNextAnswer
+{
+};
+
+class Centre final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;StoreBatch, LoseNextAnswer&gt;&gt;
+{
+public:
+    explicit Centre(Archive&amp; archiveToUse) :
+        archive(archiveToUse)
+    { }
+
+    rt::Status LoseAnswer()
+    {
+        return Post(LoseNextAnswer{});
+    } // for the example only: let the answer get lost on the way
+
+private:
+    virtual void OnMessage(const LoseNextAnswer&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        isAnswerLost = true;
+    }
+
+    virtual void OnMessage(const StoreBatch&amp; message) override
+    {
+        int repeated{0};
+        const std::size_t count{
+            std::min&lt;std::size_t&gt;(message.Count, message.Measurements.size())}; // a number from the line is not trusted
+        for (std::size_t i = 0; i &lt; count; ++i)
+        {
+            repeated += Store(message.Measurements.at(i)) ? 0 : 1;
+        }
+        std::printf("  [centre]   stored up to measurement %u", static_cast&lt;unsigned&gt;(archive.LastSequence));
+        if (repeated &gt; 0)
+        {
+            std::printf(", %d repeats skipped", repeated);
+        }
+        std::printf("\n");
+        if (isAnswerLost)
+        {
+            isAnswerLost = false;
+            return;
+        }
+        static_cast&lt;void&gt;(message.ReplyTo.Send(BatchStored{.LastSequence = archive.LastSequence}));
+    }
+
+    bool Store(const Measurement&amp; measurement)
+    {
+        if (measurement.Sequence &lt;= archive.LastSequence)
+        {
+            ++archive.RepeatedCount; // we have it: our answer did not get there
+            return false;
+        }
+        const std::uint32_t missing{measurement.Sequence - archive.LastSequence - 1};
+        if (missing &gt; 0)
+        {
+            archive.MissingCount += static_cast&lt;int&gt;(missing);
+            std::printf("  [centre]   GAP: %u ... %u will never come\n",
+                        static_cast&lt;unsigned&gt;(archive.LastSequence + 1),
+                        static_cast&lt;unsigned&gt;(measurement.Sequence - 1));
+        }
+        archive.LastSequence = measurement.Sequence;
+        static_cast&lt;void&gt;(archive.Measurements.PushBack(measurement));
+        return true;
+    }
+
+    Archive&amp; archive;
+    bool isAnswerLost{false};
+};
+
+class CentreProgram
+{
+public:
+    explicit CentreProgram(Archive&amp; archive) :
+        centre(archive)
+    { }
+
+    rt::Status StartUp(std::uint16_t port)
+    {
+        RT_TRY(pool.StartUp({8, 8, 0, 0}));
+        RT_TRY(centre.StartUp(MakeSettings("centre"), pool));
+        RT_TRY(inbox.StartUp(rt::core::NetReceiverTcpSettings{.Thread = MakeThread("inbox"),
+                                                              .LocalEndpoint = {rt::os::Ipv4Address::Loopback(), port},
+                                                              .ProtocolVersion = Protocol::Version,
+                                                              .RouteCapacity = 1}));
+        inbox.Route&lt;StoreBatch&gt;(centre);
+        RT_TRY(centre.Start());
+        return inbox.Start();
+    }
+    void Stop()
+    {
+        inbox.RequestStop();
+        inbox.Join();
+        centre.RequestStop();
+        centre.Join();
+    }
+    [[nodiscard]] rt::os::Ipv4Endpoint GetEndpoint() const { return inbox.GetLocalEndpoint(); }
+    rt::Status LoseAnswer() { return centre.LoseAnswer(); }
+
+private:
+    rt::core::MessagePool pool;
+    rt::core::NetReceiver inbox;
+    Centre centre;
+};
+
+// ---- The station ----
+struct LevelMeasured // the work of a periodic timer in real life
+{
+    std::int32_t Millimetres{0};
+};
+
+class Station final
+    : public rt::core::ActiveObject&lt;
+          rt::core::
+              Handles&lt;LevelMeasured, rt::core::NetConnectionChanged, BatchStored, rt::core::ReplyTimeout&lt;BatchStored&gt;&gt;&gt;
+{
+public:
+    explicit Station(rt::core::NetSender&amp; line) :
+        toCentre(line)
+    { }
+
+    rt::Status Measure(std::int32_t millimetres) { return Post(LevelMeasured{.Millimetres = millimetres}); }
+    // For the example only: main goes on when there is nothing left to do (all is stored, or there is no line).
+    bool WaitUntilIdle() { return idle.TryTakeFor(Limits::Patience); }
+
+    static constexpr std::size_t MaxSteps{96};
+    using History = rt::RingBuffer&lt;int, MaxSteps&gt;;
+    [[nodiscard]] const History&amp; GetHistory() const { return history; } // after the thread has ended
+    [[nodiscard]] std::uint64_t GetOverwrittenCount() const { return backlog.GetOverwrittenCount(); }
+
+private:
+    [[nodiscard]] virtual rt::Status OnInit() override { return idle.StartUp(0, MaxSteps); }
+
+    virtual void OnMessage(const LevelMeasured&amp; message) override
+    {
+        ++sequence;
+        // Without room it overwrites the oldest one: the new measurement is worth more.
+        backlog.Push({.Sequence = sequence,
+                      .Minute = sequence * Limits::MinutesPerMeasurement,
+                      .Millimetres = message.Millimetres});
+        history.Push(static_cast&lt;int&gt;(backlog.size()));
+        SendNextBatch();
+    }
+
+    virtual void OnMessage(const rt::core::NetConnectionChanged&amp; message) override
+    {
+        isConnected = message.IsConnected;
+        std::printf("  [station]  line %s, %d measurements waiting\n", isConnected ? "up" : "down",
+                    static_cast&lt;int&gt;(backlog.size()));
+        SendNextBatch();
+    }
+
+    // This is the only place that deletes.
+    virtual void OnMessage(const BatchStored&amp; message) override
+    {
+        isWaitingForAnswer = false;
+        while (!backlog.empty() &amp;&amp; backlog.GetOldest().Sequence &lt;= message.LastSequence)
+        {
+            backlog.PopOldest();
+        }
+        history.Push(static_cast&lt;int&gt;(backlog.size()));
+        SendNextBatch();
+    }
+
+    virtual void OnMessage(const rt::core::ReplyTimeout&lt;BatchStored&gt;&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        isWaitingForAnswer = false;
+        std::printf("  [station]  no answer: the same measurements are sent again\n");
+        SendNextBatch();
+    }
+
+    // Called after every message; does nothing when there is nothing to send or it is not the time.
+    void SendNextBatch()
+    {
+        if (isWaitingForAnswer)
+        {
+            return; // one batch at a time: an answer or a timeout is sure to come
+        }
+        if (!isConnected || backlog.empty())
+        {
+            idle.Give();
+            return;
+        }
+        StoreBatch batch;
+        for (const Measurement&amp; measurement : backlog)
+        {
+            if (batch.Count == BatchCapacity)
+            {
+                break;
+            }
+            batch.Measurements.at(batch.Count) = measurement;
+            ++batch.Count;
+        }
+        batch.ReplyTo = MakeReplyTo&lt;BatchStored&gt;(Limits::AnswerTimeout);
+        isWaitingForAnswer = true;
+        static_cast&lt;void&gt;(toCentre.Send(batch)); // if it did not go out the timeout tells
+    }
+
+    rt::core::NetSender&amp; toCentre;
+    rt::RingBuffer&lt;Measurement, Limits::BacklogCapacity&gt; backlog;
+    History history;
+    rt::os::Semaphore idle;
+    std::uint32_t sequence{0};
+    bool isConnected{false};
+    bool isWaitingForAnswer{false};
+};
+
+class StationProgram
+{
+public:
+    rt::Status StartUp(const rt::os::Ipv4Endpoint&amp; centre)
+    {
+        RT_TRY(pool.StartUp({16, 8, 0, 0}));
+        RT_TRY(station.StartUp(MakeSettings("station"), pool));
+        RT_TRY(toCentre.StartUp(rt::core::NetSenderTcpSettings{.Thread = MakeThread("to-centre"),
+                                                               .RemoteEndpoint = centre,
+                                                               .ProtocolVersion = Protocol::Version,
+                                                               .RetryInterval = Limits::RetryInterval}));
+        toCentre.Route&lt;BatchStored&gt;(station);
+        toCentre.ReportConnection(station);
+        RT_TRY(station.Start());
+        return toCentre.Start();
+    }
+    void Stop()
+    {
+        toCentre.RequestStop();
+        toCentre.Join();
+        station.RequestStop();
+        station.Join();
+    }
+    [[nodiscard]] Station&amp; GetStation() { return station; }
+
+private:
+    rt::core::MessagePool pool;
+    rt::core::NetSender toCentre;
+    Station station{toCentre};
+};
+
+// The simulated river: calm at first, then a flood wave.
+class River final
+{
+public:
+    std::int32_t Read()
+    {
+        ++step;
+        level += step &gt; FloodStarts &amp;&amp; step &lt;= FloodPeaks ? Rise : 0;
+        level -= step &gt; FloodPeaks ? Fall : 0;
+        return level;
+    }
+
+private:
+    static constexpr int FloodStarts{10};
+    static constexpr int FloodPeaks{28};
+    static constexpr std::int32_t Rise{65};
+    static constexpr std::int32_t Fall{30};
+
+    int step{0};
+    std::int32_t level{1200};
+};
+
+rt::Status Expect(bool isReached)
+{
+    return isReached ? rt::Ok() : rt::Status{rt::ErrKind::Timeout};
+}
+
+rt::Status MeasureTimes(Station&amp; station, River&amp; river, int count)
+{
+    for (int i = 0; i &lt; count; ++i)
+    {
+        RT_TRY(station.Measure(river.Read()));
+        RT_TRY(Expect(station.WaitUntilIdle()));
+    }
+    return rt::Ok();
+}
+
+// Large objects: not on the stack.
+rt::core::Logger logger; // no adapter here: the lines are not shown
+Archive archive;
+std::optional&lt;CentreProgram&gt; centre; // optional: "starting again" is deleting it and making it anew
+StationProgram field;
+
+rt::Status PlayScenario()
+{
+    constexpr int BeforeTheStorm{6};
+    constexpr int DuringTheStorm{34};
+    constexpr int AfterTheStorm{4};
+    River river;
+    Station&amp; station{field.GetStation()};
+
+    RT_TRY(centre.emplace(archive).StartUp(0)); // 0: any free port
+    const rt::os::Ipv4Endpoint address{centre-&gt;GetEndpoint()};
+    RT_TRY(field.StartUp(address));
+    RT_TRY(Expect(station.WaitUntilIdle())); // the line is up
+
+    std::printf("-- a calm day: each measurement is stored at once\n");
+    RT_TRY(MeasureTimes(station, river, BeforeTheStorm));
+
+    std::printf("-- the storm: the line goes down, the station measures 34 more times\n");
+    centre-&gt;Stop();
+    centre.reset();
+    RT_TRY(Expect(station.WaitUntilIdle())); // the line is down
+    RT_TRY(MeasureTimes(station, river, DuringTheStorm));
+
+    std::printf("-- the line is back: the backlog empties batch by batch\n");
+    RT_TRY(centre.emplace(archive).StartUp(address.Port));
+    RT_TRY(Expect(station.WaitUntilIdle()));
+    RT_TRY(MeasureTimes(station, river, AfterTheStorm));
+
+    std::printf("-- an answer gets lost on the way\n");
+    RT_TRY(centre-&gt;LoseAnswer());
+    return MeasureTimes(station, river, 1);
+}
+
+int main()
+{
+    constexpr std::int32_t MillimetresPerCentimetre{10};
+    if (!logger.StartUp({.Level = rt::core::LogLevel::Error}).IsOk())
+    {
+        return 1;
+    }
+    const rt::Status status{PlayScenario()};
+    if (status.HasFailed())
+    {
+        std::printf("error: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    field.Stop();
+    if (centre.has_value())
+    {
+        centre-&gt;Stop();
+    }
+
+    std::printf("\ncentre: %d measurements stored, %d repeats, %d missing; the station overwrote %llu measurements\n",
+                static_cast&lt;int&gt;(archive.Measurements.size()), archive.RepeatedCount, archive.MissingCount,
+                static_cast&lt;unsigned long long&gt;(field.GetStation().GetOverwrittenCount()));
+    std::printf("backlog:");
+    for (const int count : field.GetStation().GetHistory())
+    {
+        std::printf(" %d", count);
+    }
+    std::printf("\nlevel at the centre (cm):");
+    std::uint32_t next{1};
+    for (const Measurement&amp; measurement : archive.Measurements)
+    {
+        for (; next &lt; measurement.Sequence; ++next)
+        {
+            std::printf(" -"); // never came
+        }
+        std::printf(" %d", static_cast&lt;int&gt;(measurement.Millimetres / MillimetresPerCentimetre));
+        ++next;
+    }
+    std::printf("\n");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>output</span><span>AppRemoteStationExample</span></div>
+<pre>  [station]  line up, 0 measurements waiting
+-- a calm day: each measurement is stored at once
+  [centre]   stored up to measurement 1
+  [centre]   stored up to measurement 2
+  [centre]   stored up to measurement 3
+  [centre]   stored up to measurement 4
+  [centre]   stored up to measurement 5
+  [centre]   stored up to measurement 6
+-- the storm: the line goes down, the station measures 34 more times
+  [station]  line down, 0 measurements waiting
+-- the line is back: the backlog empties batch by batch
+  [station]  line up, 24 measurements waiting
+  [centre]   GAP: 7 ... 16 will never come
+  [centre]   stored up to measurement 24
+  [centre]   stored up to measurement 32
+  [centre]   stored up to measurement 40
+  [centre]   stored up to measurement 41
+  [centre]   stored up to measurement 42
+  [centre]   stored up to measurement 43
+  [centre]   stored up to measurement 44
+-- an answer gets lost on the way
+  [centre]   stored up to measurement 45
+  [station]  no answer: the same measurements are sent again
+  [centre]   stored up to measurement 45, 1 repeats skipped
+  [station]  line down, 0 measurements waiting
+
+centre: 35 measurements stored, 1 repeats, 10 missing; the station overwrote 10 measurements
+backlog: 1 0 1 0 1 0 1 0 1 0 1 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 24 24 24 24 24 24 24 24 24 24 16 8 0 1 0 1 0 1 0 1 0 1 0
+level at the centre (cm): 120 120 120 120 120 120 - - - - - - - - - - 165 172 178 185 191 198 204 211 217 224 230 237 234 231 228 225 222 219 216 213 210 207 204 201 198 195 192 189 186</pre>
+
+</section>
+</main>
+<footer>RtFramework · Network · Remote station · code: <code>Src/RtCore/examples/AppRemoteStationExample.cpp</code> · <a href="index.html">All components</a></footer>
+<script>
+function startMap(id, flows) {
+  var box = document.getElementById(id), flow = 0, step = 0;
+  box.querySelector(".flows").innerHTML = flows.map(function (f, i) { return '<button class="btn sm" data-f="' + i + '">' + f[0] + "</button>"; }).join("");
+  function show() {
+    var s = flows[flow][1][step], on = s[0].split(" ");
+    box.querySelectorAll("[data-m]").forEach(function (e) { e.classList.toggle("on", on.indexOf(e.dataset.m) >= 0); });
+    box.querySelectorAll("[data-f]").forEach(function (e) { e.classList.toggle("on", +e.dataset.f === flow); });
+    box.querySelector(".say").innerHTML = "<b>" + (step + 1) + "/" + flows[flow][1].length + "</b> " + s[1];
+    box.querySelector(".back").disabled = step === 0; box.querySelector(".next").disabled = step === flows[flow][1].length - 1;
+  }
+  box.querySelectorAll("[data-f]").forEach(function (e) { e.onclick = function () { flow = +e.dataset.f; step = 0; show(); }; });
+  box.querySelector(".back").onclick = function () { step -= 1; show(); };
+  box.querySelector(".next").onclick = function () { step += 1; show(); };
+  show();
+}
+function startPlot(id, P) {
+  var box = document.getElementById(id), svg = box.querySelector("svg"), cur = box.querySelector(".cur"), out = box.querySelector(".read");
+  function at(n) {
+    n = Math.max(0, Math.min(P.n - 1, n));
+    var x = P.l + (P.r - P.l) * n / (P.n - 1);
+    cur.setAttribute("x1", x); cur.setAttribute("x2", x); cur.style.visibility = "visible";
+    var b = P.bands.filter(function (q) { return n * P.dx >= q[0] && n * P.dx < q[1] && q[2]; }).map(function (q) { return q[2]; });
+    out.textContent = P.xn + " " + +(P.x0 + n * P.dx).toFixed(3) + P.xu + " · " + P.s.map(function (s) { return s[0] + " " + (s[1][n] == null ? "–" : s[1][n] + P.yu); }).join(" · ") + (b.length ? " · " + b.join(", ") : "");
+  }
+  function move(e) { var r = svg.getBoundingClientRect(), x = (e.clientX - r.left) * P.w / r.width; at(Math.round((x - P.l) / (P.r - P.l) * (P.n - 1))); }
+  svg.addEventListener("pointermove", move); svg.addEventListener("pointerdown", move); at(P.start);
+}
+startPlot("backlog", {"w": 940, "l": 64, "r": 926, "n": 59, "x0": 1.0, "dx": 1.0, "xn": "event", "xu": "", "yu": "", "s": [["waiting at the station", [1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 16, 8, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0]]], "bands": [[0.0, 11.5, "line up"], [11.5, 45.5, "line down: 34 measurements"], [45.5, 58.0, "line is back"]], "start": 29});
+startPlot("level", {"w": 940, "l": 64, "r": 926, "n": 45, "x0": 1.0, "dx": 1.0, "xn": "measurement", "xu": "", "yu": " cm", "s": [["the level as the centre sees it", [120, 120, 120, 120, 120, 120, null, null, null, null, null, null, null, null, null, null, 165, 172, 178, 185, 191, 198, 204, 211, 217, 224, 230, 237, 234, 231, 228, 225, 222, 219, 216, 213, 210, 207, 204, 201, 198, 195, 192, 189, 186]]], "bands": [[5.5, 15.5, "never came: 7 … 16"], [15.5, 39.5, "came late: 17 … 40"]], "start": 22});
+startMap("parts", [["All is well", [["sta", "A measurement goes into the <code>backlog</code> first. Even with the line up: one way, fewer mistakes."], ["sta p1 snd", "The oldest eight go out as a <code>StoreBatch</code> with a <code>ReplyTo</code> inside. <code>isWaitingForAnswer</code> is true now."], ["snd p2 rcv p3 cen", "The centre gets the batch. It does not trust the <code>Count</code> from the line and limits it to the array."], ["cen p4 arc", "The new ones are stored. In real life the file is forced to the disk here (<code>File::Sync</code>) or the database commits; the answer goes out <i>after that</i>."], ["cen p3 rcv p2 snd p1 sta", "<code>BatchStored{LastSequence}</code> comes back over the same connection. The station deletes up to that number and sends the next eight."]]], ["The answer is lost", [["cen p4 arc", "Measurement 45 is stored."], ["cen", "The answer did not get out: the centre may have been restarted at this very moment."], ["sta", "A second later a <code>ReplyTimeout</code>. The station cannot tell the two cases apart: did it never arrive, or was the answer lost? It does not need to."], ["sta p1 snd p2 rcv p3 cen", "It sends the same measurement again. The centre sees <code>45 &lt;= 45</code>, skips it, and says \"stored up to 45\" once more."]]], ["No line", [["sta", "<code>NetConnectionChanged{false}</code>. Measuring goes on, sending stops."], ["snd", "NetSender tries to connect again by itself. There is no reconnecting code in the application."], ["sta p1 snd p2 rcv", "<code>NetConnectionChanged{true}</code>: <code>SendNextBatch()</code> is called again. The backlog empties batch by batch, each after the answer to the one before."]]]]);
+</script>
+</body>
+</html>

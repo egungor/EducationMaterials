@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Active Object guide</title>
+<link rel="alternate" hreflang="tr" href="../ActiveObjectGuide.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere } .tbl code { overflow-wrap: break-word }
+section > .card + .card, section > pre + .steps, section > .card + .steps, section > .steps + .card, section > .grid + .card, section > .steps + .codehead, section > .card + .codehead, section > .card + .good, section > .bad + .good, section > .note + .good, section > .warn + .steps, section > .good + .steps, section > .card + .bad, section > .good + .card, section > .bad + .card, section > .tabs + .card, section > .card + .tabs, section > pre + .card, section > pre + .grid { margin-top: 18px }
+ .step > div { min-width: 0 }
+.say { font-size: 15px; line-height: 1.55; color: var(--muted); min-height: 50px; margin-top: 12px } .say b { color: var(--strong) }
+.crumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; min-height: 30px }
+.crumb { appearance: none; border: 1px solid var(--dom-line); background: var(--dom-bg); color: var(--dom-ink); border-radius: 999px; font: 600 12.5px var(--sans); padding: 5px 12px; cursor: pointer; text-align: left }
+.ask { font-size: 21px; font-weight: 700; color: var(--strong); margin: 0 0 12px }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px }
+.choice { appearance: none; text-align: left; border: 1px solid var(--line); background: var(--inset); color: var(--ink); border-radius: 12px; padding: 14px 16px; cursor: pointer; font: 15px/1.45 var(--sans) }
+.choice:hover, .choice:focus-visible { border-color: var(--ok); background: var(--ok-bg) }
+.choice b { display: block; color: var(--strong) } .choice span { color: var(--muted); font-size: 13.5px }
+.answer { border-left: 4px solid var(--ok); padding-left: 16px } .answer .name { font: 700 23px/1.3 var(--mono); color: var(--ok); overflow-wrap: anywhere; margin-bottom: 6px }
+.map { overflow-x: auto } .map svg { width: 100%; min-width: 640px; display: block }
+.map text { font-family: var(--mono); font-size: 12.5px; fill: var(--ink) } .map .mu { fill: var(--muted); font-size: 11px }
+.map .nd { fill: var(--inset); stroke: var(--line); stroke-width: 1.5 } .map .on .nd { stroke: var(--ok); stroke-width: 3; fill: var(--ok-bg) }
+.map .pa { fill: none; stroke: var(--line); stroke-width: 2 } .map .on .pa { stroke: var(--ok); stroke-width: 3.5 } .map .on .mu { fill: var(--ok-ink); font-weight: 700 }
+.map .frame { fill: none; stroke: var(--line); stroke-dasharray: 6 5 }
+.sl { display: flex; flex-wrap: wrap; gap: 8px 26px } .sl label { display: flex; align-items: center; gap: 10px; font: 600 14px var(--mono) } .sl output { min-width: 60px; color: var(--info) }
+input[type="range"] { accent-color: var(--info); height: 28px }
+.cells { display: flex; flex-wrap: wrap; gap: 5px; margin: 14px 0 } .cell { width: 26px; height: 26px; border-radius: 7px; border: 1px solid var(--line); background: var(--inset); display: grid; place-items: center; font: 700 11px var(--mono) }
+.cell.wait { background: var(--ok-bg); border-color: var(--ok-line); color: var(--ok-ink) } .cell.lost { background: var(--err-bg); border-color: var(--err); color: var(--err) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>active object<small>guide</small></a>
+  <a href="#split">Split</a><a href="#messages">Messages</a><a href="#time">Time</a><a href="#life">Start, stop</a><a href="#test">Test</a><a href="#mistakes">Mistakes</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · GUIDE · RTCORE</div>
+  <h1>From an idea<br><span class="grad">to a component</span></h1>
+  <p class="lead">The page of <code>ActiveObject</code> says <b>how a component is written</b>. This guide starts one question earlier: <b>how is the work split</b> into components, which messages does it need, what is waited for, how does it stop and how is it tested? One example does it all: an automatic door that a card opens.</p>
+  <div class="grid g3" style="margin:16px 0">
+    <div class="card"><h3>One thread, one owner</h3><p class="sub" style="margin:0">Only the component's <b>own thread</b> touches its data. There is no lock, because nothing is shared.</p></div>
+    <div class="card"><h3>Only requests from outside</h3><p class="sub" style="margin:0">A public function does not do the work: it leaves a <b>message</b> and returns. The component decides when.</p></div>
+    <div class="card"><h3>No handler waits</h3><p class="sub" style="margin:0">A time is a <b>timer</b>, an answer is a <b>message</b>. A handler that waits stops the whole component.</p></div>
+  </div>
+
+</section>
+
+<section id="split">
+  <div class="eyebrow">01 · SPLIT</div>
+  <h2>Should this be a component of its own?</h2>
+  <p class="sub">Not every class is a component. Think of one piece of work and answer.</p>
+  <div class="card" id="splitTree"><div class="crumbs"></div><div class="stage" aria-live="polite"></div></div>
+
+  <p>For the door these questions give four components:</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Component</th><th>What it owns</th><th>Why on its own?</th></tr></thead>
+    <tbody>
+      <tr><td><code>Door</code></td><td>the state of the door, the motor</td><td>It has its own time: it opens, waits, closes.</td></tr>
+      <tr><td><code>CardReader</code></td><td>the card asked about</td><td>The door must keep working while an answer is awaited.</td></tr>
+      <tr><td><code>CardStore</code></td><td>the list of cards</td><td>One day it will ask a file or a server: it can be slow.</td></tr>
+      <tr><td><code>Display</code></td><td>the text it shows</td><td>The door does not know it; a log or a screen can take its place.</td></tr>
+    </tbody></table></div>
+
+</section>
+
+<section id="messages">
+  <div class="eyebrow">02 · MESSAGES</div>
+  <h2>Who tells whom what?</h2>
+  <p class="sub">Choose a flow and go through it step by step. Each arrow is a message; the one who gets it handles it on its own thread.</p>
+  <div class="card" id="doorMap">
+    <div class="controls flows"></div>
+    <div class="map"><svg viewBox="0 0 760 330" role="img" aria-label="The parts and the ways between them"><defs><marker id="ardoorMap" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+      <g data-m="main"><rect class="nd" x="20" y="40" width="110" height="60" rx="11"/><text x="75" y="74" text-anchor="middle">main</text></g>
+<g data-m="reader"><rect class="nd" x="210" y="40" width="150" height="60" rx="11"/><text x="285" y="74" text-anchor="middle">CardReader</text></g>
+<g data-m="store"><rect class="nd" x="560" y="40" width="150" height="60" rx="11"/><text x="635" y="74" text-anchor="middle">CardStore</text></g>
+<g data-m="door"><rect class="nd" x="210" y="220" width="150" height="70" rx="11"/><text x="285" y="253" text-anchor="middle">Door</text><text class="mu" x="285" y="270" text-anchor="middle">state, 1 timer</text></g>
+<g data-m="display"><rect class="nd" x="560" y="220" width="150" height="70" rx="11"/><text x="635" y="259" text-anchor="middle">Display</text></g>
+<g data-m="show"><path class="pa" d="M130 70L207 70" marker-end="url(#ardoorMap)"/><text class="mu" x="168.5" y="63" text-anchor="middle">CardShown</text></g>
+<g data-m="ask"><path class="pa" d="M360 56L557 56" marker-end="url(#ardoorMap)"/><text class="mu" x="458.5" y="49" text-anchor="middle">CardRequest</text></g>
+<g data-m="reply"><path class="pa" d="M560 84L363 84" marker-end="url(#ardoorMap)"/><text class="mu" x="461.5" y="99" text-anchor="middle">CardReply</text></g>
+<g data-m="open"><path class="pa" d="M285 100L285 217" marker-end="url(#ardoorMap)"/><text class="mu" x="292" y="162.5" text-anchor="start">OpenCommand</text></g>
+<g data-m="changed"><path class="pa" d="M360 241L557 241" marker-end="url(#ardoorMap)"/><text class="mu" x="458.5" y="234" text-anchor="middle">DoorChanged (topic)</text></g>
+<g data-m="obstacle"><path class="pa" d="M560 271L363 271" marker-end="url(#ardoorMap)"/><text class="mu" x="461.5" y="286" text-anchor="middle">ObstacleSeen (urgent)</text></g>
+    </svg></div>
+    <div class="say" aria-live="polite"></div>
+    <div class="controls" style="margin:10px 0 0"><button class="btn back">← Back</button><button class="btn pri next">Next →</button></div>
+  </div>
+
+  <div class="steps">
+    <div class="step"><div><h3>Keep orders and events apart</h3><p class="sub" style="margin:0"><code>OpenCommand</code> goes to one receiver, can be refused, and the sender looks at the result. <code>DoorChanged</code> has already happened: a <a href="Topic.html">Topic</a> announces it and nobody can refuse it.</p></div></div>
+    <div class="step"><div><h3>Put facts into a message, not decisions</h3><p class="sub" style="margin:0"><code>ObstacleSeen</code> says "there is an obstacle", not "open again". The door looks at its own state and chooses what to do.</p></div></div>
+    <div class="step"><div><h3>Think of every command in every state</h3><p class="sub" style="margin:0"><code>Open()</code> can also arrive while the door is opening. The handler looks at the state first and ignores a message that means nothing there.</p></div></div>
+    <div class="step"><div><h3>Keep urgent for what is urgent</h3><p class="sub" style="margin:0">A component has one or two. An urgent message does <b>not remove</b> the waiting ones: an old <code>OpenCommand</code> can still come after it.</p></div></div>
+  </div>
+
+</section>
+
+<section id="time">
+  <div class="eyebrow">03 · TIME</div>
+  <h2>A timer instead of waiting</h2>
+  <p class="sub">In a component the sentence "wait 20 ms, then stop" has two parts: start the timer and leave; go on when the time is over.</p>
+<div class="grid g2">
+<div class="bad"><div class="codehead"><span>✗ waits in the handler</span><span>the obstacle goes unseen</span></div>
+<pre class="hl">void OnMessage(const OpenCommand&amp; message) override
+{
+    motor.Open();
+    rt::os::ThisThread::SleepFor(20_ms); // ObstacleSeen stays in the mailbox all this time
+    motor.Stop();
+}</pre></div>
+<div class="good"><div class="codehead"><span>✓ state + timer</span><span>answers at any moment</span></div>
+<pre class="hl">void OnMessage(const OpenCommand&amp; message) override
+{
+    StartMove(DoorState::Opening, 20_ms); // starts the timer, returns at once
+}
+void OnMessage(const MoveDone&amp; message) override
+{
+    // the time is over: the next step depends on the state
+}</pre></div>
+</div>
+  <p><b>See what happens.</b> A component gets a message every 10 ms; one handler takes long once. When the mailbox is full, new messages are refused.</p>
+<div class="card">
+  <div class="sl"><label>the long handler <input type="range" id="hLong" min="0" max="300" step="10" value="120"> <output id="hLongO"></output></label>
+  <label>MailboxCapacity <input type="range" id="hCap" min="1" max="32" value="8"> <output id="hCapO"></output></label></div>
+  <div class="cells" id="hCells"></div>
+  <div class="say" id="hSay" aria-live="polite"></div>
+</div>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Need</th><th>Way</th></tr></thead>
+    <tbody>
+      <tr><td>Periodic work</td><td><code>StartPeriodicTimer(100_ms, PollTick{})</code>: it does not drift, even when late</td></tr>
+      <tr><td>After a while</td><td><code>StartOneShotTimer(20_ms, MoveDone{})</code></td></tr>
+      <tr><td>"Has the data stopped?"</td><td>a one-shot timer, and on each piece of data <code>RestartTimer()</code></td></tr>
+      <tr><td>Changing one's mind</td><td><code>CancelTimer()</code>: an old handle does no harm</td></tr>
+    </tbody></table></div>
+  <div class="warn"><b>⚠</b><span><b>A timer whose handler starts the next one needs two places.</b> A one-shot timer gives its place back only after its handler has returned. <code>MoveDone</code> starts the next move, so the <code>TimerCapacity</code> of the door is <b>2</b>, not 1. With 1, <code>StartOneShotTimer()</code> would return an invalid handle and the door would stay open: that is why <code>IsValid()</code> is checked.</span></div>
+
+</section>
+
+<section id="life">
+  <div class="eyebrow">04 · LIFE</div>
+  <h2>The order of starting and stopping</h2>
+  <p class="sub">All components are first prepared, then run. So everybody has a mailbox when the first thread starts.</p>
+  <div class="steps">
+    <div class="step"><div><h3><code>pool.StartUp({32, 0, 0, 0})</code></h3><p class="sub" style="margin:0">The memory of the messages. Find the numbers with the <a href="CapacityCalculator.html">capacity calculator</a>.</p></div></div>
+    <div class="step"><div><h3><code>components.StartUp(pool)</code></h3><p class="sub" style="margin:0">The <code>OnInit()</code> of each component runs. Everything that can fail is done here: opening a file, finding a device, allocating memory. On a failure <code>GetFailedName()</code> says who failed.</p></div></div>
+    <div class="step"><div><h3>The connections</h3><p class="sub" style="margin:0">The <code>Subscribe()</code> lines stand in one place, in <code>main</code>: who listens to whom is read there.</p></div></div>
+    <div class="step"><div><h3><code>components.Start()</code></h3><p class="sub" style="margin:0">The threads start in the order of <code>Add()</code>. Add the listener first: <code>Display</code> is listening when the door begins to speak.</p></div></div>
+    <div class="step"><div><h3><code>components.Stop()</code></h3><p class="sub" style="margin:0">In reverse order, one at a time. Each component finishes what waits in its mailbox, its <code>OnStop()</code> runs, its thread ends.</p></div></div>
+  </div>
+  <div class="tip"><b>✓</b><span><b>Stopping is not a special case.</b> Short handlers make stopping short too: <code>Stop()</code> takes at most as long as the running handler and the waiting messages.</span></div>
+
+</section>
+
+<section id="test">
+  <div class="eyebrow">05 · TEST</div>
+  <h2>Test a component without depending on time</h2>
+  <p class="sub">Tests of code with threads are often written with <code>sleep</code> and fail now and then. Two properties make that unnecessary: a message sent <b>before</b> <code>Start()</code> waits in the mailbox, and <code>RequestStop()</code> does not stop before the waiting ones are done.</p>
+<div class="codehead"><span>DoorTest.cpp</span><span>no sleep, no race</span></div>
+<pre class="hl">TEST(DoorTest, OpensOnCommand)
+{
+    rt::core::MessagePool pool;
+    Door door;
+    Listener listener;                       // a small component that writes each DoorChanged into an array
+    ASSERT_TRUE(pool.StartUp({8, 0, 0, 0}).IsOk());
+    ASSERT_TRUE(listener.StartUp(settings, pool).IsOk());
+    ASSERT_TRUE(door.StartUp(settings, pool).IsOk());
+    door.Changes.StartUp(pool);
+    door.Changes.Subscribe(listener);
+
+    ASSERT_TRUE(door.Open().IsOk());         // no thread yet: the message waits
+    ASSERT_TRUE(door.Start().IsOk());
+    door.RequestStop();                      // handles the waiting one first, then stops
+    door.Join();
+
+    ASSERT_TRUE(listener.Start().IsOk());    // now the listener: the announcements are in its mailbox
+    listener.RequestStop();
+    listener.Join();
+    EXPECT_EQ(listener.States[0], DoorState::Opening); // the thread has ended: reading the data is safe
+}</pre>
+  <div class="steps">
+    <div class="step"><div><h3>Take the deciding code out of the component</h3><p class="sub" style="margin:0">When complicated rules stand in a plain class or a <a href="StateMachine.html">StateMachine</a>, they are tested without a thread.</p></div></div>
+    <div class="step"><div><h3>Try the timer as a message too</h3><p class="sub" style="margin:0">No timer fires after <code>RequestStop()</code>. To test what happens when a time is over, leave the thread running and wait for the result with a <code>Semaphore</code> and an upper limit: <code>TryTakeFor(5_s)</code>.</p></div></div>
+    <div class="step"><div><h3>Watch the heap</h3><p class="sub" style="margin:0"><a href="AllocGuard.html">AllocGuard</a> shows in a test that nothing is allocated in the run phase.</p></div></div>
+  </div>
+
+</section>
+
+<section id="mistakes">
+  <div class="eyebrow">06 · MISTAKES</div>
+  <h2>Common mistakes</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Mistake</th><th>What happens?</th><th>Instead</th></tr></thead>
+    <tbody>
+      <tr><td>Touching a member in a public function</td><td>A data race: two threads on the same data.</td><td>Only <code>Post()</code>. If others read the value too: <code>LatestValue</code> or a question.</td></tr>
+      <tr><td>Waiting for the answer in the handler</td><td>When two components wait for each other, both stop.</td><td><code>MakeReplyTo&lt;T&gt;(timeout)</code></td></tr>
+      <tr><td>Keeping the address of a message</td><td>The block returns to the pool when the handler returns; then it is another message.</td><td>Copy the value into a member.</td></tr>
+      <tr><td>Swallowing <code>Busy</code> silently</td><td>An order is lost and nobody knows.</td><td>Report it when it is an order; give up openly with <code>static_cast&lt;void&gt;</code> when it is a measurement.</td></tr>
+      <tr><td>Making every class a component</td><td>A thread, a stack and a wake-up each; the flow becomes hard to read.</td><td>The questions of <a href="#split">section 1</a>.</td></tr>
+      <tr><td>Keeping a component on the stack</td><td>Large objects can overflow a small stack.</td><td><code>static</code> or global: it lives as long as the program.</td></tr>
+    </tbody></table></div>
+
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>The whole door</h2>
+  <p class="sub">Four components and <code>main</code>. Three cards are shown: one may not pass, one gets no answer, one may pass. Someone steps in at the first closing.</p>
+  <div class="codehead"><span>ActiveObjectGuideExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// An automatic door: four components that read the card, open the door, see an obstacle and show the state.
+//
+//   CardStore  knows which cards may pass; gives no answer for one of them (like a faulty reader)
+//   CardReader asks CardStore about the card and orders the door; without an answer it stays closed
+//   Door       drives the motor: opening, waiting and closing are timers; an obstacle opens it again
+//   Display    prints each change of the door
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/ReplyTo.hpp&gt;
+#include &lt;rt/core/System.hpp&gt;
+#include &lt;rt/core/Topic.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+enum class DoorState : std::uint8_t
+{
+    Closed,
+    Opening,
+    Open,
+    Closing
+};
+
+const char* ToText(DoorState state)
+{
+    switch (state)
+    {
+    case DoorState::Closed:
+        return "closed";
+    case DoorState::Opening:
+        return "opening";
+    case DoorState::Open:
+        return "open";
+    case DoorState::Closing:
+        return "closing";
+    }
+    return "?";
+}
+
+// ---- The messages: small structs that can be copied. A Command orders, a Changed tells what has happened. ----
+struct CardReply
+{
+    bool MayPass{false};
+};
+struct CardRequest
+{
+    int Card{0};
+    rt::core::ReplyTo&lt;CardReply&gt; ReplyTo;
+};
+struct CardShown
+{
+    int Card{0};
+};
+struct OpenCommand
+{
+};
+struct ObstacleSeen
+{
+};
+struct MoveDone // Door's one-shot timer: the move has ended, or the time to wait open is over
+{
+};
+struct DoorChanged
+{
+    DoorState State{DoorState::Closed};
+};
+
+class CardStore final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;CardRequest&gt;&gt;
+{
+public:
+    rt::Status Ask(int card, const rt::core::ReplyTo&lt;CardReply&gt;&amp; replyTo)
+    {
+        return Post(CardRequest{.Card = card, .ReplyTo = replyTo});
+    }
+
+private:
+    virtual void OnMessage(const CardRequest&amp; message) override
+    {
+        if (message.Card == FaultyCard)
+        {
+            return; // plays a fault: the one who asks gets no answer
+        }
+        static_cast&lt;void&gt;(message.ReplyTo.Send(CardReply{.MayPass = message.Card &lt; 100}));
+    }
+
+    static constexpr int FaultyCard{99};
+};
+
+class Door final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;OpenCommand, ObstacleSeen, MoveDone&gt;&gt;
+{
+public:
+    rt::Status Open() { return Post(OpenCommand{}); }
+    rt::Status ReportObstacle() { return PostUrgent(ObstacleSeen{}); } // goes before the waiting ones
+
+    rt::core::Topic&lt;DoorChanged, 2&gt; Changes; // NOLINT(*-non-private-member-variables-in-classes)
+
+private:
+    virtual void OnMessage(const OpenCommand&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        if (state == DoorState::Closed || state == DoorState::Closing)
+        {
+            StartMove(DoorState::Opening, 20_ms);
+        }
+    }
+
+    virtual void OnMessage(const ObstacleSeen&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        if (state == DoorState::Closing) // an obstacle means nothing in another state
+        {
+            StartMove(DoorState::Opening, 20_ms);
+        }
+    }
+
+    virtual void OnMessage(const MoveDone&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        if (state == DoorState::Opening)
+        {
+            StartMove(DoorState::Open, 50_ms);
+        }
+        else if (state == DoorState::Open)
+        {
+            StartMove(DoorState::Closing, 500_ms);
+        }
+        else
+        {
+            ChangeState(DoorState::Closed);
+        }
+    }
+
+    // No waiting: MoveDone arrives when the time is over, and until then the component can look at every message.
+    void StartMove(DoorState newState, rt::Duration duration)
+    {
+        CancelTimer(move); // the timer of the move that was cut short no longer counts
+        move = StartOneShotTimer(duration, MoveDone{});
+        RT_ASSERT(move.IsValid()); // no place left: TimerCapacity is too small, and running on does not mend it
+        ChangeState(newState);
+    }
+
+    void ChangeState(DoorState newState)
+    {
+        state = newState;
+        static_cast&lt;void&gt;(Changes.Publish(DoorChanged{.State = newState}));
+    }
+
+    rt::core::TimerHandle move;
+    DoorState state{DoorState::Closed};
+};
+
+class CardReader final
+    : public rt::core::ActiveObject&lt;rt::core::Handles&lt;CardShown, CardReply, rt::core::ReplyTimeout&lt;CardReply&gt;&gt;&gt;
+{
+public:
+    CardReader(CardStore&amp; storeToUse, Door&amp; doorToUse) :
+        store{storeToUse},
+        door{doorToUse}
+    {
+        static_cast&lt;void&gt;(decided.StartUp(0, 1));
+    }
+
+    rt::Status ShowCard(int card) { return Post(CardShown{.Card = card}); }
+    bool WaitForDecision() { return decided.TryTakeFor(5_s); } // for the example only: main waits
+
+private:
+    virtual void OnMessage(const CardShown&amp; message) override
+    {
+        std::printf("[reader]  card %d asked about\n", message.Card);
+        // The handler ends here; the reply or the timeout comes as a message of its own.
+        static_cast&lt;void&gt;(store.Ask(message.Card, MakeReplyTo&lt;CardReply&gt;(100_ms)));
+    }
+
+    virtual void OnMessage(const CardReply&amp; message) override
+    {
+        std::printf("[reader]  %s\n", message.MayPass ? "may pass, open the door" : "may not pass");
+        if (message.MayPass &amp;&amp; !door.Open().IsOk())
+        {
+            std::printf("[reader]  the door did not take the command\n");
+        }
+        decided.Give();
+    }
+
+    virtual void OnMessage(const rt::core::ReplyTimeout&lt;CardReply&gt;&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        std::printf("[reader]  no answer in 100 ms: the door stays closed\n");
+        decided.Give();
+    }
+
+    CardStore&amp; store;
+    Door&amp; door;
+    rt::os::Semaphore decided;
+};
+
+class Display final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;DoorChanged&gt;&gt;
+{
+public:
+    explicit Display(Door&amp; doorToUse) :
+        door{doorToUse}
+    {
+        static_cast&lt;void&gt;(closed.StartUp(0, 1));
+    }
+
+    bool WaitUntilClosed() { return closed.TryTakeFor(5_s); }
+
+private:
+    virtual void OnMessage(const DoorChanged&amp; message) override
+    {
+        std::printf("[display] %s\n", ToText(message.State));
+        if (message.State == DoorState::Closing &amp;&amp; !hasObstacleBeenSeen)
+        {
+            hasObstacleBeenSeen = true; // stands for the light curtain: someone steps in at the first closing
+            std::printf("[display] someone stepped in\n");
+            static_cast&lt;void&gt;(door.ReportObstacle());
+        }
+        if (message.State == DoorState::Closed)
+        {
+            closed.Give();
+        }
+    }
+
+    Door&amp; door;
+    bool hasObstacleBeenSeen{false};
+    rt::os::Semaphore closed;
+};
+
+rt::core::ActiveObjectSettings MakeSettings(const char* name, std::size_t timerCapacity, std::size_t requestCapacity)
+{
+    return rt::core::ActiveObjectSettings{.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+                                          .MailboxCapacity = 8,
+                                          .UrgentMailboxCapacity = 2,
+                                          .TimerCapacity = timerCapacity,
+                                          .PendingRequestCapacity = requestCapacity};
+}
+
+rt::core::MessagePool pool;
+CardStore store;
+Door door;
+CardReader reader{store, door};
+Display display{door};
+rt::core::System&lt;4&gt; components;
+
+int main()
+{
+    // The listener first, the speaker after it: the display is ready when the door tells its first change.
+    components.Add(display, MakeSettings("display", 0, 0));
+    components.Add(door,
+                   MakeSettings("door", 2, 0)); // 2: while MoveDone is handled, the old timer still holds its place
+    components.Add(store, MakeSettings("store", 0, 0));
+    components.Add(reader, MakeSettings("reader", 0, 2));
+    if (!pool.StartUp({32, 0, 0, 0}).IsOk() || !components.StartUp(pool).IsOk())
+    {
+        return 1;
+    }
+    door.Changes.StartUp(pool);
+    door.Changes.Subscribe(display);
+    if (!components.Start().IsOk())
+    {
+        return 1;
+    }
+
+    // Three cards: a refused one, one without an answer and one that may pass.
+    for (const int card : {250, 99, 7}) // ends: three cards
+    {
+        if (!reader.ShowCard(card).IsOk() || !reader.WaitForDecision())
+        {
+            return 1;
+        }
+    }
+    if (!display.WaitUntilClosed())
+    {
+        return 1;
+    }
+
+    components.Stop(); // in reverse order: reader, store, door, display
+    const rt::core::ActiveObjectCounters counters{door.GetCounters()};
+    std::printf("[main]    the door handled %llu messages, at most %zu waited in its mailbox, %u refused\n",
+                static_cast&lt;unsigned long long&gt;(counters.HandledCount), counters.MailboxPeak, counters.RejectedCount);
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>output</span><span>ActiveObjectGuideExample</span></div>
+<pre>[reader]  card 250 asked about
+[reader]  may not pass
+[reader]  card 99 asked about
+[reader]  no answer in 100 ms: the door stays closed
+[reader]  card 7 asked about
+[reader]  may pass, open the door
+[display] opening
+[display] open
+[display] closing
+[display] someone stepped in
+[display] opening
+[display] open
+[display] closing
+[display] closed
+[main]    the door handled 7 messages, at most 1 waited in its mailbox, 0 refused</pre>
+  <div class="note"><b>ℹ</b><span><b>Notice.</b> The door handled exactly 7 messages: one <code>OpenCommand</code>, one <code>ObstacleSeen</code> and five <code>MoveDone</code>. The timer of the first closing was cancelled, so a sixth never came. Going on: the <a href="SysModeGuide.html">SysMode guide</a> gives a system its modes, the <a href="MessagingGuide.html">messaging guide</a> chooses the way of a message, and the <a href="AppThermostat.html">tank heating control</a> is a larger application.</span></div>
+
+</section>
+</main>
+<footer>RtFramework · Active Object guide · code: <code>Src/RtCore/examples/ActiveObjectGuideExample.cpp</code> · <a href="index.html">All components</a></footer>
+<script>
+function startMap(id, flows) {
+  var box = document.getElementById(id), flow = 0, step = 0;
+  box.querySelector(".flows").innerHTML = flows.map(function (f, i) { return '<button class="btn sm" data-f="' + i + '">' + f[0] + "</button>"; }).join("");
+  function show() {
+    var s = flows[flow][1][step], on = s[0].split(" ");
+    box.querySelectorAll("[data-m]").forEach(function (e) { e.classList.toggle("on", on.indexOf(e.dataset.m) >= 0); });
+    box.querySelectorAll("[data-f]").forEach(function (e) { e.classList.toggle("on", +e.dataset.f === flow); });
+    box.querySelector(".say").innerHTML = "<b>" + (step + 1) + "/" + flows[flow][1].length + "</b> " + s[1];
+    box.querySelector(".back").disabled = step === 0; box.querySelector(".next").disabled = step === flows[flow][1].length - 1;
+  }
+  box.querySelectorAll("[data-f]").forEach(function (e) { e.onclick = function () { flow = +e.dataset.f; step = 0; show(); }; });
+  box.querySelector(".back").onclick = function () { step -= 1; show(); };
+  box.querySelector(".next").onclick = function () { step += 1; show(); };
+  show();
+}
+function startTree(id, tree) {
+  var box = document.getElementById(id), crumbs = box.querySelector(".crumbs"), stage = box.querySelector(".stage"), path = [], at = "start";
+  function show() {
+    crumbs.innerHTML = path.map(function (p, i) { return '<button class="crumb" data-i="' + i + '">' + p[1] + "</button>"; }).join("");
+    crumbs.querySelectorAll("button").forEach(function (b) { b.onclick = function () { at = path[+b.dataset.i][0]; path = path.slice(0, +b.dataset.i); show(); }; });
+    var n = tree[at];
+    if (n.q) {
+      stage.innerHTML = '<p class="ask">' + n.q + '</p><div class="choices">' + n.c.map(function (c, i) { return '<button class="choice" data-i="' + i + '"><b>' + c[0] + "</b><span>" + c[1] + "</span></button>"; }).join("") + "</div>";
+      stage.querySelectorAll("button").forEach(function (b) { b.onclick = function () { var c = n.c[+b.dataset.i]; path.push([at, c[0]]); at = c[2]; show(); }; });
+    } else {
+      stage.innerHTML = '<div class="answer"><div class="name">' + n.n + "</div><p>" + n.t + "</p>" + (n.h ? '<a href="' + n.h + '">Open its page →</a>' : "") + "</div>";
+    }
+  }
+  show();
+}
+// One message each 10 ms; the handler of the first one runs for `long` ms, then the mailbox is emptied at once.
+function drawMailbox() {
+  var long = +document.getElementById("hLong").value, capacity = +document.getElementById("hCap").value;
+  var arrived = Math.floor(long / 10), waiting = Math.min(arrived, capacity), lost = arrived - waiting, cells = "";
+  document.getElementById("hLongO").textContent = long + " ms"; document.getElementById("hCapO").textContent = capacity;
+  for (var i = 0; i < arrived; i += 1) { cells += '<span class="cell ' + (i < waiting ? "wait" : "lost") + '">' + (i < waiting ? "✓" : "✗") + "</span>"; }
+  document.getElementById("hCells").innerHTML = cells || '<span class="cell"></span>';
+  document.getElementById("hSay").innerHTML = lost
+    ? "<b>" + lost + " messages were lost.</b> The sender got <code>Busy</code>. Before making the mailbox larger, split the long work or move it to a slow component."
+    : "<b>Nothing lost:</b> at most " + waiting + " messages waited. But each was up to " + long + " ms late, and so would an obstacle be.";
+}
+["hLong", "hCap"].forEach(function (id) { document.getElementById(id).oninput = drawMailbox; });
+drawMailbox();
+startTree("splitTree", {"start": {"q": "Does the work have a time of its own? (its own period, events it waits for)", "c": [["No", "it computes when called, and returns", "plain"], ["Yes", "it does things on its own too", "fast"]]}, "fast": {"q": "Is its period below 1 ms, or does a deviation of a few µs matter?", "c": [["Yes", "a tight control loop", "thread"], ["No", "a millisecond and more", "shared"]]}, "shared": {"q": "Must it read and write another component's data all the time?", "c": [["Yes", "the two always change together", "merge"], ["No", "it asks or tells something now and then", "slow"]]}, "slow": {"q": "Does it do slow work? (a file, the network, a long computation)", "c": [["Yes", "it can take tens of ms", "alone"], ["No", "it takes short decisions", "yes"]]}, "plain": {"n": "A plain class", "t": "It has no thread; it is a member of the component that uses it. It is also the easiest to test. Examples: a filter, a computation, a <code>StateMachine</code>.", "h": "StateMachine.html"}, "thread": {"n": "<code>rt::os::Thread</code> + <code>SleepUntil()</code>", "t": "Timers are for a millisecond and more. A tight loop is a plain thread; it talks to the components through <code>SpscQueue</code> and <code>LatestValue</code>. The <a href=\"RealTimeGuide.html\">real-time guide</a> shows how.", "h": "Thread.html"}, "merge": {"n": "Keep it in the same component", "t": "Split in two, every step becomes a question and an answer. Data that changes together has one owner; divide the inside into plain classes.", "h": "ActiveObject.html"}, "alone": {"n": "Yes, and alone", "t": "Let slow work be slow in a component of its own: nobody else waits for it. Make its mailbox large enough for its longest job and give it a low priority.", "h": "ActiveObject.html"}, "yes": {"n": "Yes, a component", "t": "It has its own state, its own time and a few messages. Name it after its work: <code>Door</code>, <code>CardReader</code>, <code>Recorder</code>.", "h": "ActiveObject.html"}});
+startMap("doorMap", [["The card may pass", [["main show", "<code>reader.ShowCard(7)</code>: <code>main</code> leaves the message and returns at once."], ["reader ask", "<code>CardReader</code> sends the question with an address for the answer: <code>MakeReplyTo&lt;CardReply&gt;(100_ms)</code>. The handler <b>ends</b> here."], ["store reply", "<code>CardStore</code> answers without knowing who asked."], ["reader open", "The answer comes as a new message; <code>OnMessage(const CardReply&amp;)</code> orders the door."], ["door changed", "The door becomes <code>Opening</code>, starts its timer of 20 ms and announces the change. It does not know who listens."]]], ["No answer", [["reader ask", "Card 99 is asked about, but <code>CardStore</code> acts as if it were faulty."], ["store", "No answer. <code>CardReader</code> does not wait: it could handle another card meanwhile."], ["reader", "After 100 ms <code>ReplyTimeout&lt;CardReply&gt;</code> arrives. The safe decision is taken here: the door stays <b>closed</b>."]]], ["Someone steps in", [["door changed", "The door begins to close: a timer of 500 ms starts."], ["display obstacle", "The obstacle is reported with <code>PostUrgent()</code>: it goes before everything that waits in the door's mailbox."], ["door", "The door cancels the old timer and opens again. The old closing can no longer complete."]]]]);
+</script>
+</body>
+</html>

@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Example application · RecordManager · Vibration record</title>
+<link rel="alternate" hreflang="tr" href="../AppVibration.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere } .tbl code { overflow-wrap: break-word }
+section > .card + .card, section > pre + .steps, section > .card + .steps, section > .steps + .card, section > .grid + .card, section > .steps + .codehead, section > .card + .codehead, section > .card + .good, section > .bad + .good, section > .good + .bad, section > .code + .bad, section > .note + .good, section > .warn + .steps, section > .good + .steps, section > .card + .bad, section > .good + .card, section > .bad + .card, section > .tabs + .card, section > .card + .tabs, section > pre + .card, section > pre + .grid { margin-top: 18px }
+ .step > div { min-width: 0 }
+.say { font-size: 15px; line-height: 1.55; color: var(--muted); min-height: 50px; margin-top: 12px } .say b { color: var(--strong) }
+.plot { overflow-x: auto } .plot svg { width: 100%; min-width: 660px; display: block; cursor: crosshair }
+.plot text { font-family: var(--mono); font-size: 12px; fill: var(--ink) } .plot .mu { fill: var(--muted); font-size: 11px }
+.plot .gr { stroke: var(--line); stroke-dasharray: 2 5 } .plot .ax { stroke: var(--muted); stroke-width: 1.5 } .plot .se { fill: none; stroke-width: 2.5; stroke-linejoin: round }
+.plot .ref { stroke-width: 1.5; stroke-dasharray: 7 5 } .plot .cur { stroke: var(--strong); stroke-width: 1 }
+.keys { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13.5px; color: var(--muted); margin-top: 10px } .keys i { display: inline-block; width: 20px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle }
+.read { font-family: var(--mono); font-size: 13px; min-height: 22px; margin-top: 8px; color: var(--ink) }
+.map { overflow-x: auto } .map svg { width: 100%; min-width: 640px; display: block }
+.map text { font-family: var(--mono); font-size: 12.5px; fill: var(--ink) } .map .mu { fill: var(--muted); font-size: 11px }
+.map .nd { fill: var(--inset); stroke: var(--line); stroke-width: 1.5 } .map .on .nd { stroke: var(--ok); stroke-width: 3; fill: var(--ok-bg) }
+.map .pa { fill: none; stroke: var(--line); stroke-width: 2 } .map .on .pa { stroke: var(--ok); stroke-width: 3.5 } .map .on .mu { fill: var(--ok-ink); font-weight: 700 }
+.map .frame { fill: none; stroke: var(--line); stroke-dasharray: 6 5 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ext::recordmanager<small>example app</small></a>
+  <a href="#story">Scenario</a><a href="#record">Two channels</a><a href="#arch">Architecture</a><a href="#tour">Code tour</a><a href="#after">Look afterwards</a><a href="#notes">Design notes</a><a href="#try">Try</a><a href="#example">Program</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · EXAMPLE APPLICATION · RECORDMANAGER</div>
+  <h1>RecordManager · Vibration record:<br><span class="grad">the black box of a machine</span></h1>
+  <p class="lead">Raw vibration data takes much space, but on the day of the failure it is what everyone asks for. This application turns the last files over on disk, keeps a summary of every block for ever, and <i>freezes</i> the raw record when a bearing fails. The thread of the <a href="RecordManager.html">RecordManager</a> writes to the disk; the one that measures never waits.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="2">0</b><span>channel</span></div>
+    <div class="stat"><b data-count="68">0</b><span>blocks of 256 samples</span></div>
+    <div class="stat"><b data-count="3">0</b><span>raw files stay on disk</span></div>
+    <div class="stat"><b data-count="0">0</b><span>lost</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span>To learn step by step how record files are set up: the <a href="RecordManagerGuide.html">RecordManager guide</a>. Here it is all part of one small job.</span></div>
+
+</section>
+
+<section id="story">
+  <div class="eyebrow">01 · SCENARIO</div>
+  <h2>How does a bearing fail?</h2>
+  <p class="sub">A small pit opens in one of the balls. At every turn it is hit at the same place and gives a short, sharp blow. As the blows grow the machine heats up and seizes in the end. The two lines below are one full turn of the shaft: a healthy block and the last one. Move along them.</p>
+  <div class="card" id="turn"><div class="plot"><svg viewBox="0 0 940 300" role="img" aria-label="block 68, block 10 (healthy)"><line class="gr" x1="64" y1="260.0" x2="926" y2="260.0"/><text class="mu" x="57" y="264.0" text-anchor="end">-2000 mg</text>
+<line class="gr" x1="64" y1="234.0" x2="926" y2="234.0"/><text class="mu" x="57" y="238.0" text-anchor="end">-1500 mg</text>
+<line class="gr" x1="64" y1="208.0" x2="926" y2="208.0"/><text class="mu" x="57" y="212.0" text-anchor="end">-1000 mg</text>
+<line class="gr" x1="64" y1="182.0" x2="926" y2="182.0"/><text class="mu" x="57" y="186.0" text-anchor="end">-500 mg</text>
+<line class="gr" x1="64" y1="156.0" x2="926" y2="156.0"/><text class="mu" x="57" y="160.0" text-anchor="end">0 mg</text>
+<line class="gr" x1="64" y1="130.0" x2="926" y2="130.0"/><text class="mu" x="57" y="134.0" text-anchor="end">500 mg</text>
+<line class="gr" x1="64" y1="104.0" x2="926" y2="104.0"/><text class="mu" x="57" y="108.0" text-anchor="end">1000 mg</text>
+<line class="gr" x1="64" y1="78.0" x2="926" y2="78.0"/><text class="mu" x="57" y="82.0" text-anchor="end">1500 mg</text>
+<line class="gr" x1="64" y1="52.0" x2="926" y2="52.0"/><text class="mu" x="57" y="56.0" text-anchor="end">2000 mg</text>
+<line class="gr" x1="64" y1="26.0" x2="926" y2="26.0"/><text class="mu" x="57" y="30.0" text-anchor="end">2500 mg</text>
+<text class="mu" x="64.0" y="277" text-anchor="middle">0</text>
+<text class="mu" x="199.7" y="277" text-anchor="middle">20</text>
+<text class="mu" x="335.5" y="277" text-anchor="middle">40</text>
+<text class="mu" x="471.2" y="277" text-anchor="middle">60</text>
+<text class="mu" x="607.0" y="277" text-anchor="middle">80</text>
+<text class="mu" x="742.7" y="277" text-anchor="middle">100</text>
+<text class="mu" x="878.5" y="277" text-anchor="middle">120</text>
+<line class="ax" x1="64" y1="260" x2="926" y2="260"/><text class="mu" x="926" y="294" text-anchor="end">sample</text>
+<path class="se" stroke="var(--err)" d="M64.0 34.0L70.8 242.5L77.6 98.1L84.4 185.5L91.1 138.7L97.9 150.0L104.7 151.5L111.5 147.3L118.3 147.0L125.1 144.9L131.9 147.7L138.7 145.5L145.4 143.1L152.2 141.8L159.0 139.8L165.8 142.7L172.6 138.4L179.4 141.0L186.2 137.7L193.0 138.4L199.7 141.7L206.5 137.5L213.3 135.9L220.1 138.0L226.9 134.4L233.7 134.6L240.5 138.2L247.3 133.1L254.0 137.7L260.8 137.6L267.6 133.0L274.4 137.4L281.2 137.9L288.0 138.0L294.8 136.4L301.6 137.4L308.3 133.9L315.1 137.9L321.9 139.0L328.7 139.2L335.5 135.0L342.3 134.8L349.1 136.4L355.9 138.4L362.6 135.6L369.4 136.8L376.2 139.6L383.0 142.0L389.8 140.5L396.6 142.7L403.4 142.0L410.2 145.1L416.9 145.2L423.7 146.5L430.5 143.9L437.3 147.0L444.1 150.7L450.9 150.9L457.7 151.2L464.5 150.8L471.2 154.4L478.0 152.4L484.8 152.0L491.6 152.6L498.4 28.4L505.2 241.4L512.0 103.1L518.8 193.2L525.5 146.8L532.3 159.9L539.1 159.0L545.9 161.6L552.7 166.9L559.5 166.5L566.3 167.5L573.1 168.6L579.8 164.9L586.6 167.7L593.4 167.4L600.2 169.7L607.0 170.8L613.8 173.2L620.6 170.5L627.4 172.4L634.1 175.8L640.9 174.0L647.7 172.8L654.5 173.0L661.3 175.3L668.1 176.6L674.9 177.6L681.7 174.3L688.4 175.2L695.2 175.8L702.0 173.8L708.8 177.3L715.6 176.1L722.4 179.6L729.2 176.0L736.0 179.0L742.7 175.9L749.5 175.0L756.3 177.5L763.1 172.6L769.9 173.9L776.7 174.9L783.5 176.8L790.3 171.4L797.0 173.4L803.8 172.7L810.6 173.6L817.4 170.1L824.2 171.0L831.0 168.5L837.8 171.4L844.6 169.7L851.3 167.9L858.1 165.8L864.9 166.1L871.7 166.9L878.5 162.6L885.3 163.9L892.1 163.1L898.9 162.6L905.6 161.1L912.4 160.8L919.2 157.8L926.0 159.2"/>
+<path class="se" stroke="var(--ok)" d="M64.0 158.9L70.8 154.5L77.6 156.3L84.4 155.3L91.1 149.3L97.9 153.5L104.7 151.9L111.5 147.7L118.3 146.1L125.1 147.7L131.9 144.5L138.7 147.3L145.4 141.6L152.2 145.2L159.0 142.8L165.8 144.6L172.6 140.3L179.4 138.1L186.2 139.2L193.0 141.3L199.7 138.7L206.5 139.2L213.3 136.6L220.1 138.6L226.9 135.9L233.7 136.8L240.5 133.1L247.3 134.7L254.0 133.0L260.8 138.5L267.6 133.4L274.4 134.2L281.2 132.4L288.0 134.2L294.8 134.4L301.6 137.3L308.3 134.5L315.1 135.1L321.9 133.7L328.7 136.2L335.5 135.2L342.3 134.1L349.1 136.3L355.9 136.1L362.6 136.2L369.4 137.6L376.2 138.5L383.0 139.5L389.8 140.6L396.6 140.7L403.4 139.8L410.2 141.9L416.9 141.8L423.7 144.1L430.5 148.4L437.3 145.5L444.1 147.9L450.9 147.5L457.7 151.6L464.5 150.7L471.2 149.8L478.0 151.9L484.8 152.4L491.6 156.6L498.4 155.1L505.2 155.7L512.0 155.6L518.8 160.8L525.5 159.6L532.3 162.0L539.1 161.0L545.9 165.7L552.7 165.1L559.5 163.3L566.3 167.1L573.1 164.0L579.8 166.6L586.6 171.2L593.4 168.2L600.2 170.9L607.0 173.8L613.8 173.8L620.6 173.9L627.4 172.4L634.1 171.4L640.9 173.3L647.7 173.4L654.5 172.8L661.3 178.4L668.1 176.9L674.9 178.3L681.7 174.9L688.4 179.2L695.2 176.0L702.0 174.6L708.8 179.3L715.6 175.7L722.4 177.4L729.2 176.9L736.0 176.9L742.7 178.3L749.5 174.4L756.3 177.3L763.1 176.3L769.9 174.6L776.7 173.1L783.5 177.4L790.3 172.4L797.0 176.4L803.8 173.9L810.6 173.4L817.4 173.1L824.2 171.8L831.0 168.2L837.8 167.1L844.6 168.5L851.3 166.8L858.1 164.6L864.9 164.0L871.7 166.3L878.5 163.7L885.3 162.2L892.1 159.5L898.9 158.9L905.6 160.7L912.4 158.7L919.2 160.4L926.0 158.3"/>
+<line class="cur" y1="26" y2="260" x1="0" x2="0" style="visibility:hidden"/></svg></div>
+    <div class="read" aria-live="off"></div>
+    <div class="keys"><span><i style="background:var(--err)"></i>block 68</span><span><i style="background:var(--ok)"></i>block 10 (healthy)</span></div></div>
+
+  <p>This has to come down to one number per block. We use two:</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Summary</th><th>What does it say?</th><th>When does it grow?</th></tr></thead>
+    <tbody>
+      <tr><td><b>RMS</b></td><td>how strong the vibration is; the blows are short and get lost in the average</td><td>late: when the damage is already large</td></tr>
+      <tr><td><b>Crest</b></td><td>largest sample / RMS; 1.4 for a clean sine</td><td>early: with the first blows</td></tr>
+    </tbody></table></div>
+  <div class="card" id="crest"><div class="plot"><svg viewBox="0 0 940 260" role="img" aria-label="crest"><rect x="565.8" y="26" width="295.9" height="194" fill="var(--busy-bg)"/><text class="mu" x="713.7" y="17" text-anchor="middle">warning: plan a service</text>
+<rect x="861.7" y="26" width="64.3" height="194" fill="var(--err-bg)"/><text class="mu" x="893.8" y="17" text-anchor="middle">alarm</text>
+<line class="gr" x1="64" y1="220.0" x2="926" y2="220.0"/><text class="mu" x="57" y="224.0" text-anchor="end">1</text>
+<line class="gr" x1="64" y1="181.2" x2="926" y2="181.2"/><text class="mu" x="57" y="185.2" text-anchor="end">2</text>
+<line class="gr" x1="64" y1="142.4" x2="926" y2="142.4"/><text class="mu" x="57" y="146.4" text-anchor="end">3</text>
+<line class="gr" x1="64" y1="103.6" x2="926" y2="103.6"/><text class="mu" x="57" y="107.6" text-anchor="end">4</text>
+<line class="gr" x1="64" y1="64.8" x2="926" y2="64.8"/><text class="mu" x="57" y="68.8" text-anchor="end">5</text>
+<line class="gr" x1="64" y1="26.0" x2="926" y2="26.0"/><text class="mu" x="57" y="30.0" text-anchor="end">6</text>
+<line class="ref" stroke="var(--busy)" x1="64" y1="142.4" x2="926" y2="142.4"/><text x="70" y="136.4" style="fill:var(--busy)">warning 3.0</text>
+<text class="mu" x="179.8" y="237" text-anchor="middle">10</text>
+<text class="mu" x="308.4" y="237" text-anchor="middle">20</text>
+<text class="mu" x="437.1" y="237" text-anchor="middle">30</text>
+<text class="mu" x="565.8" y="237" text-anchor="middle">40</text>
+<text class="mu" x="694.4" y="237" text-anchor="middle">50</text>
+<text class="mu" x="823.1" y="237" text-anchor="middle">60</text>
+<line class="ax" x1="64" y1="220" x2="926" y2="220"/><text class="mu" x="926" y="254" text-anchor="end">block</text>
+<path class="se" stroke="var(--dom)" d="M64.0 196.7L76.9 196.7L89.7 196.7L102.6 196.7L115.5 196.7L128.3 196.7L141.2 196.7L154.1 196.7L166.9 196.7L179.8 196.7L192.7 196.7L205.5 196.7L218.4 196.7L231.3 196.7L244.1 196.7L257.0 196.7L269.9 196.7L282.7 196.7L295.6 196.7L308.4 196.7L321.3 196.7L334.2 196.7L347.0 196.7L359.9 196.7L372.8 196.7L385.6 196.7L398.5 200.6L411.4 200.6L424.2 192.8L437.1 185.1L450.0 181.2L462.8 181.2L475.7 173.4L488.6 165.7L501.4 165.7L514.3 154.0L527.2 150.2L540.0 146.3L552.9 146.3L565.8 142.4L578.6 130.8L591.5 126.9L604.4 123.0L617.2 126.9L630.1 115.2L643.0 115.2L655.8 111.4L668.7 103.6L681.6 99.7L694.4 99.7L707.3 99.7L720.1 95.8L733.0 95.8L745.9 88.1L758.7 88.1L771.6 88.1L784.5 84.2L797.3 80.3L810.2 80.3L823.1 76.4L835.9 72.6L848.8 76.4L861.7 76.4L874.5 76.4L887.4 72.6L900.3 72.6L913.1 64.8L926.0 64.8"/>
+<line class="cur" y1="26" y2="220" x1="0" x2="0" style="visibility:hidden"/></svg></div>
+    <div class="read" aria-live="off"></div>
+    <div class="keys"><span><i style="background:var(--dom)"></i>crest</span></div></div>
+
+  <div class="card" id="rms"><div class="plot"><svg viewBox="0 0 940 260" role="img" aria-label="rms"><rect x="475.7" y="26" width="450.3" height="194" fill="var(--info-bg)"/><text class="mu" x="700.9" y="17" text-anchor="middle">the raw record left on disk: blocks 33 … 68</text>
+<line class="gr" x1="64" y1="220.0" x2="926" y2="220.0"/><text class="mu" x="57" y="224.0" text-anchor="end">250 mg</text>
+<line class="gr" x1="64" y1="181.2" x2="926" y2="181.2"/><text class="mu" x="57" y="185.2" text-anchor="end">300 mg</text>
+<line class="gr" x1="64" y1="142.4" x2="926" y2="142.4"/><text class="mu" x="57" y="146.4" text-anchor="end">350 mg</text>
+<line class="gr" x1="64" y1="103.6" x2="926" y2="103.6"/><text class="mu" x="57" y="107.6" text-anchor="end">400 mg</text>
+<line class="gr" x1="64" y1="64.8" x2="926" y2="64.8"/><text class="mu" x="57" y="68.8" text-anchor="end">450 mg</text>
+<line class="gr" x1="64" y1="26.0" x2="926" y2="26.0"/><text class="mu" x="57" y="30.0" text-anchor="end">500 mg</text>
+<line class="ref" stroke="var(--err)" x1="64" y1="64.8" x2="926" y2="64.8"/><text x="70" y="58.8" style="fill:var(--err)">alarm 450 mg</text>
+<text class="mu" x="179.8" y="237" text-anchor="middle">10</text>
+<text class="mu" x="308.4" y="237" text-anchor="middle">20</text>
+<text class="mu" x="437.1" y="237" text-anchor="middle">30</text>
+<text class="mu" x="565.8" y="237" text-anchor="middle">40</text>
+<text class="mu" x="694.4" y="237" text-anchor="middle">50</text>
+<text class="mu" x="823.1" y="237" text-anchor="middle">60</text>
+<line class="ax" x1="64" y1="220" x2="926" y2="220"/><text class="mu" x="926" y="254" text-anchor="end">block</text>
+<path class="se" stroke="var(--ok)" d="M64.0 194.4L76.9 192.1L89.7 195.2L102.6 192.8L115.5 192.1L128.3 192.8L141.2 189.0L154.1 193.6L166.9 195.2L179.8 189.0L192.7 195.9L205.5 192.1L218.4 193.6L231.3 192.8L244.1 192.1L257.0 192.8L269.9 193.6L282.7 193.6L295.6 190.5L308.4 194.4L321.3 192.8L334.2 194.4L347.0 192.8L359.9 191.3L372.8 187.4L385.6 188.2L398.5 187.4L411.4 184.3L424.2 185.9L437.1 183.5L450.0 178.1L462.8 180.4L475.7 178.9L488.6 172.7L501.4 171.1L514.3 169.6L527.2 165.7L540.0 163.4L552.9 161.8L565.8 155.6L578.6 154.8L591.5 149.4L604.4 147.1L617.2 144.0L630.1 144.0L643.0 135.4L655.8 130.8L668.7 130.0L681.6 126.9L694.4 120.7L707.3 115.2L720.1 112.1L733.0 104.4L745.9 102.8L758.7 98.9L771.6 93.5L784.5 87.3L797.3 85.0L810.2 79.5L823.1 74.9L835.9 71.0L848.8 65.6L861.7 56.3L874.5 54.7L887.4 50.8L900.3 44.6L913.1 38.4L926.0 33.8"/>
+<line class="cur" y1="26" y2="220" x1="0" x2="0" style="visibility:hidden"/></svg></div>
+    <div class="read" aria-live="off"></div>
+    <div class="keys"><span><i style="background:var(--ok)"></i>rms</span></div></div>
+
+  <div class="note"><b>ℹ</b><span><b>The gap is the point.</b> Crest warns at block 40; RMS is only 1.2 times its healthy value at that moment, and the alarm is 23 blocks away. Both are the real output of the same program.</span></div>
+
+</section>
+
+<section id="record">
+  <div class="eyebrow">02 · THE RECORD</div>
+  <h2>Much data turns over, little data stays</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th></th><th>wave</th><th>trend</th></tr></thead>
+    <tbody>
+      <tr><td>What?</td><td>raw samples, 512 bytes per block</td><td>block number, RMS, crest; the alarms</td></tr>
+      <tr><td>File</td><td>files of 9 KB, the last 3</td><td>one file, never deleted</td></tr>
+      <tr><td>Under load</td><td><code>BestEffort()</code>: the first to be given up</td><td><code>Critical()</code>: written first, then forced to the disk</td></tr>
+      <tr><td>When the disk is full</td><td>the session decides</td><td><code>Stop</code>: stops, does not delete</td></tr>
+    </tbody></table></div>
+<div class="codehead"><span>The settings</span><span>in StartUp, once</span></div>
+<pre class="hl">wave.ChunkSize = WaveFileSize;
+wave.MaxChunks = WaveFilesKept;        // the ring: the oldest file is deleted
+wave.Qos = QosProfile::BestEffort();
+
+trend.Qos = QosProfile::Critical();
+trend.Qos.DiskFull = DiskFullPolicy::Stop; // the trend is never deleted</pre>
+  <p>What is left in the folder at the end. <code>c0000</code> and <code>c0001</code> have been deleted; the three files left hold every sample from block 33 to the end, so also the seven blocks before the warning:</p>
+<pre>trend_ETI0004567890_unsynced.rec
+wave_ETI0004567890_unsynced_c0002.rec
+wave_ETI0004567890_unsynced_c0003.rec
+wave_ETI0004567890_unsynced_c0004.rec</pre>
+  <div class="tip"><b>✓</b><span><code>ETI…</code> in the names is the hour meter of the machine; <code>unsynced</code> says that the clock was not set yet. If the time arrives later the files are renamed with the real date by themselves.</span></div>
+
+</section>
+
+<section id="arch">
+  <div class="eyebrow">03 · ARCHITECTURE</div>
+  <h2>The one that measures does not wait</h2>
+  <p class="sub">There are two threads: one measures (Monitor) and one writes (the writer of the RecordManager). A buffer stands between them. Choose a flow.</p>
+  <div class="card" id="parts">
+    <div class="controls flows"></div>
+    <div class="map"><svg viewBox="0 0 980 300" role="img" aria-label="The parts and the ways between them"><defs><marker id="arparts" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+      <g data-m="sen"><rect class="nd" x="20" y="30" width="170" height="80" rx="11"/><text x="105" y="68" text-anchor="middle">accelerometer</text><text class="mu" x="105" y="85" text-anchor="middle">a simulation here</text></g>
+<g data-m="mon"><rect class="nd" x="300" y="30" width="230" height="80" rx="11"/><text x="415" y="68" text-anchor="middle">Monitor</text><text class="mu" x="415" y="85" text-anchor="middle">ActiveObject</text></g>
+<g data-m="buf"><rect class="nd" x="640" y="30" width="320" height="80" rx="11"/><text x="800" y="68" text-anchor="middle">channel buffers</text><text class="mu" x="800" y="85" text-anchor="middle">wave 16 KB, trend 8 KB</text></g>
+<g data-m="wri"><rect class="nd" x="640" y="190" width="320" height="80" rx="11"/><text x="800" y="228" text-anchor="middle">writer thread</text><text class="mu" x="800" y="245" text-anchor="middle">Background()</text></g>
+<g data-m="dis"><rect class="nd" x="300" y="190" width="230" height="80" rx="11"/><text x="415" y="228" text-anchor="middle">disk</text><text class="mu" x="415" y="245" text-anchor="middle">3 wave + 1 trend</text></g>
+<g data-m="rd"><path class="pa" d="M190 70L297 70" marker-end="url(#arparts)"/><text class="mu" x="243.5" y="63" text-anchor="middle">256 samples</text></g>
+<g data-m="rec"><path class="pa" d="M530 70L637 70" marker-end="url(#arparts)"/><text class="mu" x="583.5" y="63" text-anchor="middle">Reserve / Commit</text></g>
+<g data-m="tak"><path class="pa" d="M800 110L800 187" marker-end="url(#arparts)"/><text class="mu" x="807" y="152.5" text-anchor="start">when full or every 1 s</text></g>
+<g data-m="wr"><path class="pa" d="M640 230L533 230" marker-end="url(#arparts)"/><text class="mu" x="586.5" y="223" text-anchor="middle">write, delete</text></g>
+    </svg></div>
+    <div class="say" aria-live="polite"></div>
+    <div class="controls" style="margin:10px 0 0"><button class="btn back">← Back</button><button class="btn pri next">Next →</button></div>
+  </div>
+
+
+</section>
+
+<section id="tour">
+  <div class="eyebrow">04 · CODE TOUR</div>
+  <h2>The places that matter</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Recording in place</button><button>The decision</button><button>The freeze</button><button>A trend line</button></div>
+    <div class="tab on">
+<pre class="hl">const rt::Result&lt;RecordSlot&gt; slot{
+    recording.Manager.Reserve(recording.Wave, Recording::WaveBlock, sizeof(Block))};
+if (slot.HasFailed() || slot.GetValue().IsEmpty())
+{
+    return; // the buffer is full: the recorder counts it, we go on
+}
+std::memcpy(slot.GetValue().Data.data(), samples.data(), sizeof(Block));
+static_cast&lt;void&gt;(recording.Manager.Commit(slot.GetValue()));</pre></div>
+    <div class="tab">
+<pre class="hl">// One hysteresis watches crest, a second one RMS. The event is the moment the state changes.
+const bool wasDamaged{damage.IsOn()};
+const bool isDamaged{damage.Update(features.Rms).GetValueOr(wasDamaged)};
+if (isDamaged &amp;&amp; !wasDamaged)
+{
+    RecordLine(Recording::AlarmLine, features);
+    stopAfter = block + BlocksAfterAlarm;
+}</pre></div>
+    <div class="tab">
+<pre class="hl">if (block == stopAfter)
+{
+    CancelTimer(ticks);
+    // No new file, no deleted file.
+    static_cast&lt;void&gt;(recording.Manager.Pause(recording.Wave));
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// 12 bytes, all little-endian: the same whatever machine reads them.
+std::array&lt;std::byte, Recording::TrendLineSize&gt; line{};
+rt::ByteWriter writer{line};
+writer.PutLe&lt;std::uint32_t&gt;(block);
+writer.PutLe&lt;std::uint32_t&gt;(static_cast&lt;std::uint32_t&gt;(std::lround(features.Rms)));
+writer.PutLe&lt;std::uint32_t&gt;(static_cast&lt;std::uint32_t&gt;(std::lround(features.Crest * CrestScale)));
+static_cast&lt;void&gt;(recording.Manager.Record(recording.Trend, type, line));</pre></div>
+  </div>
+
+</section>
+
+<section id="after">
+  <div class="eyebrow">05 · AFTER THE EVENT</div>
+  <h2>Take the file to your desk</h2>
+  <p class="sub">Run the program with <code>keep</code> and the files are not deleted. Then there are two tools: <a href="RecordManagerGuide.html#okumak"><code>recdump</code></a> in the terminal and <code>recview</code> in the browser.</p>
+<div class="codehead"><span>The trend at the moment of the alarm</span><span>recdump --as u32 trend_….rec</span></div>
+<pre class="hl">#62      type 1      seq 62          +0.620497176 s  12 B  62 449 466
+#63      type 1      seq 63          +0.630471268 s  12 B  63 461 471
+#64      type 2      seq 64          +0.630483033 s  12 B  63 461 471
+#65      type 1      seq 65          +0.640472464 s  12 B  64 463 472
+#66      type 1      seq 66          +0.650488076 s  12 B  65 468 484</pre>
+  <p><code>type 2</code> is the alarm line; it holds the same values as the <code>type 1</code> just before it. Three numbers: block, RMS, crest × 100.</p>
+  <div class="tip"><b>✓</b><span>If you describe record types and fields in a model file, the tools print their names too and the code that serialises them is generated: see the <a href="RecordManagerGuide.html">RecordManager guide</a>.</span></div>
+
+</section>
+
+<section id="notes">
+  <div class="eyebrow">06 · DESIGN NOTES</div>
+  <h2>Why is it written this way?</h2>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why two channels?</h3><div class="why"><p>The two kinds of data live for different times. A raw sample is worthless an hour later, a trend is useful years later. In one file, deleting one would take the other with it.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why Pause and not RequestStop?</h3><div class="why"><p>Only the raw record is frozen; the trend can go on. When service has taken the files, <code>Resume()</code> continues in the same file.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why five more blocks after the alarm?</h3><div class="why"><p>A black box should show not only what came before but also what came after: did the machine stop, did the vibration die down?</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>How large should the buffer be?</h3><div class="why"><p>16 KB are 30 blocks: the writer may fall 0.3 seconds behind. For a slow disk or an SD card look at <code>BufferHighWaterMark</code> in <code>GetStats()</code> and make it larger to match.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are RMS and crest recorded as well?</h3><div class="why"><p>They could be computed again from the raw data, but the raw data will be gone. Keep the number that led to the decision and the answer to "why did it raise the alarm?" is in the file.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>What if something is lost?</h3><div class="why"><p><code>Reserve()</code> returns an error, the recorder counts it, and the <code>Sequence</code> field shows the gap in the file. The thread that measures goes on; here all counters are 0.</p></div></div>
+  </div>
+
+</section>
+
+<section id="try">
+  <div class="eyebrow">07 · TRY</div>
+  <h2>Change it and watch</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Keep more</h3><p class="sub" style="margin:0">Set <code>WaveFilesKept</code> to 5: no file is deleted and the healthy blocks stay too.</p></div></div>
+    <div class="step"><div><h3>Take the freeze out</h3><p class="sub" style="margin:0">Do not stop after the alarm: delete the <code>Pause</code> line and do not cancel the timer (make <code>MaxBlocks</code> larger too). A few seconds later the moment of the warning is gone from the files.</p></div></div>
+    <div class="step"><div><h3>Make the buffer smaller</h3><p class="sub" style="margin:0">Set <code>wave.BufferSize</code> to 2 KB. When the writer cannot keep up, the number of lost records goes up; <code>trend</code> is not affected.</p></div></div>
+    <div class="step"><div><h3>Compress</h3><p class="sub" style="margin:0">Add <code>wave.Compression.Mode = TransformMode::Record</code> and <code>RecordFields::Compress</code>. Noisy samples shrink little; <code>BytesAfterCompression</code> tells how much.</p></div></div>
+  </div>
+
+</section>
+
+<section id="example">
+  <div class="eyebrow">08 · PROGRAM</div>
+  <h2>All of it together</h2>
+  <p class="sub">Every <code>ctest</code> runs this program and compares its code and its output with this page.</p>
+  <div class="codehead"><span>AppVibrationExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// Vibration record: the black box of a machine. It keeps the raw vibration of the last seconds on disk in a ring; when
+// a bearing fails it freezes the record, so that the file shows how the fault came.
+//
+//   Monitor        takes the samples, sums them up, records, decides (an ActiveObject)
+//   RecordManager  writes two channels to files, on its own low-priority thread
+//
+//   wave   the raw samples: much data, only the last three files are kept
+//   trend  one line per block and the alarms: little data, never deleted
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/bytes/ByteWriter.h&gt;
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/container/StaticVector.hpp&gt;
+#include &lt;rt/control/Hysteresis.hpp&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/RecordSession.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/recordmanager/RecordManager.h&gt;
+#include &lt;rt/os/DirectoryReader.h&gt;
+#include &lt;rt/os/FileSystem.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;cmath&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+#include &lt;cstring&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::recordmanager;
+
+constexpr rt::StringView RecordFolder{"AppVibrationExample.tmp"};
+constexpr std::size_t BlockSize{256}; // samples; 40 ms at 6400 Hz
+using Block = std::array&lt;std::int16_t, BlockSize&gt;;
+
+// ---- The simulated sensor: its unit is mg (a thousandth of gravity) ----
+class Accelerometer final
+{
+public:
+    void Read(std::uint32_t block, Block&amp; samples)
+    {
+        const int impact{block &lt; FirstBadBlock ? 0 : static_cast&lt;int&gt;(block - FirstBadBlock) * ImpactGrowth};
+        for (std::int16_t&amp; sample : samples)
+        {
+            const std::uint32_t position{counter++};
+            // The turning shaft: 128 samples per turn.
+            const double turn{static_cast&lt;double&gt;(position % SamplesPerTurn) / static_cast&lt;double&gt;(SamplesPerTurn)};
+            double value{ShaftAmplitude * std::sin(TwoPi * turn)};
+            // The damaged ball hits every 64 samples; each blow rings down within a few samples.
+            const std::size_t sinceImpact{position % SamplesPerImpact};
+            if (sinceImpact &lt; Ringing.size())
+            {
+                value += impact * Ringing.at(sinceImpact);
+            }
+            sample = static_cast&lt;std::int16_t&gt;(std::lround(value) + NextNoise());
+        }
+    }
+
+private:
+    int NextNoise() // the same numbers in every run
+    {
+        constexpr std::uint32_t Multiplier{1'664'525};
+        constexpr std::uint32_t Increment{1'013'904'223};
+        constexpr std::uint32_t Shift{16};
+        noise = (noise * Multiplier) + Increment;
+        return static_cast&lt;int&gt;((noise &gt;&gt; Shift) % ((2 * NoiseAmplitude) + 1)) - NoiseAmplitude;
+    }
+
+    static constexpr double TwoPi{6.283185307179586};
+    static constexpr double ShaftAmplitude{400.0};
+    static constexpr std::uint32_t SamplesPerTurn{128};
+    static constexpr std::uint32_t SamplesPerImpact{64};
+    static constexpr std::array&lt;double, 5&gt; Ringing{1.0, -0.7, 0.45, -0.25, 0.1};
+    static constexpr int NoiseAmplitude{60};
+    static constexpr std::uint32_t FirstBadBlock{20};
+    static constexpr int ImpactGrowth{50}; // the blow grows by 50 mg with every block
+
+    std::uint32_t counter{0};
+    std::uint32_t noise{1};
+};
+
+// ---- What a block comes down to ----
+struct Features
+{
+    double Rms{0.0};   // how strong the vibration is
+    double Peak{0.0};  // the largest sample
+    double Crest{0.0}; // Peak / Rms: the first to grow when blows begin
+};
+
+Features Measure(const Block&amp; samples)
+{
+    double sumOfSquares{0.0};
+    int peak{0};
+    for (const std::int16_t sample : samples)
+    {
+        sumOfSquares += static_cast&lt;double&gt;(sample) * sample;
+        peak = std::max(peak, std::abs(static_cast&lt;int&gt;(sample)));
+    }
+    const double rms{std::sqrt(sumOfSquares / static_cast&lt;double&gt;(samples.size()))};
+    return {.Rms = rms, .Peak = static_cast&lt;double&gt;(peak), .Crest = rms &gt; 0.0 ? peak / rms : 0.0};
+}
+
+// ---- The record: the settings of both channels in one place ----
+struct Recording
+{
+    static constexpr RecordType WaveBlock{1};
+    static constexpr RecordType TrendLine{1};
+    static constexpr RecordType AlarmLine{2};
+    static constexpr std::uint32_t TrendLineSize{12};
+    static constexpr std::uint64_t WaveFileSize{std::uint64_t{9} * 1024};
+    static constexpr std::uint32_t WaveFilesKept{3};
+
+    RecordManager Manager;
+    ChannelId Wave;
+    ChannelId Trend;
+
+    [[nodiscard]] rt::Status StartUp(rt::core::RecordSession&amp; session)
+    {
+        RT_TRY(Manager.StartUp({.Session = &amp;session, .Directory = RecordFolder, .MaxChannels = 2}));
+
+        ChannelSettings wave;
+        wave.Prefix = "wave";
+        wave.TypeName = "wave";
+        wave.Fields = RecordFields::Sequence | RecordFields::Timestamp | RecordFields::Crc;
+        wave.MaxRecordSize = sizeof(Block);
+        wave.ChunkSize = WaveFileSize;
+        wave.MaxChunks = WaveFilesKept;           // the ring: the oldest file is deleted
+        wave.BufferSize = std::size_t{16} * 1024; // 30 blocks: the writer may fall 0.3 s behind
+        wave.Qos = QosProfile::BestEffort();      // the first to give up under load
+        RT_TRY_ASSIGN(Wave, Manager.AddChannel(wave));
+
+        ChannelSettings trend;
+        trend.Prefix = "trend";
+        trend.TypeName = "trend";
+        trend.Fields = RecordFields::Sequence | RecordFields::Timestamp | RecordFields::Crc;
+        trend.MaxRecordSize = TrendLineSize;
+        trend.BufferSize = std::size_t{8} * 1024;
+        trend.Qos = QosProfile::Critical();        // forced to the disk after every write
+        trend.Qos.DiskFull = DiskFullPolicy::Stop; // the trend is never deleted
+        RT_TRY_ASSIGN(Trend, Manager.AddChannel(trend));
+        return Manager.Start();
+    }
+};
+
+// ---- Monitor ----
+struct SampleTick
+{
+};
+
+class Monitor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SampleTick&gt;&gt;
+{
+public:
+    Monitor(Recording&amp; target, rt::os::Semaphore&amp; finished) :
+        recording(target),
+        done(finished)
+    { }
+
+    static constexpr std::size_t MaxBlocks{80};
+    struct History // only for the drawing on the page
+    {
+        rt::StaticVector&lt;Features, MaxBlocks&gt; Lines;
+        Block Healthy{};
+        Block Last{};
+    };
+    [[nodiscard]] const History&amp; GetHistory() const { return history; } // after the thread has ended
+
+private:
+    virtual void OnStart() override { ticks = StartPeriodicTimer(Period, SampleTick{}); }
+
+    virtual void OnMessage(const SampleTick&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        ++block;
+        sensor.Read(block, samples);
+        const Features features{Measure(samples)};
+
+        RecordWave();
+        RecordLine(Recording::TrendLine, features);
+        Judge(features);
+
+        static_cast&lt;void&gt;(history.Lines.PushBack(features));
+        if (block == HealthyBlock)
+        {
+            history.Healthy = samples;
+        }
+        history.Last = samples;
+        if (block == stopAfter)
+        {
+            CancelTimer(ticks);
+            // The case is closed: no old file is deleted any more, because no new one comes.
+            static_cast&lt;void&gt;(recording.Manager.Pause(recording.Wave));
+            std::printf("block %u: the raw record is frozen\n", static_cast&lt;unsigned&gt;(block));
+            done.Give();
+        }
+    }
+
+    // The samples go straight into the buffer of the recorder; there is no copy in between.
+    void RecordWave()
+    {
+        const rt::Result&lt;RecordSlot&gt; slot{
+            recording.Manager.Reserve(recording.Wave, Recording::WaveBlock, sizeof(Block))};
+        if (slot.HasFailed() || slot.GetValue().IsEmpty())
+        {
+            return; // the buffer is full: the recorder counts it, we go on
+        }
+        std::memcpy(slot.GetValue().Data.data(), samples.data(), sizeof(Block));
+        static_cast&lt;void&gt;(recording.Manager.Commit(slot.GetValue()));
+    }
+
+    void RecordLine(RecordType type, const Features&amp; features)
+    {
+        std::array&lt;std::byte, Recording::TrendLineSize&gt; line{};
+        rt::ByteWriter writer{line};
+        writer.PutLe&lt;std::uint32_t&gt;(block);
+        writer.PutLe&lt;std::uint32_t&gt;(static_cast&lt;std::uint32_t&gt;(std::lround(features.Rms)));
+        writer.PutLe&lt;std::uint32_t&gt;(static_cast&lt;std::uint32_t&gt;(std::lround(features.Crest * CrestScale)));
+        static_cast&lt;void&gt;(recording.Manager.Record(recording.Trend, type, line));
+    }
+
+    void Judge(const Features&amp; features)
+    {
+        const bool wasWorn{wear.IsOn()};
+        const bool isWorn{wear.Update(features.Crest).GetValueOr(wasWorn)};
+        if (isWorn &amp;&amp; !wasWorn)
+        {
+            std::printf("block %u: WARNING, there are blows (crest %.1f, rms %.0f mg): plan a service\n",
+                        static_cast&lt;unsigned&gt;(block), features.Crest, features.Rms);
+            RecordLine(Recording::AlarmLine, features);
+        }
+        const bool wasDamaged{damage.IsOn()};
+        const bool isDamaged{damage.Update(features.Rms).GetValueOr(wasDamaged)};
+        if (isDamaged &amp;&amp; !wasDamaged)
+        {
+            std::printf("block %u: ALARM, rms %.0f mg: stop the machine\n", static_cast&lt;unsigned&gt;(block), features.Rms);
+            RecordLine(Recording::AlarmLine, features);
+            stopAfter = block + BlocksAfterAlarm; // let the record show what came after, too
+        }
+    }
+
+    static constexpr rt::Duration Period{10_ms}; // 40 ms in real life; the example is to end soon
+    static constexpr std::uint32_t HealthyBlock{10};
+    static constexpr std::uint32_t BlocksAfterAlarm{5};
+    static constexpr double CrestScale{100.0};
+    static constexpr rt::HysteresisSettings&lt;double&gt; WearLevels{.OnLevel = 3.0, .OffLevel = 2.5};
+    static constexpr rt::HysteresisSettings&lt;double&gt; DamageLevels{.OnLevel = 450.0, .OffLevel = 350.0};
+
+    Recording&amp; recording;
+    rt::os::Semaphore&amp; done;
+    Accelerometer sensor;
+    rt::core::TimerHandle ticks;
+    rt::Hysteresis&lt;double&gt; wear{WearLevels};
+    rt::Hysteresis&lt;double&gt; damage{DamageLevels};
+    Block samples{};
+    History history;
+    std::uint32_t block{0};
+    std::uint32_t stopAfter{0};
+};
+
+// ---- The folder: what is left, then tidy up ----
+constexpr std::size_t MaxFileName{63};
+using FileName = rt::FixedString&lt;MaxFileName&gt;;
+using FileList = rt::StaticVector&lt;FileName, 16&gt;;
+
+FileList files; // a few KB: not on the stack
+
+const FileList&amp; ListFiles()
+{
+    files.Clear();
+    rt::os::DirectoryReader reader;
+    if (!reader.StartUp(RecordFolder).IsOk())
+    {
+        return files;
+    }
+    rt::os::DirectoryEntry entry;
+    while (files.size() &lt; files.GetCapacity() &amp;&amp;
+           reader.ReadNext(entry).GetValueOr(false)) // ends: the end of the folder
+    {
+        static_cast&lt;void&gt;(files.PushBack(FileName::FromTruncated(entry.Name.GetView())));
+    }
+    std::sort(files.begin(), files.end(),
+              [](const FileName&amp; left, const FileName&amp; right) { return std::strcmp(left.data(), right.data()) &lt; 0; });
+    return files;
+}
+
+void DeleteFiles()
+{
+    for (const FileName&amp; file : ListFiles())
+    {
+        static rt::FixedString&lt;rt::os::FileSystem::MaxPathLength&gt; path;
+        path.Clear();
+        static_cast&lt;void&gt;(path.Append(RecordFolder));
+        static_cast&lt;void&gt;(path.Append("/"));
+        static_cast&lt;void&gt;(path.Append(file.GetView()));
+        static_cast&lt;void&gt;(rt::os::FileSystem::Remove(path.GetView()));
+    }
+    static_cast&lt;void&gt;(rt::os::FileSystem::RemoveEmptyDirectory(RecordFolder));
+}
+
+// The hour meter of the machine: the clock is not set yet, so the file names are made from this.
+class HourMeter final : public rt::core::IElapsedTime
+{
+public:
+    virtual rt::Result&lt;std::uint64_t&gt; GetElapsedSeconds() override { return Seconds; }
+
+private:
+    static constexpr std::uint64_t Seconds{4'567'890};
+};
+
+void PrintSeries(const char* name, rt::Span&lt;const std::int16_t&gt; samples)
+{
+    std::printf("%s:", name);
+    for (const std::int16_t sample : samples)
+    {
+        std::printf(" %d", static_cast&lt;int&gt;(sample));
+    }
+    std::printf("\n");
+}
+
+void PrintChannel(const char* name, ChannelId channel, RecordManager&amp; manager)
+{
+    const rt::Result&lt;ChannelStats&gt; result{manager.GetStats(channel)};
+    if (result.HasFailed())
+    {
+        return;
+    }
+    const ChannelStats&amp; stats{result.GetValue()};
+    const std::uint64_t lostCount{stats.RecordsLost + stats.RecordsDroppedOverflow};
+    std::printf("%-5s: %2llu records written, %llu lost; %llu files made, %llu deleted\n", name,
+                static_cast&lt;unsigned long long&gt;(stats.RecordsWritten), static_cast&lt;unsigned long long&gt;(lostCount),
+                static_cast&lt;unsigned long long&gt;(stats.FilesCreated),
+                static_cast&lt;unsigned long long&gt;(stats.FilesDeleted));
+}
+
+void PrintReport(Recording&amp; recording, const Monitor::History&amp; history)
+{
+    std::printf("\n");
+    PrintChannel("wave", recording.Wave, recording.Manager);
+    PrintChannel("trend", recording.Trend, recording.Manager);
+    std::printf("left in the folder:\n");
+    for (const FileName&amp; file : ListFiles())
+    {
+        std::printf("  %s\n", file.data());
+    }
+    std::printf("\nrms:");
+    for (const Features&amp; line : history.Lines)
+    {
+        std::printf(" %.0f", line.Rms);
+    }
+    std::printf("\ncrest:");
+    for (const Features&amp; line : history.Lines)
+    {
+        std::printf(" %.1f", line.Crest);
+    }
+    std::printf("\n");
+    constexpr std::size_t Shown{128}; // one turn of the shaft
+    PrintSeries("healthy", rt::Span&lt;const std::int16_t&gt;{history.Healthy}.GetFirst(Shown));
+    PrintSeries("last", rt::Span&lt;const std::int16_t&gt;{history.Last}.GetFirst(Shown));
+}
+
+// Large objects and those with a thread: not on the stack.
+rt::core::Logger logger; // the recorder writes its events to the log too; there is no adapter here
+rt::core::MessagePool pool;
+rt::core::RecordSession session;
+HourMeter hourMeter;
+Recording recording;
+rt::os::Semaphore finished;
+Monitor monitor{recording, finished};
+
+rt::Status RunRecorder()
+{
+    constexpr rt::Duration Patience{20_s};
+    constexpr std::size_t SmallBlocks{16};
+    RT_TRY(logger.StartUp(rt::core::LoggerSettings{}));
+    RT_TRY(pool.StartUp({SmallBlocks, 0, 0, 0}));
+    RT_TRY(finished.StartUp(0, 1));
+    RT_TRY(session.StartUp(
+        {.IsUtcValidAtStart = false, .Naming = rt::core::UnsyncedNaming::ElapsedTime, .ElapsedTime = &amp;hourMeter}));
+    RT_TRY(recording.StartUp(session));
+    RT_TRY(monitor.StartUp({.Thread = {.Name = "monitor", .Priority = rt::os::ThreadPriority::Normal()},
+                            .MailboxCapacity = 8,
+                            .UrgentMailboxCapacity = 1,
+                            .TimerCapacity = 1,
+                            .PendingRequestCapacity = 0},
+                           pool));
+    RT_TRY(monitor.Start());
+    const bool isFinished{finished.TryTakeFor(Patience)};
+
+    // The order: first the one that makes data stops, then the one that writes. The writer finishes what it holds and
+    // closes the files.
+    monitor.RequestStop();
+    monitor.Join();
+    recording.Manager.RequestStop();
+    recording.Manager.Join();
+    return isFinished ? rt::Ok() : rt::Status{rt::ErrKind::Timeout};
+}
+
+int main(int argc, char** argv)
+{
+    static_cast&lt;void&gt;(argv);
+    DeleteFiles(); // of a run that was cut short
+    const rt::Status status{RunRecorder()};
+    if (status.HasFailed())
+    {
+        std::printf("error: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    PrintReport(recording, monitor.GetHistory());
+    if (argc &lt; 2) // say "keep" to open the files with recdump or recview
+    {
+        DeleteFiles();
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>output</span><span>AppVibrationExample</span></div>
+<pre>block 40: WARNING, there are blows (crest 3.0, rms 333 mg): plan a service
+block 63: ALARM, rms 461 mg: stop the machine
+block 68: the raw record is frozen
+
+wave : 68 records written, 0 lost; 5 files made, 2 deleted
+trend: 70 records written, 0 lost; 1 files made, 0 deleted
+left in the folder:
+  trend_ETI0004567890_unsynced.rec
+  wave_ETI0004567890_unsynced_c0002.rec
+  wave_ETI0004567890_unsynced_c0003.rec
+  wave_ETI0004567890_unsynced_c0004.rec
+
+rms: 283 286 282 285 286 285 290 284 282 290 281 286 284 285 286 285 284 284 288 283 285 283 285 287 292 291 292 296 294 297 304 301 303 311 313 315 320 323 325 333 334 341 344 348 348 359 365 366 370 378 385 389 399 401 406 413 421 424 431 437 442 449 461 463 468 476 484 490
+crest: 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.6 1.5 1.5 1.7 1.9 2.0 2.0 2.2 2.4 2.4 2.7 2.8 2.9 2.9 3.0 3.3 3.4 3.5 3.4 3.7 3.7 3.8 4.0 4.1 4.1 4.1 4.2 4.2 4.4 4.4 4.4 4.5 4.6 4.6 4.7 4.8 4.7 4.7 4.7 4.8 4.8 5.0 5.0
+healthy: -56 29 -5 13 128 49 78 160 190 159 222 167 277 207 253 220 302 345 323 282 333 323 374 335 386 369 441 410 442 336 435 419 454 420 415 360 414 402 429 380 400 422 378 382 380 353 337 318 297 294 312 272 274 229 146 201 156 163 84 102 119 78 70 -11 17 5 7 -93 -70 -116 -96 -186 -175 -140 -213 -153 -203 -292 -235 -287 -343 -343 -345 -316 -297 -333 -335 -324 -430 -401 -428 -364 -447 -385 -358 -449 -378 -412 -401 -401 -428 -354 -410 -391 -358 -329 -412 -316 -393 -345 -335 -329 -304 -234 -214 -240 -208 -166 -154 -198 -149 -119 -68 -55 -90 -51 -84 -44
+last: 2347 -1664 1114 -568 332 115 87 167 173 214 160 202 249 273 312 255 339 289 352 339 275 355 386 347 415 412 342 440 351 354 443 358 349 346 377 358 425 349 327 323 403 407 377 339 393 369 315 270 299 256 270 209 208 183 232 174 102 98 92 100 30 69 77 66 2454 -1643 1018 -716 177 -75 -57 -107 -209 -201 -221 -242 -172 -225 -220 -264 -285 -331 -279 -316 -381 -347 -324 -326 -372 -396 -416 -351 -370 -381 -343 -409 -387 -453 -385 -442 -382 -366 -414 -319 -345 -363 -400 -297 -335 -322 -338 -271 -289 -241 -296 -263 -228 -188 -194 -209 -127 -151 -136 -127 -98 -93 -35 -62</pre>
+
+</section>
+</main>
+<footer>RtFramework · RecordManager · Vibration record · code: <code>Src/RtExt/examples/AppVibrationExample.cpp</code> · <a href="index.html">All components</a></footer>
+<script>
+function startMap(id, flows) {
+  var box = document.getElementById(id), flow = 0, step = 0;
+  box.querySelector(".flows").innerHTML = flows.map(function (f, i) { return '<button class="btn sm" data-f="' + i + '">' + f[0] + "</button>"; }).join("");
+  function show() {
+    var s = flows[flow][1][step], on = s[0].split(" ");
+    box.querySelectorAll("[data-m]").forEach(function (e) { e.classList.toggle("on", on.indexOf(e.dataset.m) >= 0); });
+    box.querySelectorAll("[data-f]").forEach(function (e) { e.classList.toggle("on", +e.dataset.f === flow); });
+    box.querySelector(".say").innerHTML = "<b>" + (step + 1) + "/" + flows[flow][1].length + "</b> " + s[1];
+    box.querySelector(".back").disabled = step === 0; box.querySelector(".next").disabled = step === flows[flow][1].length - 1;
+  }
+  box.querySelectorAll("[data-f]").forEach(function (e) { e.onclick = function () { flow = +e.dataset.f; step = 0; show(); }; });
+  box.querySelector(".back").onclick = function () { step -= 1; show(); };
+  box.querySelector(".next").onclick = function () { step += 1; show(); };
+  show();
+}
+function startPlot(id, P) {
+  var box = document.getElementById(id), svg = box.querySelector("svg"), cur = box.querySelector(".cur"), out = box.querySelector(".read");
+  function at(n) {
+    n = Math.max(0, Math.min(P.n - 1, n));
+    var x = P.l + (P.r - P.l) * n / (P.n - 1);
+    cur.setAttribute("x1", x); cur.setAttribute("x2", x); cur.style.visibility = "visible";
+    var b = P.bands.filter(function (q) { return n * P.dx >= q[0] && n * P.dx < q[1] && q[2]; }).map(function (q) { return q[2]; });
+    out.textContent = P.xn + " " + +(P.x0 + n * P.dx).toFixed(3) + P.xu + " · " + P.s.map(function (s) { return s[0] + " " + (s[1][n] == null ? "–" : s[1][n] + P.yu); }).join(" · ") + (b.length ? " · " + b.join(", ") : "");
+  }
+  function move(e) { var r = svg.getBoundingClientRect(), x = (e.clientX - r.left) * P.w / r.width; at(Math.round((x - P.l) / (P.r - P.l) * (P.n - 1))); }
+  svg.addEventListener("pointermove", move); svg.addEventListener("pointerdown", move); at(P.start);
+}
+startPlot("turn", {"w": 940, "l": 64, "r": 926, "n": 128, "x0": 0.0, "dx": 1.0, "xn": "sample", "xu": "", "yu": " mg", "s": [["block 68", [2347, -1664, 1114, -568, 332, 115, 87, 167, 173, 214, 160, 202, 249, 273, 312, 255, 339, 289, 352, 339, 275, 355, 386, 347, 415, 412, 342, 440, 351, 354, 443, 358, 349, 346, 377, 358, 425, 349, 327, 323, 403, 407, 377, 339, 393, 369, 315, 270, 299, 256, 270, 209, 208, 183, 232, 174, 102, 98, 92, 100, 30, 69, 77, 66, 2454, -1643, 1018, -716, 177, -75, -57, -107, -209, -201, -221, -242, -172, -225, -220, -264, -285, -331, -279, -316, -381, -347, -324, -326, -372, -396, -416, -351, -370, -381, -343, -409, -387, -453, -385, -442, -382, -366, -414, -319, -345, -363, -400, -297, -335, -322, -338, -271, -289, -241, -296, -263, -228, -188, -194, -209, -127, -151, -136, -127, -98, -93, -35, -62]], ["block 10 (healthy)", [-56, 29, -5, 13, 128, 49, 78, 160, 190, 159, 222, 167, 277, 207, 253, 220, 302, 345, 323, 282, 333, 323, 374, 335, 386, 369, 441, 410, 442, 336, 435, 419, 454, 420, 415, 360, 414, 402, 429, 380, 400, 422, 378, 382, 380, 353, 337, 318, 297, 294, 312, 272, 274, 229, 146, 201, 156, 163, 84, 102, 119, 78, 70, -11, 17, 5, 7, -93, -70, -116, -96, -186, -175, -140, -213, -153, -203, -292, -235, -287, -343, -343, -345, -316, -297, -333, -335, -324, -430, -401, -428, -364, -447, -385, -358, -449, -378, -412, -401, -401, -428, -354, -410, -391, -358, -329, -412, -316, -393, -345, -335, -329, -304, -234, -214, -240, -208, -166, -154, -198, -149, -119, -68, -55, -90, -51, -84, -44]]], "bands": [], "start": 64});
+startPlot("crest", {"w": 940, "l": 64, "r": 926, "n": 68, "x0": 1.0, "dx": 1.0, "xn": "block", "xu": "", "yu": "", "s": [["crest", [1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.5, 1.5, 1.7, 1.9, 2, 2, 2.2, 2.4, 2.4, 2.7, 2.8, 2.9, 2.9, 3, 3.3, 3.4, 3.5, 3.4, 3.7, 3.7, 3.8, 4, 4.1, 4.1, 4.1, 4.2, 4.2, 4.4, 4.4, 4.4, 4.5, 4.6, 4.6, 4.7, 4.8, 4.7, 4.7, 4.7, 4.8, 4.8, 5, 5]]], "bands": [[39.0, 62.0, "warning: plan a service"], [62.0, 67.0, "alarm"]], "start": 34});
+startPlot("rms", {"w": 940, "l": 64, "r": 926, "n": 68, "x0": 1.0, "dx": 1.0, "xn": "block", "xu": "", "yu": " mg", "s": [["rms", [283, 286, 282, 285, 286, 285, 290, 284, 282, 290, 281, 286, 284, 285, 286, 285, 284, 284, 288, 283, 285, 283, 285, 287, 292, 291, 292, 296, 294, 297, 304, 301, 303, 311, 313, 315, 320, 323, 325, 333, 334, 341, 344, 348, 348, 359, 365, 366, 370, 378, 385, 389, 399, 401, 406, 413, 421, 424, 431, 437, 442, 449, 461, 463, 468, 476, 484, 490]]], "bands": [[32.0, 67.0, "the raw record left on disk: blocks 33 … 68"]], "start": 34});
+startMap("parts", [["Every block", [["sen rd mon", "A tick of the timer reads 256 samples. On a real board the DMA does this, and its interrupt takes the place of the tick."], ["mon", "RMS and crest are computed: a few microseconds for 256 samples."], ["mon rec buf", "<code>Reserve()</code> gives room in the buffer, the samples are written there, <code>Commit()</code> says done. No file is touched; even if the disk hangs, Monitor does not notice."], ["buf tak wri", "The writer takes the half that is full. Meanwhile Monitor goes on writing into the other half."], ["wri wr dis", "The records are written with a CRC. At 9 KB a new file is made; from the fourth on the oldest is deleted."]]], ["Alarm", [["mon", "RMS has passed 450 mg. Thanks to the hysteresis this happens once; the log does not fill up when the value plays around the limit."], ["mon rec buf", "An alarm line (type 2) goes into the trend, with the values that led to the decision."], ["sen rd mon", "Five more blocks are measured: what came after is on record too."], ["mon buf", "<code>Pause(wave)</code>: no new record comes, so no new file is made, so <i>no old file is deleted</i>."]]], ["Shutdown", [["mon", "First the one that makes data stops: <code>RequestStop()</code>, <code>Join()</code>."], ["buf tak wri", "Then the one that writes. It finishes what it holds."], ["wri wr dis", "The record counts go into the headers and the files are closed. After a power cut these counts would be missing, but the records could still be read."]]]]);
+</script>
+</body>
+</html>

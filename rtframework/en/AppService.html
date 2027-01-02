@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Example application · Service · Start and stop</title>
+<link rel="alternate" hreflang="tr" href="../AppService.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere } .tbl code { overflow-wrap: break-word }
+section > .card + .card, section > pre + .steps, section > .card + .steps, section > .steps + .card, section > .grid + .card, section > .steps + .codehead, section > .card + .codehead, section > .card + .good, section > .bad + .good, section > .good + .bad, section > .code + .bad, section > .note + .good, section > .warn + .steps, section > .good + .steps, section > .card + .bad, section > .good + .card, section > .bad + .card, section > .tabs + .card, section > .card + .tabs, section > pre + .card, section > pre + .grid { margin-top: 18px }
+ .step > div { min-width: 0 }
+.say { font-size: 15px; line-height: 1.55; color: var(--muted); min-height: 50px; margin-top: 12px } .say b { color: var(--strong) }
+.map { overflow-x: auto } .map svg { width: 100%; min-width: 640px; display: block }
+.map text { font-family: var(--mono); font-size: 12.5px; fill: var(--ink) } .map .mu { fill: var(--muted); font-size: 11px }
+.map .nd { fill: var(--inset); stroke: var(--line); stroke-width: 1.5 } .map .on .nd { stroke: var(--ok); stroke-width: 3; fill: var(--ok-bg) }
+.map .pa { fill: none; stroke: var(--line); stroke-width: 2 } .map .on .pa { stroke: var(--ok); stroke-width: 3.5 } .map .on .mu { fill: var(--ok-ink); font-weight: 700 }
+.map .frame { fill: none; stroke: var(--line); stroke-dasharray: 6 5 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ext<small>example app</small></a>
+  <a href="#story">Four scenes</a><a href="#life">The life</a><a href="#codes">Exit codes</a><a href="#tour">Code tour</a><a href="#notes">Design notes</a><a href="#try">Try</a><a href="#example">Program</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · EXAMPLE APPLICATION · SERVICE</div>
+  <h1>Service · Start and stop:<br><span class="grad">a program without a screen</span></h1>
+  <p class="lead">A program that starts by itself with the device, runs for months, and when told to stop writes what it holds and leaves. The measuring is ten lines; this page is about the rest: reading the settings, saying clearly what is wrong, starting in the right order and stopping <i>without losing anything</i>. Copy it as the skeleton of your own service.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="3">0</b><span>exit codes, three meanings</span></div>
+    <div class="stat"><b data-count="5">0</b><span>steps: settings, log, prepare, work, stop</span></div>
+    <div class="stat"><b data-count="1">0</b><span>place that waits: StopSignal</span></div>
+    <div class="stat"><b data-count="0">0</b><span>measurements lost</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span>Details of settings and log are in the <a href="LogAndSettingsGuide.html">guide to log and settings</a>, restarting a program that crashes or hangs is in the <a href="RobustnessGuide.html">robustness guide</a>.</span></div>
+
+</section>
+
+<section id="story">
+  <div class="eyebrow">01 · SCENARIO</div>
+  <h2>One service, four days</h2>
+  <p class="sub">The <code>main()</code> of the program plays the operating system and starts the service four times. What follows is from the real output.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">1 · Wrong settings</button><button>2 · Corrected</button><button>3 · No folder</button><button>4 · A normal life</button></div>
+    <div class="tab on">
+<pre class="hl"># Someone edited the file by hand: forgot the unit, mistyped a letter.
+$ weather --check; echo $?
+  ERROR: weather.ini:2: Weather.Period = 10: not a value of this kind (time with its unit …, 1ms..3600s)
+  ERROR: weather.ini:3: Weather.GroupSise: unknown key
+2</pre></div>
+    <div class="tab">
+<pre class="hl"># Checked without touching the running service; then "systemctl restart weather".
+$ weather --check; echo $?
+  INFO: Weather.Period = 5ms (weather.ini:2, default 10ms)
+  INFO: Weather.GroupSize = 6 (weather.ini:3, default 8)
+0</pre></div>
+    <div class="tab">
+<pre class="hl"># The disk may not be mounted yet: trying again in a moment can help.
+$ weather; echo $?
+  ERROR: cannot start archive: No such file or directory
+1</pre></div>
+    <div class="tab">
+<pre class="hl">  INFO: running
+  INFO: stop asked for: Request
+  INFO: archive: stopping, a group of fewer than 6 may be waiting
+  INFO: stopped, every measurement is in the file: yes
+0</pre></div>
+  </div>
+
+</section>
+
+<section id="life">
+  <div class="eyebrow">02 · THE LIFE</div>
+  <h2>Five steps, and back in reverse</h2>
+  <div class="card" id="parts">
+    <div class="controls flows"></div>
+    <div class="map"><svg viewBox="0 0 980 320" role="img" aria-label="The parts and the ways between them"><defs><marker id="arparts" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+      <g data-m="set"><rect class="nd" x="20" y="30" width="150" height="64" rx="11"/><text x="95" y="60" text-anchor="middle">settings</text><text class="mu" x="95" y="77" text-anchor="middle">Configuration</text></g>
+<g data-m="log"><rect class="nd" x="220" y="30" width="150" height="64" rx="11"/><text x="295" y="60" text-anchor="middle">log</text><text class="mu" x="295" y="77" text-anchor="middle">Logger</text></g>
+<g data-m="arc"><rect class="nd" x="420" y="30" width="150" height="64" rx="11"/><text x="495" y="60" text-anchor="middle">Archive</text><text class="mu" x="495" y="77" text-anchor="middle">opens the file</text></g>
+<g data-m="sam"><rect class="nd" x="620" y="30" width="150" height="64" rx="11"/><text x="695" y="60" text-anchor="middle">Sampler</text><text class="mu" x="695" y="77" text-anchor="middle">sets a timer</text></g>
+<g data-m="run"><rect class="nd" x="810" y="30" width="150" height="64" rx="11"/><text x="885" y="60" text-anchor="middle">wait</text><text class="mu" x="885" y="77" text-anchor="middle">StopSignal</text></g>
+<g data-m="x2"><rect class="nd" x="20" y="220" width="150" height="64" rx="11"/><text x="95" y="250" text-anchor="middle">exit 2</text><text class="mu" x="95" y="267" text-anchor="middle">needs a person</text></g>
+<g data-m="x1"><rect class="nd" x="420" y="220" width="150" height="64" rx="11"/><text x="495" y="250" text-anchor="middle">exit 1</text><text class="mu" x="495" y="267" text-anchor="middle">try again</text></g>
+<g data-m="x0"><rect class="nd" x="220" y="220" width="150" height="64" rx="11"/><text x="295" y="250" text-anchor="middle">exit 0</text><text class="mu" x="295" y="267" text-anchor="middle">was asked to</text></g>
+<g data-m="a"><path class="pa" d="M170 62L217 62" marker-end="url(#arparts)"/><text class="mu" x="193.5" y="55" text-anchor="middle"></text></g>
+<g data-m="b"><path class="pa" d="M370 62L417 62" marker-end="url(#arparts)"/><text class="mu" x="393.5" y="55" text-anchor="middle"></text></g>
+<g data-m="c"><path class="pa" d="M570 62L617 62" marker-end="url(#arparts)"/><text class="mu" x="593.5" y="55" text-anchor="middle"></text></g>
+<g data-m="d"><path class="pa" d="M770 62L807 62" marker-end="url(#arparts)"/><text class="mu" x="788.5" y="55" text-anchor="middle"></text></g>
+<g data-m="e"><path class="pa" d="M95 94L95 217" marker-end="url(#arparts)"/><text class="mu" x="102" y="159.5" text-anchor="start"></text></g>
+<g data-m="f"><path class="pa" d="M495 94L495 217" marker-end="url(#arparts)"/><text class="mu" x="502" y="159.5" text-anchor="start"></text></g>
+<g data-m="g"><path class="pa" d="M295 94L295 217" marker-end="url(#arparts)"/><text class="mu" x="302" y="159.5" text-anchor="start"></text></g>
+    </svg></div>
+    <div class="say" aria-live="polite"></div>
+    <div class="controls" style="margin:10px 0 0"><button class="btn back">← Back</button><button class="btn pri next">Next →</button></div>
+  </div>
+
+
+</section>
+
+<section id="codes">
+  <div class="eyebrow">03 · EXIT CODE</div>
+  <h2>One language with systemd</h2>
+  <p class="sub">Whoever starts the service cannot see inside; all they have is one number. That number has to be enough for a decision.</p>
+<div class="codehead"><span>/etc/systemd/system/weather.service</span><span>systemd</span></div>
+<pre class="hl">[Unit]
+Description=Weather station
+After=local-fs.target
+
+[Service]
+# do not even start with bad settings
+ExecStartPre=/opt/weather/weather --check
+ExecStart=/opt/weather/weather
+# weather.ini and weather.csv are here
+WorkingDirectory=/var/lib/weather
+# start again when it ends with anything but 0
+Restart=on-failure
+RestartSec=5
+# but do not try in vain with wrong settings
+RestartPreventExitStatus=2
+# SIGKILL if it has not stopped after 10 seconds
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target</pre>
+  <p>On a system without systemd the same decisions are made by a supervisor process or a start script of a few lines; the exit codes stay the same.</p>
+
+</section>
+
+<section id="tour">
+  <div class="eyebrow">04 · CODE TOUR</div>
+  <h2>The places that matter</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Run(): the whole life</button><button>Work(): wait</button><button>Fail before you start</button><button>Stop without a loss</button></div>
+    <div class="tab on">
+<pre class="hl">int Run(rt::Span&lt;const char* const&gt; arguments)
+{
+    … // 1. Settings: Add, AddFile, AddCommandLine, Load
+    if (!StartLog())                       // 2. Log
+    {
+        return ExitCode::Failed;
+    }
+    configuration.LogReport();             // which value came from where
+    int exitCode{ExitCode::BadSettings};
+    if (loaded.IsOk())
+    {
+        exitCode = HasArgument(arguments, "--check") ? ExitCode::Ok : Work();
+    }
+    logger.RequestStop();                  // last of all
+    logger.Join();
+    return exitCode;
+}</pre></div>
+    <div class="tab">
+<pre class="hl">if (const rt::Status ready{Prepare()}; ready.HasFailed())
+{
+    RT_LOG_ERROR("cannot start ", system.GetFailedName(), ": ", ready.GetError());
+    return ExitCode::Failed;
+}
+RT_LOG_INFO("running");
+stop.Wait();                               // here for months
+RT_LOG_INFO("stop asked for: ", rt::os::GetStopCauseName(stop.GetCause()));
+system.Stop();                             // in the reverse order of Add()</pre></div>
+    <div class="tab">
+<pre class="hl">// OnInit() is called in StartUp(): while there is no thread and an error can still be returned.
+virtual rt::Status OnInit() override
+{
+    return file.StartUp({.Path = settings-&gt;DataFile,
+                         .Access = rt::os::FileAccess::Write,
+                         .Creation = rt::os::FileCreation::CreateOrTruncate});
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// OnStop() is called on its own thread, after the mailbox is empty.
+virtual void OnStop() override
+{
+    WriteGroup();                          // a group that is not full is written too
+    if (const rt::Status synced{file.Sync()}; synced.HasFailed())
+    {
+        RT_LOG_ERROR("archive: ", synced.GetError());
+    }
+    static_cast&lt;void&gt;(file.Close());
+}</pre></div>
+  </div>
+
+</section>
+
+<section id="notes">
+  <div class="eyebrow">05 · DESIGN NOTES</div>
+  <h2>Why is it written this way?</h2>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why not go on with the defaults?</h3><div class="why"><p>A device that quietly runs with a mistyped setting is the question "why does it write in groups of 8?" weeks later. Stopping at the start tells the person who is there at that moment.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is StopSignal the first line of the preparation?</h3><div class="why"><p>A start may take seconds. A SIGTERM that comes meanwhile kills the program halfway if there is no handler yet; if there is, <code>Wait()</code> returns at once and the stop is orderly.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why not stop inside the signal handler?</h3><div class="why"><p>A signal handler must not use a mutex, the log or a file. All <code>StopSignal</code> does there is give a semaphore; the work is on the main thread.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>What if the disk is full?</h3><div class="why"><p>The service does not die: measuring goes on and the log says so once a minute (<code>RT_LOG_EVERY</code>). The measurements of that group are lost, and at the end it says "NO" with exit code 1. If nothing may be lost, keep the group and pile it up as in the <a href="AppRemoteStation.html">remote station</a>.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>How long may a stop take?</h3><div class="why"><p>As long as the longest handler. If one of them might hang, stop the components yourself and use <code>TryJoinFor()</code> in place of <code>Join()</code>; when the time is up, log its name and leave.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why does it not become a daemon (fork, PID file)?</h3><div class="why"><p>No longer needed. Watching the process is the job of whoever started it; a program that stays in the foreground is easier for both systemd and a debugger.</p></div></div>
+  </div>
+
+</section>
+
+<section id="try">
+  <div class="eyebrow">06 · TRY</div>
+  <h2>Change it and watch</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Make it a real service</h3><p class="sub" style="margin:0">Make <code>main()</code> <code>return std::make_unique&lt;Service&gt;()-&gt;Run({argv, static_cast&lt;std::size_t&gt;(argc)});</code>, delete the <code>RequestProcessStop()</code> line in <code>Sampler</code>, put a <code>ConsoleLogAdapter</code> in place of the adapter. Then send it <code>kill -TERM</code>.</p></div></div>
+    <div class="step"><div><h3>Break the order</h3><p class="sub" style="margin:0">Swap the <code>system.Add()</code> lines: Archive stops first and the last measurements of Sampler are refused. Because the result of <code>Store()</code> is looked at, the count stays right; if it were not, the loss would be silent.</p></div></div>
+    <div class="step"><div><h3>Delete OnStop()</h3><p class="sub" style="margin:0">"every measurement is in the file: NO" and exit code 1: the group that was not full is lost.</p></div></div>
+    <div class="step"><div><h3>Set it on the command line</h3><p class="sub" style="margin:0"><code>weather --check --set Weather.GroupSize=99</code>: out of range, it returns 2.</p></div></div>
+  </div>
+
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · PROGRAM</div>
+  <h2>All of it together</h2>
+  <p class="sub">Every <code>ctest</code> runs this program and compares its code and its output with this page. The error text is the operating system's; this output is from Linux.</p>
+  <div class="codehead"><span>AppServiceExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A service skeleton: the birth and the death of a program that starts with the device and has nobody in front of it.
+//
+//   Sampler  reads the sensor, sends every measurement to Archive
+//   Archive  writes the measurements to a file in groups; at the stop it writes what it still holds
+//   Service  settings, log, order of the start, the wait, order of the stop, exit code
+//
+//   Here main() plays the operating system: it runs the same service four times, in four different situations.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/container/StaticVector.hpp&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/Log.h&gt;
+#include &lt;rt/core/LogAdapter.h&gt;
+#include &lt;rt/core/LogLevel.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/System.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/configuration/Configuration.h&gt;
+#include &lt;rt/ext/configuration/Schema.hpp&gt;
+#include &lt;rt/os/File.h&gt;
+#include &lt;rt/os/FileSystem.h&gt;
+#include &lt;rt/os/StopSignal.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;memory&gt;
+
+using namespace rt::literals;
+namespace config = rt::ext::configuration;
+
+RT_LOG_OBJECT("Weather")
+
+// ---- The promise to the outside: systemd looks at these numbers. ----
+struct ExitCode
+{
+    static constexpr int Ok{0};          // stopped because it was asked to
+    static constexpr int Failed{1};      // starting it again may help
+    static constexpr int BadSettings{2}; // starting it again does not help: it takes a person
+};
+
+// ---- Settings ----
+struct WeatherSettings
+{
+    rt::Duration Period{10_ms}; // seconds in real life
+    std::uint16_t GroupSize{8};
+    rt::FixedString&lt;64&gt; DataFile{"weather.csv"};
+};
+
+struct Schemas
+{
+    static constexpr int MaxGroupSize{16};
+    static constexpr config::Schema Weather{
+        config::Bind&lt;&amp;WeatherSettings::Period&gt;("Period", config::Range{1_ms, 1_h}),
+        config::Bind&lt;&amp;WeatherSettings::GroupSize&gt;("GroupSize", config::Range{1, MaxGroupSize}),
+        config::Bind&lt;&amp;WeatherSettings::DataFile&gt;("DataFile"),
+    };
+};
+
+// ---- Archive ----
+struct Measured
+{
+    std::uint32_t Number{0};
+    double Celsius{0.0};
+};
+
+class Archive final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;Measured&gt;&gt;
+{
+public:
+    void Use(const WeatherSettings&amp; newSettings) { settings = &amp;newSettings; } // before StartUp()
+    rt::Status Store(const Measured&amp; measured) { return Post(measured); }
+    [[nodiscard]] std::uint32_t GetWrittenCount() const { return writtenCount; } // after it has stopped
+
+private:
+    // Everything that can fail is here: with an error the service does not start at all.
+    virtual rt::Status OnInit() override
+    {
+        return file.StartUp({.Path = settings-&gt;DataFile,
+                             .Access = rt::os::FileAccess::Write,
+                             .Creation = rt::os::FileCreation::CreateOrTruncate});
+    }
+
+    virtual void OnMessage(const Measured&amp; message) override
+    {
+        static_cast&lt;void&gt;(group.PushBack(message)); // there is room: it is emptied as soon as it is full
+        if (group.size() &gt;= settings-&gt;GroupSize)
+        {
+            WriteGroup();
+        }
+    }
+
+    virtual void OnStop() override
+    {
+        RT_LOG_INFO("archive: stopping, a group of fewer than ", settings-&gt;GroupSize, " may be waiting");
+        WriteGroup();                                                 // a group that is not full is written too
+        if (const rt::Status synced{file.Sync()}; synced.HasFailed()) // the power may go right after this
+        {
+            RT_LOG_ERROR("archive: ", synced.GetError());
+        }
+        static_cast&lt;void&gt;(file.Close());
+    }
+
+    void WriteGroup()
+    {
+        rt::FixedString&lt;MaxGroupText&gt; lines;
+        rt::TextBuilder text{lines};
+        for (const Measured&amp; measured : group)
+        {
+            text &lt;&lt; measured.Number &lt;&lt; ';' &lt;&lt; rt::Fixed(measured.Celsius, 1) &lt;&lt; '\n';
+        }
+        const rt::StringView view{lines.GetView()};
+        const rt::Status written{file.Write({reinterpret_cast&lt;const std::byte*&gt;(view.data()), view.size()})};
+        if (written.HasFailed()) // the disk is full: the service lives on, the log tells
+        {
+            RT_LOG_EVERY(1_min, Error, "archive: ", written.GetError());
+        }
+        else
+        {
+            writtenCount += static_cast&lt;std::uint32_t&gt;(group.size());
+        }
+        group.Clear();
+    }
+
+    static constexpr std::size_t MaxLineText{24};
+    static constexpr std::size_t MaxGroupText{MaxLineText * std::size_t{Schemas::MaxGroupSize}};
+    const WeatherSettings* settings{nullptr};
+    rt::os::File file;
+    rt::StaticVector&lt;Measured, Schemas::MaxGroupSize&gt; group;
+    std::uint32_t writtenCount{0};
+};
+
+// ---- Sampler ----
+struct SampleTick
+{
+};
+
+class Sampler final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SampleTick&gt;&gt;
+{
+public:
+    explicit Sampler(Archive&amp; newArchive) :
+        archive(newArchive)
+    { }
+    void Use(const WeatherSettings&amp; newSettings) { settings = &amp;newSettings; }
+    [[nodiscard]] std::uint32_t GetStoredCount() const { return storedCount; }
+
+private:
+    virtual void OnStart() override { static_cast&lt;void&gt;(StartPeriodicTimer(settings-&gt;Period, SampleTick{})); }
+
+    virtual void OnMessage(const SampleTick&amp; /*message*/) override
+    {
+        constexpr double Base{20.0};
+        constexpr double Step{0.1};
+        constexpr std::uint32_t StopAfter{20};
+        const std::uint32_t number{storedCount + 1};
+        if (archive.Store({.Number = number, .Celsius = Base + (Step * number)}).IsOk())
+        {
+            storedCount = number;
+        }
+        if (number == StopAfter) // a trick of the example: at this very moment someone types "systemctl stop weather"
+        {
+            static_cast&lt;void&gt;(rt::os::StopSignal::RequestProcessStop());
+        }
+    }
+
+    Archive&amp; archive;
+    const WeatherSettings* settings{nullptr};
+    std::uint32_t storedCount{0};
+};
+
+// ---- The log: a console without a clock, so that the output is always the same. In real life: ConsoleLogAdapter and
+// FileLogAdapter. ----
+class PlainLogAdapter final : public rt::core::LogAdapter
+{
+public:
+    virtual void Write(const rt::core::LogLine&amp; line) override
+    {
+        const rt::StringView level{rt::core::GetName(line.Level)};
+        std::printf("  %.*s: %.*s\n", static_cast&lt;int&gt;(level.size()), level.data(), static_cast&lt;int&gt;(line.Text.size()),
+                    line.Text.data());
+    }
+    virtual void Flush() override { std::fflush(stdout); }
+};
+
+// ---- Service ----
+class Service final
+{
+public:
+    // This is the whole of main(): return Service{}.Run(argc, argv);
+    int Run(rt::Span&lt;const char* const&gt; arguments)
+    {
+        // 1. Settings. There is no log yet; Load() keeps its report.
+        configuration.Add("Weather", settings, Schemas::Weather);
+        configuration.AddFile("weather.ini");
+        configuration.AddCommandLine(static_cast&lt;int&gt;(arguments.size()), arguments.data());
+        const rt::Status loaded{configuration.Load()};
+
+        // 2. The log. It starts with bad settings too: it has to tell about them.
+        if (!StartLog())
+        {
+            return ExitCode::Failed;
+        }
+        configuration.LogReport();
+        int exitCode{ExitCode::BadSettings};
+        if (loaded.IsOk())
+        {
+            exitCode = HasArgument(arguments, "--check") ? ExitCode::Ok : Work();
+        }
+        logger.RequestStop(); // the log stops last: everything the others said is to be written
+        logger.Join();
+        return exitCode;
+    }
+
+private:
+    bool StartLog()
+    {
+        return logger.StartUp({.Level = rt::core::LogLevel::Info}).IsOk() &amp;&amp; logger.AddAdapter(console).IsOk() &amp;&amp;
+               logger.Start().IsOk();
+    }
+
+    static bool HasArgument(rt::Span&lt;const char* const&gt; arguments, rt::StringView wanted)
+    {
+        for (const char* const argument : arguments)
+        {
+            if (rt::StringView{argument} == wanted)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    int Work()
+    {
+        // 3. Everything is prepared; no thread runs yet.
+        if (const rt::Status ready{Prepare()}; ready.HasFailed())
+        {
+            RT_LOG_ERROR("cannot start ", system.GetFailedName(), ": ", ready.GetError());
+            return ExitCode::Failed; // the destructors close what was opened
+        }
+        // 4. Work. The main thread sleeps here.
+        RT_LOG_INFO("running");
+        stop.Wait();
+        RT_LOG_INFO("stop asked for: ", rt::os::GetStopCauseName(stop.GetCause()));
+
+        // 5. Stop in reverse order: first the one that produces, then the one that stores.
+        system.Stop();
+        const bool isComplete{archive.GetWrittenCount() == sampler.GetStoredCount()};
+        RT_LOG_INFO("stopped, every measurement is in the file: ", isComplete ? "yes" : "NO");
+        return isComplete ? ExitCode::Ok : ExitCode::Failed;
+    }
+
+    rt::Status Prepare()
+    {
+        RT_TRY(stop.StartUp()); // first thing: no SIGTERM from now on gets lost
+        RT_TRY(pool.StartUp({32, 0, 0, 0}));
+        archive.Use(settings);
+        sampler.Use(settings);
+        system.Add(archive,
+                   GetThreadSettings("archive", 0)); // the one that is used comes first: starts first, stops last
+        system.Add(sampler, GetThreadSettings("sampler", 1));
+        RT_TRY(system.StartUp(pool));
+        return system.Start();
+    }
+
+    static rt::core::ActiveObjectSettings GetThreadSettings(rt::StringView name, std::size_t timerCount)
+    {
+        return {.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+                .MailboxCapacity = 32,
+                .UrgentMailboxCapacity = 1,
+                .TimerCapacity = timerCount,
+                .PendingRequestCapacity = 0};
+    }
+
+    // The order matters: what is below uses what is above and is gone before it.
+    WeatherSettings settings;
+    config::Configuration configuration;
+    PlainLogAdapter console;
+    rt::core::Logger logger;
+    rt::os::StopSignal stop;
+    rt::core::MessagePool pool;
+    Archive archive;
+    Sampler sampler{archive};
+    rt::core::System&lt;2&gt; system;
+};
+
+// ---- From here on it is for the example: it plays the operating system. ----
+rt::Status WriteSettings(rt::StringView text)
+{
+    rt::os::File file;
+    RT_TRY(file.StartUp({.Path = "weather.ini",
+                         .Access = rt::os::FileAccess::Write,
+                         .Creation = rt::os::FileCreation::CreateOrTruncate}));
+    RT_TRY(file.Write({reinterpret_cast&lt;const std::byte*&gt;(text.data()), text.size()}));
+    return file.Close();
+}
+
+void Launch(const char* title, rt::StringView ini, rt::Span&lt;const char* const&gt; arguments)
+{
+    std::printf("%s\n", title);
+    if (WriteSettings(ini).HasFailed())
+    {
+        std::printf("  cannot write weather.ini\n");
+        return;
+    }
+    const auto service = std::make_unique&lt;Service&gt;(); // a large object: not on the stack
+    const int exitCode{service-&gt;Run(arguments)};
+    std::printf("  exit code %d\n", exitCode);
+}
+
+int main()
+{
+    constexpr std::array&lt;const char*, 1&gt; Plain{"weather"};
+    constexpr std::array&lt;const char*, 2&gt; Check{"weather", "--check"};
+    Launch("1) weather --check,  two mistakes in the settings file", "[Weather]\nPeriod = 10\nGroupSise = 4\n", Check);
+    Launch("2) weather --check,  corrected", "[Weather]\nPeriod = 5ms\nGroupSize = 6\n", Check);
+    Launch("3) weather,  the data folder is missing", "[Weather]\nDataFile = no-such-folder/weather.csv\n", Plain);
+    Launch("4) weather,  then systemctl stop", "[Weather]\nPeriod = 5ms\nGroupSize = 6\n", Plain);
+
+    static_cast&lt;void&gt;(rt::os::FileSystem::Remove("weather.ini"));
+    static_cast&lt;void&gt;(rt::os::FileSystem::Remove("weather.csv"));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>output</span><span>AppServiceExample</span></div>
+<pre>1) weather --check,  two mistakes in the settings file
+  INFO: weather.ini: 0 settings
+  INFO: command line: 0 settings
+  ERROR: weather.ini:2: Weather.Period = 10: not a value of this kind (time with its unit (us, ms, s, min, h), 1ms..3600s)
+  ERROR: weather.ini:3: Weather.GroupSise: unknown key
+  exit code 2
+2) weather --check,  corrected
+  INFO: weather.ini: 2 settings
+  INFO: command line: 0 settings
+  INFO: Weather.Period = 5ms (weather.ini:2, default 10ms)
+  INFO: Weather.GroupSize = 6 (weather.ini:3, default 8)
+  exit code 0
+3) weather,  the data folder is missing
+  INFO: weather.ini: 1 setting
+  INFO: command line: 0 settings
+  INFO: Weather.DataFile = no-such-folder/weather.csv (weather.ini:2, default weather.csv)
+  ERROR: cannot start archive: No such file or directory
+  exit code 1
+4) weather,  then systemctl stop
+  INFO: weather.ini: 2 settings
+  INFO: command line: 0 settings
+  INFO: Weather.Period = 5ms (weather.ini:2, default 10ms)
+  INFO: Weather.GroupSize = 6 (weather.ini:3, default 8)
+  INFO: running
+  INFO: stop asked for: Request
+  INFO: archive: stopping, a group of fewer than 6 may be waiting
+  INFO: stopped, every measurement is in the file: yes
+  exit code 0</pre>
+
+</section>
+</main>
+<footer>RtFramework · Service · Start and stop · code: <code>Src/RtExt/examples/AppServiceExample.cpp</code> · <a href="index.html">All components</a></footer>
+<script>
+function startMap(id, flows) {
+  var box = document.getElementById(id), flow = 0, step = 0;
+  box.querySelector(".flows").innerHTML = flows.map(function (f, i) { return '<button class="btn sm" data-f="' + i + '">' + f[0] + "</button>"; }).join("");
+  function show() {
+    var s = flows[flow][1][step], on = s[0].split(" ");
+    box.querySelectorAll("[data-m]").forEach(function (e) { e.classList.toggle("on", on.indexOf(e.dataset.m) >= 0); });
+    box.querySelectorAll("[data-f]").forEach(function (e) { e.classList.toggle("on", +e.dataset.f === flow); });
+    box.querySelector(".say").innerHTML = "<b>" + (step + 1) + "/" + flows[flow][1].length + "</b> " + s[1];
+    box.querySelector(".back").disabled = step === 0; box.querySelector(".next").disabled = step === flows[flow][1].length - 1;
+  }
+  box.querySelectorAll("[data-f]").forEach(function (e) { e.onclick = function () { flow = +e.dataset.f; step = 0; show(); }; });
+  box.querySelector(".back").onclick = function () { step -= 1; show(); };
+  box.querySelector(".next").onclick = function () { step += 1; show(); };
+  show();
+}
+startMap("parts", [["Start and work", [["set", "<b>Settings.</b> All mistakes are collected, it does not stop at the first. The defaults stay in place."], ["set a log", "<b>Log.</b> Second, because its level is a setting. It starts with bad settings too: it has to tell about them."], ["log b arc", "<b>Prepare.</b> First the <code>StopSignal</code>, then the <code>OnInit()</code> of every component: the file is opened here. No thread runs yet."], ["arc c sam", "<code>System::Start()</code> starts them in order: the one that is used (Archive) first, the one that uses it (Sampler) after."], ["sam d run", "<b>Wait.</b> The main thread sleeps in <code>stop.Wait()</code>; it uses no CPU."]]], ["Stop", [["run", "<code>systemctl stop</code> sends SIGTERM. <code>Wait()</code> returns; no work is done inside the signal handler."], ["run d sam", "First the one that <b>produces</b> stops. No new measurements from now on."], ["sam c arc", "Then the one that <b>stores</b>. It handles what waits in its mailbox, writes the group that is not full in <code>OnStop()</code>, and forces it to the disk with <code>Sync()</code>."], ["arc b log g x0", "The <b>log</b> stops last, so that the last words of the others are written too. Exit code 0."]]], ["It does not work", [["set e x2", "Wrong settings: <b>2</b>. Starting again means reading the same file again; it takes a person."], ["arc f x1", "The file cannot be opened: <b>1</b>. <code>System</code> takes back what it opened and <code>GetFailedName()</code> says who failed. systemd tries again a few seconds later."]]]]);
+</script>
+</body>
+</html>

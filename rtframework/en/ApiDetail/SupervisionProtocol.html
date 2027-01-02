@@ -78,7 +78,8 @@ code, pre, kbd { font-family: var(--mono) }
 .search kbd { position: absolute; right: 9px; top: 8px; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; background: var(--rail) }
 .nav { flex: 1; overflow-y: auto; padding: 4px 10px 24px; scrollbar-width: thin; scrollbar-color: var(--line) transparent }
 .nav-module { font: 700 10.5px var(--mono); letter-spacing: .18em; color: var(--faint); padding: 16px 12px 4px }
-.nav-group { display: block; text-decoration: none; font-weight: 650; font-size: 13.5px; color: var(--strong); padding: 8px 12px 3px }
+.nav-group { display: block; text-decoration: none; font-weight: 650; font-size: 13.5px; color: var(--strong); padding: 7px 12px 3px 10px; margin-top: 1px; border-radius: 8px; border-left: 2px solid transparent }
+.nav-group.on { color: var(--accent-ink); background: var(--accent-soft); border-left-color: var(--accent) }
 .nav-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-decoration: none; font: 500 12.75px var(--mono); color: var(--muted); padding: 4px 12px 4px 22px; border-radius: 8px; border-left: 2px solid transparent }
 .nav-item span { font-size: 10.5px; color: var(--faint) }
 .nav-item:hover { color: var(--strong); background: var(--line-soft) }
@@ -474,7 +475,7 @@ settings.<var>Environment</var> = environment;</pre></details>
 <details class="example" open><summary>Example</summary><pre><b>if</b> (decoded.<em>HasFailed</em>() &amp;&amp; decoded.<em>GetError</em>() == <var>rt</var>::ext::supervision::<var>Err</var>::<var>CrcMismatch</var>) { <i>/* a damaged datagram */</i> }</pre></details>
 <h3 class="sub">Values</h3>
 <div class="panel simple"><div class="row" id="m-SupervisionErr-TooShort"><code class="sig"><var>TooShort</var> = <u>1</u></code><p>Fewer bytes than the header, or than the length field says.</p></div><div class="row" id="m-SupervisionErr-BadMark"><code class="sig"><var>BadMark</var></code><p>The bytes do not start with <code>RTSV</code>.</p></div><div class="row" id="m-SupervisionErr-VersionUnknown"><code class="sig"><var>VersionUnknown</var></code><p>A format version this program does not know.</p></div><div class="row" id="m-SupervisionErr-KindUnknown"><code class="sig"><var>KindUnknown</var></code><p>A kind that does not exist in this version.</p></div><div class="row" id="m-SupervisionErr-WrongKind"><code class="sig"><var>WrongKind</var></code><p>A valid message, but of another kind than the one asked for.</p></div><div class="row" id="m-SupervisionErr-LengthMismatch"><code class="sig"><var>LengthMismatch</var></code><p>The length field is not the size of the kind, or more bytes came than it says.</p></div><div class="row" id="m-SupervisionErr-CrcMismatch"><code class="sig"><var>CrcMismatch</var></code><p>The CRC-32 does not match the bytes.</p></div><div class="row" id="m-SupervisionErr-TextInvalid"><code class="sig"><var>TextInvalid</var></code><p>A text field has no terminator, or there are bytes other than zero after it.</p></div><div class="row" id="m-SupervisionErr-ValueOutOfRange"><code class="sig"><var>ValueOutOfRange</var></code><p>A field carries a value outside its range.</p></div><div class="row" id="m-SupervisionErr-BufferTooSmall"><code class="sig"><var>BufferTooSmall</var></code><p><code>Encode()</code>: the output is shorter than the message.</p></div><div class="row" id="m-SupervisionErr-SettingsInvalid"><code class="sig"><var>SettingsInvalid</var></code><p><code>HealthClientSettings</code> breaks a rule.</p></div><div class="row" id="m-SupervisionErr-EnvironmentInvalid"><code class="sig"><var>EnvironmentInvalid</var></code><p>A variable given by the Supervisor cannot be converted to its value.</p></div><div class="row" id="m-SupervisionErr-TooManyCheckpoints"><code class="sig"><var>TooManyCheckpoints</var></code><p>More checkpoints than <code>HealthClient::MaxCheckpoints</code>.</p></div><div class="row" id="m-SupervisionErr-CheckpointInvalid"><code class="sig"><var>CheckpointInvalid</var></code><p>The name of the checkpoint is empty or too long, or its limit is not positive and finite.</p></div><div class="row" id="m-SupervisionErr-NotStarted"><code class="sig"><var>NotStarted</var></code><p>The call needs <code>HealthClient::StartUp()</code> first.</p></div></div>
-  <footer>Document version 1.44 · 2 January 2027 · <code>[[nodiscard]]</code> is left out of the signatures · this page loads no external resource.</footer>
+  <footer>Document version 1.45 · 2 January 2027 · <code>[[nodiscard]]</code> is left out of the signatures · this page loads no external resource.</footer>
 </div></main>
 <button class="icon top" id="toTop" type="button" aria-label="Back to the top"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
 
@@ -517,28 +518,70 @@ settings.<var>Environment</var> = environment;</pre></details>
   const toTop = document.getElementById("toTop");
   window.addEventListener("scroll", function () { toTop.classList.toggle("show", window.scrollY > 900); }, { passive: true });
   toTop.addEventListener("click", function () { window.scrollTo({ top: 0 }); });
+
+  // ---- mark in the menu where you are ----
+  // The last target above a line near the top of the window is marked. One chosen in the menu stays marked until the page is scrolled by hand:
+  // those at the end of the page cannot get up to that line.
+  // Headings count earlier, in the upper third of the window.
+  const LINE = 90;
+  const nav = document.getElementById("nav");
+  const spots = [];
+  document.querySelectorAll(".nav-item, .nav-group").forEach(function (link) {
+    (link.dataset.targets || link.getAttribute("href").slice(1)).split(" ").forEach(function (id) {
+      const node = document.getElementById(id);
+      if (node) { spots.push({ node: node, link: link }); }
+    });
+  });
+  let marked = null;
+  let chosen = null;
+  let isWaiting = false;
+  function mark(link) {
+    if (link === marked) { return; }
+    if (marked) { marked.classList.remove("on"); }
+    marked = link;
+    if (!link) { return; }
+    link.classList.add("on");
+    const box = nav.getBoundingClientRect();
+    const place = link.getBoundingClientRect();
+    if (place.top < box.top) { nav.scrollTop -= box.top - place.top; }
+    if (place.bottom > box.bottom) { nav.scrollTop += place.bottom - box.bottom; }
+  }
+  function markPlace() {
+    isWaiting = false;
+    const headingLine = window.innerHeight / 3;
+    let best = null;
+    let bestTop = -Infinity;
+    spots.forEach(function (spot) {
+      if (!spot.node.getClientRects().length) { return; }   // hidden by the filter
+      const top = spot.node.getBoundingClientRect().top;
+      const line = spot.link.classList.contains("nav-group") ? headingLine : LINE;
+      if (top <= line && top >= bestTop) { best = spot.link; bestTop = top; }
+    });
+    mark(chosen || best);
+  }
+  function choose(id) {
+    const spot = spots.find(function (one) { return one.node.id === id; });
+    chosen = spot ? spot.link : null;
+    markPlace();
+  }
+  function release() { chosen = null; }
+  function update() { if (!isWaiting) { isWaiting = true; requestAnimationFrame(markPlace); } }
+  nav.addEventListener("click", function (event) {
+    const link = event.target.closest("a");
+    if (link && link.hash) { choose(link.hash.slice(1)); }
+  });
+  window.addEventListener("hashchange", function () { choose(decodeURIComponent(location.hash.slice(1))); });
+  window.addEventListener("wheel", function (event) { if (!nav.contains(event.target)) { release(); } }, { passive: true });
+  window.addEventListener("touchmove", function (event) { if (!nav.contains(event.target)) { release(); } }, { passive: true });
+  window.addEventListener("pointerdown", function (event) { if (!nav.contains(event.target)) { release(); } });
+  window.addEventListener("keydown", function (event) {
+    if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) { release(); }
+  });
+  window.addEventListener("scroll", update, { passive: true });
+  window.addEventListener("resize", update);
+  choose(decodeURIComponent(location.hash.slice(1)));
 })();
 </script>
 <script src="../../Search/Search.js"></script>
-<script>
-// Marks the function you are at in the menu.
-(function () {
-  if (!("IntersectionObserver" in window)) { return; }
-  const links = {};
-  document.querySelectorAll(".nav-item").forEach(function (link) { 
-    link.dataset.targets.split(" ").forEach(function (id) { links[id] = link; });
-  });
-  let current = null;
-  const observer = new IntersectionObserver(function (entries) {
-    entries.forEach(function (entry) {
-      if (!entry.isIntersecting) { return; }
-      if (current) { current.classList.remove("on"); }
-      current = links[entry.target.id];
-      if (current) { current.classList.add("on"); current.scrollIntoView({ block: "nearest" }); }
-    });
-  }, { rootMargin: "-80px 0px -75% 0px" });
-  Object.keys(links).forEach(function (id) { observer.observe(document.getElementById(id)); });
-})();
-</script>
 </body>
 </html>

@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Örnek uygulama · TCP server · Komut sunucusu</title>
+<link rel="alternate" hreflang="en" href="en/AppCommandServer.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere } .tbl code { overflow-wrap: break-word }
+section > .card + .card, section > pre + .steps, section > .card + .steps, section > .steps + .card, section > .grid + .card, section > .steps + .codehead, section > .card + .codehead, section > .card + .good, section > .bad + .good, section > .good + .bad, section > .code + .bad, section > .note + .good, section > .warn + .steps, section > .good + .steps, section > .card + .bad, section > .good + .card, section > .bad + .card, section > .tabs + .card, section > .card + .tabs, section > pre + .card, section > pre + .grid { margin-top: 18px }
+ .step > div { min-width: 0 }
+.say { font-size: 15px; line-height: 1.55; color: var(--muted); min-height: 50px; margin-top: 12px } .say b { color: var(--strong) }
+.map { overflow-x: auto } .map svg { width: 100%; min-width: 640px; display: block }
+.map text { font-family: var(--mono); font-size: 12.5px; fill: var(--ink) } .map .mu { fill: var(--muted); font-size: 11px }
+.map .nd { fill: var(--inset); stroke: var(--line); stroke-width: 1.5 } .map .on .nd { stroke: var(--ok); stroke-width: 3; fill: var(--ok-bg) }
+.map .pa { fill: none; stroke: var(--line); stroke-width: 2 } .map .on .pa { stroke: var(--ok); stroke-width: 3.5 } .map .on .mu { fill: var(--ok-ink); font-weight: 700 }
+.map .frame { fill: none; stroke: var(--line); stroke-dasharray: 6 5 }
+.term { background: var(--inset); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; font-family: var(--mono); font-size: 14px; line-height: 1.55; height: 330px; overflow: auto }
+.term div { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted) }
+.term .in { color: var(--strong); font-weight: 700 } .term .ok { color: var(--ok) } .term .er { color: var(--err) } .term .al { color: var(--busy); font-weight: 700 }
+.typed { display: flex; gap: 8px; margin-top: 12px } .typed input { flex: 1; min-width: 0; font: 15px var(--mono); padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); color: var(--ink) }
+.unit { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 0 0 12px; font-size: 14.5px; color: var(--muted) } .unit b { color: var(--strong); font-family: var(--mono) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>core<small>örnek uygulama</small></a>
+  <a href="#play">Dene</a><a href="#proto">Protokol</a><a href="#arch">Mimari</a><a href="#tour">Kod turu</a><a href="#notes">Tasarım notları</a><a href="#try">Değiştir</a><a href="#example">Program</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · ÖRNEK UYGULAMA · TCP SERVER</div>
+  <h1>TCP server · Komut sunucusu:<br><span class="grad">cihazına bir komut satırı ekle</span></h1>
+  <p class="lead">Sahadaki teknisyenin elinde yalnızca bir laptop var. <code>nc 192.168.1.20 5000</code> yazıyor ve cihaz cevap veriyor: durum, ayar, alarm. Bu uygulama bir havalandırma cihazına böyle bir metin arayüzü ekler: <a href="TcpClient.html">TcpServer</a> satırları getirir, bir tablo onları fonksiyonlara bağlar, işi cihazın kendi thread'i yapar.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="5">0</b><span>komut, bir tablo</span></div>
+    <div class="stat"><b data-count="2">0</b><span>thread: console ve cihaz</span></div>
+    <div class="stat"><b data-count="2">0</b><span>aynı anda client</span></div>
+    <div class="stat"><b data-count="80">0</b><span>byte: en uzun satır</span></div>
+  </div>
+
+</section>
+
+<section id="play">
+  <div class="eyebrow">01 · ÖNCE DENE</div>
+  <h2>Cihaza bağlandın</h2>
+  <p class="sub">Aşağıdaki terminal gerçek programın kurallarıyla cevap verir. Bir komut yaz ya da hazır olanlara bas; sonra havayı ısıt ve sorulmadan gelen satırı gör.</p>
+<div class="card" id="desk">
+  <div class="unit"><span>sıcaklık <b data-v="t"></b></span><span>fan <b data-v="f"></b></span><span>alarm sınırı <b data-v="l"></b></span></div>
+  <div class="term" aria-live="polite"></div>
+  <form class="typed"><input aria-label="komut" placeholder="HELP" autocomplete="off" spellcheck="false"><button class="btn pri">Enter</button></form>
+  <div class="controls" style="margin:12px 0 0"><button class="btn sm" data-c="HELP">HELP</button><button class="btn sm" data-c="STATUS">STATUS</button><button class="btn sm" data-c="FAN 60">FAN 60</button><button class="btn sm" data-c="FAN 160">FAN 160</button><button class="btn sm" data-c="LIMIT 45.5">LIMIT 45.5</button><button class="btn sm" data-c="QUIT">QUIT</button><button class="btn sm" data-h="5">havayı ısıt +5°</button><button class="btn sm" data-h="-5">soğut -5°</button></div>
+</div>
+  <div class="note"><b>ℹ</b><span>Bu terminal sayfanın içinde çalışan bir taklittir. Gerçek programın gerçek TCP bağlantısıyla yazdıkları en alttadır.</span></div>
+
+</section>
+
+<section id="proto">
+  <div class="eyebrow">02 · PROTOKOL</div>
+  <h2>Dört kural</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Kural</th><th>Neden?</th></tr></thead>
+    <tbody>
+      <tr><td>bir satır = bir komut</td><td>TCP satır bilmez, byte akıtır. <code>DelimiterFraming{"\n"}</code> onları satırlara keser; yarım satır gelmez.</td></tr>
+      <tr><td>cevabın son satırı <code>OK</code> ya da <code>ERR</code></td><td>insan bakar, script de okur: cevabın nerede bittiği bellidir</td></tr>
+      <tr><td><code>!</code> ile başlayan satır sorulmadan gelir</td><td>alarm, cevabın ortasına bile düşse ayırt edilir</td></tr>
+      <tr><td>80 byte'tan uzun satır: bağlantı kapanır</td><td>satır sonu hiç gelmeyen bir client belleği dolduramaz</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span>Metin protokolü bir insanın ya da küçük bir script'in kullanacağı yerler içindir. İki programın arasında <a href="CommunicationGuide.html">message'lar</a>, bir PLC ile <a href="ModbusGuide.html">Modbus</a> kullan.</span></div>
+
+</section>
+
+<section id="arch">
+  <div class="eyebrow">03 · MİMARİ</div>
+  <h2>TCP bilen ile cihazı bilen</h2>
+  <div class="card" id="parts">
+    <div class="controls flows"></div>
+    <div class="map"><svg viewBox="0 0 980 290" role="img" aria-label="Parçalar ve aralarındaki yollar"><defs><marker id="arparts" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+      <g data-m="a"><rect class="nd" x="20" y="30" width="150" height="60" rx="11"/><text x="95" y="58" text-anchor="middle">anna</text><text class="mu" x="95" y="75" text-anchor="middle">nc / telnet</text></g>
+<g data-m="b"><rect class="nd" x="20" y="190" width="150" height="60" rx="11"/><text x="95" y="218" text-anchor="middle">bora</text><text class="mu" x="95" y="235" text-anchor="middle">nc / telnet</text></g>
+<g data-m="con"><rect class="nd" x="330" y="90" width="210" height="100" rx="11"/><text x="435" y="138" text-anchor="middle">Console</text><text class="mu" x="435" y="155" text-anchor="middle">TcpServer thread</text></g>
+<g data-m="ven"><rect class="nd" x="720" y="90" width="230" height="100" rx="11"/><text x="835" y="138" text-anchor="middle">Ventilation</text><text class="mu" x="835" y="155" text-anchor="middle">component thread'i</text></g>
+<g data-m="ca"><path class="pa" d="M170 60H248.5V112H327" marker-end="url(#arparts)"/><text class="mu" x="209.25" y="53" text-anchor="middle"></text></g>
+<g data-m="cb"><path class="pa" d="M170 220H248.5V168H327" marker-end="url(#arparts)"/><text class="mu" x="209.25" y="213" text-anchor="middle"></text></g>
+<g data-m="req"><path class="pa" d="M540 118L717 118" marker-end="url(#arparts)"/><text class="mu" x="628.5" y="111" text-anchor="middle">CommandLine</text></g>
+<g data-m="rep"><path class="pa" d="M720 162L543 162" marker-end="url(#arparts)"/><text class="mu" x="631.5" y="178" text-anchor="middle">IConsoleOutput</text></g>
+    </svg></div>
+    <div class="say" aria-live="polite"></div>
+    <div class="controls" style="margin:10px 0 0"><button class="btn back">← Geri</button><button class="btn pri next">İleri →</button></div>
+  </div>
+
+
+</section>
+
+<section id="tour">
+  <div class="eyebrow">04 · KOD TURU</div>
+  <h2>Önemli yerler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Komut tablosu</button><button>Bir komut</button><button>Cevap</button><button>Sınırlar</button></div>
+    <div class="tab on">
+<pre class="hl">// HELP çıktısı da buradan üretilir: yardım metni eskimez.
+const std::array&lt;Ventilation::Command, 5&gt; Ventilation::Commands{{
+    {.Name = "HELP", .Run = &amp;Ventilation::ShowHelp, .Help = "bu liste"},
+    {.Name = "STATUS", .Run = &amp;Ventilation::ShowStatus, .Help = "sıcaklık, fan, alarm sınırı"},
+    {.Name = "FAN", .Run = &amp;Ventilation::SetFan, .Help = "0 ... 100: fan hızı, yüzde"},
+    …
+}};</pre></div>
+    <div class="tab">
+<pre class="hl">rt::Status SetFan(rt::StringView argument, rt::TextBuilder&amp;)
+{
+    RT_TRY_ASSIGN(const int percent, rt::ParseInteger&lt;int&gt;(argument)); // "fast" -&gt; ERR invalid argument
+    if (percent &lt; 0 || percent &gt; Limits::MaxFanPercent)
+    {
+        return rt::ErrKind::OutOfRange;                                // 160 -&gt; ERR value out of range
+    }
+    fanPercent = percent;
+    return rt::Ok();                                                   // OK
+}</pre></div>
+    <div class="tab">
+<pre class="hl">rt::FixedString&lt;Limits::MaxAnswer&gt; text;     // heap yok; sığmazsa kesilir
+rt::TextBuilder answer{text};
+const rt::Status done{Run(name, argument, answer)};
+if (done.IsOk())
+{
+    answer &lt;&lt; "OK\n";
+}
+else
+{
+    answer &lt;&lt; "ERR " &lt;&lt; done.GetError().GetMessageText() &lt;&lt; '\n';
+}
+output.Answer(message.Client, text.GetView());</pre></div>
+    <div class="tab">
+<pre class="hl">.LocalEndpoint = {rt::os::Ipv4Address::Loopback(), 0},
+.Framing = rt::core::DelimiterFraming{"\n"}};
+settings.MaxClientCount = Limits::MaxClients;   // üçüncü client hemen kapatılır
+settings.MaxMessageSize = Limits::MaxLine;      // daha uzun satır: bağlantı kapanır
+
+// Mailbox dolu: söylenir, susulmaz.
+if (!unit-&gt;Execute(client, ToText(message)).IsOk())
+{
+    Answer(client, "ERR busy\n");
+}</pre></div>
+  </div>
+
+</section>
+
+<section id="notes">
+  <div class="eyebrow">05 · TASARIM NOTLARI</div>
+  <h2>Neden böyle yazıldı?</h2>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Komut neden server'ın thread'inde çalışmıyor?</h3><div class="why"><p>O thread bütün client'lara bakar: uzun süren bir komut ötekileri de bekletirdi. Üstelik fan hızına iki thread dokunurdu ve bir mutex gerekirdi.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden IConsoleOutput var?</h3><div class="why"><p>Ventilation'ın testi TCP açmaz: arayüzü yazıları toplayan küçük bir sınıfla doldurur. Aynı komutlar yarın bir <a href="SerialPort.html">seri port</a> üzerinden de çalışır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden hata metni ErrCode'dan geliyor?</h3><div class="why"><p><code>RT_TRY_ASSIGN</code> zinciri koparır, tek yer de metne çevirir. Komutların hiçbirinde "ERR" kelimesi geçmez.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden QUIT'te cevap önce gidiyor?</h3><div class="why"><p><code>Disconnect()</code> kapatmadan önce bekleyen byte'ları bir kez daha yollamayı dener. Kısa bir "OK" bu sırada gider; okumayan bir client ise bağlantıyı açık tutamaz.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Ayarlar yeniden başlayınca kalsın mı?</h3><div class="why"><p>Burada kalmaz. Kalması gerekenler için <a href="LogAndSettingsGuide.html">Configuration</a>: <code>LIMIT</code> yeni değeri orada değiştirir, dosyaya da o yazar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Metin neden İngilizce?</h3><div class="why"><p><code>STATUS</code>, <code>OK</code>, <code>ERR</code> bir protokolün parçasıdır: script'ler onları arar. Çevrilen yalnızca insanın okuduğu yardım metnidir.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span><b>Şifre yok, şifreleme yok.</b> Bu porta ulaşan herkes fanı durdurabilir. Yalnızca kapalı bir network'te kullan; <code>LocalEndpoint</code>'i <code>Any()</code> yerine servis network'ünün adresine ver ve tehlikeli komutu cihazın başındaki bir anahtara bağla.</span></div>
+
+</section>
+
+<section id="try">
+  <div class="eyebrow">06 · DEĞİŞTİR</div>
+  <h2>Kendi komutunu ekle</h2>
+  <div class="steps">
+    <div class="step"><div><h3><code>RESET</code> ekle</h3><p class="sub" style="margin:0">Bir fonksiyon yaz, tabloya bir satır ekle, dizinin boyunu 6 yap. HELP onu kendiliğinden gösterir.</p></div></div>
+    <div class="step"><div><h3>Gerçek terminalle bağlan</h3><p class="sub" style="margin:0"><code>LocalEndpoint</code>'e 5000 ver, <code>PlayScenario()</code> yerine bir <code>StopSignal</code> bekle, sonra <code>nc 127.0.0.1 5000</code> yaz. Windows'ta PuTTY'yi "Raw" ile aç.</p></div></div>
+    <div class="step"><div><h3>Üçüncü client</h3><p class="sub" style="margin:0">Bora çıkmadan bir üçüncüsünü bağla: hemen kapatılır ve log'da bir satır görürsün.</p></div></div>
+    <div class="step"><div><h3>Pool'u küçült</h3><p class="sub" style="margin:0"><code>pool.StartUp</code>'ta ilk sayıyı 0 yap: küçük message'lara yer kalmaz ve <code>SetTemperature()</code> "out of resources" der. Büyük block'lar küçüklerin yerine kullanılmaz.</p></div></div>
+  </div>
+
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · PROGRAM</div>
+  <h2>Hepsi bir arada</h2>
+  <p class="sub">Her <code>ctest</code> bu programı gerçek TCP bağlantılarıyla (loopback) çalıştırır, kodu ve çıktısını bu sayfayla karşılaştırır.</p>
+  <div class="codehead"><span>AppCommandServerExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Komut sunucusu: bir havalandırma cihazına telnet ya da netcat ile bağlanıp komut yazılır.
+//
+//   Console      TCP'yi bilir, cihazı bilmez: gelen her satırı message yapar
+//   Ventilation  cihazı bilir, TCP'yi bilmez: satırı komut tablosunda arar, çalıştırır, cevap yazar
+//
+//   Protokol: bir satır, bir komut. Her cevabın son satırı "OK" ya da "ERR" ile başlar; "!" ile başlayan bir
+//   satır sorulmadan gelir (alarm).
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/ITcpServerListener.h&gt;
+#include &lt;rt/core/LogLevel.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/StreamFraming.h&gt;
+#include &lt;rt/core/TcpServer.h&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Ipv4Endpoint.h&gt;
+#include &lt;rt/os/TcpStream.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/Parse.h&gt;
+#include &lt;rt/text/Split.h&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+struct Limits
+{
+    static constexpr std::size_t MaxLine{80};
+    static constexpr std::size_t MaxAnswer{400};
+    static constexpr std::size_t MaxClients{2};
+    static constexpr int MaxFanPercent{100};
+    static constexpr double LowestAlarmLevel{20.0};
+    static constexpr double HighestAlarmLevel{80.0};
+    static constexpr rt::Duration Patience{10_s};
+};
+
+// Metin ve byte'lar arasında: aynı bellek, kopya yok.
+rt::Span&lt;const std::byte&gt; ToBytes(rt::StringView text)
+{
+    return {reinterpret_cast&lt;const std::byte*&gt;(text.data()), text.size()};
+}
+
+rt::StringView ToText(rt::Span&lt;const std::byte&gt; bytes)
+{
+    std::size_t size{bytes.size()};
+    while (size &gt; 0 &amp;&amp; (bytes[size - 1] == std::byte{'\n'} ||
+                        bytes[size - 1] == std::byte{'\r'})) // telnet satırı "\r\n" ile bitirir
+    {
+        --size;
+    }
+    return {reinterpret_cast&lt;const char*&gt;(bytes.data()), size};
+}
+
+// ---- Cihaz nereye cevap yazar? Bir arayüze; arkasında TCP, seri hat ya da bir test olabilir. ----
+class IConsoleOutput
+{
+public:
+    virtual ~IConsoleOutput() = default;
+    virtual void Answer(rt::core::TcpClientId client, rt::StringView text) = 0;
+    virtual void Announce(rt::StringView text) = 0; // bağlı herkese
+    virtual void HangUp(rt::core::TcpClientId client) = 0;
+};
+
+// ---- Ventilation ----
+struct CommandLine
+{
+    rt::core::TcpClientId Client;
+    rt::FixedString&lt;Limits::MaxLine&gt; Text;
+};
+struct TemperatureMeasured
+{
+    double Celsius{0.0};
+};
+
+class Ventilation final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;CommandLine, TemperatureMeasured&gt;&gt;
+{
+public:
+    explicit Ventilation(IConsoleOutput&amp; console) :
+        output(console)
+    { }
+
+    rt::Status Execute(rt::core::TcpClientId client, rt::StringView line)
+    {
+        return Post(CommandLine{.Client = client, .Text = rt::FixedString&lt;Limits::MaxLine&gt;::FromTruncated(line)});
+    }
+    rt::Status SetTemperature(double celsius)
+    {
+        return Post(TemperatureMeasured{.Celsius = celsius});
+    } // gerçekte bir sensörden
+
+private:
+    // Bir komut: argümanı okur, işi yapar, cevabı yazar. Hata dönerse cevap "ERR ..." olur.
+    using Function = rt::Status (Ventilation::*)(rt::StringView argument, rt::TextBuilder&amp; answer);
+    struct Command
+    {
+        rt::StringView Name;
+        Function Run{nullptr};
+        rt::StringView Help;
+    };
+
+    rt::Status ShowHelp(rt::StringView /*argument*/, rt::TextBuilder&amp; answer)
+    {
+        for (const Command&amp; command : Commands)
+        {
+            answer &lt;&lt; command.Name &lt;&lt; "  " &lt;&lt; command.Help &lt;&lt; '\n';
+        }
+        return rt::Ok();
+    }
+
+    rt::Status ShowStatus(rt::StringView /*argument*/, rt::TextBuilder&amp; answer)
+    {
+        answer &lt;&lt; "temp " &lt;&lt; rt::Fixed(temperature, 1) &lt;&lt; '\n'
+               &lt;&lt; "fan " &lt;&lt; fanPercent &lt;&lt; '\n'
+               &lt;&lt; "limit " &lt;&lt; rt::Fixed(alarmLevel, 1) &lt;&lt; '\n';
+        return rt::Ok();
+    }
+
+    rt::Status SetFan(rt::StringView argument, rt::TextBuilder&amp; /*answer*/)
+    {
+        RT_TRY_ASSIGN(const int percent, rt::ParseInteger&lt;int&gt;(argument));
+        if (percent &lt; 0 || percent &gt; Limits::MaxFanPercent)
+        {
+            return rt::ErrKind::OutOfRange;
+        }
+        fanPercent = percent;
+        return rt::Ok();
+    }
+
+    rt::Status SetLimit(rt::StringView argument, rt::TextBuilder&amp; /*answer*/)
+    {
+        RT_TRY_ASSIGN(const double level, rt::ParseDouble(argument));
+        if (!(level &gt;= Limits::LowestAlarmLevel &amp;&amp; level &lt;= Limits::HighestAlarmLevel)) // NaN da burada elenir
+        {
+            return rt::ErrKind::OutOfRange;
+        }
+        alarmLevel = level;
+        JudgeTemperature();
+        return rt::Ok();
+    }
+
+    rt::Status Quit(rt::StringView /*argument*/, rt::TextBuilder&amp; /*answer*/)
+    {
+        isLeaving = true;
+        return rt::Ok();
+    }
+
+    static const std::array&lt;Command, 5&gt; Commands; // yeni komut: bir fonksiyon ve bir satır
+
+    virtual void OnMessage(const CommandLine&amp; message) override
+    {
+        rt::StringView name;
+        rt::StringView argument;
+        int wordCount{0};
+        for (const rt::StringView word : rt::TextWords{message.Text.GetView()})
+        {
+            (wordCount == 0 ? name : argument) = word;
+            ++wordCount;
+        }
+        if (wordCount == 0)
+        {
+            return; // boş satır: Enter'a basılmış
+        }
+
+        rt::FixedString&lt;Limits::MaxAnswer&gt; text;
+        rt::TextBuilder answer{text};
+        isLeaving = false;
+        const rt::Status done{wordCount &gt; 2 ? rt::Status{rt::ErrKind::InvalidArgument} : Run(name, argument, answer)};
+        if (done.IsOk())
+        {
+            answer &lt;&lt; "OK\n";
+        }
+        else
+        {
+            answer &lt;&lt; "ERR " &lt;&lt; done.GetError().GetMessageText() &lt;&lt; '\n';
+        }
+        output.Answer(message.Client, text.GetView());
+        if (isLeaving)
+        {
+            output.HangUp(message.Client); // cevap önce gider, sonra kapanır
+        }
+    }
+
+    rt::Status Run(rt::StringView name, rt::StringView argument, rt::TextBuilder&amp; answer)
+    {
+        for (const Command&amp; command : Commands)
+        {
+            if (command.Name == name)
+            {
+                return (this-&gt;*command.Run)(argument, answer);
+            }
+        }
+        return rt::ErrKind::NotFound;
+    }
+
+    virtual void OnMessage(const TemperatureMeasured&amp; message) override
+    {
+        temperature = message.Celsius;
+        JudgeTemperature();
+    }
+
+    void JudgeTemperature()
+    {
+        const bool isHotNow{temperature &gt;= alarmLevel};
+        if (isHotNow == isHot)
+        {
+            return; // yalnızca değişince haber verilir
+        }
+        isHot = isHotNow;
+        rt::FixedString&lt;Limits::MaxLine&gt; text;
+        rt::TextBuilder line{text};
+        line &lt;&lt; (isHot ? "! ALARM temp " : "! clear temp ") &lt;&lt; rt::Fixed(temperature, 1) &lt;&lt; '\n';
+        output.Announce(text.GetView());
+    }
+
+    IConsoleOutput&amp; output;
+    double temperature{24.5};
+    double alarmLevel{40.0};
+    int fanPercent{30};
+    bool isHot{false};
+    bool isLeaving{false};
+};
+
+const std::array&lt;Ventilation::Command, 5&gt; Ventilation::Commands{{
+    {.Name = "HELP", .Run = &amp;Ventilation::ShowHelp, .Help = "bu liste"},
+    {.Name = "STATUS", .Run = &amp;Ventilation::ShowStatus, .Help = "sıcaklık, fan, alarm sınırı"},
+    {.Name = "FAN", .Run = &amp;Ventilation::SetFan, .Help = "0 ... 100: fan hızı, yüzde"},
+    {.Name = "LIMIT", .Run = &amp;Ventilation::SetLimit, .Help = "20 ... 80: alarm sınırı, derece"},
+    {.Name = "QUIT", .Run = &amp;Ventilation::Quit, .Help = "bağlantıyı kapat"},
+}};
+
+// ---- Console: byte'lar ile satırlar arasında. Bütün On... çağrıları server'ın thread'indedir. ----
+class Console final : public rt::core::ITcpServerListener, public IConsoleOutput
+{
+public:
+    void Connect(Ventilation&amp; newUnit) { unit = &amp;newUnit; } // StartUp()'tan önce
+
+    rt::Status StartUp()
+    {
+        rt::core::TcpServerSettings settings{
+            .Thread = {.Name = "console", .Priority = rt::os::ThreadPriority::Normal()},
+            .LocalEndpoint = {rt::os::Ipv4Address::Loopback(), 0}, // gerçekte sabit bir port
+            .Framing = rt::core::DelimiterFraming{"\n"}};
+        settings.MaxClientCount = Limits::MaxClients;
+        settings.MaxMessageSize = Limits::MaxLine; // daha uzun satır: o client'ın bağlantısı kapanır
+        return server.StartUp(settings, *this);
+    }
+    rt::Status Start() { return server.Start(); }
+    void Stop()
+    {
+        server.RequestStop();
+        server.Join();
+    }
+    [[nodiscard]] rt::os::Ipv4Endpoint GetEndpoint() const { return server.GetLocalEndpoint(); }
+
+    // IConsoleOutput: her thread'den çağrılabilir, network'ü beklemez.
+    virtual void Answer(rt::core::TcpClientId client, rt::StringView text) override
+    {
+        static_cast&lt;void&gt;(server.Send(client, ToBytes(text)));
+    } // gitmişse cevap da gitmez
+    virtual void Announce(rt::StringView text) override { static_cast&lt;void&gt;(server.SendToAll(ToBytes(text))); }
+    virtual void HangUp(rt::core::TcpClientId client) override { static_cast&lt;void&gt;(server.Disconnect(client)); }
+
+private:
+    virtual void OnConnected(rt::core::TcpClientId client, const rt::os::Ipv4Endpoint&amp; /*remote*/) override
+    {
+        Answer(client, "ventilation unit, type HELP\n");
+    }
+    virtual void OnMessage(rt::core::TcpClientId client, rt::Span&lt;const std::byte&gt; message) override
+    {
+        if (!unit-&gt;Execute(client, ToText(message)).IsOk())
+        {
+            Answer(client, "ERR busy\n"); // mailbox dolu: söylenir, susulmaz
+        }
+    }
+    virtual void OnDisconnected(rt::core::TcpClientId /*client*/, const rt::Status&amp; /*reason*/) override { }
+
+    Ventilation* unit{nullptr};
+    rt::core::TcpServer server;
+};
+
+// ---- Karşı taraf: terminal başında biri. Gerçekte: nc 192.168.1.20 5000 ----
+class Terminal final
+{
+public:
+    explicit Terminal(const char* user) :
+        name(user)
+    { }
+
+    rt::Status Connect(const rt::os::Ipv4Endpoint&amp; server)
+    {
+        RT_TRY(stream.StartUp({.RemoteEndpoint = server, .ConnectTimeout = Limits::Patience}));
+        return ReadLine();
+    }
+
+    // Komutu yazar, "OK" ya da "ERR" satırına kadar geleni gösterir.
+    rt::Status Type(rt::StringView command)
+    {
+        std::printf("%s&gt; %.*s\n", name, static_cast&lt;int&gt;(command.size()), command.data());
+        rt::FixedString&lt;2 * Limits::MaxLine&gt; line;
+        rt::TextBuilder text{line};
+        text &lt;&lt; command &lt;&lt; '\n';
+        RT_TRY(stream.Send(ToBytes(line.GetView())));
+        do
+        {
+            RT_TRY(ReadLine());
+        } while (!isLastLine); // biter: cevabın sonu ya da bir okuma hatası
+        return rt::Ok();
+    }
+
+    rt::Status ReadLine()
+    {
+        rt::FixedString&lt;Limits::MaxLine&gt; line;
+        for (;;) // biter: satır sonu ya da okuma hatası
+        {
+            std::array&lt;std::byte, 1&gt; next{};
+            RT_TRY(stream.TryReceiveExactlyFor(next, Limits::Patience));
+            const char character{static_cast&lt;char&gt;(next.front())};
+            if (character == '\n')
+            {
+                break;
+            }
+            static_cast&lt;void&gt;(line.Append(rt::StringView{&amp;character, 1}));
+        }
+        const rt::StringView text{line.GetView()};
+        isLastLine = text.StartsWith("OK") || text.StartsWith("ERR");
+        std::printf("%s  %s\n", name, line.GetCString());
+        return rt::Ok();
+    }
+
+    // Karşı taraf kapattı mı?
+    void ShowEnd()
+    {
+        std::array&lt;std::byte, 1&gt; next{};
+        const rt::Result&lt;std::size_t&gt; end{stream.TryReceiveFor(next, Limits::Patience)};
+        std::printf("%s  (bağlantı %s)\n", name,
+                    end.HasFailed() &amp;&amp; !end.HasFailedWith(rt::ErrKind::Timeout) ? "kapandı" : "AÇIK");
+    }
+
+private:
+    const char* name;
+    rt::os::TcpStream stream;
+    bool isLastLine{false};
+};
+
+// Büyük nesneler ve thread'i olanlar: stack'te durmazlar.
+rt::core::Logger logger; // burada adapter yok: satırlar görünmez
+rt::core::MessagePool pool;
+Console console;
+Ventilation unit{console};
+
+rt::Status PlayScenario()
+{
+    constexpr double Hot{41.5};
+    Terminal anna{"anna"};
+    Terminal bora{"bora"};
+    RT_TRY(anna.Connect(console.GetEndpoint()));
+    RT_TRY(anna.Type("HELP"));
+    RT_TRY(anna.Type("STATUS"));
+    RT_TRY(anna.Type("FAN 60"));
+    RT_TRY(anna.Type("FAN 160"));
+    RT_TRY(anna.Type("FAN fast"));
+    RT_TRY(anna.Type("REBOOT"));
+
+    std::printf("-- ikinci terminal; sonra hava ısınır\n");
+    RT_TRY(bora.Connect(console.GetEndpoint()));
+    RT_TRY(unit.SetTemperature(Hot));
+    RT_TRY(anna.ReadLine()); // sorulmadan gelen satır ikisine de ulaşır
+    RT_TRY(bora.ReadLine());
+    RT_TRY(bora.Type("LIMIT 45.5"));
+    RT_TRY(anna.ReadLine());
+
+    std::printf("-- biri düzgün çıkar, öteki satırı hiç bitirmez\n");
+    RT_TRY(bora.Type("QUIT"));
+    bora.ShowEnd();
+    const rt::Status refused{
+        anna.Type("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")};
+    std::printf("anna  (%s)\n",
+                refused.HasFailed() &amp;&amp; !refused.HasFailedWith(rt::ErrKind::Timeout) ? "bağlantı kapatıldı" : "AÇIK");
+    return rt::Ok();
+}
+
+rt::Status RunUnit()
+{
+    RT_TRY(logger.StartUp({.Level = rt::core::LogLevel::Error}));
+    RT_TRY(pool.StartUp({8, 16, 0, 0}));
+    RT_TRY(unit.StartUp({.Thread = {.Name = "ventilation", .Priority = rt::os::ThreadPriority::Normal()},
+                         .MailboxCapacity = 8,
+                         .UrgentMailboxCapacity = 1,
+                         .TimerCapacity = 0,
+                         .PendingRequestCapacity = 0},
+                        pool));
+    console.Connect(unit);
+    RT_TRY(console.StartUp());
+    RT_TRY(unit.Start());
+    RT_TRY(console.Start());
+    const rt::Status played{PlayScenario()};
+    console.Stop(); // önce satır getiren durur
+    unit.RequestStop();
+    unit.Join();
+    return played;
+}
+
+int main()
+{
+    if (const rt::Status status{RunUnit()}; status.HasFailed())
+    {
+        std::printf("hata: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>çıktı</span><span>AppCommandServerExample</span></div>
+<pre>anna  ventilation unit, type HELP
+anna&gt; HELP
+anna  HELP  bu liste
+anna  STATUS  sıcaklık, fan, alarm sınırı
+anna  FAN  0 ... 100: fan hızı, yüzde
+anna  LIMIT  20 ... 80: alarm sınırı, derece
+anna  QUIT  bağlantıyı kapat
+anna  OK
+anna&gt; STATUS
+anna  temp 24.5
+anna  fan 30
+anna  limit 40.0
+anna  OK
+anna&gt; FAN 60
+anna  OK
+anna&gt; FAN 160
+anna  ERR value out of range
+anna&gt; FAN fast
+anna  ERR invalid argument
+anna&gt; REBOOT
+anna  ERR not found
+-- ikinci terminal; sonra hava ısınır
+bora  ventilation unit, type HELP
+anna  ! ALARM temp 41.5
+bora  ! ALARM temp 41.5
+bora&gt; LIMIT 45.5
+bora  ! clear temp 41.5
+bora  OK
+anna  ! clear temp 41.5
+-- biri düzgün çıkar, öteki satırı hiç bitirmez
+bora&gt; QUIT
+bora  OK
+bora  (bağlantı kapandı)
+anna&gt; AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+anna  (bağlantı kapatıldı)</pre>
+
+</section>
+</main>
+<footer>RtFramework · TCP server · Komut sunucusu · kod: <code>Src/RtCore/examples/AppCommandServerExample.cpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+function startMap(id, flows) {
+  var box = document.getElementById(id), flow = 0, step = 0;
+  box.querySelector(".flows").innerHTML = flows.map(function (f, i) { return '<button class="btn sm" data-f="' + i + '">' + f[0] + "</button>"; }).join("");
+  function show() {
+    var s = flows[flow][1][step], on = s[0].split(" ");
+    box.querySelectorAll("[data-m]").forEach(function (e) { e.classList.toggle("on", on.indexOf(e.dataset.m) >= 0); });
+    box.querySelectorAll("[data-f]").forEach(function (e) { e.classList.toggle("on", +e.dataset.f === flow); });
+    box.querySelector(".say").innerHTML = "<b>" + (step + 1) + "/" + flows[flow][1].length + "</b> " + s[1];
+    box.querySelector(".back").disabled = step === 0; box.querySelector(".next").disabled = step === flows[flow][1].length - 1;
+  }
+  box.querySelectorAll("[data-f]").forEach(function (e) { e.onclick = function () { flow = +e.dataset.f; step = 0; show(); }; });
+  box.querySelector(".back").onclick = function () { step -= 1; show(); };
+  box.querySelector(".next").onclick = function () { step += 1; show(); };
+  show();
+}
+(function () {
+  var box = document.getElementById("desk"), out = box.querySelector(".term"), input = box.querySelector("input"), on = true, t = 24.5, f = 30, l = 40, hot = false;
+  var help = [["HELP", "bu liste"], ["STATUS", "sıcaklık, fan, alarm sınırı"], ["FAN", "0 ... 100: fan hızı, yüzde"], ["LIMIT", "20 ... 80: alarm sınırı, derece"], ["QUIT", "bağlantıyı kapat"]];
+  function line(x, c) { var d = document.createElement("div"); d.textContent = x; if (c) d.className = c; out.appendChild(d); while (out.childNodes.length > 200) out.removeChild(out.firstChild); out.scrollTop = out.scrollHeight; }
+  function show() { box.querySelector("[data-v=t]").textContent = t.toFixed(1) + " °C"; box.querySelector("[data-v=f]").textContent = f + " %"; box.querySelector("[data-v=l]").textContent = l.toFixed(1) + " °C"; }
+  function judge() { var now = t >= l; if (now !== hot) { hot = now; if (on) line((hot ? "! ALARM temp " : "! clear temp ") + t.toFixed(1), "al"); } show(); }
+  function run(w) {
+    var a = w[1] || "", bad = "invalid argument";
+    if (w.length > 2) return bad;
+    if (w[0] === "HELP") { help.forEach(function (h) { line(h[0] + "  " + h[1]); }); return ""; }
+    if (w[0] === "STATUS") { line("temp " + t.toFixed(1)); line("fan " + f); line("limit " + l.toFixed(1)); return ""; }
+    if (w[0] === "FAN") { if (!/^[+-]?\d{1,9}$/.test(a)) return bad; if (+a < 0 || +a > 100) return "value out of range"; f = +a; return ""; }
+    if (w[0] === "LIMIT") { if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(a)) return bad; if (+a < 20 || +a > 80) return "value out of range"; l = +a; judge(); return ""; }
+    if (w[0] === "QUIT") { return ""; }
+    return "not found";
+  }
+  function open() { on = true; line("$ nc 192.168.1.20 5000", "in"); line("ventilation unit, type HELP"); }
+  function type(x) {
+    if (!on) { open(); return; }
+    line("> " + x, "in");
+    if (x.length > 79) { on = false; line("(satır çok uzun: bağlantı kapatıldı; yeniden bağlanmak için Enter)", "er"); return; }
+    var w = x.trim().split(/[ \t]+/); if (!w[0]) return;
+    var e = run(w); line(e ? "ERR " + e : "OK", e ? "er" : "ok"); show();
+    if (w[0] === "QUIT" && !e) { on = false; line("(bağlantı kapandı; yeniden bağlanmak için Enter)"); }
+  }
+  box.querySelector("form").onsubmit = function (e) { e.preventDefault(); type(input.value); input.value = ""; };
+  box.querySelectorAll("[data-c]").forEach(function (b) { b.onclick = function () { type(b.dataset.c); }; });
+  box.querySelectorAll("[data-h]").forEach(function (b) { b.onclick = function () { t = Math.max(-20, Math.min(90, t + +b.dataset.h)); judge(); }; });
+  open(); show();
+})();
+startMap("parts", [["Bir komut", [["a ca con", "<code>FAN 60\\n</code> iki parça halinde de gelse Console onu bir kez, tam bir satır olarak görür. <code>TcpClientId</code> kimin yazdığını söyler."], ["con req ven", "Satır, client numarasıyla birlikte message olur. Console komutun ne olduğunu bilmez."], ["ven", "Cihazın kendi thread'i satırı tabloda arar ve fonksiyonu çağırır. Ayarlar yalnızca bu thread'de değişir: mutex yok."], ["ven rep con ca a", "<code>Answer(client, …)</code>: yalnızca sorana gider. <code>Send()</code> network'ü beklemez; okumayan bir client yalnızca kendi buffer'ını doldurur."]]], ["Alarm", [["ven", "Sıcaklık sınırı geçti. Yalnızca <i>değişince</i> haber verilir."], ["ven rep con", "<code>Announce()</code>: <code>TcpServer::SendToAll()</code>."], ["con ca a cb b", "Bağlı herkes görür. Kimse yoksa kimse görmez; kalıcı kayıt için log vardır."]]], ["Giden client", [["b cb con", "Bora'nın laptop'ı kapandı, ama komutu hâlâ mailbox'ta."], ["ven rep con", "Komut çalışır, cevap eski numaraya gönderilir. Numara bir daha kullanılmaz; o arada bağlanan başka birine gitmez."]]]]);
+</script>
+</body>
+</html>

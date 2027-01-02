@@ -32,17 +32,17 @@
   // [başlık, cümle, sayfalar]; sayfalar dosya adıdır (File.html -> File), yazıldıkları sırayla dizilir.
   var OGRENME = [
     [d("Önce bunlar", "These first"), d("Çalışan bir program: hatalar, süreler, component'ler, mesajlar ve log.", "A working program: errors, durations, components, messages and the log."),
-      "GettingStarted Architecture ErrorSystem Duration ActiveObject Topic Logger AppThermostat Troubleshooting CapacityCalculator ALogsLife Glossary Platforms ReleaseNotes"],
+      "GettingStarted Architecture ErrorSystem Duration ActiveObject Topic ActiveObjectGuide Logger AppThermostat Troubleshooting CapacityCalculator ALogsLife Glossary Platforms ReleaseNotes"],
     [d("Her gün kullanılan parçalar", "The parts of every day"), d("Heap olmadan dizi, metin, queue ve sahiplik.", "Arrays, text, queues and ownership without the heap."),
-      "FaultHandler Span StaticVector FixedString TextBuilder StaticQueue RingBuffer ScopeGuard Owned MonotonicClock TimeStatistics StandardAlgorithms"],
+      "FaultHandler Span StaticVector FixedString TextBuilder StaticQueue RingBuffer ScopeGuard Owned MonotonicClock TimeStatistics DataStructureGuide StandardAlgorithms"],
     [d("Thread'ler ve mesajlar", "Threads and messages"), d("Veri bir thread'den ya da interrupt'tan diğerine nasıl geçer.", "How data goes from one thread or interrupt to another."),
-      "MessagingGuide MessagePool Shared ReplyTo Thread ThisThread Semaphore Mutex ConditionVariable MessageQueue SpscQueue LatestValue MpscQueue ByteRing"],
+      "MessagingGuide MessagePool Shared ReplyTo Thread ThisThread Semaphore Mutex ConditionVariable MessageQueue SpscQueue LatestValue MpscQueue ByteRing RealTimeGuide AppMotorLoop"],
     [d("Dosya, ağ ve cihazlar", "Files, network and devices"), d("Programın dışıyla konuşmak.", "Talking to the world outside the program."),
-      "File FileSystem DirectoryReader IniReader Configuration Ipv4Address UdpSocket TcpStream TcpClient NetSender SocketWaiter MessageCatalog Ping PingMonitor SerialPort ModbusRtuMaster ModbusRtuSlave ModbusTcp"],
+      "File FileSystem DirectoryReader IniReader Configuration LogAndSettingsGuide Ipv4Address UdpSocket TcpStream TcpClient AppCommandServer NetSender CommunicationGuide AppRemoteStation SocketWaiter MessageCatalog Ping PingMonitor SerialPort ModbusRtuMaster ModbusRtuSlave ModbusTcp ModbusGuide"],
     [d("Birden fazla process", "More than one process"), d("Programı process'lere bölmek ve onları ayakta tutmak.", "Splitting the program into processes and keeping them alive."),
-      "Process StopSignal SharedMemory IpcQueue IpcPool IpcReceiver LocalStream AppRecorder SupervisionProtocol HealthClient"],
+      "Process StopSignal AppService SharedMemory IpcQueue IpcPool IpcReceiver LocalStream AppRecorder SupervisionProtocol HealthClient"],
     [d("Sahada çalışan bir ürün", "A product in the field"), d("Kayıt, kendini sınama, izleme ve sistem durumu.", "Recording, self-test, monitoring and the state of the system."),
-      "StateMachine SysMode FileLogAdapter NetworkLogAdapters WallTime WallClock RecordSession RecordManager RecordManagerGuide BuiltInTest BuiltInTestGuide Watchdog ThreadList ResourceMonitor Sanitizer"],
+      "StateMachine SysMode SysModeGuide AppTurntable FileLogAdapter NetworkLogAdapters WallTime WallClock RecordSession RecordManager RecordManagerGuide AppVibration BuiltInTest BuiltInTestGuide Watchdog ThreadList ResourceMonitor RobustnessGuide Sanitizer"],
     [d("İhtiyaç olunca", "When you need them"), d("Tek başına okunabilen, özel bir işi çözen parçalar.", "Parts that solve one special job and can be read on their own."), ""]
   ];
   // Her kartın altına düşen kısa not: hangi çağrı. [Türkçe, İngilizce]; notu olmayan sayfada "" yeter.
@@ -87,7 +87,7 @@
       Thread: ["Kurma startup'ta, Join() kapanışta", "Created at startup, Join() at shutdown"], Configuration: ["Load() startup'ta; değerler sonra düz alan", "Load() at startup; the values are plain fields afterwards"],
       IniReader: ["Her okuma metni baştan tarar", "Every read goes through the text again"] }],
     [d("Programın parçası değil", "Not a part of the program"), d("Rehberler, örnek uygulamalar, test yardımcısı ve protokol tanımı.", "Guides, example applications, a test helper and the definition of a protocol."), {
-      GettingStarted: "", Architecture: "", Platforms: "", Troubleshooting: "", CapacityCalculator: "", ALogsLife: "", Glossary: "", ReleaseNotes: "", StandardAlgorithms: "", MessagingGuide: "", BuiltInTestGuide: "", RecordManagerGuide: "", AppThermostat: "", AppRecorder: "", AllocGuard: ["Yalnızca testlerde", "In tests only"], SupervisionProtocol: "" }],
+      GettingStarted: "", Architecture: "", Platforms: "", Troubleshooting: "", CapacityCalculator: "", ALogsLife: "", Glossary: "", ReleaseNotes: "", StandardAlgorithms: "", MessagingGuide: "", BuiltInTestGuide: "", RecordManagerGuide: "", AppThermostat: "", AppRecorder: "", ActiveObjectGuide: "", CommunicationGuide: "", DataStructureGuide: "", RealTimeGuide: "", LogAndSettingsGuide: "", RobustnessGuide: "", SysModeGuide: "", ModbusGuide: "", AppCommandServer: "", AppRemoteStation: "", AppMotorLoop: "", AppTurntable: "", AppVibration: "", AppService: "", AllocGuard: ["Yalnızca testlerde", "In tests only"], SupervisionProtocol: "" }],
     [d("Henüz ayrılmadı", "Not sorted yet"), d("Bileşenin sayfasındaki gerçek zaman tablosuna bak.", "See the real-time table on the component's page."), {}]
   ];
   var PLATFORM = [

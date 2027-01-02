@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Örnek uygulama · SysMode · Döner tabla</title>
+<link rel="alternate" hreflang="en" href="en/AppTurntable.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere } .tbl code { overflow-wrap: break-word }
+section > .card + .card, section > pre + .steps, section > .card + .steps, section > .steps + .card, section > .grid + .card, section > .steps + .codehead, section > .card + .codehead, section > .card + .good, section > .bad + .good, section > .good + .bad, section > .code + .bad, section > .note + .good, section > .warn + .steps, section > .good + .steps, section > .card + .bad, section > .good + .card, section > .bad + .card, section > .tabs + .card, section > .card + .tabs, section > pre + .card, section > pre + .grid { margin-top: 18px }
+ .step > div { min-width: 0 }
+.say { font-size: 15px; line-height: 1.55; color: var(--muted); min-height: 50px; margin-top: 12px } .say b { color: var(--strong) }
+.plot { overflow-x: auto } .plot svg { width: 100%; min-width: 660px; display: block; cursor: crosshair }
+.plot text { font-family: var(--mono); font-size: 12px; fill: var(--ink) } .plot .mu { fill: var(--muted); font-size: 11px }
+.plot .gr { stroke: var(--line); stroke-dasharray: 2 5 } .plot .ax { stroke: var(--muted); stroke-width: 1.5 } .plot .se { fill: none; stroke-width: 2.5; stroke-linejoin: round }
+.plot .ref { stroke-width: 1.5; stroke-dasharray: 7 5 } .plot .cur { stroke: var(--strong); stroke-width: 1 }
+.keys { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13.5px; color: var(--muted); margin-top: 10px } .keys i { display: inline-block; width: 20px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle }
+.read { font-family: var(--mono); font-size: 13px; min-height: 22px; margin-top: 8px; color: var(--ink) }
+.map { overflow-x: auto } .map svg { width: 100%; min-width: 640px; display: block }
+.map text { font-family: var(--mono); font-size: 12.5px; fill: var(--ink) } .map .mu { fill: var(--muted); font-size: 11px }
+.map .nd { fill: var(--inset); stroke: var(--line); stroke-width: 1.5 } .map .on .nd { stroke: var(--ok); stroke-width: 3; fill: var(--ok-bg) }
+.map .pa { fill: none; stroke: var(--line); stroke-width: 2 } .map .on .pa { stroke: var(--ok); stroke-width: 3.5 } .map .on .mu { fill: var(--ok-ink); font-weight: 700 }
+.map .frame { fill: none; stroke: var(--line); stroke-dasharray: 6 5 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>ext::sysmode<small>örnek uygulama</small></a>
+  <a href="#story">Senaryo</a><a href="#arch">Mimari</a><a href="#tour">Kod turu</a><a href="#notes">Tasarım notları</a><a href="#try">Dene</a><a href="#example">Program</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · ÖRNEK UYGULAMA · SYSMODE</div>
+  <h1>SysMode · Döner tabla:<br><span class="grad">elin perdeye girdiği an</span></h1>
+  <p class="lead">Bir parçayı istenen açıya çeviren küçük bir makine: sıfır noktasını bulur, döner, fren yapar, ışık perdesi kesilince durur, motor sıkışınca arızaya geçer. Neye ne zaman izin olduğu tek bir <a href="SysMode.html">SysMode</a> tablosundadır; motoru süren kod bu kuralların hiçbirini bilmez.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="2">0</b><span>mode</span></div>
+    <div class="stat"><b data-count="7">0</b><span>state</span></div>
+    <div class="stat"><b data-count="9">0</b><span>kural</span></div>
+    <div class="stat"><b data-count="0">0</b><span><code>if (mode == …)</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span>SysMode'a yeni başlıyorsan önce <a href="SysModeGuide.html">SysMode rehberi</a>: kavramları daha küçük bir makineyle sırayla anlatır. Burada aynı parçalar, hareket eden gerçek bir eksenle birlikte çalışır.</span></div>
+
+</section>
+
+<section id="story">
+  <div class="eyebrow">01 · SENARYO</div>
+  <h2>Bir vardiyada başına gelenler</h2>
+  <p class="sub">Çizgi programın gerçek çıktısıdır: motor çalışırken her 10 ms'de bir örnek. Motorun durduğu süreler çizilmez. Çizginin üzerinde gez.</p>
+  <div class="card" id="move"><div class="plot"><svg viewBox="0 0 940 320" role="img" aria-label="açı"><rect x="64.0" y="26" width="57.5" height="254" fill="var(--info-bg)"/><text class="mu" x="92.7" y="17" text-anchor="middle">sıfırı bul</text>
+<rect x="121.5" y="26" width="229.9" height="254" fill="var(--ok-bg)"/><text class="mu" x="236.4" y="17" text-anchor="middle">1: 90°'ye</text>
+<rect x="351.3" y="26" width="76.6" height="254" fill="var(--busy-bg)"/><text class="mu" x="389.6" y="17" text-anchor="middle">2: perdeye kadar</text>
+<rect x="428.0" y="26" width="268.2" height="254" fill="var(--ok-bg)"/><text class="mu" x="562.0" y="17" text-anchor="middle">3: -45°'ye</text>
+<rect x="696.1" y="26" width="229.9" height="254" fill="var(--err-bg)"/><text class="mu" x="811.1" y="17" text-anchor="middle">4: 90°'ye, sıkıştı</text>
+<line class="gr" x1="64" y1="280.0" x2="926" y2="280.0"/><text class="mu" x="57" y="284.0" text-anchor="end">-60°</text>
+<line class="gr" x1="64" y1="248.2" x2="926" y2="248.2"/><text class="mu" x="57" y="252.2" text-anchor="end">-40°</text>
+<line class="gr" x1="64" y1="216.5" x2="926" y2="216.5"/><text class="mu" x="57" y="220.5" text-anchor="end">-20°</text>
+<line class="gr" x1="64" y1="184.8" x2="926" y2="184.8"/><text class="mu" x="57" y="188.8" text-anchor="end">0°</text>
+<line class="gr" x1="64" y1="153.0" x2="926" y2="153.0"/><text class="mu" x="57" y="157.0" text-anchor="end">20°</text>
+<line class="gr" x1="64" y1="121.2" x2="926" y2="121.2"/><text class="mu" x="57" y="125.2" text-anchor="end">40°</text>
+<line class="gr" x1="64" y1="89.5" x2="926" y2="89.5"/><text class="mu" x="57" y="93.5" text-anchor="end">60°</text>
+<line class="gr" x1="64" y1="57.8" x2="926" y2="57.8"/><text class="mu" x="57" y="61.8" text-anchor="end">80°</text>
+<line class="gr" x1="64" y1="26.0" x2="926" y2="26.0"/><text class="mu" x="57" y="30.0" text-anchor="end">100°</text>
+<line class="ref" stroke="var(--busy)" x1="64" y1="89.5" x2="926" y2="89.5"/><text x="70" y="83.5" style="fill:var(--busy)">perdenin kesildiği yer</text>
+<text class="mu" x="236.4" y="297" text-anchor="middle">100</text>
+<text class="mu" x="428.0" y="297" text-anchor="middle">200</text>
+<text class="mu" x="619.5" y="297" text-anchor="middle">300</text>
+<text class="mu" x="811.1" y="297" text-anchor="middle">400</text>
+<line class="ax" x1="64" y1="280" x2="926" y2="280"/><text class="mu" x="926" y="314" text-anchor="end">motorun çalıştığı süre (ms)</text>
+<path class="se" stroke="var(--ok)" d="M64.0 219.7L83.2 208.6L102.3 195.9L121.5 184.8L140.6 173.6L159.8 160.9L178.9 149.8L198.1 137.1L217.2 126.0L236.4 113.3L255.6 102.2L274.7 89.5L293.9 78.4L313.0 65.7L332.2 54.6L351.3 41.9L370.5 54.6L389.6 65.7L408.8 78.4L428.0 89.5L447.1 102.2L466.3 113.3L485.4 126.0L504.6 137.1L523.7 149.8L542.9 160.9L562.0 173.6L581.2 184.8L600.4 195.9L619.5 208.6L638.7 219.7L657.8 232.4L677.0 243.5L696.1 256.2L715.3 243.5L734.4 232.4L753.6 219.7L772.8 208.6L791.9 195.9L811.1 184.8L830.2 173.6L849.4 160.9L868.5 149.8L887.7 137.1L906.8 137.1L926.0 137.1"/>
+<line class="cur" y1="26" y2="280" x1="0" x2="0" style="visibility:hidden"/></svg></div>
+    <div class="read" aria-live="off"></div>
+    <div class="keys"><span><i style="background:var(--ok)"></i>açı</span></div></div>
+
+  <div class="steps">
+    <div class="step"><div><h3>Açılış: komut reddedilir</h3><p class="sub" style="margin:0">Makine az önce açıldı, tablanın nerede olduğunu bilmiyor. "90 dereceye dön" komutunu <code>IsReachable</code> guard'ı reddeder. Önce sıfır noktası bulunur.</p></div></div>
+    <div class="step"><div><h3>90 derece; 200 derece olmaz</h3><p class="sub" style="margin:0">İlk hareket biter. 200 derece mekanik sınırın dışındadır: aynı guard onu da reddeder ve tabla yerinde kalır.</p></div></div>
+    <div class="step"><div><h3>Perdeye el girer</h3><p class="sub" style="margin:0">-45 dereceye dönerken 60 derecede ışık perdesi kesilir. Motor <i>hemen</i> durur, sonra SysMode <code>Paused</code>'a geçer. Devam etmek için operatörün <code>Resume</code> demesi gerekir; hedef unutulmamıştır.</p></div></div>
+    <div class="step"><div><h3>Kimse komut vermez</h3><p class="sub" style="margin:0">Tabla <code>Holding</code>'de gücünü boşa harcamaz: süre dolunca kendiliğinden park eder ve fren basılır.</p></div></div>
+    <div class="step"><div><h3>Motor sıkışır</h3><p class="sub" style="margin:0">Tabla 30 derecede ilerlemez. Kritik arıza bildirilir, makine <code>Parked/Failed</code>'e geçer. Arıza kilitlenir: servis onaylamadan hiçbir hareket başlamaz. Sıkışan tabla kaymış olabilir; onun için sıfır noktası da yeniden istenir.</p></div></div>
+  </div>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Parça</th><th>Nerede</th><th>Sayfası</th></tr></thead>
+    <tbody>
+      <tr><td>Mode ve state tablosu</td><td><code>Turntable::Definition</code>; bir hata olsa derlenmezdi</td><td><a href="SysMode.html">SysMode</a></td></tr>
+      <tr><td>Hazır health state'leri</td><td><code>JoinRows(CommonHealth::…, …)</code>: Healthy, Degraded, Failed</td><td><a href="SysMode.html">SysMode</a></td></tr>
+      <tr><td>Kilitlenen arıza</td><td><code>DriveStalled</code>, <code>ReportFault</code> / <code>ResetFault</code></td><td><a href="SysMode.html">SysMode</a></td></tr>
+      <tr><td>Acil event</td><td><code>CurtainBroken</code>: sıradakilerin önüne geçer</td><td><a href="ActiveObject.html">ActiveObject</a></td></tr>
+      <tr><td>Topic</td><td><code>Axis::Stops</code>, <code>SysMode::Transitions</code>: ikisini de panel dinler</td><td><a href="Topic.html">Topic</a></td></tr>
+      <tr><td><code>StaticVector</code></td><td>çizilen yol: 128 örnek, run phase'de heap yok</td><td><a href="StaticVector.html">StaticVector</a></td></tr>
+    </tbody></table></div>
+
+</section>
+
+<section id="arch">
+  <div class="eyebrow">02 · MİMARİ</div>
+  <h2>Karar ile hareket ayrı yerde</h2>
+  <p class="sub">SysMode <i>ne yapılacağına</i>, Axis <i>nasıl yapılacağına</i> karar verir. Aralarında üç komut ve dört haber vardır. Bir akış seç.</p>
+  <div class="card" id="parts">
+    <div class="controls flows"></div>
+    <div class="map"><svg viewBox="0 0 980 300" role="img" aria-label="Parçalar ve aralarındaki yollar"><defs><marker id="arparts" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+      <g data-m="op"><rect class="nd" x="20" y="30" width="170" height="80" rx="11"/><text x="105" y="68" text-anchor="middle">operatör</text><text class="mu" x="105" y="85" text-anchor="middle">main</text></g>
+<g data-m="sm"><rect class="nd" x="370" y="30" width="240" height="80" rx="11"/><text x="490" y="68" text-anchor="middle">SysMode</text><text class="mu" x="490" y="85" text-anchor="middle">tablo: 9 kural</text></g>
+<g data-m="pan"><rect class="nd" x="790" y="30" width="170" height="250" rx="11"/><text x="875" y="153" text-anchor="middle">Panel</text><text class="mu" x="875" y="170" text-anchor="middle">ActiveObject</text></g>
+<g data-m="ax"><rect class="nd" x="370" y="200" width="240" height="80" rx="11"/><text x="490" y="238" text-anchor="middle">Axis</text><text class="mu" x="490" y="255" text-anchor="middle">motor, encoder, tick 2 ms</text></g>
+<g data-m="hw"><rect class="nd" x="20" y="200" width="170" height="80" rx="11"/><text x="105" y="238" text-anchor="middle">perde, motor</text><text class="mu" x="105" y="255" text-anchor="middle">burada simülasyon</text></g>
+<g data-m="cmd"><path class="pa" d="M190 70L367 70" marker-end="url(#arparts)"/><text class="mu" x="278.5" y="63" text-anchor="middle">PostEvent</text></g>
+<g data-m="act"><path class="pa" d="M445 110L445 197" marker-end="url(#arparts)"/><text class="mu" x="438" y="157.5" text-anchor="end">komutlar</text></g>
+<g data-m="ev"><path class="pa" d="M535 200L535 113" marker-end="url(#arparts)"/><text class="mu" x="542" y="160.5" text-anchor="start">IAxisEvents</text></g>
+<g data-m="tr"><path class="pa" d="M610 70L787 70" marker-end="url(#arparts)"/><text class="mu" x="698.5" y="63" text-anchor="middle">Transitions</text></g>
+<g data-m="st"><path class="pa" d="M610 240L787 240" marker-end="url(#arparts)"/><text class="mu" x="698.5" y="233" text-anchor="middle">Stops</text></g>
+<g data-m="io"><path class="pa" d="M190 240L367 240" marker-end="url(#arparts)"/><text class="mu" x="278.5" y="233" text-anchor="middle">her tick</text></g>
+    </svg></div>
+    <div class="say" aria-live="polite"></div>
+    <div class="controls" style="margin:10px 0 0"><button class="btn back">← Geri</button><button class="btn pri next">İleri →</button></div>
+  </div>
+
+
+</section>
+
+<section id="tour">
+  <div class="eyebrow">03 · KOD TURU</div>
+  <h2>Önemli yerler</h2>
+  <p class="sub">Parçalar sayfanın sonundaki programdan alınmıştır.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">Kurallar</button><button>Önce dur, sonra söyle</button><button>Eski haber</button><button>Çıkış action'ı</button><button>Çevirmen</button></div>
+    <div class="tab on">
+<pre class="hl">// Bir satır: nerede, ne olunca, hangi şartla, ne yap, nereye.
+TransitionRule{.FromMode = Parked, .FromState = CommonHealth::Healthy, .Event = MoveTo,
+               .Guard = &amp;IsReachable, .Action = &amp;KeepTarget, .ToMode = Active, .ToState = Turning},
+TransitionRule{.FromMode = Active, .FromState = Turning, .Event = Arrived,
+               .Guard = &amp;IsThisMove, .ToState = Holding},
+
+// FromState yok: Active'in hangi state'inde olursa olsun.
+TransitionRule{.FromMode = Active, .Event = CurtainBroken, .ToState = Paused},
+TransitionRule{.FromMode = Active, .FromState = Paused, .Event = Resume, .ToState = Turning},</pre></div>
+    <div class="tab">
+<pre class="hl">void Finish(StopReason reason)
+{
+    CancelTimer(ticks);                 // motor durdu
+    static_cast&lt;void&gt;(Stops.Publish(AxisStopped{.Reason = reason, .Angle = angle}));
+    switch (reason)
+    {
+    case StopReason::AtHome:
+        events.OnAtHome();
+        break;
+    case StopReason::Arrived:
+        events.OnArrived(move);
+        break;
+    case StopReason::Curtain:
+        events.OnCurtainBroken();       // karar artık SysMode'un
+        break;
+    case StopReason::Stalled:
+        events.OnStalled();
+        break;
+    }
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Giderken sayılır, gelirken bakılır: yarıda kalan hareketin "vardım"ı yenisini bitiremez.
+static rt::Status BeginTurning(Context&amp; context, const Event&amp;)
+{
+    Machine&amp; machine{context.GetUserAs&lt;Machine&gt;()};
+    return machine.Motor-&gt;MoveTo(machine.Target, ++machine.Move);
+}
+
+static bool IsThisMove(const Context&amp; context, const Event&amp; event)
+{
+    return event.Argument == context.GetUserAs&lt;Machine&gt;().Move;
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// Active'den üç yolla çıkılır: süre doldu, arıza, bir action'ın hatası. Fren üçünde de basılır,
+// çünkü kuralda değil mode'un çıkışındadır.
+ModeDescriptor{.Id = Active,
+               .Name = "Active",
+               .AllowedStates = StateSet::Of(Homing, Turning, Holding, Paused),
+               .Initial = Holding,
+               .Failsafe = Paused,
+               .OnEntry = &amp;ReleaseBrake,
+               .OnExit = &amp;Park},</pre></div>
+    <div class="tab">
+<pre class="hl">// Axis'in dili ile SysMode'un dili burada buluşur. Axis'i SysMode olmadan, tabloyu Axis olmadan denersin.
+class AxisLink final : public IAxisEvents
+{
+    virtual void OnArrived(std::uint32_t move) override { Send(target-&gt;PostEvent(Turntable::Arrived, move)); }
+    virtual void OnCurtainBroken() override { Send(target-&gt;PostEvent(Turntable::CurtainBroken)); }
+    virtual void OnStalled() override { Send(target-&gt;ReportFault(Turntable::DriveStalled)); }
+    …
+};</pre></div>
+  </div>
+
+</section>
+
+<section id="notes">
+  <div class="eyebrow">04 · TASARIM NOTLARI</div>
+  <h2>Neden böyle yazıldı?</h2>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden güvenlik duruşu tabloda değil?</h3><div class="why"><p>SysMode'un mailbox'ında o an başka bir iş olabilir. Zamanı önemli olan tepki, tehlikeyi gören component'te ve aynı tick'te verilir; SysMode yalnızca <i>bundan sonra ne olacağına</i> karar verir. Gerçek bir makinede bir adım daha gidilir: perde motorun gücünü ayrıca donanımla keser, yazılım yalnızca haber alır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden Resume ayrı bir komut?</h3><div class="why"><p>El çekilince kendiliğinden devam eden bir makine, elini ikinci kez uzatanı yakalar. Tabloda "perde açıldı" diye bir event bile yoktur; unutulacak bir <code>if</code> de yoktur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden MoveTo'nun iki kuralı var?</h3><div class="why"><p>Biri park hâlinden, biri tutarken. <code>Turning</code> sırasında gelen <code>MoveTo</code>'nun kuralı yoktur: sonuç <code>NoRule</code>'dur ve tabla yoluna devam eder. Yolda hedef değiştirmek istersen tek satır eklersin.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden açı tamsayı?</h3><div class="why"><p><code>905</code>, 90,5 derecedir. Bir event'in <code>Argument</code>'ı 64 bitlik bir sayıdır; onda bir derece oraya kayıpsız sığar. Eşitlik de (<code>angle == target</code>) güvenle sorulur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden Axis bir arayüzle konuşuyor?</h3><div class="why"><p><code>IAxisEvents</code> dört fonksiyondur. Axis'in testi onu kendi yazar ve SysMode'a hiç ihtiyaç duymaz. Motor değişince tablo, kural değişince Axis yerinde kalır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden panel ilk başlıyor?</h3><div class="why"><p><code>System</code> component'leri eklenme sırasıyla başlatır, ters sırayla durdurur. Dinleyen ilk başlar ve son durur: ilk ve son satır da ekranda olur.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span><b>Bu bir güvenlik sistemi değildir.</b> İnsan güvenliği sertifikalı donanıma bırakılır (güvenlik rölesi, acil stop zinciri). Buradaki kod makinenin düzgün davranması içindir.</span></div>
+
+</section>
+
+<section id="try">
+  <div class="eyebrow">05 · DENE</div>
+  <h2>Değiştir ve gözle</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Bir kural sil</h3><p class="sub" style="margin:0"><code>Arrived</code> satırını kaldır: derlenir, ama tabla <code>Turning</code>'de kalır ve çıktıda <code>NoRule</code> görürsün. Event adları ve sonuçları zaten yazıldığı için aramak zorunda kalmazsın.</p></div></div>
+    <div class="step"><div><h3>Tabloyu boz</h3><p class="sub" style="margin:0"><code>Paused</code>'u <code>AllowedStates</code>'ten çıkar: <code>static_assert(Validate(…))</code> derlemeyi durdurur.</p></div></div>
+    <div class="step"><div><h3>Yolda hedef değiştir</h3><p class="sub" style="margin:0"><code>Turning</code> için bir <code>MoveTo</code> kuralı ekle. <code>ToState = Turning</code> giriş action'ını yeniden çalıştırır, hareket numarası artar.</p></div></div>
+    <div class="step"><div><h3>Arızayı küçült</h3><p class="sub" style="margin:0"><code>DriveStalled</code>'ı <code>FaultSeverity::Minor</code> yap: <code>HealthFailed</code> gelmez, tabla sıkıştığı yerde <code>Turning</code>'de bekler. Bir arızanın ağırlığı davranışı değiştirir.</p></div></div>
+    <div class="step"><div><h3>Gücü kes</h3><p class="sub" style="margin:0">Bir <code>StateKeeper</code> ekle: kilitli arıza, program yeniden başlayınca da kilitli kalır. Nasıl yapılacağı <a href="SysMode.html">SysMode</a> sayfasındadır.</p></div></div>
+  </div>
+
+</section>
+
+<section id="example">
+  <div class="eyebrow">06 · PROGRAM</div>
+  <h2>Hepsi bir arada</h2>
+  <p class="sub">Her <code>ctest</code> bu programı çalıştırır, kodu ve çıktısını bu sayfayla karşılaştırır.</p>
+  <div class="codehead"><span>AppTurntableExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Döner tabla: bir parçayı istenen açıya çeviren, mode'ları SysMode tablosunda duran bir makine.
+//
+//   Axis      motoru ve encoder'ı sürer (burada bir simülasyon); tehlikeyi görünce önce kendisi durur, sonra haber
+//   verir SysMode   neye izin var, sırada ne var: tablodaki kurallar Panel     her adımı yazar main      operatörün
+//   yerinde komut verir
+//
+// Axis SysMode'u, SysMode Axis'in içini tanımaz: aralarında IAxisEvents ve üç komut vardır.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/container/StaticVector.hpp&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/System.hpp&gt;
+#include &lt;rt/core/Topic.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/sysmode/CommonHealth.h&gt;
+#include &lt;rt/ext/sysmode/CommonMode.h&gt;
+#include &lt;rt/ext/sysmode/JoinRows.hpp&gt;
+#include &lt;rt/ext/sysmode/SysMode.h&gt;
+#include &lt;rt/ext/sysmode/Validate.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::sysmode;
+
+// Açılar onda bir derece cinsinden tamsayıdır: 905 = 90,5°. Böylece simülasyon her makinede aynı sonucu verir.
+struct Limits
+{
+    static constexpr int TenthsPerDegree{10};
+    static constexpr int MaxAngle{1700};
+    static constexpr int StepPerTick{15};
+    static constexpr int StallTicks{10}; // bu kadar tick kıpırdamadıysa sıkışmıştır
+    static constexpr int TicksPerSample{5};
+    static constexpr rt::Duration Tick{2_ms};
+    static constexpr rt::Duration HoldTime{500_ms}; // gerçekte dakikalar
+    static constexpr rt::Duration Patience{5_s};
+};
+
+struct Scene // simüle edilen dünya: nerede ne olacağı bellidir
+{
+    static constexpr int FirstAngle{-300};
+    static constexpr int CurtainAngle{600}; // ikinci harekette bir el burada perdeye girer
+    static constexpr int JamAngle{300};     // dördüncü harekette tabla burada sıkışır
+    static constexpr int CurtainMove{2};
+    static constexpr int JamMove{4};
+};
+
+// ---- Axis ----
+enum class StopReason : std::uint8_t
+{
+    AtHome,
+    Arrived,
+    Curtain,
+    Stalled,
+};
+
+struct AxisStopped
+{
+    StopReason Reason{StopReason::AtHome};
+    int Angle{0};
+};
+
+class IAxisEvents // Axis'in dışarıya söyledikleri; onun thread'inde çağrılır
+{
+public:
+    virtual ~IAxisEvents() = default;
+    virtual void OnAtHome() = 0;
+    virtual void OnArrived(std::uint32_t move) = 0;
+    virtual void OnCurtainBroken() = 0;
+    virtual void OnStalled() = 0;
+};
+
+struct HomeCommand
+{
+};
+struct MoveCommand
+{
+    int Target{0};
+    std::uint32_t Move{0};
+};
+struct StopCommand
+{
+};
+struct MotorTick
+{
+};
+
+class Axis final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;HomeCommand, MoveCommand, StopCommand, MotorTick&gt;&gt;
+{
+public:
+    explicit Axis(IAxisEvents&amp; listener) :
+        events(listener)
+    { }
+
+    rt::Status Home() { return Post(HomeCommand{}); }
+    rt::Status MoveTo(int angleToReach, std::uint32_t moveNumber)
+    {
+        return Post(MoveCommand{.Target = angleToReach, .Move = moveNumber});
+    }
+    rt::Status StopMotor() { return Post(StopCommand{}); }
+
+    rt::core::Topic&lt;AxisStopped, 1&gt; Stops; // NOLINT(*-non-private-member-variables-in-classes)
+
+    using Track = rt::StaticVector&lt;int, 128&gt;;
+    [[nodiscard]] const Track&amp; GetTrack() const { return track; } // thread bittikten sonra
+
+private:
+    virtual void OnMessage(const HomeCommand&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        isHoming = true;
+        StartMotor(0);
+    }
+
+    virtual void OnMessage(const MoveCommand&amp; message) override
+    {
+        isHoming = false;
+        move = message.Move;
+        StartMotor(message.Target);
+    }
+
+    virtual void OnMessage(const StopCommand&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        CancelTimer(ticks);
+    }
+
+    virtual void OnMessage(const MotorTick&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        const int before{angle};
+        if (!(move == Scene::JamMove &amp;&amp; angle == Scene::JamAngle)) // sıkışmadıysa bir adım
+        {
+            angle += std::clamp(target - angle, -Limits::StepPerTick, Limits::StepPerTick);
+        }
+        if (++tickCount % Limits::TicksPerSample == 0)
+        {
+            static_cast&lt;void&gt;(track.PushBack(angle)); // dolarsa çizim erken biter; kontrol etkilenmez
+        }
+        stillTicks = angle == before ? stillTicks + 1 : 0;
+
+        if (move == Scene::CurtainMove &amp;&amp; angle == Scene::CurtainAngle &amp;&amp; !wasCurtainBroken)
+        {
+            wasCurtainBroken = true;
+            Finish(StopReason::Curtain);
+        }
+        else if (angle == target)
+        {
+            Finish(isHoming ? StopReason::AtHome : StopReason::Arrived);
+        }
+        else if (stillTicks &gt;= Limits::StallTicks)
+        {
+            Finish(StopReason::Stalled);
+        }
+        // yoksa hareket sürüyor
+    }
+
+    void StartMotor(int newTarget)
+    {
+        target = newTarget;
+        stillTicks = 0;
+        CancelTimer(ticks);
+        ticks = StartPeriodicTimer(Limits::Tick, MotorTick{});
+        RT_ASSERT(ticks.IsValid()); // TimerCapacity 1: yer hep vardır
+    }
+
+    // Önce motor durur, sonra haber gider: tehlikede SysMode'un cevabı beklenmez.
+    void Finish(StopReason reason)
+    {
+        CancelTimer(ticks);
+        static_cast&lt;void&gt;(Stops.Publish(AxisStopped{.Reason = reason, .Angle = angle}));
+        switch (reason)
+        {
+        case StopReason::AtHome:
+            events.OnAtHome();
+            break;
+        case StopReason::Arrived:
+            events.OnArrived(move);
+            break;
+        case StopReason::Curtain:
+            events.OnCurtainBroken();
+            break;
+        case StopReason::Stalled:
+            events.OnStalled();
+            break;
+        }
+    }
+
+    IAxisEvents&amp; events;
+    rt::core::TimerHandle ticks;
+    Track track;
+    std::uint32_t move{0};
+    int angle{Scene::FirstAngle};
+    int target{0};
+    int tickCount{0};
+    int stillTicks{0};
+    bool isHoming{false};
+    bool wasCurtainBroken{false};
+};
+
+// ---- Makinenin tablosu: mode'lar, state'ler, kurallar ----
+struct Turntable
+{
+    struct Machine // guard ve action'ların gördüğü; yalnızca SysMode'un thread'i dokunur
+    {
+        Axis* Motor{nullptr};
+        int Target{0};
+        std::uint32_t Move{0};
+        bool IsHomed{false};
+        bool IsBrakeOn{true};
+    };
+
+    static constexpr ModeId Parked{CommonMode::Standby};
+    static constexpr ModeId Active{CommonMode::FirstProjectMode};
+
+    static constexpr StateId Homing{CommonHealth::FirstProjectState};
+    static constexpr StateId Turning{CommonHealth::FirstProjectState + 1};
+    static constexpr StateId Holding{CommonHealth::FirstProjectState + 2};
+    static constexpr StateId Paused{CommonHealth::FirstProjectState + 3};
+
+    static constexpr EventId Home{0};
+    static constexpr EventId MoveTo{1}; // Argument: açı (EncodeAngle)
+    static constexpr EventId Resume{2};
+    static constexpr EventId AtHome{3};
+    static constexpr EventId Arrived{4}; // Argument: kaçıncı hareket
+    static constexpr EventId CurtainBroken{5};
+    static constexpr EventId HoldOver{6};
+
+    static constexpr FaultId DriveStalled{0};
+    static constexpr TimerId HoldTimer{0};
+
+    static constexpr std::uint64_t EncodeAngle(int angle) { return static_cast&lt;std::uint64_t&gt;(std::int64_t{angle}); }
+    static constexpr int DecodeAngle(std::uint64_t argument)
+    {
+        return static_cast&lt;int&gt;(static_cast&lt;std::int64_t&gt;(argument));
+    }
+
+    // ---- Guard'lar: yalnızca bakar ----
+    static bool IsHealthy(const Context&amp; context, const Event&amp; /*event*/)
+    {
+        return context.GetStatus().State != CommonHealth::Failed;
+    }
+    static bool IsReachable(const Context&amp; context, const Event&amp; event)
+    {
+        const int angle{DecodeAngle(event.Argument)};
+        return context.GetUserAs&lt;Machine&gt;().IsHomed &amp;&amp; angle &gt;= -Limits::MaxAngle &amp;&amp; angle &lt;= Limits::MaxAngle;
+    }
+    static bool IsThisMove(const Context&amp; context, const Event&amp; event)
+    {
+        return event.Argument == context.GetUserAs&lt;Machine&gt;().Move;
+    }
+
+    // ---- Action'lar: komut verir ve döner, beklemez ----
+    static rt::Status KeepTarget(Context&amp; context, const Event&amp; event)
+    {
+        context.GetUserAs&lt;Machine&gt;().Target = DecodeAngle(event.Argument);
+        return rt::Ok();
+    }
+    static rt::Status KeepHome(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.GetUserAs&lt;Machine&gt;().IsHomed = true;
+        return rt::Ok();
+    }
+    static rt::Status BeginHoming(Context&amp; context, const Event&amp; /*event*/)
+    {
+        return context.GetUserAs&lt;Machine&gt;().Motor-&gt;Home();
+    }
+    static rt::Status BeginTurning(Context&amp; context, const Event&amp; /*event*/)
+    {
+        Machine&amp; machine{context.GetUserAs&lt;Machine&gt;()};
+        return machine.Motor-&gt;MoveTo(machine.Target, ++machine.Move);
+    }
+    static rt::Status BeginHolding(Context&amp; context, const Event&amp; /*event*/)
+    {
+        return context.StartTimer(HoldTimer, Limits::HoldTime, HoldOver);
+    }
+    static rt::Status EndHolding(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.CancelTimer(HoldTimer);
+        return rt::Ok();
+    }
+    static rt::Status StopMotor(Context&amp; context, const Event&amp; /*event*/)
+    {
+        return context.GetUserAs&lt;Machine&gt;().Motor-&gt;StopMotor();
+    }
+    static rt::Status ReleaseBrake(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.GetUserAs&lt;Machine&gt;().IsBrakeOn = false;
+        return rt::Ok();
+    }
+    static rt::Status Park(Context&amp; context, const Event&amp; /*event*/) // Active'den nasıl çıkılırsa çıkılsın
+    {
+        Machine&amp; machine{context.GetUserAs&lt;Machine&gt;()};
+        machine.IsBrakeOn = true;
+        return machine.Motor-&gt;StopMotor();
+    }
+    static rt::Status ForgetHome(Context&amp; context,
+                                 const Event&amp; event) // sıkışan tabla kaymış olabilir: konuma artık güvenilmez
+    {
+        context.GetUserAs&lt;Machine&gt;().IsHomed = false;
+        return StopMotor(context, event);
+    }
+
+    static constexpr std::array Modes{
+        ModeDescriptor{.Id = Parked,
+                       .Name = "Parked",
+                       .AllowedStates = CommonHealth::AllStates,
+                       .Initial = CommonHealth::Healthy,
+                       .Failsafe = CommonHealth::Failed},
+        ModeDescriptor{.Id = Active,
+                       .Name = "Active",
+                       .AllowedStates = StateSet::Of(Homing, Turning, Holding, Paused),
+                       .Initial = Holding,
+                       .Failsafe = Paused,
+                       .OnEntry = &amp;ReleaseBrake,
+                       .OnExit = &amp;Park},
+    };
+    static constexpr std::array OwnStates{
+        StateDescriptor{.Id = Homing, .Name = "Homing", .OnEntry = &amp;BeginHoming},
+        StateDescriptor{.Id = Turning, .Name = "Turning", .OnEntry = &amp;BeginTurning},
+        StateDescriptor{.Id = Holding, .Name = "Holding", .OnEntry = &amp;BeginHolding, .OnExit = &amp;EndHolding},
+        StateDescriptor{.Id = Paused, .Name = "Paused", .OnEntry = &amp;StopMotor},
+    };
+    static constexpr std::array OwnEvents{
+        EventDescriptor{.Id = Home, .Name = "Home"},
+        EventDescriptor{.Id = MoveTo, .Name = "MoveTo"},
+        EventDescriptor{.Id = Resume, .Name = "Resume"},
+        EventDescriptor{.Id = AtHome, .Name = "AtHome"},
+        EventDescriptor{.Id = Arrived, .Name = "Arrived"},
+        EventDescriptor{.Id = CurtainBroken, .Name = "CurtainBroken", .Level = EventLevel::Urgent},
+        EventDescriptor{.Id = HoldOver, .Name = "HoldOver"},
+    };
+    static constexpr std::array Faults{
+        FaultDescriptor{.Id = DriveStalled, .Name = "DriveStalled", .Severity = FaultSeverity::Critical},
+    };
+
+    // clang-format off
+    static constexpr std::array OwnRules{
+        TransitionRule{.FromMode = Parked, .Event = Home, .Guard = &amp;IsHealthy, .ToMode = Active, .ToState = Homing},
+        TransitionRule{.FromMode = Active, .FromState = Homing, .Event = AtHome, .Action = &amp;KeepHome, .ToState = Holding},
+
+        TransitionRule{.FromMode = Parked, .FromState = CommonHealth::Healthy, .Event = MoveTo, .Guard = &amp;IsReachable, .Action = &amp;KeepTarget, .ToMode = Active, .ToState = Turning},
+        TransitionRule{.FromMode = Active, .FromState = Holding, .Event = MoveTo, .Guard = &amp;IsReachable, .Action = &amp;KeepTarget, .ToState = Turning},
+        TransitionRule{.FromMode = Active, .FromState = Turning, .Event = Arrived, .Guard = &amp;IsThisMove, .ToState = Holding},
+
+        // Perde açılınca kendiliğinden devam etmez: operatör Resume der, hedef aynıdır.
+        TransitionRule{.FromMode = Active, .Event = CurtainBroken, .ToState = Paused},
+        TransitionRule{.FromMode = Active, .FromState = Paused, .Event = Resume, .ToState = Turning},
+
+        TransitionRule{.FromMode = Active, .FromState = Holding, .Event = HoldOver, .ToMode = Parked, .Policy = StatePolicy::FromHealth},
+        TransitionRule{.FromMode = Active, .Event = CommonHealth::HealthFailed, .Action = &amp;ForgetHome, .ToMode = Parked, .Policy = StatePolicy::FromHealth},
+    };
+    // clang-format on
+
+    static constexpr std::array States{JoinRows(CommonHealth::States, OwnStates)};
+    static constexpr std::array Events{JoinRows(CommonHealth::Events, OwnEvents)};
+    static constexpr std::array Rules{JoinRows(CommonHealth::Rules, OwnRules)};
+
+    static constexpr SystemDefinition Definition{
+        .Modes = Modes,
+        .States = States,
+        .Events = Events,
+        .Rules = Rules,
+        .Faults = Faults,
+        .InitialMode = Parked,
+        .HealthStates = CommonHealth::StateMap,
+        .HealthEvents = CommonHealth::EventMap,
+        .TimerCount = 1,
+    };
+};
+
+static_assert(Validate(Turntable::Definition).IsOk());
+
+// Axis'in söylediklerini SysMode'un event'lerine çevirir.
+class AxisLink final : public IAxisEvents
+{
+public:
+    void Connect(SysMode&amp; newTarget) { target = &amp;newTarget; } // Start()'tan önce
+
+    virtual void OnAtHome() override { Send(target-&gt;PostEvent(Turntable::AtHome)); }
+    virtual void OnArrived(std::uint32_t move) override { Send(target-&gt;PostEvent(Turntable::Arrived, move)); }
+    virtual void OnCurtainBroken() override { Send(target-&gt;PostEvent(Turntable::CurtainBroken)); }
+    virtual void OnStalled() override { Send(target-&gt;ReportFault(Turntable::DriveStalled)); }
+
+private:
+    static void Send(rt::Status queued)
+    {
+        RT_ASSERT(queued.IsOk());
+    } // mailbox bu kadar az event'e yetmiyorsa boyu yanlıştır
+
+    SysMode* target{nullptr};
+};
+
+// ---- Panel ----
+class Panel final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;TransitionRecord, AxisStopped&gt;&gt;
+{
+public:
+    // Yalnızca senaryo için: main, panel bu event'i yazana kadar bekler.
+    bool WaitFor(EventId event)
+    {
+        while (written.TryTakeFor(Limits::Patience)) // biter: event gelince ya da 5 s hiçbir şey olmayınca
+        {
+            if (events[nextToRead++ % events.size()] == event)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    [[nodiscard]] virtual rt::Status OnInit() override { return written.StartUp(0, EventCapacity); }
+
+    virtual void OnMessage(const AxisStopped&amp; message) override
+    {
+        constexpr std::array Names{"home anahtarı", "hedef", "ışık perdesi", "sıkıştı"};
+        std::printf("  [axis]  %6.1f derecede durdu: %s\n",
+                    static_cast&lt;double&gt;(message.Angle) / Limits::TenthsPerDegree,
+                    Names.at(static_cast&lt;std::size_t&gt;(message.Reason)));
+    }
+
+    virtual void OnMessage(const TransitionRecord&amp; record) override
+    {
+        const EventDescriptor* const event = FindEvent(Turntable::Definition, record.Event);
+        std::printf("  [mode]  %-15s %-13s -&gt; %s/%s\n", event != nullptr ? event-&gt;Name.data() : "-",
+                    GetOutcomeName(record.Outcome).data(), FindMode(Turntable::Definition, record.To.Mode)-&gt;Name.data(),
+                    FindState(Turntable::Definition, record.To.State)-&gt;Name.data());
+        events[nextToWrite++ % events.size()] = record.Event;
+        written.Give();
+    }
+
+    static constexpr std::uint32_t EventCapacity{64};
+
+    rt::os::Semaphore written;
+    std::array&lt;EventId, EventCapacity&gt; events{}; // semaphore ile el değiştirir
+    std::size_t nextToWrite{0};
+    std::size_t nextToRead{0};
+};
+
+// Nesneler büyüktür ve program boyunca yaşar: stack'te durmazlar.
+AxisLink axisLink;
+Axis axis{axisLink};
+Turntable::Machine machine{.Motor = &amp;axis};
+SysMode sysMode{Turntable::Definition, {.User = &amp;machine}};
+Panel panel;
+rt::core::Logger logger; // SysMode log'a da yazar; burada adapter yok
+rt::core::MessagePool pool;
+constexpr std::size_t ComponentCount{3};
+rt::core::System&lt;ComponentCount&gt; components;
+
+// Operatörün bir komutu: gönder ve ondan beklenen son event'i bekle.
+rt::Status Command(const char* text, EventId event, EventId last, std::uint64_t argument = 0)
+{
+    std::printf("operatör: %s\n", text);
+    std::fflush(stdout);
+    RT_TRY(sysMode.PostEvent(event, argument));
+    return panel.WaitFor(last) ? rt::Ok() : rt::Status{rt::ErrKind::Timeout};
+}
+
+rt::Status PlayScenario()
+{
+    using T = Turntable;
+    constexpr int QuarterTurn{900};
+    RT_TRY(Command("90 dereceye dön", T::MoveTo, T::MoveTo,
+                   T::EncodeAngle(QuarterTurn))); // konum bilinmiyor: guard reddeder
+    RT_TRY(Command("sıfır noktasını bul", T::Home, T::AtHome));
+    RT_TRY(Command("90 dereceye dön", T::MoveTo, T::Arrived, T::EncodeAngle(QuarterTurn))); // 1. hareket
+    RT_TRY(Command("200 dereceye dön", T::MoveTo, T::MoveTo, T::EncodeAngle(2000)));        // sınırın dışında
+    RT_TRY(Command("-45 dereceye dön", T::MoveTo, T::CurtainBroken, T::EncodeAngle(-450))); // 2. hareket: yarıda kalır
+    RT_TRY(Command("devam et", T::Resume, T::Arrived));                                     // 3. hareket: aynı hedef
+    std::printf("(kimse komut vermez)\n");
+    std::fflush(stdout);
+    if (!panel.WaitFor(T::HoldOver)) // 500 ms sonra
+    {
+        return rt::ErrKind::Timeout;
+    }
+    RT_TRY(Command("90 dereceye dön", T::MoveTo, CommonHealth::HealthFailed,
+                   T::EncodeAngle(QuarterTurn)));             // 4. hareket: sıkışır
+    RT_TRY(Command("sıfır noktasını bul", T::Home, T::Home)); // arızalıyken olmaz
+    std::printf("servis: engel kaldırıldı, arıza sıfırlandı\n");
+    std::fflush(stdout);
+    RT_TRY(sysMode.ReportFaultCleared(T::DriveStalled));
+    RT_TRY(sysMode.ResetFault(T::DriveStalled));
+    if (!panel.WaitFor(CommonHealth::HealthRecovered))
+    {
+        return rt::ErrKind::Timeout;
+    }
+    return Command("90 dereceye dön", T::MoveTo, T::MoveTo,
+                   T::EncodeAngle(QuarterTurn)); // önce yeniden sıfır noktası gerekir
+}
+
+rt::Status RunTurntable()
+{
+    RT_TRY(logger.StartUp(rt::core::LoggerSettings{}));
+    RT_TRY(pool.StartUp({128, 0, 0, 0}));
+    const auto makeSettings = [](const char* name, std::size_t timerCapacity) {
+        return rt::core::ActiveObjectSettings{.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+                                              .MailboxCapacity = 32,
+                                              .UrgentMailboxCapacity = 4,
+                                              .TimerCapacity = timerCapacity,
+                                              .PendingRequestCapacity = 0};
+    };
+    components.Add(panel, makeSettings("panel", 0)); // ilk başlar, son durur: her şeyi görür
+    components.Add(axis, makeSettings("axis", 2));   // motoru süren: gerçekte RealTime(20)
+    components.Add(sysMode, makeSettings("sysmode", SysMode::GetTimerCapacity(Turntable::Definition)));
+    axisLink.Connect(sysMode);
+    RT_TRY(components.StartUp(pool));
+    axis.Stops.StartUp(pool);
+    axis.Stops.Subscribe(panel);
+    sysMode.Transitions.Subscribe(panel);
+    RT_TRY(components.Start());
+    const rt::Status played{PlayScenario()};
+    components.Stop();
+    return played;
+}
+
+int main()
+{
+    if (const rt::Status status{RunTurntable()}; status.HasFailed())
+    {
+        std::printf("hata: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    std::printf("fren: %s\nizlenen yol (derece):", machine.IsBrakeOn ? "basılı" : "BOŞTA");
+    for (const int angle : axis.GetTrack())
+    {
+        std::printf(" %d", angle / Limits::TenthsPerDegree);
+    }
+    std::printf("\n");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>çıktı</span><span>AppTurntableExample</span></div>
+<pre>operatör: 90 dereceye dön
+  [mode]  -               Applied       -&gt; Parked/Healthy
+  [mode]  MoveTo          Rejected      -&gt; Parked/Healthy
+operatör: sıfır noktasını bul
+  [mode]  Home            Applied       -&gt; Active/Homing
+  [axis]     0.0 derecede durdu: home anahtarı
+  [mode]  AtHome          Applied       -&gt; Active/Holding
+operatör: 90 dereceye dön
+  [mode]  MoveTo          Applied       -&gt; Active/Turning
+  [axis]    90.0 derecede durdu: hedef
+  [mode]  Arrived         Applied       -&gt; Active/Holding
+operatör: 200 dereceye dön
+  [mode]  MoveTo          Rejected      -&gt; Active/Holding
+operatör: -45 dereceye dön
+  [mode]  MoveTo          Applied       -&gt; Active/Turning
+  [axis]    60.0 derecede durdu: ışık perdesi
+  [mode]  CurtainBroken   Applied       -&gt; Active/Paused
+operatör: devam et
+  [mode]  Resume          Applied       -&gt; Active/Turning
+  [axis]   -45.0 derecede durdu: hedef
+  [mode]  Arrived         Applied       -&gt; Active/Holding
+(kimse komut vermez)
+  [mode]  HoldOver        Applied       -&gt; Parked/Healthy
+operatör: 90 dereceye dön
+  [mode]  MoveTo          Applied       -&gt; Active/Turning
+  [axis]    30.0 derecede durdu: sıkıştı
+  [mode]  -               HealthChanged -&gt; Active/Turning
+  [mode]  HealthFailed    Applied       -&gt; Parked/Failed
+operatör: sıfır noktasını bul
+  [mode]  Home            Rejected      -&gt; Parked/Failed
+servis: engel kaldırıldı, arıza sıfırlandı
+  [mode]  -               HealthChanged -&gt; Parked/Failed
+  [mode]  HealthRecovered Applied       -&gt; Parked/Healthy
+operatör: 90 dereceye dön
+  [mode]  MoveTo          Rejected      -&gt; Parked/Healthy
+fren: basılı
+izlenen yol (derece): -22 -15 -7 0 7 15 22 30 37 45 52 60 67 75 82 90 82 75 67 60 52 45 37 30 22 15 7 0 -7 -15 -22 -30 -37 -45 -37 -30 -22 -15 -7 0 7 15 22 30 30 30</pre>
+
+</section>
+</main>
+<footer>RtFramework · SysMode · Döner tabla · kod: <code>Src/RtExt/examples/AppTurntableExample.cpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+function startMap(id, flows) {
+  var box = document.getElementById(id), flow = 0, step = 0;
+  box.querySelector(".flows").innerHTML = flows.map(function (f, i) { return '<button class="btn sm" data-f="' + i + '">' + f[0] + "</button>"; }).join("");
+  function show() {
+    var s = flows[flow][1][step], on = s[0].split(" ");
+    box.querySelectorAll("[data-m]").forEach(function (e) { e.classList.toggle("on", on.indexOf(e.dataset.m) >= 0); });
+    box.querySelectorAll("[data-f]").forEach(function (e) { e.classList.toggle("on", +e.dataset.f === flow); });
+    box.querySelector(".say").innerHTML = "<b>" + (step + 1) + "/" + flows[flow][1].length + "</b> " + s[1];
+    box.querySelector(".back").disabled = step === 0; box.querySelector(".next").disabled = step === flows[flow][1].length - 1;
+  }
+  box.querySelectorAll("[data-f]").forEach(function (e) { e.onclick = function () { flow = +e.dataset.f; step = 0; show(); }; });
+  box.querySelector(".back").onclick = function () { step -= 1; show(); };
+  box.querySelector(".next").onclick = function () { step += 1; show(); };
+  show();
+}
+function startPlot(id, P) {
+  var box = document.getElementById(id), svg = box.querySelector("svg"), cur = box.querySelector(".cur"), out = box.querySelector(".read");
+  function at(n) {
+    n = Math.max(0, Math.min(P.n - 1, n));
+    var x = P.l + (P.r - P.l) * n / (P.n - 1);
+    cur.setAttribute("x1", x); cur.setAttribute("x2", x); cur.style.visibility = "visible";
+    var b = P.bands.filter(function (q) { return n * P.dx >= q[0] && n * P.dx < q[1] && q[2]; }).map(function (q) { return q[2]; });
+    out.textContent = P.xn + " " + +(P.x0 + n * P.dx).toFixed(3) + P.xu + " · " + P.s.map(function (s) { return s[0] + " " + (s[1][n] == null ? "–" : s[1][n] + P.yu); }).join(" · ") + (b.length ? " · " + b.join(", ") : "");
+  }
+  function move(e) { var r = svg.getBoundingClientRect(), x = (e.clientX - r.left) * P.w / r.width; at(Math.round((x - P.l) / (P.r - P.l) * (P.n - 1))); }
+  svg.addEventListener("pointermove", move); svg.addEventListener("pointerdown", move); at(P.start);
+}
+startPlot("move", {"w": 940, "l": 64, "r": 926, "n": 46, "x0": 10.0, "dx": 10.0, "xn": "motorun çalıştığı süre", "xu": " ms", "yu": "°", "s": [["açı", [-22, -15, -7, 0, 7, 15, 22, 30, 37, 45, 52, 60, 67, 75, 82, 90, 82, 75, 67, 60, 52, 45, 37, 30, 22, 15, 7, 0, -7, -15, -22, -30, -37, -45, -37, -30, -22, -15, -7, 0, 7, 15, 22, 30, 30, 30]]], "bands": [[0.0, 30.0, "sıfırı bul"], [30.0, 150.0, "1: 90°'ye"], [150.0, 190.0, "2: perdeye kadar"], [190.0, 330.0, "3: -45°'ye"], [330.0, 450.0, "4: 90°'ye, sıkıştı"]], "start": 23});
+startMap("parts", [["Bir hareket", [["op cmd sm", "<code>PostEvent(MoveTo, açı)</code>: queue'ya konur ve hemen döner."], ["sm", "Kural bulunur, guard bakar: sıfır noktası biliniyor mu, açı sınırda mı? Evet ise <code>KeepTarget</code> hedefi saklar."], ["sm act ax", "<code>Turning</code> state'ine girerken <code>BeginTurning</code> çalışır: <code>Axis::MoveTo()</code> da yalnızca bir message'dır. SysMode beklemez, yeni event'lere açıktır."], ["ax io hw", "Axis her 2 ms'de bir adım atar."], ["ax ev sm st pan", "Hedefte motor durur; <code>Arrived</code> hareketin numarasıyla gönderilir. Numara eskiyse <code>IsThisMove</code> guard'ı onu yok sayar."], ["sm tr pan", "<code>Holding</code>: bekleme timer'ı başlar. Panel geçişi yazar."]]], ["Işık perdesi", [["hw io ax", "El perdeye girer. Axis bunu bir sonraki tick'te, en çok 2 ms sonra görür."], ["ax", "<b>Önce motor durur.</b> Kimseye sorulmaz, kimse beklenmez."], ["ax ev sm", "Sonra <code>CurtainBroken</code> acil seviyede gönderilir; bekleyen normal message'ların önüne geçer."], ["sm act ax tr pan", "<code>Paused</code>. Girişteki <code>StopMotor</code> ikinci bir emniyettir: motor zaten duruyordur."]]], ["Sıkışma", [["hw io ax", "On tick boyunca encoder kıpırdamaz."], ["ax ev sm", "Motor durur, <code>ReportFault(DriveStalled)</code>. Axis bir mode istemez; yalnızca gördüğünü söyler."], ["sm", "Critical arıza health'i <code>Failed</code> yapar; motor kendi <code>HealthFailed</code> event'ini üretir ve kuralı çalıştırır: <code>ForgetHome</code>, sonra <code>Parked</code>."], ["sm act ax tr pan", "Active'den çıkış action'ı <code>Park</code> her zaman çalışır: fren basılır, motor durur. Hangi yoldan çıkıldığı önemli değildir."]]]]);
+</script>
+</body>
+</html>

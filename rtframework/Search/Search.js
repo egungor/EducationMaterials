@@ -7,8 +7,9 @@
 (function () {
   "use strict";
   var FOLDER = document.currentScript.src.replace(/[^/]*$/, "");
-  var VERSION = "1c78a20512";
-  var SOURCE = "0.1.0 · 993096f"; // the framework's version and commit these pages were made from
+  var VERSION = "f57db4f0c6";
+  var KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? "\u2318K" : "Ctrl K";
+  var SOURCE = "0.1.0 · ec4bb6f"; // the framework's version and commit these pages were made from
   var language = document.documentElement.lang === "en" ? "en" : "tr";
   var ROOT = FOLDER + "../" + (language === "en" ? "en/" : "");
   var PAGE_SIZE = 40;
@@ -183,7 +184,7 @@
     dialog.className = "rtsearch"; dialog.setAttribute("aria-label", WORDS.wide);
     dialog.innerHTML = '<div class="se-head">' + GLASS + '<input type="text" role="combobox" aria-expanded="true" aria-controls="se-list" autocomplete="off" spellcheck="false" enterkeyhint="go">' +
       '<button type="button" class="se-close">Esc</button></div><div class="se-kinds"></div><div class="se-note" hidden></div><ul class="se-list" id="se-list" role="listbox"></ul>' +
-      '<div class="se-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> ' + WORDS.move + "</span><span><kbd>Enter</kbd> " + WORDS.open + "</span><span><kbd>Ctrl</kbd> <kbd>K</kbd></span></div>";
+      '<div class="se-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> ' + WORDS.move + "</span><span><kbd>Enter</kbd> " + WORDS.open + "</span><span><kbd>" + KEY + "</kbd></span></div>";
     input = dialog.querySelector("input"); list = dialog.querySelector(".se-list"); note = dialog.querySelector(".se-note"); kindBar = dialog.querySelector(".se-kinds");
     input.placeholder = WORDS.placeholder; input.setAttribute("aria-label", WORDS.wide); list.setAttribute("aria-label", WORDS.wide);
     dialog.querySelector(".se-close").setAttribute("aria-label", WORDS.close);
@@ -251,7 +252,7 @@
     document.head.appendChild(style);
     var bar = document.querySelector("nav .barbtns"), brand = document.querySelector(".rail .brand"), phone = document.querySelector(".bar .lang");
     if (bar) { bar.insertBefore(makeButton("themebtn langbtn", GLASS + "<span> " + WORDS.button + "</span>"), bar.firstChild); }
-    if (brand) { brand.parentNode.insertBefore(makeButton("", GLASS + "<span>" + WORDS.wide + "</span><kbd>Ctrl K</kbd>"), brand.nextSibling); }
+    if (brand) { brand.parentNode.insertBefore(makeButton("", GLASS + "<span>" + WORDS.wide + "</span><kbd>" + KEY + "</kbd>"), brand.nextSibling); }
     if (phone) { phone.parentNode.insertBefore(makeButton("icon", GLASS), phone); }
   }
   document.addEventListener("keydown", function (event) {
