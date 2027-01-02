@@ -96,6 +96,7 @@ window.RtIliski = {
   Ping: { baslik: "rt/os/Ping.h", kullanir: ["Duration", "Ipv4Address", "MonotonicClock"] },
   PingMonitor: { baslik: "rt/ext/pingmonitor/PingMonitor.h", kullanir: ["ActiveObject", "Duration", "FixedString", "Ipv4Address", "Logger", "MonotonicClock", "Mutex", "Ping", "Span", "TextBuilder", "TimeStatistics", "Topic"] },
   MessagingGuide: { baslik: "", kullanir: ["ActiveObject", "Duration", "LatestValue", "MessagePool", "MessageQueue", "ReplyTo", "Semaphore", "SpscQueue", "Thread", "Topic"] },
+  Platforms: { baslik: "", kullanir: ["IpcQueue", "LocalStream", "Mutex", "Process", "SerialPort", "SharedMemory", "TcpStream", "Thread", "UdpSocket"] },
   Architecture: { baslik: "", kullanir: ["ActiveObject", "Duration", "Logger", "MessagePool", "Semaphore", "Thread", "ThisThread"] },
   GettingStarted: { baslik: "", kullanir: ["ActiveObject", "Duration", "MessagePool", "Semaphore", "Thread"] }
 };

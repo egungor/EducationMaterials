@@ -7,7 +7,7 @@
 (function () {
   "use strict";
   var FOLDER = document.currentScript.src.replace(/[^/]*$/, "");
-  var VERSION = "9d779b67d9";
+  var VERSION = "5ac6db9543";
   var language = document.documentElement.lang === "en" ? "en" : "tr";
   var ROOT = FOLDER + "../" + (language === "en" ? "en/" : "");
   var PAGE_SIZE = 40;

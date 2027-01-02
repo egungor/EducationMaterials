@@ -32,7 +32,7 @@
   // [başlık, cümle, sayfalar]; sayfalar dosya adıdır (File.html -> File), yazıldıkları sırayla dizilir.
   var OGRENME = [
     [d("Önce bunlar", "These first"), d("Çalışan bir program: hatalar, süreler, component'ler, mesajlar ve log.", "A working program: errors, durations, components, messages and the log."),
-      "GettingStarted Architecture ErrorSystem Duration ActiveObject Topic Logger AppThermostat"],
+      "GettingStarted Architecture ErrorSystem Duration ActiveObject Topic Logger AppThermostat Platforms"],
     [d("Her gün kullanılan parçalar", "The parts of every day"), d("Heap olmadan dizi, metin, queue ve sahiplik.", "Arrays, text, queues and ownership without the heap."),
       "FaultHandler Span StaticVector FixedString TextBuilder StaticQueue RingBuffer ScopeGuard Owned MonotonicClock TimeStatistics StandardAlgorithms"],
     [d("Thread'ler ve mesajlar", "Threads and messages"), d("Veri bir thread'den ya da interrupt'tan diğerine nasıl geçer.", "How data goes from one thread or interrupt to another."),
@@ -87,7 +87,7 @@
       Thread: ["Kurma startup'ta, Join() kapanışta", "Created at startup, Join() at shutdown"], Configuration: ["Load() startup'ta; değerler sonra düz alan", "Load() at startup; the values are plain fields afterwards"],
       IniReader: ["Her okuma metni baştan tarar", "Every read goes through the text again"] }],
     [d("Programın parçası değil", "Not a part of the program"), d("Rehberler, örnek uygulamalar, test yardımcısı ve protokol tanımı.", "Guides, example applications, a test helper and the definition of a protocol."), {
-      GettingStarted: "", Architecture: "", StandardAlgorithms: "", MessagingGuide: "", BuiltInTestGuide: "", RecordManagerGuide: "", AppThermostat: "", AppRecorder: "", AllocGuard: ["Yalnızca testlerde", "In tests only"], SupervisionProtocol: "" }],
+      GettingStarted: "", Architecture: "", Platforms: "", StandardAlgorithms: "", MessagingGuide: "", BuiltInTestGuide: "", RecordManagerGuide: "", AppThermostat: "", AppRecorder: "", AllocGuard: ["Yalnızca testlerde", "In tests only"], SupervisionProtocol: "" }],
     [d("Henüz ayrılmadı", "Not sorted yet"), d("Bileşenin sayfasındaki gerçek zaman tablosuna bak.", "See the real-time table on the component's page."), {}]
   ];
   var PLATFORM = [
@@ -101,7 +101,7 @@
       Process: ["Çalışma dizini ve devralınan process'ler platforma göre değişir", "The working directory and attached processes depend on the platform"],
       ThreadList: ["İşletim sisteminin söylemediği sayı NotSupported olur", "A number that the operating system does not tell is NotSupported"],
       ResourceMonitor: ["İşletim sisteminin söylemediği değerler izlenmez", "Values that the operating system does not tell are not watched"] }],
-    [d("Her platformda", "On every platform"), d("Aynı arayüz, aynı davranış. Hangi platformda denendiği bileşenin sayfasında yazar.", "The same interface, the same behaviour. The component's page says on which platform it was tried."), {}]
+    [d("Her platformda", "On every platform"), d("Aynı arayüz, aynı davranış. Hangi platformda denendiği <a href=\"Platforms.html\">platform tablosunda</a> yazar.", "The same interface, the same behaviour. The <a href=\"Platforms.html\">platform table</a> says on which platform it was tried."), {}]
   ];
 
   // ------------------------------------------------------------------ seçim

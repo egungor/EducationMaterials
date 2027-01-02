@@ -108,6 +108,7 @@
     // Guide and example applications
     RecordManagerGuide: ["file", '<path d="M4 4h6c1.2 0 2 .8 2 2v14c0-1.2-.8-2-2-2H4zM20 4h-6c-1.2 0-2 .8-2 2v14c0-1.2.8-2 2-2h6z"/>'],
     StandardAlgorithms: ["file", '<path d="M4 20v-5M8 20v-8M12 20V9M16 20V6M20 20V3"/><path d="M4 11 15 2M11 2h4v4"/>'],
+    Platforms: ["dom", '<path d="M4 5h16v14H4zM4 10h16M10 5v14"/><path d="M12.5 14.5l1.7 1.7 3-3.4" stroke-opacity=".6"/>'],
     Architecture: ["dom", '<path d="M4 4h16v4H4zM4 10h16v4H4zM4 16h16v4H4z"/><path d="M7 6h3M7 12h6M7 18h9" stroke-opacity=".6"/>'],
     GettingStarted: ["dom", '<path d="M5 21V4M5 4h12l-3 4 3 4H5"/>'],
     MessagingGuide: ["dom", '<path d="M12 21v-7M12 14L5 7M12 14l7-7M5 12V7h5M14 7h5v5"/>'],
