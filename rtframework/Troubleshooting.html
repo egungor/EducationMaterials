@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Sorun giderme</title>
+<link rel="alternate" hreflang="en" href="en/Troubleshooting.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+.sieve { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-bottom: 14px; font-size: 14.5px }
+.sieve input, .sieve select { padding: 8px 11px; font: 600 14px var(--sans); color: var(--ink); background: var(--inset); border: 1px solid var(--line); border-radius: 9px; max-width: 100% } .sieve input { min-width: 190px; flex: 1 } .sieve label { min-width: 0; max-width: 100% }
+.sieve output { color: var(--muted) }
+main :not(pre) > code { overflow-wrap: anywhere }
+.step > div { min-width: 0 }
+.scroll { overflow: auto } .sym { font: 600 13px/1.55 var(--mono); color: var(--strong); width: 28% } .sym code { font-size: inherit }
+.fix td { vertical-align: top } .fix tr.head td { font: 700 12.5px var(--mono); color: var(--dim); padding-top: 22px } .fix td:last-child > a:last-child { white-space: nowrap }
+@media (max-width: 700px) { .fix, .fix tbody, .fix tr, .fix td { display: block; width: auto } .fix tr[hidden] { display: none } .fix thead { display: none } .fix tr { padding: 10px 0; border-bottom: 1px solid var(--line) } .fix td { border: 0; padding: 3px 0 } }
+.answer { min-height: 86px } .pick { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>sorunlar<small>rehber</small></a>
+  <a href="#first">İlk beş dakika</a><a href="#line">Satırı oku</a><a href="#table">Tablo</a><a href="#kinds">ErrKind</a><a href="#counters">Sayaçlar</a><a href="#report">Bildirmek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · REHBER · SORUN GİDERME</div>
+  <h1>Bir şey ters gitti.<br><span class="grad">Nereye bakmalı?</span></h1>
+  <p class="lead">Log'da gördüğün satırı ya da yaşadığın belirtiyi ara; yanında olası nedeni ve ne yapacağını bulursun. Aradığın yoksa hatanın <code>ErrKind</code>'ı da yol gösterir: her hata bu yirmi anlamdan birine bağlıdır.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="54">0</b><span>belirti</span></div>
+    <div class="stat"><b data-count="10">0</b><span>konu: derlemeden kapanışa</span></div>
+    <div class="stat"><b data-count="20">0</b><span>hata anlamı: <code>ErrKind</code></span></div>
+    <div class="stat"><b data-count="5">0</b><span>dakika: ilk adımlar</span></div>
+  </div>
+</section>
+
+<section id="first">
+  <div class="eyebrow">01 · İLK BEŞ DAKİKA</div>
+  <h2>Önce bunlar</h2>
+  <div class="steps">
+    <div class="step"><div><h3>İlk hataya bak, sonuncuya değil</h3><p class="sub" style="margin:0">Bir arıza arkasından başkalarını getirir. Log'da yukarı çık ve ilk <code>ERROR</code> ya da <code>WARNING</code> satırını bul; çoğu zaman neden oradadır.</p></div></div>
+    <div class="step"><div><h3>Kim söylüyor?</h3><p class="sub" style="margin:0">Satırdaki <code>Unit/Object</code> satırı hangi kodun yazdığını gösterir, hatanın adı ise hangi modülün döndürdüğünü.</p></div></div>
+    <div class="step"><div><h3>Sayaçlara bak</h3><p class="sub" style="margin:0">Dolan bir queue ya da biten bir pool programı durdurmaz, yalnızca sayılır. <a href="#counters">Hangi sayaç neyi söyler?</a></p></div></div>
+    <div class="step"><div><h3>Sesini aç</h3><p class="sub" style="margin:0">Yalnızca şüphelendiğin yerin level'ını yükselt; program çalışırken de olur.</p>
+<pre class="hl">logger.SetLevel("CommManager", "TcpServer", rt::core::LogLevel::Debug);</pre></div></div>
+    <div class="step"><div><h3>Küçült</h3><p class="sub" style="margin:0">Tek component, tek message, tek cihazla hâlâ oluyor mu? Her bileşen sayfasının sonunda çalışan küçük bir program vardır: oradan başla.</p></div></div>
+  </div>
+</section>
+
+<section id="line">
+  <div class="eyebrow">02 · SATIRI OKU</div>
+  <h2>Bir hata satırı ne söyler?</h2>
+  <div class="codehead"><span>log'dan</span><span>normal satır</span></div>
+<pre>2027-01-02 09:14:07.251377+03:00 WARNING CommManager/Plc: cannot connect to 192.168.1.20:502: Connection refused</pre>
+  <div class="card" style="margin-top:14px">
+    <div class="orow"><span>CommManager/Plc</span><b>Satırı yazan: unit (CMake target'ı) ve object (dosya adı).</b></div>
+    <div class="orow"><span>Connection refused</span><b>Hatanın kendi metni: karşı makine açık, ama o portu dinleyen yok.</b></div>
+  </div>
+  <p class="sub" style="margin-top:18px">Metin yetmiyorsa hatanın tamamını yazdır: hangi modülün hatası olduğunu, numarasını ve adını söyler.</p>
+<pre class="hl">const rt::ErrCode error{status.GetError()};
+RT_LOG_WARNING(error, " [", error.GetDomain().GetName(), '/', error.GetCode(), ' ', error.GetName(), ']');
+// Connection refused [os.errno.linux/111 ECONNREFUSED]</pre>
+  <p class="sub">Programın kendisi metne ya da numaraya değil <code>error.GetKind()</code>'a bakar; burada <code>IoError</code>'dır. <a href="#kinds">Anlamları</a></p>
+</section>
+
+<section id="table">
+  <div class="eyebrow">03 · TABLO</div>
+  <h2>Belirti, neden, çözüm</h2>
+  <div class="card">
+    <div class="sieve">
+      <input id="find" type="search" placeholder="Log satırından ya da belirtiden birkaç kelime" aria-label="Belirti ara">
+      <label>Konu: <select id="show"><option value="all">hepsi</option><option value="build">Derleme</option><option value="start">Açılış</option><option value="messages">Message ve component</option><option value="log">Log</option><option value="records">Kayıt ve disk</option><option value="network">Ağ</option><option value="serial">Seri hat ve Modbus</option><option value="ipc">Aynı makinedeki programlar</option><option value="watch">İzleme ve supervision</option><option value="stop">Kapanış</option></select></label>
+      <output id="count"></output>
+    </div>
+    <table class="tbl fix">
+      <thead><tr><th>Belirti ya da satır</th><th>Olası neden</th><th>Ne yapmalı?</th></tr></thead>
+      <tbody id="rows">
+        <tr class="head" data-group="build"><td colspan="3">Derleme</td></tr>
+        <tr><td class="sym">marked 'override', but does not override<br>cannot declare variable … to be of abstract type</td><td><code>Handles</code> listesi ile <code>OnMessage()</code> fonksiyonları aynı değil.</td><td>Listedeki her tip için bir <code>OnMessage(const T&amp;)</code> yaz. <a href="ActiveObject.html">ActiveObject</a></td></tr>
+        <tr><td class="sym">no matching function for call to … Post(…)</td><td>Alıcı bu message'ı listesine yazmamış.</td><td>Message tipini alıcının <code>Handles</code> listesine ekle. <a href="ActiveObject.html">ActiveObject</a></td></tr>
+        <tr><td class="sym">sizeof(T) &lt;= MaxBlockSize (static_assert)</td><td>Message pool'un en büyük block'undan büyük: 4096 byte.</td><td>Büyük veriyi message'ın içinde taşıma; bir pool block'unun handle'ını ya da bir görünümünü gönder. <a href="MessagePool.html">MessagePool</a></td></tr>
+        <tr><td class="sym"><code>RT_LOG_…</code> satırında derleme hatası</td><td>Argümanın tipi log'lanamıyor: trivially copyable değil ya da <code>Put()</code> fonksiyonu yok.</td><td>Tip için <code>void Put(rt::TextBuilder&amp;, const T&amp;)</code> yaz; metni <code>rt::StringView</code> olarak ver. <a href="Logger.html">Logger</a></td></tr>
+        <tr><td class="sym">two messages of the catalog have the same Id</td><td>İki message'a aynı numara verilmiş.</td><td>Yeni message'a kullanılmamış bir <code>Id</code> ver; eskisininkini değiştirme. <a href="MessageCatalog.html">MessageCatalog</a></td></tr>
+        <tr><td class="sym">undefined reference to rt::…</td><td>Programın CMake target'ına ilgili RtFramework target'ı bağlanmamış.</td><td><code>target_link_libraries(App PRIVATE Rt::Core)</code>; eklentilerin her birinin kendi target'ı vardır. <a href="GettingStarted.html">GettingStarted</a></td></tr>
+        <tr class="head" data-group="start"><td colspan="3">Açılış</td></tr>
+        <tr><td class="sym"><code>System::Start()</code> ya da <code>Start()</code>: <code>PermissionDenied</code></td><td>Programın real-time priority için izni yok. Linux'ta sık görülür.</td><td><code>GetFailedName()</code> hangi component olduğunu söyler. Hedefte programa izin ver (<code>RLIMIT_RTPRIO</code> ya da <code>CAP_SYS_NICE</code>). Yalnızca geliştirirken <code>Thread::AllowPriorityFallback()</code>. <a href="Thread.html">Thread</a></td></tr>
+        <tr><td class="sym"><code>StartUp()</code>: <code>NoResources</code></td><td>İstenen bellek alınamadı ya da process'in açık dosya / thread sınırı doldu.</td><td>Kapasiteleri küçült; <code>ulimit -a</code> ile sınırlara bak. Açılışa devam etme. <a href="CapacityCalculator.html">CapacityCalculator</a></td></tr>
+        <tr><td class="sym"><code>StartUp()</code>: <code>AlreadyExists</code> (<span>port</span>)</td><td>Portu başka bir program tutuyor; çoğu zaman programın ikinci bir kopyası.</td><td><code>ss -lntup</code> portun sahibini gösterir. İkinci kopyayı kapat ya da portu değiştir. <a href="UdpSocket.html">UdpSocket</a></td></tr>
+        <tr><td class="sym">[rt] FATAL: assertion failed: … (dosya:satır)</td><td>Bir kullanım kuralı bozuldu; örneğin timer başka bir thread'den başlatıldı.</td><td>Satıra git: koşulun kendisi kuralı söyler. Kalıcı kayıt için kendi fault handler'ını kur. <a href="FaultHandler.html">FaultHandler</a></td></tr>
+        <tr><td class="sym">Ayar dosyası reddedildi</td><td>Bir değer sınırın dışında, anahtar yanlış yazılmış ya da zorunlu bir anahtar yok.</td><td>Raporu yazdır: dosya adı ve satır numarasıyla bütün hataları birden söyler. Hiçbir struct yarım doldurulmaz. <a href="Configuration.html">Configuration</a></td></tr>
+        <tr><td class="sym">the system definition is wrong, row …</td><td>SysMode tablosunun o satırı geçersiz.</td><td>Satırın sonundaki nedeni oku. Tabloyu <code>static_assert</code> ile denetlersen hata derlemede çıkar. <a href="SysMode.html">SysMode</a></td></tr>
+        <tr class="head" data-group="messages"><td colspan="3">Message ve component</td></tr>
+        <tr><td class="sym"><code>Post()</code>: <code>Busy</code></td><td>Alıcının mailbox'ı dolu: yetişemiyor.</td><td>Önce handler'da bekleme var mı bak. Yoksa <code>GetCounters().MailboxPeak</code> değerine göre kapasiteyi artır. <a href="ActiveObject.html">ActiveObject</a></td></tr>
+        <tr><td class="sym"><code>Post()</code>: <code>NoResources</code></td><td>Pool'da o boyda block kalmadı.</td><td><code>GetExhaustedCount()</code> hangi boy olduğunu söyler. O boyun sayısını artır; boylar birbirinden ödünç almaz. <a href="CapacityCalculator.html">CapacityCalculator</a></td></tr>
+        <tr><td class="sym"><code>Post()</code>: <code>InvalidState</code></td><td>Component henüz başlamadı ya da duruyor.</td><td>Kapanışta normaldir: message'ı at. Açılışta görülüyorsa sıralamayı düzelt: önce alıcı, sonra gönderen. <a href="ActiveObject.html">ActiveObject</a></td></tr>
+        <tr><td class="sym">Component hiç tepki vermiyor</td><td>Handler'larından biri bekliyor ya da sonsuz döngüde.</td><td>Handler'da bekleme olmaz: timer ya da <code>ReplyTo</code> kullan. Otomatik bulmak için Watchdog. <a href="Watchdog.html">Watchdog</a></td></tr>
+        <tr><td class="sym"><i>ad</i>: silent for … ms (limit …)</td><td>Watchdog'un satırı: bu component ya da thread süresi içinde yaşam belirtisi vermedi.</td><td>Debugger'la bağlan ve o thread'in stack'ine bak. İş gerçekten uzunsa parçalara böl. <a href="Watchdog.html">Watchdog</a></td></tr>
+        <tr><td class="sym">Cevap yerine hep <code>ReplyTimeout</code> geliyor</td><td>Cevaplayan süreye yetişemiyor, isteği reddetti ya da cevap göndermeyi unuttu.</td><td><code>GetCounters().LateReplyCount</code> artıyorsa süre kısa. Artmıyorsa cevaplayanda her yolun cevap verdiğine bak. <a href="ReplyTo.html">ReplyTo</a></td></tr>
+        <tr><td class="sym">Timer atlıyor: <code>TimerOverrunCount</code> artıyor</td><td>Component bir periyottan uzun süre meşguldü.</td><td>En uzun handler'ı bul, böl ya da başka bir component'e taşı. <a href="ActiveObject.html">ActiveObject</a></td></tr>
+        <tr><td class="sym"><code>Publish()</code> eksik teslim bildiriyor</td><td>Abonelerden birinin mailbox'ı dolu. Diğerleri message'ı aldı.</td><td>Yavaş aboneyi <code>GetCounters().RejectedCount</code> ile bul. <a href="Topic.html">Topic</a></td></tr>
+        <tr class="head" data-group="log"><td colspan="3">Log</td></tr>
+        <tr><td class="sym">Hiç satır yok ya da yalnızca console'da var</td><td>Logger başlatılmamış: o zaman satırlar yalnızca console'a yazılır. Ya da level kapalı.</td><td><code>StartUp()</code>, <code>AddAdapter()</code>, <code>Start()</code> sırasına bak. Varsayılan level <code>Info</code>'dur; Debug satırları görünmez. <a href="Logger.html">Logger</a></td></tr>
+        <tr><td class="sym">… log calls dropped: the queue was full</td><td>Logger'ın thread'i yetişemedi: çok sık log ya da yavaş bir adapter.</td><td>Sık satırı <code>RT_LOG_EVERY_N</code> ile seyrelt. Sonra <code>QueueCapacity</code>'yi büyüt. <a href="ALogsLife.html">ALogsLife</a></td></tr>
+        <tr><td class="sym">Satırın sonunda [cut]</td><td>Argümanlar 216 byte'a ya da metin 512 karaktere sığmadı.</td><td>Satırı ikiye böl; uzun bir buffer'ı log'a değil kayda yaz. <a href="Logger.html">Logger</a></td></tr>
+        <tr><td class="sym">log file: … failed (…); trying again every …</td><td>Dosya yazılamıyor: disk dolu, izin yok ya da disk çıkarıldı.</td><td>Parantez içindeki nedene bak. Düzelince kendisi devam eder ve kaç satırın kaybolduğunu yazar. <a href="FileLogAdapter.html">FileLogAdapter</a></td></tr>
+        <tr><td class="sym">log file: the disk is nearly full</td><td>Boş alan <code>LowSpaceThreshold</code>'un altında.</td><td>Eski dosyaları taşı ya da oturumda overwrite'ı aç: en eski dosyalar silinir. <a href="FileLogAdapter.html">FileLogAdapter</a></td></tr>
+        <tr><td class="sym">log over TCP: cannot connect to …<br>log over UDP: a line to … was not sent</td><td>Log server'ı kapalı, adres yanlış ya da ağ yok.</td><td>Program etkilenmez. TCP kendisi yeniden dener; UDP'de giden satır geri gelmez. <a href="NetworkLogAdapters.html">NetworkLogAdapters</a></td></tr>
+        <tr><td class="sym">Programın son satırları yok</td><td>Logger, log yazan thread'lerden önce durduruldu ya da program zorla kapatıldı.</td><td>Önce component'leri, sonra Logger'ı durdur: <code>RequestStop()</code>, <code>Join()</code>. Çökmede son satırlar için fault handler'da <code>Logger::WriteNow()</code>. <a href="ALogsLife.html">ALogsLife</a></td></tr>
+        <tr class="head" data-group="records"><td colspan="3">Kayıt ve disk</td></tr>
+        <tr><td class="sym">record …: no space, recording stopped</td><td>Disk doldu ve overwrite kapalı.</td><td>Yer aç ya da kanalda <code>MaxChunks</code> / overwrite kullan. Yer açılınca yeni bir dosyada devam eder. <a href="RecordManagerGuide.html">RecordManagerGuide</a></td></tr>
+        <tr><td class="sym">record …: write failed (…), attempt …</td><td>Disk o an yazamadı; yeniden deneniyor.</td><td>Tek bir satırsa önemsiz. Sürüyorsa diski ve bağlantısını denetle. <a href="RecordManager.html">RecordManager</a></td></tr>
+        <tr><td class="sym"><code>Record()</code>: <code>BufferFull</code>, kayıt düşüyor</td><td>Disk, gelen veriye yetişemiyor ya da bir slot açık unutuldu.</td><td>Buffer'ı büyüt; <code>Reserve()</code> ile <code>Commit()</code> arasında bekleme olmadığına bak. <a href="RecordManager.html">RecordManager</a></td></tr>
+        <tr><td class="sym">record session: … files are named by the system clock</td><td>Session, gerçek saati henüz bilmiyor.</td><td>Saat gelince <code>SetUtcTime()</code> çağır: dosyalar kendiliğinden yeniden adlandırılır. <a href="RecordSession.html">RecordSession</a></td></tr>
+        <tr class="head" data-group="network"><td colspan="3">Ağ</td></tr>
+        <tr><td class="sym">… cannot connect to …; trying again after …</td><td>Karşı taraf kapalı, portu dinlemiyor ya da adres yanlış.</td><td>Kendiliğinden yeniden dener. Uzun sürerse aynı makineden <code>ping</code> ve <code>nc -vz adres port</code> ile dene. <a href="TcpClient.html">TcpClient</a></td></tr>
+        <tr><td class="sym">Bağlantı var, message gelmiyor</td><td>İki program farklı bir catalog ile derlenmiş ya da message'ın rotası yok.</td><td><code>NetReceiver::GetStatistics()</code>: <code>VersionCount</code> artıyorsa iki programı aynı kaynaktan derle; <code>UnknownCount</code> artıyorsa rota ekle; <code>DroppedCount</code> artıyorsa alıcının mailbox'ı dolu. <a href="NetSender.html">NetSender</a></td></tr>
+        <tr><td class="sym">Multicast gelmiyor</td><td>Makinede birden çok ağ kartı var ve grup yanlış karttan dinleniyor; ya da switch multicast'i geçirmiyor.</td><td><code>MulticastInterface</code>'i açıkça ver. Önce iki programı aynı makinede dene. <a href="UdpSocket.html">UdpSocket</a></td></tr>
+        <tr><td class="sym">UDP'de arada message kayboluyor: <code>LostCount</code></td><td>UDP teslim sözü vermez. Receive buffer'ı da dolmuş olabilir.</td><td>Receive buffer'ını büyüt. Hiçbiri kaybolmamalıysa TCP kullan. <a href="NetSender.html">NetSender</a></td></tr>
+        <tr><td class="sym"><code>StartUp()</code>: <code>NoResources</code> (<span>socket buffer</span>)</td><td>İşletim sistemi istenen buffer boyunu vermedi.</td><td>Linux: <code>net.core.rmem_max</code> ve <code>net.core.wmem_max</code> sınırlarını yükselt ya da buffer'ı küçült. <a href="UdpSocket.html">UdpSocket</a></td></tr>
+        <tr><td class="sym"><code>Ping</code>: <code>PermissionDenied</code></td><td>Linux'ta kullanıcının ping izni yok.</td><td><code>net.ipv4.ping_group_range</code> içine kullanıcının grubunu al ya da <code>CAP_NET_RAW</code> ver. <a href="Ping.html">Ping</a></td></tr>
+        <tr class="head" data-group="serial"><td colspan="3">Seri hat ve Modbus</td></tr>
+        <tr><td class="sym"><code>SerialPort::StartUp()</code>: <code>PermissionDenied</code></td><td>Kullanıcı seri porta erişemiyor.</td><td>Linux: kullanıcıyı <code>dialout</code> grubuna ekle, oturumu yeniden aç. <a href="SerialPort.html">SerialPort</a></td></tr>
+        <tr><td class="sym">Bozuk byte'lar, line error sayacı artıyor</td><td>Hız, parity ya da stop bit iki uçta aynı değil; ya da hat gürültülü.</td><td>Cihazın kılavuzundaki ayarı bire bir ver. RS-485'te sonlandırma direncine ve A/B uçlarına bak. <a href="SerialPort.html">SerialPort</a></td></tr>
+        <tr><td class="sym">Modbus: <code>Timeout</code></td><td>Cihaz kapalı, adresi ya da hızı farklı, ya da kablo ters.</td><td>Tek cihaz ve tek register ile dene. Hepsi <code>Timeout</code> ise hattı, biri ise o cihazı denetle. <a href="ModbusRtuMaster.html">ModbusRtuMaster</a></td></tr>
+        <tr><td class="sym">Modbus: <code>NotFound</code> (<code>IllegalAddress</code>)</td><td>Cihazda bu register yok. Kılavuzlar çoğu zaman 1'den, protokol 0'dan sayar.</td><td>Adresi bir eksiltip dene; 40001 gibi bir numara, holding register 0 demektir. <a href="ModbusRtuMaster.html">ModbusRtuMaster</a></td></tr>
+        <tr class="head" data-group="ipc"><td colspan="3">Aynı makinedeki programlar</td></tr>
+        <tr><td class="sym">IPC <code>StartUp()</code>: <code>AlreadyExists</code></td><td>Bu adda başka boyda ya da kapasitede bir nesne var: iki program farklı derlenmiş ya da eski çalıştırmadan kalmış.</td><td>İki programı aynı kaynaktan derle; eskisini <code>Remove()</code> ile sil. <a href="IpcQueue.html">IpcQueue</a></td></tr>
+        <tr><td class="sym">IPC <code>StartUp()</code>: <code>PermissionDenied</code></td><td>Nesneyi başka bir kullanıcı oluşturmuş.</td><td>Programları aynı kullanıcıyla çalıştır. <a href="IpcQueue.html">IpcQueue</a></td></tr>
+        <tr><td class="sym"><code>SharedMemory</code> / <code>IpcPool</code>: <code>NoSpace</code></td><td>Linux'ta <code>/dev/shm</code> dolu ya da küçük. Container'larda çoğu zaman 64 MB'tır.</td><td><code>df -h /dev/shm</code>. Boyutu küçült ya da <code>/dev/shm</code>'i büyüt. <a href="SharedMemory.html">SharedMemory</a></td></tr>
+        <tr><td class="sym">IPC: <code>NotSupported</code></td><td>Windows'ta process'ler arası queue ve shared memory yok.</td><td>Orada <code>NetSender</code> / <code>NetReceiver</code> ya da loopback üzerinden TCP kullan. <a href="Platforms.html">Platforms</a></td></tr>
+        <tr><td class="sym"><code>Process::StartUp()</code>: <code>NotFound</code></td><td>Program dosyası, çalışma klasörü ya da çıktı klasörü yok.</td><td>Tam yol ver ve kurulumu denetle. <a href="Process.html">Process</a></td></tr>
+        <tr class="head" data-group="watch"><td colspan="3">İzleme ve supervision</td></tr>
+        <tr><td class="sym">supervision: the supervisor is lost</td><td>Supervisor'dan süresi içinde durum mesajı gelmedi: çökmüş ya da durdurulmuş.</td><td>Program çalışmaya devam eder. İşletim sistemi supervisor'ı yeniden açmıyorsa servis ayarına bak. <a href="HealthClient.html">HealthClient</a></td></tr>
+        <tr><td class="sym">Supervisor programı sürekli yeniden başlatıyor</td><td>Program <code>ReportReady()</code> demiyor ya da bir checkpoint'e dokunmuyor.</td><td>Log'da susan checkpoint'in adını ara. Uzun süren işlerde de <code>Touch()</code> çağır. <a href="HealthClient.html">HealthClient</a></td></tr>
+        <tr><td class="sym"><i>pool, mailbox ya da queue</i> … (limit …)</td><td>ResourceMonitor'ın uyarısı: bir kaynak sınırına yaklaştı ya da bir istek geri çevrildi.</td><td>En yüksek değere göre kapasiteyi yeniden hesapla. <a href="ResourceMonitor.html">ResourceMonitor</a></td></tr>
+        <tr><td class="sym">… is NOT erased</td><td>Sanitizer bir hedefi silemedi: o veri hâlâ orada olabilir.</td><td>Sonuç <code>Incomplete</code> sayılır. Nedeni giderip yeniden çalıştır; cihazı temiz kabul etme. <a href="Sanitizer.html">Sanitizer</a></td></tr>
+        <tr><td class="sym">restart: the record of the last run cannot be read</td><td>SysMode'un yeniden başlatma kaydı bozuk ya da diski bağlı değil.</td><td>Sistem bunun için ayarlanan mode'da başlar. Diskin bağlı olduğuna bak. <a href="SysMode.html">SysMode</a></td></tr>
+        <tr class="head" data-group="stop"><td colspan="3">Kapanış</td></tr>
+        <tr><td class="sym">Program kapanmıyor</td><td>Bir thread sonsuz bekliyor ya da bir handler dönmüyor: <code>Join()</code> onu bekler.</td><td>Beklemeleri süreli yap ve stop isteğine bak. Watchdog'u en son durdur: hangisi olduğunu söyler. <a href="Thread.html">Thread</a></td></tr>
+        <tr><td class="sym">Kapanışta <code>assertion failed</code>: pool</td><td>Pool, block'larını tutanlardan önce yok ediliyor.</td><td>Pool'u component'lerden önce tanımla; C++ ters sırayla yok eder. <a href="MessagePool.html">MessagePool</a></td></tr>
+        <tr><td class="sym">Kapanış 1 saniye uzuyor</td><td>Bir thread log çağrısının ortasında kalmış; Logger onu en çok 1 saniye bekler.</td><td>Zorla sonlandırılan thread'i bul. Kaybolan satır sayısı log'un son satırında yazar. <a href="Logger.html">Logger</a></td></tr>
+      </tbody></table>
+  </div>
+</section>
+
+<section id="kinds">
+  <div class="eyebrow">04 · ERRKIND</div>
+  <h2>Hatanın anlamı neyi söyler?</h2>
+  <p class="sub">Tabloda olmayan bir hata için buraya bak. Son sütun, aynı çağrıyı biraz sonra yinelemenin işe yarayıp yaramayacağını söyler. Ayrıntısı: <a href="ErrorSystem.html">hata sistemi</a>.</p>
+  <div class="card scroll"><table class="tbl">
+    <thead><tr><th>ErrKind</th><th>Anlamı</th><th>Çoğu zaman ne yapılır?</th><th>Yinele?</th></tr></thead>
+    <tbody>
+      <tr><td><code>Timeout</code></td><td>Süre doldu.</td><td>Yeniden dene; art arda olursa karşı tarafı yok say.</td><td>evet</td></tr>
+      <tr><td><code>WouldBlock</code></td><td>Beklemeyen çağrı şu an ilerleyemiyor.</td><td>Hata sayma; döngüye devam et.</td><td>evet</td></tr>
+      <tr><td><code>Busy</code></td><td>Kaynak dolu ya da başkasında: mailbox, port, cihaz.</td><td>Bu turu atla ve say. Sık oluyorsa kapasiteye bak.</td><td>evet</td></tr>
+      <tr><td><code>Cancelled</code></td><td>İş bilerek iptal edildi.</td><td>Bir şey yapma.</td><td>hayır</td></tr>
+      <tr><td><code>DeadlineMissed</code></td><td>Bir periyot ya da deadline kaçtı.</td><td>Say; artıyorsa en uzun işi bul.</td><td>evet</td></tr>
+      <tr><td><code>InvalidArgument</code></td><td>Verilen değer geçersiz.</td><td>Çağrıyı ya da ayarı düzelt; yeniden denemek değiştirmez.</td><td>hayır</td></tr>
+      <tr><td><code>OutOfRange</code></td><td>Değer ya da index sınırın dışında.</td><td>Girdiyi düzelt ya da reddet.</td><td>hayır</td></tr>
+      <tr><td><code>InvalidState</code></td><td>Nesne bu çağrıya hazır değil: başlamadı, durdu, koptu.</td><td>Açılış ve kapanış sırasına bak.</td><td>hayır</td></tr>
+      <tr><td><code>NotFound</code></td><td>Aranan şey yok: dosya, adres, port, ad.</td><td>Yolu ya da adı düzelt. Sonradan gelebilecekse bekleyip dene.</td><td>hayır</td></tr>
+      <tr><td><code>AlreadyExists</code></td><td>Yapılacak şey zaten var: dosya, port, IPC adı.</td><td>İkinci bir kopya çalışıyor mu bak; başka bir ad ver.</td><td>hayır</td></tr>
+      <tr><td><code>PermissionDenied</code></td><td>İzin yok.</td><td>Kurulumda hakkı ver; programda çözülmez.</td><td>hayır</td></tr>
+      <tr><td><code>NoResources</code></td><td>Bellek, block, handle ya da thread bitti.</td><td>Çalışırken: atla, say. Açılışta: başlama.</td><td>evet</td></tr>
+      <tr><td><code>NotSupported</code></td><td>Bu platform, cihaz ya da ayar bunu yapamıyor.</td><td>Başka bir yol kullan: <a href="Platforms.html#missing">olmayanların yerine</a>.</td><td>hayır</td></tr>
+      <tr><td><code>IoError</code></td><td>Genel giriş/çıkış hatası: kablo, disk, rota.</td><td>Geçici olabilir: log'la ve sonraki turda dene.</td><td>evet</td></tr>
+      <tr><td><code>ProtocolError</code></td><td>Gelen veri bozuk ya da kurala uymuyor.</td><td>O veriyi at. Sürerse iki ucun sürümüne bak.</td><td>evet</td></tr>
+      <tr><td><code>ConnectionClosed</code></td><td>Karşı taraf kapattı ya da bağlantı gitti.</td><td><code>Close()</code> ve yeniden bağlan.</td><td>evet</td></tr>
+      <tr><td><code>EndOfFile</code></td><td>Veri istenen kadar değil, erken bitti.</td><td>Son kayıt yarımdır: onu dışarıda bırak.</td><td>hayır</td></tr>
+      <tr><td><code>NoSpace</code></td><td>Disk ya da kota dolu.</td><td>Yer aç; eskileri sil.</td><td>evet</td></tr>
+      <tr><td><code>Internal</code></td><td>Olmaması gereken bir durum: program hatası.</td><td>Log'u sakla ve bildir.</td><td>hayır</td></tr>
+      <tr><td><code>Unknown</code></td><td>Hatanın ortak bir anlamı verilmemiş.</td><td>Hatanın adına ve domain'ine bak.</td><td>hayır</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="counters">
+  <div class="eyebrow">05 · SAYAÇLAR</div>
+  <h2>Sessiz sorunlar sayaçlarda görünür</h2>
+  <p class="sub">Bu sayaçların hepsi her thread'den okunabilir. Saniyede bir kendiliğinden izlemek için: <a href="ResourceMonitor.html">ResourceMonitor</a>.</p>
+  <div class="card scroll"><table class="tbl">
+    <thead><tr><th>Oku</th><th>Artıyorsa</th><th>İlk iş</th></tr></thead>
+    <tbody>
+      <tr><td><code>component.GetCounters().RejectedCount</code></td><td>Component'e gelen message'lar geri çevriliyor.</td><td><code>MailboxPeak</code> kapasiteye eşit mi? Değilse pool bitmiştir.</td></tr>
+      <tr><td><code>component.GetCounters().LateReplyCount</code></td><td>Cevaplar süresinden sonra geliyor.</td><td>Süreyi ya da cevaplayanın yükünü gözden geçir.</td></tr>
+      <tr><td><code>pool.GetExhaustedCount(i)</code></td><td>Bu boyda block yetmiyor.</td><td><a href="CapacityCalculator.html">Kapasiteyi yeniden hesapla</a>.</td></tr>
+      <tr><td><code>logger.GetCounters().DroppedCount</code></td><td>Log satırları kayboluyor.</td><td>En çok satır yazan yeri bul, seyrelt.</td></tr>
+      <tr><td><code>fileLog.GetCounters().LostLineCount</code></td><td>Satırlar dosyaya yazılamadı.</td><td>Boş alana ve izne bak.</td></tr>
+      <tr><td><code>receiver.GetStatistics().VersionCount</code></td><td>Karşı program başka bir catalog ile derlenmiş.</td><td>İkisini aynı kaynaktan derle.</td></tr>
+      <tr><td><code>sender.GetRejectedCount()</code></td><td>IPC queue'su dolu: karşı process yok ya da yavaş.</td><td>Karşı process çalışıyor mu bak.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="report">
+  <div class="eyebrow">06 · BİLDİRMEK</div>
+  <h2>Çözemediysen ne toplamalı?</h2>
+  <div class="grid g3">
+    <div class="card"><h3>Ne oldu?</h3><p class="sub" style="margin:0">İlk hata satırından önceki ve sonraki bir dakikanın log'u, dosyanın ilk satırıyla birlikte: oturumun başlangıcı orada yazar.</p></div>
+    <div class="card"><h3>Nerede?</h3><p class="sub" style="margin:0">İşletim sistemi, derleyici ve framework sürümü. Sürümü program kendisi yazabilir: <a href="ReleaseNotes.html#version">sürüm bilgisi</a>.</p></div>
+    <div class="card"><h3>Nasıl yeniden olur?</h3><p class="sub" style="margin:0">Her seferinde mi, arada bir mi, yük altında mı? Olabilecek en küçük programla denemek çoğu zaman cevabı da bulur.</p></div>
+  </div>
+  <div class="warn"><b>⚠</b><span>Log'u göndermeden önce oku: adresler, adlar ve proje verisi içerebilir.</span></div>
+  <div class="tip"><b>✓</b><span>Bilinen eksikler ve açık konular: <a href="ReleaseNotes.html#known">bilinen sorunlar</a>.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Sorun giderme · <a href="index.html">Tüm bileşenler</a></footer>
+
+<script>
+"use strict";
+const byId = function (id) { return document.getElementById(id); };
+// The rows stand in the page itself; this only hides those that were not asked for.
+function sieve() {
+  const words = byId("find").value.trim().toLowerCase().split(/\s+/), wish = byId("show").value;
+  let shown = 0, head = null, isHeadUsed = false;
+  Array.from(byId("rows").rows).forEach(function (row) {
+    if (row.classList.contains("head")) {
+      if (head !== null) { head.hidden = !isHeadUsed; }
+      head = row; isHeadUsed = false;
+      return;
+    }
+    const text = row.textContent.toLowerCase();
+    row.hidden = (wish !== "all" && wish !== head.dataset.group) || !words.every(function (word) { return text.includes(word); });
+    if (!row.hidden) { shown += 1; isHeadUsed = true; }
+  });
+  if (head !== null) { head.hidden = !isHeadUsed; }
+  byId("count").textContent = shown + " " + "belirti";
+}
+byId("find").oninput = sieve;
+byId("show").onchange = sieve;
+sieve();
+</script>
+</body>
+</html>

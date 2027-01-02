@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · A Log's Life</title>
+<link rel="alternate" hreflang="tr" href="../ALogsLife.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+.scroll { overflow: auto }
+.stage { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; margin: 6px 0 16px }
+.stop { appearance: none; font: inherit; text-align: center; color: var(--muted); background: var(--inset); border: 1px solid var(--line); border-radius: 12px; padding: 12px 6px; cursor: pointer; min-width: 0; transition: .2s } .stop b { display: block; font-size: 13.5px; color: inherit; overflow-wrap: anywhere } .stop i { display: block; font: normal 22px/1.3 var(--mono) }
+.stop.past { color: var(--ink); border-color: var(--line-strong, var(--line)) } .stop.here { color: var(--strong); border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok) } .stop.end { border-color: var(--err); box-shadow: 0 0 0 1px var(--err) } .stop.skip { opacity: .35 }
+.lanes { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; font: 12px var(--mono); color: var(--dim); text-align: center } .lanes span { border-bottom: 2px solid var(--line); padding-bottom: 6px } .lanes .mine { grid-column: span 3; border-color: var(--ok) } .lanes .logger { grid-column: span 4; border-color: var(--busy) }
+.say { min-height: 176px } .say h3 { margin-top: 0 } .facts { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 12px; font: 13px var(--mono); color: var(--muted) } .facts b { color: var(--strong) }
+.bytes { display: flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin: 14px 0 } .bytes div { padding: 12px 4px; text-align: center; font: 12px var(--mono); color: var(--ink); border-right: 1px solid var(--line); min-width: 0; overflow: hidden } .bytes div:last-child { border: 0; color: var(--dim) } .bytes small { display: block; color: var(--dim) } .bytes .head { background: var(--inset) }
+.scale { display: grid; gap: 9px } .scale div { display: grid; grid-template-columns: minmax(150px, 260px) 1fr 90px; gap: 12px; align-items: center; font-size: 14px } .scale i { height: 14px; border-radius: 7px; background: var(--ok); display: block } .scale .far { background: var(--busy) } .scale b { font: 600 13.5px var(--mono); text-align: right }
+@media (max-width: 760px) { .lanes { display: none } .stage { grid-template-columns: repeat(4, minmax(0, 1fr)) } .bytes { flex-direction: column } .bytes div { border-right: 0; border-bottom: 1px solid var(--line); width: auto !important; padding: 7px } .say { min-height: 260px } .scale div { grid-template-columns: 1fr 80px } .scale i { grid-column: 1 / -1; grid-row: 2 } }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>a log's life<small>guide</small></a>
+  <a href="#journey">The journey</a><a href="#birth">Birth</a><a href="#wait">The wait</a><a href="#words">Into words</a><a href="#homes">The last stop</a><a href="#deaths">Early ends</a><a href="#other">Other lives</a><a href="#you">Your part</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · GUIDE · A LOG'S LIFE</div>
+  <h1>A Log's <span class="grad">Life</span></h1>
+  <p class="lead">Where is a log line born, what does it wait for, who puts it into words, and why do some die before they are ever written? This page follows one single line from <code>RT_LOG_WARNING</code> to the file on the disk.</p>
+  <div class="codehead"><span>our hero</span><span>Pump.cpp</span></div>
+<pre class="hl">RT_LOG_WARNING("pump ", pump, ": pressure low, ", rt::Fixed(bar, 1), " bar");</pre>
+  <div class="codehead" style="margin-top:14px"><span>how it ends up in the file</span><span>sys_20270102T130735Z_c0000.log</span></div>
+<pre>2027-01-02 16:07:35.739602+03:00 WARNING Plant/Pump: pump 2: pressure low, 1.9 bar</pre>
+</section>
+
+<section id="journey">
+  <div class="eyebrow">01 · THE JOURNEY</div>
+  <h2>Seven stops, two threads</h2>
+  <p class="sub">Choose a fate and follow the line from stop to stop. You can also click the stops one by one.</p>
+  <div class="card">
+    <div class="controls" id="fates" role="group" aria-label="Fate"></div>
+    <div class="lanes"><span class="mine">the thread that logs</span><span class="logger">the Logger's thread</span></div>
+    <div class="stage" id="stage"></div>
+    <div class="say" id="say" aria-live="polite"></div>
+    <div class="controls" style="margin:14px 0 0"><button class="btn" type="button" id="back">← Back</button><button class="btn pri" type="button" id="next">Next →</button></div>
+  </div>
+</section>
+
+<section id="birth">
+  <div class="eyebrow">02 · BIRTH</div>
+  <h2>An identity of 256 bytes</h2>
+  <p class="sub">When it is born the line is no text yet. Only raw bytes are copied into an empty record inside the queue: no text is built, no memory is allocated, nobody is waited for.</p>
+  <div class="card">
+    <div class="bytes" role="img" aria-label="The bytes of the record">
+      <div class="head" style="width:22%">header<small>40</small></div><div style="width:8%">"pump "<small>8</small></div><div style="width:7%">2<small>4</small></div><div style="width:13%">": pressure…"<small>8</small></div><div style="width:12%">1.9 (.1)<small>16</small></div><div style="width:8%">" bar"<small>8</small></div><div style="width:30%">free<small>172</small></div>
+    </div>
+    <div class="scroll"><table class="tbl">
+      <thead><tr><th>What you gave</th><th>What is kept</th><th>Size</th></tr></thead>
+      <tbody>
+        <tr><td>A text literal <code>"pump "</code></td><td>Only its address: it lives as long as the program.</td><td>8</td></tr>
+        <tr><td>A number or a type of your own</td><td>The bytes of the value</td><td><code>sizeof</code></td></tr>
+        <tr><td><code>StringView</code>, <code>FixedString</code>, <code>const char*</code></td><td>A copy of the characters: the buffer itself may change at once.</td><td>2 + length</td></tr>
+      </tbody></table></div>
+  </div>
+  <p class="sub" style="margin-top:16px">The header has the moment of the call, its thread and level, its place in the source, and the address of the function that will turn the arguments into text later.</p>
+</section>
+
+<section id="wait">
+  <div class="eyebrow">03 · THE WAIT</div>
+  <h2>At most 10 ms in the queue</h2>
+  <p class="sub">To wake a thread is expensive. So the line does not wake the Logger, which looks every 10 ms anyway. Only an <code>Error</code> cannot wait.</p>
+  <div class="card"><div class="scale">
+    <div><span>Level switched off</span><i style="width:3%"></i><b>1 ns</b></div>
+    <div><span>Trace … Warning</span><i style="width:30%"></i><b>0.1 µs</b></div>
+    <div><span>Error while the Logger sleeps</span><i style="width:58%"></i><b>8 µs</b></div>
+    <div><span>The wait in the queue</span><i class="far" style="width:100%"></i><b>≤ 10 ms</b></div>
+  </div>
+  <p class="sub" style="margin:14px 0 0;font-size:13.5px">The green time is taken from your thread, the other is not. The bars are logarithmic. Measured on a shared cloud machine, Release build; measure again on your target.</p></div>
+  <div class="tip"><b>✓</b><span>The time of a line is the moment of its birth, not that of its writing. The wait does not change the time stamp.</span></div>
+</section>
+
+<section id="words">
+  <div class="eyebrow">04 · INTO WORDS</div>
+  <h2>Bytes become a sentence</h2>
+  <p class="sub">We are now in the Logger's thread of low priority; the time spent here makes nobody wait.</p>
+  <div class="card">
+    <div class="orow"><span>2027-01-02 16:07:35.739602+03:00</span><b>The moment of birth. The monotonic time is turned into calendar time in the time zone you set.</b></div>
+    <div class="orow"><span>WARNING</span><b>The level, 7 characters so that the lines are aligned</b></div>
+    <div class="orow"><span>Plant</span><b>The unit: the name given to the target in CMake</b></div>
+    <div class="orow"><span>Pump</span><b>The object: the name of the file, or <code>RT_LOG_OBJECT</code></b></div>
+    <div class="orow"><span>pump 2: pressure low, 1.9 bar</span><b>The arguments in the order you gave them. At most 512 characters.</b></div>
+  </div>
+</section>
+
+<section id="homes">
+  <div class="eyebrow">05 · THE LAST STOP</div>
+  <h2>One line, many homes</h2>
+  <p class="sub">The finished line is given to every adapter. Each has a threshold of its own: the same line can go into the file and not onto the network.</p>
+  <div class="grid g3">
+    <div class="card"><h3><a href="FileLogAdapter.html">File</a></h3><p class="sub" style="margin:0">First into a buffer of 64 KiB, into the file when the queue is empty. After an <code>Error</code> all the way to the disk. At 1 MiB a new file is opened.</p></div>
+    <div class="card"><h3><a href="NetworkLogAdapters.html">Network</a></h3><p class="sub" style="margin:0">With UDP one datagram: it can get lost, and the sequence number shows it. With TCP it waits in a buffer and goes when there is a connection.</p></div>
+    <div class="card"><h3><a href="Logger.html">Console</a></h3><p class="sub" style="margin:0">The shortest way while developing. A slow console slows down the Logger only, not you.</p></div>
+  </div>
+  <p class="sub" style="margin-top:20px">The file our hero was really written into, with an <code>Error</code> right behind it:</p>
+<pre># rt-log 1 session=0x75d173da8f2c25ac start=20270102T130735Z utc=1 chunk=0000000000
+2027-01-02 16:07:35.739602+03:00 WARNING Plant/Pump: pump 2: pressure low, 1.9 bar
+2027-01-02 16:07:35.739603+03:00 ERROR   Plant/Pump: pump 2 stopped</pre>
+</section>
+
+<section id="deaths">
+  <div class="eyebrow">06 · EARLY ENDS</div>
+  <h2>Not every line grows old</h2>
+  <p class="sub">A line is given up rather than make a thread wait for the log. But none goes without a trace.</p>
+  <div class="card scroll"><table class="tbl">
+    <thead><tr><th>What happened</th><th>What is left behind</th><th>To prevent it</th></tr></thead>
+    <tbody>
+      <tr><td><b>Was never born</b><br>the level was off</td><td>Nothing; not even the arguments were worked out.</td><td><code>logger.SetLevel("Plant", "Pump", …)</code>, also while running</td></tr>
+      <tr><td><b>Stopped at the door</b><br>the queue was full</td><td><code>rt/Logger: 12 log calls dropped: the queue was full</code></td><td>Raise <code>QueueCapacity</code>; <code>RT_LOG_EVERY</code> for frequent lines</td></tr>
+      <tr><td><b>Was cut short</b><br>did not fit 216 bytes or 512 characters</td><td><code>[cut]</code> at the end of the line</td><td>Make it two lines</td></tr>
+      <tr><td><b>Did not reach the disk</b><br>the disk is full, the card is out</td><td>In the file, how many lines were lost; <code>LostLineCount</code></td><td>Add a network adapter too</td></tr>
+      <tr><td><b>Was half born</b><br>its thread was ended in the middle of the call</td><td><code>1 log calls lost: a thread did not finish its log call</code></td><td>Do not end threads by force</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="other">
+  <div class="eyebrow">07 · OTHER LIVES</div>
+  <h2>Those born without a Logger</h2>
+  <div class="grid g3">
+    <div class="card"><h3>Born early</h3><p class="sub" style="margin:0">A line written before the Logger starts goes to the console at once and is kept. When the Logger starts, the file and the network get it too; the console does not get it twice.</p></div>
+    <div class="card"><h3>Last words</h3><p class="sub" style="margin:0">When the program breaks down there is no time to wait in a queue. In the <a href="FaultHandler.html">fault handler</a>, <code>Logger::WriteNow()</code> writes the line straight to the adapters.</p></div>
+    <div class="card"><h3>Born at the end</h3><p class="sub" style="margin:0">Every line born before <code>RequestStop()</code> is written. That is why the components stop first and the Logger last.</p></div>
+  </div>
+</section>
+
+<section id="you">
+  <div class="eyebrow">08 · YOUR PART</div>
+  <h2>Give a log a good life</h2>
+  <div class="grid g2">
+    <div class="card"><h3>✓ Who, what, how much</h3><pre class="hl">RT_LOG_WARNING("pump ", pump, ": pressure low, ", rt::Fixed(bar, 1), " bar");</pre><p class="sub" style="margin:0">Someone who does not know the code understands it a year later.</p></div>
+    <div class="card"><h3>✗ Makes sense to you only</h3><pre class="hl">RT_LOG_WARNING("problem here!!");</pre><p class="sub" style="margin:0">Which pump? How much? A problem for whom?</p></div>
+    <div class="card"><h3>✓ Thin out the crowd</h3><pre class="hl">RT_LOG_EVERY(1_s, Warning, "queue nearly full: ", count);</pre><p class="sub" style="margin:0">The number held back is added to the next line: <code>[+41 suppressed]</code></p></div>
+    <div class="card"><h3>✓ Choose the right level</h3><p class="sub" style="margin:0"><b>Error</b>: something failed. <b>Warning</b>: unexpected, but we go on. <b>Info</b>: the normal course. <b>Debug</b>, <b>Trace</b>: for those who search only.</p></div>
+  </div>
+  <p class="sub" style="margin-top:20px">Setup, all settings and a running example: <a href="Logger.html">Logger</a>. When a line does not arrive where you expect it: <a href="Troubleshooting.html">Troubleshooting</a>.</p>
+</section>
+</main>
+
+<footer>RtFramework · A Log's Life · code: <code>Src/RtCore/src/Logger.cpp</code> · <a href="index.html">All components</a></footer>
+
+<script>
+"use strict";
+const byId = function (id) { return document.getElementById(id); };
+const STOPS = [
+  ["⌨", "The call"], ["⚖", "Level"], ["✎", "Record"], ["⏳", "Queue"], ["💬", "Text"], ["➜", "Adapter"], ["💾", "File"]
+];
+const COMMON = [
+  ["The pressure has dropped", "A component has noticed something and wants to say so. The place of the call has a static object of its own, which knows who is speaking (unit, object).", ["Plant/Pump"]],
+  ["Worth saying?", "One single atomic read: Warning is above the threshold (Info). Go on.", ["time <b>~1 ns</b>"]],
+  ["Birth", "The clock is read and the bytes of the arguments are copied into an empty record in the queue. The component goes back to work: for it, all is done.", ["time <b>~0.1 µs</b>", "256 byte", "arguments <b>44 / 216</b>"]],
+  ["The wait", "The line waits behind the others. Nobody was woken; the Logger will look by itself within 10 ms.", ["at most <b>10 ms</b>"]],
+  ["Bytes become a sentence", "The Logger's thread takes the record, turns its time into calendar time and writes the arguments in turn: &ldquo;pump 2: pressure low, 1.9 bar&rdquo;.", ["at most <b>512 characters</b>"]],
+  ["Who wants to hear it?", "The threshold of each adapter is looked at, and those who want it get it: file, network, console.", ["at most <b>8 adapter</b>"]],
+  ["Immortality", "The line goes into the buffer first and into the file when the queue is empty. It is there even when the program ends; the operating system decides when it reaches the disk.", ["c0000.log"]]
+];
+const FATES = [
+  { name: "An ordinary Warning", last: 6, change: {} },
+  { name: "An urgent Error", last: 6, change: {
+    0: ["The pump has stopped", "This line is born of RT_LOG_ERROR. The way is the same, but in a hurry.", ["Plant/Pump"]],
+    3: ["Wake up!", "An Error does not wait: the sleeping Logger is woken at once. That is a system call, and the thread that logs pays for it. Errors in a row pay once.", ["time <b>~8 µs</b>"]],
+    6: ["All the way to the disk", "Right after an Error the buffer goes into the file and the file to the disk: this line will be found even if the power fails a second later.", ["<b>File::Sync()</b>"]] } },
+  { name: "A Debug switched off", last: 1, change: {
+    0: ["A detail", "RT_LOG_DEBUG was called; the threshold is Info.", ["Plant/Pump"]],
+    1: ["Never born", "Debug is below the threshold. The arguments were not worked out, the clock was not read. That is why you need not delete Debug lines from the code.", ["time <b>~1 ns</b>"]] } },
+  { name: "A full queue", last: 2, change: {
+    2: ["Stopped at the door", "There is no room in the queue. The component does not wait; the line is dropped and counted. Soon the Logger writes a line of its own: &ldquo;12 log calls dropped: the queue was full&rdquo;. The last eighth of the queue is kept for Warning and Error, so the Info lines go first.", ["<b>DroppedCount</b> +1"]] } },
+  { name: "One that talks too much", last: 6, change: {
+    2: ["Cut short", "A text of 300 characters does not fit into 216 bytes. What fits is copied, and the record is marked.", ["arguments <b>216 / 216</b>"]],
+    6: ["Half a sentence", "The line in the file ends with [cut]: who reads it knows that there was more.", ["<b>TruncatedCount</b> +1"]] } }
+];
+let fate = 0, at = 0;
+
+function show() {
+  const chosen = FATES[fate], text = chosen.change[at] || COMMON[at], isEnd = at === chosen.last;
+  byId("fates").querySelectorAll("button").forEach(function (button, i) { button.classList.toggle("on", i === fate); button.setAttribute("aria-pressed", i === fate); });
+  byId("stage").querySelectorAll("button").forEach(function (button, i) {
+    button.className = "stop" + (i > chosen.last ? " skip" : i < at ? " past" : i === at ? (isEnd && chosen.last < 6 ? " here end" : " here") : "");
+    button.disabled = i > chosen.last;
+  });
+  byId("say").innerHTML = "<h3>" + (at + 1) + " · " + text[0] + '</h3><p class="sub" style="margin:0">' + text[1] + '</p><div class="facts">' + text[2].map(function (fact) { return "<span>" + fact + "</span>"; }).join("") + "</div>";
+  byId("back").disabled = at === 0;
+  byId("next").disabled = isEnd;
+}
+FATES.forEach(function (one, i) {
+  const button = document.createElement("button");
+  button.type = "button"; button.className = "btn sm"; button.textContent = one.name;
+  button.onclick = function () { fate = i; at = 0; show(); };
+  byId("fates").appendChild(button);
+});
+STOPS.forEach(function (stop, i) {
+  const button = document.createElement("button");
+  button.type = "button"; button.innerHTML = '<i aria-hidden="true">' + stop[0] + "</i><b>" + stop[1] + "</b>";
+  button.onclick = function () { at = i; show(); };
+  byId("stage").appendChild(button);
+});
+byId("back").onclick = function () { --at; show(); };
+byId("next").onclick = function () { ++at; show(); };
+show();
+</script>
+</body>
+</html>

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<meta name="doc-version" content="1.1" data-date="2027-01-02">
 <title>RtFramework · RecordManager</title>
 <link rel="alternate" hreflang="en" href="en/RecordManager.html">
 <link rel="stylesheet" href="Assets/RtDoc.css">
@@ -35,6 +35,10 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
   <div class="eyebrow">RTFRAMEWORK · RTEXT · RECORDMANAGER</div>
   <h1>Binary veri dosyada,<br><span class="grad">üreten thread beklemeden</span></h1>
   <p class="lead"><code>rt::ext::recordmanager::RecordManager</code> binary veriyi kanal kanal dosyalara kaydeder. <code>Record()</code> veriyi kanalın buffer'ına kopyalar ve döner; dosyaya tek bir writer thread yazar. Dosyalar kendini tanımlar (header, record header, CRC), chunk'lara bölünür ve adlarını programın <code>RecordSession</code>'ından alır: log dosyalarıyla aynı zaman damgası.</p>
+  <p class="apilink">
+    <a href="ApiDetail/RecordManager.html">API ayrıntıları →</a>
+    <span>her fonksiyonun parametreleri, hataları ve örnekleri</span>
+  </p>
   <div class="tip"><b>→</b><span><b>Kullanım rehberi.</b> Adım adım kullanım, bütün fonksiyonlar, file header ve record layout'un tıklanabilir byte haritaları, compression ve encryption örnekleri, senaryo oynatıcı: <a href="RecordManagerGuide.html">RecordManager kullanım rehberi</a>.</span></div>
   <div class="stats">
     <div class="stat"><b data-count="254">0</b><span>kanal (en çok)</span></div><div class="stat"><b data-count="1">0</b><span>writer thread</span></div><div class="stat"><b data-count="256">0</b><span>filtrelenebilir record type</span></div><div class="stat"><b data-count="0">0</b><span>heap ve dosya (Record)</span></div>
@@ -144,7 +148,7 @@ RT_TRY(recorder.Cancel(*slot));
 
 (void)recorder.Flush(*nav);                 // "şimdi yaz" isteği; hemen döner
 (void)recorder.FlushAll();
-RT_TRY(recorder.FlushAndWait(*nav, 2_s));   // writer yazana kadar bekler: ErrKind::Timeout olabilir
+RT_TRY(recorder.FlushAndWait(*nav, 2_s));   // writer yazana kadar bekler; Ok: hepsi yazıldı
 
 // Kapanış: buffer'da kalan yazılır, header'lar tamamlanır, dosyalar kapanır.
 recorder.RequestStop();                     // her thread'den; bundan sonra Record() reddeder
@@ -422,7 +426,7 @@ static_assert(Validate(NavSettings, ManagerSettings).IsOk(), "nav kanalının ay
       <tr><td><code>UsageWarningPercentInvalid</code>, <code>SourceTextTooLong</code>, <code>StoragePollIntervalInvalid</code></td><td>Yüzde en çok 100; kaynak metinleri en çok 32 karakter; poll interval sıfırdan büyük.</td></tr>
       <tr><td><code>NameInvalid</code>, <code>TypeNameTooLong</code>, <code>PathTooLong</code></td><td>Prefix / extension boş olamaz, <code>/</code> <code>\</code> <code>:</code> içeremez, extension nokta ile başlayamaz; type name en çok 16; en uzun ad path sınırına sığmalı.</td></tr>
       <tr><td><code>BufferInvalid</code>, <code>MaxRecordSizeZero</code>, <code>RecordExceedsBuffer</code>, <code>FlushThresholdExceedsBuffer</code></td><td><code>BufferSize</code> ve <code>Buffer</code>'dan tam biri, en az 2 byte; en büyük record ve flush threshold buffer'ın yarısına sığmalı.</td></tr>
-      <tr><td><code>CompressionInvalid</code>, <code>EncryptionInvalid</code></td><td>Record modu raw kanalda olmaz; verilen LZ4 workspace'i 16 KiB'tan, verilen transform buffer gerekenden küçük olamaz; encryption cipher ve <code>RecordManagerSettings::Random</code> ister; block compression + record encryption birlikte olmaz. <code>AddChannel()</code> ayrıca kendi compressor'ının workspace boyunu ve cipher'ın nonce / tag boylarını (1..16) denetler.</td></tr>
+      <tr><td><code>CompressionInvalid</code>, <code>EncryptionInvalid</code></td><td>Record modu raw kanalda olmaz; verilen LZ4 workspace'i 16 KiB'tan, verilen transform buffer gerekenden küçük olamaz; encryption cipher ve <code>RecordManagerSettings::Random</code> ister; block compression + record encryption birlikte olmaz. <code>AddChannel()</code> ayrıca kendi compressor'ının workspace boyunu ve cipher'ın nonce (12..16) ve tag (1..16) boylarını denetler.</td></tr>
       <tr><td><code>ChunkTooSmall</code>, <code>MaxChunksNeedsChunks</code>, <code>OverwriteNeedsChunks</code>, <code>PreallocateNeedsSyncAndChunks</code></td><td>Chunk, file header + bir yarıyı (block modunda block header'ı ve tag ile) almalı; <code>MaxChunks</code> ve <code>Overwrite</code> chunk ister; preallocation chunk, framed ve sync ister.</td></tr>
       <tr><td><code>FixedSizeNeedsRaw</code>, <code>FramedOptionOnRaw</code>, <code>TypeFieldsInvalid</code></td><td>Sabit boy yalnızca raw kanalda ve <code>MaxRecordSize</code>'ı aşmadan; framed seçenekleri raw'da olmaz; type fields tablosu en çok 64 satır, tekrarsız, ayrılmış type'sız.</td></tr>
       <tr><td><code>BlockNeedsTimeout</code>, <code>DurationInvalid</code></td><td><code>Block</code> policy'si pozitif <code>BlockTimeout</code> ister; <code>FlushInterval</code> negatif, <code>SlotTimeout</code> sıfır ya da negatif olamaz.</td></tr>

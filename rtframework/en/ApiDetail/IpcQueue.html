@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>IpcQueue · RtFramework API</title>
+<link rel="alternate" hreflang="tr" href="../../ApiDetail/IpcQueue.html">
+<script>
+// Language: if the language chosen last is not that of this page, go to its counterpart before the page is painted. The stored choice and "?lang=" are the same as in the guide pages (Assets/RtDoc.js).
+(function () {
+  var KEY = "rt-doc-lang";
+  var root = document.documentElement, language = root.lang;
+  var other = document.querySelector('link[rel="alternate"][hreflang]');
+  function store(value) { try { localStorage.setItem(KEY, value); } catch (error) { /* private tab: not stored */ } }
+  function goTo() { location.replace(other.href + "?lang=" + other.hreflang + location.hash); }
+  function follow() {
+    var stored = null;
+    try { stored = localStorage.getItem(KEY); } catch (error) { stored = null; }
+    if (stored !== other.hreflang || location.search === "?lang=" + language) { root.style.visibility = ""; return; }
+    root.style.visibility = "hidden";
+    goTo();
+  }
+  if (location.search === "?lang=" + language) {
+    store(language);
+    try { history.replaceState(history.state, "", location.pathname + location.hash); } catch (error) { /* it stays in the address */ }
+  }
+  follow();
+  window.addEventListener("pageshow", function (event) { if (event.persisted) { follow(); } });
+  window.switchLanguage = function () { store(other.hreflang); goTo(); };
+})();
+// The theme is chosen before the page is painted: the stored choice, otherwise that of the system.
+(function () {
+  var saved = null;
+  try { saved = localStorage.getItem("rt-api-theme"); } catch (error) { saved = null; }
+  var dark = saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+})();
+</script>
+<style>
+:root {
+  --bg: #f7f5f0; --panel: #fffdf9; --rail: #f1eee7; --line: #e2ddd2; --line-soft: #ece8df;
+  --text: #3a3f47; --strong: #14171c; --muted: #6f7480; --faint: #9a9ea8;
+  --accent: #b4470f; --accent-soft: #f8e7d9; --accent-ink: #8a340a;
+  --code-bg: #f3efe7; --kw: #9a3412; --type: #1d5fa8; --fn: #14171c; --str: #3f7a2e; --num: #7c3aed; --cmt: #8d8a80;
+  --shadow: 0 1px 2px rgba(40, 30, 10, .05), 0 8px 24px -12px rgba(40, 30, 10, .12);
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, monospace;
+  --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --rail-width: 292px;
+}
+:root[data-theme="dark"] {
+  --bg: #0d0f13; --panel: #14171d; --rail: #101318; --line: #262b35; --line-soft: #1d222b;
+  --text: #b9c0cc; --strong: #f2f4f7; --muted: #8791a1; --faint: #5f6878;
+  --accent: #ffb454; --accent-soft: #2e2314; --accent-ink: #ffcf8f;
+  --code-bg: #0f1217; --kw: #ff9d5c; --type: #7cc4ff; --fn: #f2f4f7; --str: #a5d6a0; --num: #c4a7ff; --cmt: #6b7382;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 12px 32px -16px rgba(0, 0, 0, .7);
+}
+* { box-sizing: border-box }
+html { scroll-behavior: smooth; scroll-padding-top: 76px }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto } }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(--sans); -webkit-font-smoothing: antialiased }
+a { color: inherit }
+code, pre, kbd { font-family: var(--mono) }
+::selection { background: var(--accent); color: var(--bg) }
+
+/* ---- rail ---- */
+.rail { position: fixed; inset: 0 auto 0 0; width: var(--rail-width); background: var(--rail); border-right: 1px solid var(--line); display: flex; flex-direction: column; z-index: 30 }
+.brand { padding: 22px 22px 14px; text-decoration: none; display: block }
+.brand small { display: block; font: 600 10.5px var(--mono); letter-spacing: .18em; color: var(--accent) }
+.brand strong { display: block; font: 700 21px/1.2 var(--sans); letter-spacing: -.02em; color: var(--strong); margin-top: 4px }
+.brand strong span { color: var(--accent) }
+.search { margin: 0 16px 10px; position: relative }
+.search input { width: 100%; height: 38px; padding: 0 44px 0 34px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--strong); font: 14px var(--sans); outline: none }
+.search input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft) }
+.search input::placeholder { color: var(--faint) }
+.search svg { position: absolute; left: 11px; top: 11px; width: 16px; height: 16px; stroke: var(--faint); fill: none; stroke-width: 2; stroke-linecap: round }
+.search input:focus ~ kbd, .search input:not(:placeholder-shown) ~ kbd { display: none }
+.search kbd { position: absolute; right: 9px; top: 8px; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; background: var(--rail) }
+.nav { flex: 1; overflow-y: auto; padding: 4px 10px 24px; scrollbar-width: thin; scrollbar-color: var(--line) transparent }
+.nav-module { font: 700 10.5px var(--mono); letter-spacing: .18em; color: var(--faint); padding: 16px 12px 4px }
+.nav-group { display: block; text-decoration: none; font-weight: 650; font-size: 13.5px; color: var(--strong); padding: 8px 12px 3px }
+.nav-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-decoration: none; font: 500 12.75px var(--mono); color: var(--muted); padding: 4px 12px 4px 22px; border-radius: 8px; border-left: 2px solid transparent }
+.nav-item span { font-size: 10.5px; color: var(--faint) }
+.nav-item:hover { color: var(--strong); background: var(--line-soft) }
+.nav-item.on { color: var(--accent-ink); background: var(--accent-soft); border-left-color: var(--accent) }
+.nav-item.on span { color: var(--accent) }
+.nav-item.hide, .nav-group.hide, .nav-module.hide { display: none }
+.rail-foot { border-top: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 8px; align-items: center; justify-content: space-between; font-size: 12.5px; color: var(--muted) }
+.rail-foot a { text-decoration: none; margin-right: auto }
+.rail-foot a:hover { color: var(--accent) }
+.theme { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--panel); color: var(--strong); font: 600 12.5px var(--sans); cursor: pointer }
+.theme:hover { border-color: var(--accent) }
+.theme svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+:root[data-theme="dark"] .theme .sun, :root[data-theme="light"] .theme .moon { display: none }
+
+/* ---- top bar (phone) ---- */
+.bar { display: none; position: sticky; top: 0; z-index: 20; height: 54px; align-items: center; gap: 10px; padding: 0 14px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line) }
+.bar strong { font-weight: 700; color: var(--strong); letter-spacing: -.01em; flex: 1 }
+.bar strong span { color: var(--accent) }
+.icon { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--strong); cursor: pointer }
+.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round }
+.icon.lang { font: 600 12.5px var(--sans) }
+.scrim { display: none }
+
+/* ---- content ---- */
+main { margin-left: var(--rail-width); padding: 0 clamp(18px, 4vw, 56px) 96px }
+.wrap { max-width: 940px; margin: 0 auto }
+.hero { padding: 64px 0 28px; border-bottom: 1px solid var(--line) }
+.eyebrow { font: 600 11px var(--mono); letter-spacing: .2em; color: var(--accent) }
+.docver { margin-top: 6px; font-size: 12.5px; color: var(--muted) }
+.hero h1 { margin: 12px 0 12px; font: 750 clamp(32px, 5vw, 50px)/1.05 var(--sans); letter-spacing: -.035em; color: var(--strong); text-wrap: balance }
+.hero h1 span { color: var(--accent) }
+.hero p { max-width: 64ch; margin: 0; font-size: 16.5px; color: var(--text) }
+.facts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px }
+.fact { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 10px 16px; min-width: 118px }
+.fact b { display: block; font: 700 22px/1.1 var(--sans); letter-spacing: -.02em; color: var(--strong) }
+.fact span { font-size: 12.5px; color: var(--muted) }
+.legend { margin-top: 22px; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px }
+.legend div { font-size: 13.5px; color: var(--muted); border-left: 2px solid var(--accent); padding: 2px 0 2px 12px }
+.legend b { color: var(--strong); font-weight: 650 }
+.empty { display: none; margin: 40px 0; padding: 28px; text-align: center; border: 1px dashed var(--line); border-radius: 14px; color: var(--muted) }
+.empty.show { display: block }
+
+.group { padding-top: 56px }
+.group.hide, .comp.hide, .members.hide, .member.hide { display: none }
+.group-head h2 { margin: 10px 0 4px; font: 750 28px/1.15 var(--sans); letter-spacing: -.025em; color: var(--strong) }
+.group-head p { margin: 0; color: var(--muted) }
+.chip { display: inline-block; font: 600 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; padding: 3px 9px; border-radius: 99px }
+.chip.mod { background: var(--accent-soft); color: var(--accent-ink) }
+.chip.kind { border: 1px solid var(--line); color: var(--muted); white-space: nowrap }
+.chip.plain { text-transform: none; letter-spacing: 0; font-size: 11.5px; white-space: normal }
+
+.comp { margin-top: 22px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 24px clamp(16px, 3vw, 28px) 10px; min-width: 0 }
+.comp:target { border-color: var(--accent) }
+.comp-title { display: flex; flex-wrap: wrap; align-items: center; gap: 10px }
+.comp-title h3 { margin: 0; font: 650 clamp(17px, 2.4vw, 21px)/1.3 var(--mono); letter-spacing: -.02em; color: var(--strong); overflow-wrap: anywhere; min-width: 0 }
+.comp-title h3 a { text-decoration: none }
+.comp-title h3 a:hover { color: var(--accent) }
+.comp-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 10px }
+.inc { font: 500 12.5px var(--mono); color: var(--text); background: var(--code-bg); border: 1px solid var(--line-soft); border-radius: 8px; padding: 5px 10px; cursor: copy; overflow-wrap: anywhere; text-align: left }
+.inc b { color: var(--kw); font-weight: 500 }
+.inc:hover { border-color: var(--accent) }
+.inc.done { border-color: var(--str); color: var(--str) }
+.guide { font-size: 13px; font-weight: 600; color: var(--accent); text-decoration: none; white-space: nowrap }
+.guide:hover { text-decoration: underline }
+.summary { margin: 16px 0 0; font-size: 15.5px; color: var(--strong) }
+.notes { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 6px }
+.notes li { position: relative; padding-left: 18px; font-size: 14px; color: var(--text) }
+.notes li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 6px; height: 6px; border-radius: 2px; background: var(--accent); transform: rotate(45deg) }
+p code, li code { font-size: .88em; background: var(--code-bg); border: 1px solid var(--line-soft); border-radius: 5px; padding: 1px 5px; color: var(--strong); overflow-wrap: anywhere }
+.example { margin-top: 16px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--code-bg); overflow: hidden }
+.example summary { cursor: pointer; list-style: none; padding: 8px 14px; font: 600 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); user-select: none }
+.example summary::-webkit-details-marker { display: none }
+.example summary::after { content: "−"; float: right; color: var(--faint) }
+.example:not([open]) summary::after { content: "+" }
+pre { margin: 0; padding: 4px 14px 14px; overflow-x: auto; font-size: 12.75px; line-height: 1.6; color: var(--strong); tab-size: 4 }
+pre b, .sig b, pre i, .sig i, pre s, .sig s, pre u, .sig u, pre em, .sig em, pre var, .sig var { font: inherit; text-decoration: none }
+pre b, .sig b { color: var(--kw) } pre var, .sig var { color: var(--type) } pre em, .sig em { color: var(--fn); font-weight: 650 }
+pre s, .sig s { color: var(--str) } pre u, .sig u { color: var(--num) } pre i, .sig i { color: var(--cmt) }
+
+.members { margin-top: 22px }
+.members h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 2px; font: 700 11px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted) }
+.members h4 span { font-weight: 600; letter-spacing: 0; color: var(--faint); border: 1px solid var(--line); border-radius: 99px; padding: 0 7px }
+.members h4::after { content: ""; flex: 1; height: 1px; background: var(--line-soft) }
+.member { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 9fr); gap: 4px 22px; padding: 11px 0; border-bottom: 1px solid var(--line-soft) }
+.member:last-child { border-bottom: 0 }
+.sig { font-size: 12.75px; line-height: 1.55; color: var(--strong); overflow-wrap: anywhere; white-space: pre-wrap }
+.member > a { text-decoration: none; min-width: 0 }
+.member > a:hover .sig { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px }
+.member p { margin: 0; font-size: 13.75px; color: var(--text) }
+mark { background: var(--accent-soft); color: var(--accent-ink); border-radius: 3px; padding: 0 1px }
+footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted) }
+.top { position: fixed; right: 20px; bottom: 20px; opacity: 0; pointer-events: none; transition: opacity .2s; box-shadow: var(--shadow) }
+.top.show { opacity: 1; pointer-events: auto }
+
+@media (max-width: 900px) {
+  .bar { display: flex }
+  .rail { transform: translateX(-102%); transition: transform .22s ease; width: min(86vw, 320px); box-shadow: var(--shadow) }
+  body.open .rail { transform: none }
+  body.open .scrim { display: block; position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 25 }
+  main { margin-left: 0 }
+  .hero { padding-top: 36px }
+  .member { grid-template-columns: minmax(0, 1fr) }
+  .search kbd { display: none }
+}
+@media print { .rail, .bar, .top { display: none } main { margin: 0 } .comp { box-shadow: none; break-inside: avoid } }
+
+/* ---- detail page ---- */
+.comp { padding-bottom: 24px }
+.crumbs { font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 16px }
+.crumbs a { color: var(--accent); font-weight: 600; text-decoration: none }
+.crumbs a:hover, .table a:hover, .returns a:hover { text-decoration: underline }
+.hero h1 { font-family: var(--mono); font-size: clamp(22px, 4vw, 36px); overflow-wrap: anywhere }
+h2.part { overflow-wrap: anywhere }
+.part ~ .comp-meta { margin-bottom: 14px }
+.hero .comp-meta { margin-top: 18px }
+h2.part { margin: 52px 0 6px; font: 750 24px/1.2 var(--sans); letter-spacing: -.02em; color: var(--strong) }
+h3.sub { margin: 34px 0 0; font: 700 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted) }
+.nav-item { font-size: 12.25px }
+.fn { margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 20px clamp(14px, 3vw, 26px) 22px; min-width: 0 }
+.fn:target, .simple .row:target { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft) }
+.fn-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px }
+.fn-title h4 { margin: 0; font: 650 18px/1.3 var(--mono); letter-spacing: -.02em; color: var(--strong) }
+.fn-title h4 a { text-decoration: none }
+.fn-title h4 a:hover { color: var(--accent) }
+.fn > pre { margin-top: 12px; padding: 10px 14px; background: var(--code-bg); border: 1px solid var(--line-soft); border-radius: 10px }
+.fn > p { margin: 12px 0 0; color: var(--text) }
+.fn h5 { margin: 20px 0 6px; font: 700 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted) }
+.fn .notes { margin-top: 4px }
+.returns { margin: 0; font-size: 14px }
+.returns .type { margin-right: 8px }
+.type { font: 500 12.75px var(--mono); color: var(--strong); overflow-wrap: anywhere }
+.type a { color: var(--type); text-decoration: none }
+.chip.no { border: 1px solid var(--line); color: var(--muted) }
+.chip.care { background: var(--accent-soft); color: var(--accent-ink) }
+.chip.yes { border: 1px solid var(--str); color: var(--str) }
+.table { width: 100%; border-collapse: collapse; font-size: 13.75px; line-height: 1.5 }
+.table th { text-align: left; font-weight: 600; font-size: 12.5px; color: var(--muted); padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); white-space: nowrap }
+.table td { padding: 9px 14px 9px 0; border-bottom: 1px solid var(--line-soft); vertical-align: top }
+.table tr:last-child td { border-bottom: 0 }
+.table td:last-child, .table th:last-child { padding-right: 0 }
+.table b { color: var(--strong); font: 650 13px var(--mono) }
+.table td code { font-size: .88em; background: var(--code-bg); border: 1px solid var(--line-soft); border-radius: 5px; padding: 1px 5px; color: var(--strong); overflow-wrap: anywhere }
+.table .type { display: block; margin-top: 2px }
+.table td > a { font: 600 13px var(--mono); color: var(--strong); text-decoration: none }
+.params td:first-child, .params th:first-child { min-width: 190px; width: 32% }
+.params td:nth-child(2), .params th:nth-child(2) { width: 84px }
+.way { font-weight: 600; white-space: nowrap }
+.way.out { color: var(--accent) }
+.panel { margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 12px clamp(14px, 3vw, 26px) }
+.simple { margin-top: 16px }
+.row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 4px 22px; padding: 11px 0; border: 1px solid transparent; border-bottom-color: var(--line-soft) }
+.row:last-child { border-bottom-color: transparent }
+.row p a { font-size: 12.5px; font-weight: 600; color: var(--accent); text-decoration: none; white-space: nowrap }
+.row p { margin: 0; font-size: 13.75px }
+@media (max-width: 760px) {
+  .row { grid-template-columns: minmax(0, 1fr) }
+  .table thead { display: none }
+  .table, .table tbody, .table tr, .table td { display: block }
+  .table tr { padding: 10px 0; border-bottom: 1px solid var(--line-soft) }
+  .table tr:last-child { border-bottom: 0 }
+  .table td { padding: 2px 0; border: 0; min-width: 0 }
+  .table td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-weight: 600 }
+}
+@media print { .fn, .panel { box-shadow: none } .fn { break-inside: auto } }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button class="icon" id="menu" type="button" aria-label="Open the menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <strong>IpcQueue <span>API</span></strong>
+  <button class="icon lang" type="button" data-lang-toggle lang="tr" title="Türkçe" aria-label="Türkçe">TR</button>
+</div>
+<div class="scrim" id="scrim"></div>
+
+<aside class="rail" id="rail">
+  <a class="brand" href="#top"><small>API</small><strong>IpcQueue</strong></a>
+  <nav class="nav" id="nav">
+<a class="nav-group" href="#c-IpcQueue">IpcQueue</a>
+<a class="nav-item" href="#m-IpcQueue-IsSupported" data-targets="m-IpcQueue-IsSupported">IsSupported</a>
+<a class="nav-item" href="#m-IpcQueue-MaxNameLength" data-targets="m-IpcQueue-MaxNameLength">MaxNameLength</a>
+<a class="nav-item" href="#m-IpcQueue-value-type" data-targets="m-IpcQueue-value-type">value_type</a>
+<a class="nav-item" href="#m-IpcQueue-IpcQueue" data-targets="m-IpcQueue-IpcQueue">IpcQueue()</a>
+<a class="nav-item" href="#m-IpcQueue-IpcQueue-2" data-targets="m-IpcQueue-IpcQueue-2">~IpcQueue()</a>
+<a class="nav-item" href="#m-IpcQueue-StartUp" data-targets="m-IpcQueue-StartUp">StartUp()</a>
+<a class="nav-item" href="#m-IpcQueue-Remove" data-targets="m-IpcQueue-Remove">Remove()</a>
+<a class="nav-item" href="#m-IpcQueue-IsStarted" data-targets="m-IpcQueue-IsStarted">IsStarted()</a>
+<a class="nav-item" href="#m-IpcQueue-Send" data-targets="m-IpcQueue-Send">Send()</a>
+<a class="nav-item" href="#m-IpcQueue-TrySend" data-targets="m-IpcQueue-TrySend">TrySend()</a>
+<a class="nav-item" href="#m-IpcQueue-TrySendFor" data-targets="m-IpcQueue-TrySendFor">TrySendFor()</a>
+<a class="nav-item" href="#m-IpcQueue-TrySendUntil" data-targets="m-IpcQueue-TrySendUntil">TrySendUntil()</a>
+<a class="nav-item" href="#m-IpcQueue-Receive" data-targets="m-IpcQueue-Receive">Receive()</a>
+<a class="nav-item" href="#m-IpcQueue-TryReceive" data-targets="m-IpcQueue-TryReceive">TryReceive()</a>
+<a class="nav-item" href="#m-IpcQueue-TryReceiveFor" data-targets="m-IpcQueue-TryReceiveFor">TryReceiveFor()</a>
+<a class="nav-item" href="#m-IpcQueue-TryReceiveUntil" data-targets="m-IpcQueue-TryReceiveUntil">TryReceiveUntil()</a>
+<a class="nav-item" href="#m-IpcQueue-GetCapacity" data-targets="m-IpcQueue-GetCapacity">GetCapacity()</a>
+<a class="nav-item" href="#m-IpcQueue-GetSize" data-targets="m-IpcQueue-GetSize">GetSize()</a>
+<a class="nav-item" href="#m-IpcQueue-GetRejectedCount" data-targets="m-IpcQueue-GetRejectedCount">GetRejectedCount()</a>
+  </nav>
+  <div class="rail-foot">
+    <a href="../Api.html">← API index</a>
+    <button class="theme" type="button" data-lang-toggle lang="tr" title="Türkçe" aria-label="Türkçe">TR</button>
+    <button class="theme" type="button" data-theme-toggle aria-label="Change the theme">
+      <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>
+      <svg class="moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+      <span id="themeName">Theme</span>
+    </button>
+  </div>
+</aside>
+
+<main id="top"><div class="wrap">
+<header class="hero" id="c-IpcQueue"><div class="crumbs"><a href="../Api.html#c-IpcQueue">← API index</a><a href="../IpcQueue.html">Guide page →</a></div><h1>rt::os::IpcQueue&lt;T&gt;</h1><p>A message queue between processes: the queue is in the operating system under a name, and every process that gives that name sends to it or receives from it. It outlives the processes.</p><div class="comp-meta"><button class="inc" type="button" title="Copy" data-copy="#include &lt;rt/os/IpcQueue.hpp&gt;"><b>#include</b> &lt;rt/os/IpcQueue.hpp&gt;</button></div></header>
+<h3 class="sub">The calls at a glance</h3><div class="panel"><table class="table"><thead><tr><th>Call</th><th>When</th><th>Does it wait</th><th>In an RT loop</th><th>Which thread</th></tr></thead><tbody><tr><td><a href="#m-IpcQueue-StartUp">StartUp()</a></td><td data-label="When">Start-up</td><td data-label="Does it wait">No</td><td data-label="In an RT loop"><span class="chip no">Not suitable</span></td><td data-label="Which thread">The thread that opens it</td></tr><tr><td><a href="#m-IpcQueue-Remove">Remove()</a></td><td data-label="When">Start-up</td><td data-label="Does it wait">No</td><td data-label="In an RT loop"><span class="chip no">Not suitable</span></td><td data-label="Which thread">A thread of the process that starts the system</td></tr><tr><td><a href="#m-IpcQueue-Send">Send()</a></td><td data-label="When">Run phase</td><td data-label="Does it wait">Without limit</td><td data-label="In an RT loop"><span class="chip no">Not suitable</span></td><td data-label="Which thread">Any sending thread</td></tr><tr><td><a href="#m-IpcQueue-TrySend">TrySend()</a></td><td data-label="When">Run phase</td><td data-label="Does it wait">No</td><td data-label="In an RT loop"><span class="chip care">With care</span></td><td data-label="Which thread">Any sending thread</td></tr><tr><td><a href="#m-IpcQueue-TrySendFor">TrySendFor()</a></td><td data-label="When">Run phase</td><td data-label="Does it wait">At most <code>timeout</code></td><td data-label="In an RT loop"><span class="chip care">With care</span></td><td data-label="Which thread">Any sending thread</td></tr><tr><td><a href="#m-IpcQueue-TrySendUntil">TrySendUntil()</a></td><td data-label="When">Run phase</td><td data-label="Does it wait">Until <code>deadline</code> at the latest</td><td data-label="In an RT loop"><span class="chip care">With care</span></td><td data-label="Which thread">Any sending thread</td></tr><tr><td><a href="#m-IpcQueue-Receive">Receive()</a></td><td data-label="When">Run phase</td><td data-label="Does it wait">Without limit</td><td data-label="In an RT loop"><span class="chip no">Not suitable</span></td><td data-label="Which thread">The receiving thread</td></tr><tr><td><a href="#m-IpcQueue-TryReceive">TryReceive()</a></td><td data-label="When">Run phase</td><td data-label="Does it wait">No</td><td data-label="In an RT loop"><span class="chip care">With care</span></td><td data-label="Which thread">The receiving thread</td></tr><tr><td><a href="#m-IpcQueue-TryReceiveFor">TryReceiveFor()</a></td><td data-label="When">Run phase</td><td data-label="Does it wait">At most <code>timeout</code></td><td data-label="In an RT loop"><span class="chip care">With care</span></td><td data-label="Which thread">The receiving thread</td></tr><tr><td><a href="#m-IpcQueue-TryReceiveUntil">TryReceiveUntil()</a></td><td data-label="When">Run phase</td><td data-label="Does it wait">Until <code>deadline</code> at the latest</td><td data-label="In an RT loop"><span class="chip care">With care</span></td><td data-label="Which thread">The receiving thread</td></tr><tr><td><a href="#m-IpcQueue-IsStarted">IsStarted()</a></td><td data-label="When">Any time</td><td data-label="Does it wait">No</td><td data-label="In an RT loop"><span class="chip yes">Fine</span></td><td data-label="Which thread">The thread that opens it</td></tr><tr><td><a href="#m-IpcQueue-GetCapacity">GetCapacity()</a></td><td data-label="When">Any time</td><td data-label="Does it wait">No</td><td data-label="In an RT loop"><span class="chip yes">Fine</span></td><td data-label="Which thread">Any thread</td></tr><tr><td><a href="#m-IpcQueue-GetSize">GetSize()</a></td><td data-label="When">Any time</td><td data-label="Does it wait">No</td><td data-label="In an RT loop"><span class="chip care">With care</span></td><td data-label="Which thread">Any thread</td></tr><tr><td><a href="#m-IpcQueue-GetRejectedCount">GetRejectedCount()</a></td><td data-label="When">Any time</td><td data-label="Does it wait">No</td><td data-label="In an RT loop"><span class="chip yes">Fine</span></td><td data-label="Which thread">Any thread</td></tr></tbody></table></div><p><b>With care:</b> the time it takes is bounded, not constant: it makes a system call, waits up to the limit you give, takes longer with more elements, or tries again when another thread was faster.</p>
+<h2 class="part">True for every call</h2><ul class="notes"><li>A message is copied as bytes into another address space: T must be trivially copyable (checked at compile time) and must not contain pointers or references (the compiler cannot check that). Large data does not go through the queue: it stays in shared memory, and the message says where it is.</li><li>A process that closes or crashes takes nothing with it: the messages wait, and the restarted process goes on with the same StartUp() call. The order in which the processes start does not matter.</li><li>The four forms of sending and receiving are the same as in rt::os::MessageQueue; first in, first out. Between processes use a form with a time limit: Send() to a full queue that has no receiver waits for ever.</li><li>A timed wait never ends early. Because the operating system measures these waits with the wall clock, a wait gets longer if the clock is set back meanwhile: do not make the wall clock jump while the system runs.</li><li>Any number of threads and processes can send and receive; one queue is for one direction and one receiver. Not for an interrupt or signal handler. Between threads of the same process use rt::os::MessageQueue.</li><li>Programming errors (RT_ASSERT): use before StartUp(), a second StartUp(). Not copyable, not movable.</li></ul>
+<details class="example" open><summary>Example</summary><pre><b>struct</b> <var>Command</var> { <var>std</var>::<var>uint32_t</var> <var>Kind</var>; <var>std</var>::<var>int32_t</var> <var>Value</var>; };
+
+<var>rt</var>::<var>os</var>::<var>IpcQueue</var>&lt;<var>Command</var>&gt; commands;                  <i>// the same lines in both processes</i>
+<var>RT_TRY</var>(commands.<em>StartUp</em>(<s>"motor-commands"</s>, <u>8</u>));       <i>// opens the queue, creates it if there is none</i>
+
+<b>if</b> (!commands.<em>TrySendFor</em>(command, <u>5_ms</u>)) { ... }     <i>// the sending process</i>
+
+<var>Command</var> command{};
+<b>if</b> (commands.<em>TryReceiveFor</em>(command, <u>10_ms</u>)) { ... }  <i>// the receiving process</i></pre></details>
+<h3 class="sub">Constants</h3>
+<div class="panel simple"><div class="row" id="m-IpcQueue-IsSupported"><code class="sig"><b>static</b> <b>constexpr</b> <b>bool</b> <var>IsSupported</var></code><p>False if the platform has no back end (Windows): StartUp() returns ErrKind::NotSupported there.</p></div><div class="row" id="m-IpcQueue-MaxNameLength"><code class="sig"><b>static</b> <b>constexpr</b> <var>std</var>::<var>size_t</var> <var>MaxNameLength</var></code><p>The longest queue name, in characters (31).</p></div><div class="row" id="m-IpcQueue-value-type"><code class="sig"><b>using</b> value_type = <var>T</var></code><p>The type of the messages.</p></div></div>
+<h3 class="sub">Construction</h3>
+<div class="panel simple"><div class="row" id="m-IpcQueue-IpcQueue"><code class="sig"><em>IpcQueue</em>() = <b>default</b></code><p>Does nothing: StartUp() opens the queue.</p></div><div class="row" id="m-IpcQueue-IpcQueue-2"><code class="sig">~<em>IpcQueue</em>() = <b>default</b></code><p>Closes this object's connection. The queue and the messages in it stay (see Remove()).</p></div></div>
+<article class="fn" id="m-IpcQueue-StartUp"><div class="fn-title"><h4><a href="#m-IpcQueue-StartUp">StartUp()</a></h4><span class="chip kind plain">Start-up</span></div><pre><var>Status</var> <em>StartUp</em>(<var>StringView</var> name, <var>std</var>::<var>size_t</var> capacity)</pre><p>Opens the queue called <code>name</code>, or creates it if there is none. Called once in the start-up phase.</p><h5>Parameters</h5><table class="table params"><thead><tr><th>Parameter</th><th>Way</th><th>Meaning</th></tr></thead><tbody><tr><td><b>name</b><span class="type"><a href="../Api.html#c-StringView">StringView</a></span></td><td data-label="Way"><span class="way in">Input</span></td><td data-label="Meaning">The name of the queue: 1 .. 31 characters; letters, digits, <code>_</code> and <code>-</code>. No <code>/</code> in front. It must be the same in all processes; keep it in a common header. It does not clash with the regions of <code>SharedMemory</code>.</td></tr><tr><td><b>capacity</b><span class="type">std::size_t</span></td><td data-label="Way"><span class="way in">Input</span></td><td data-label="Meaning">The number of messages the queue holds, at least 1; the same in all processes. The OS has an upper limit: 10 on Linux unless it was configured (<code>fs.mqueue.msg_max</code>).</td></tr></tbody></table><h5>Returns</h5><p class="returns"><span class="type"><a href="../Api.html#c-Status">Status</a></span> <code>Ok</code> on success. If the queue existed already, its messages are still there and the first <code>Receive()</code> gives them.</p><h5>Errors</h5><table class="table"><thead><tr><th>Error</th><th>When it comes</th><th>What to do</th></tr></thead><tbody><tr><td><b>InvalidArgument</b></td><td data-label="When it comes">The name breaks the rule or <code>capacity</code> is 0. On Linux also: <code>capacity</code> or the size of a message is above the system's limit (10 messages and 8192 bytes by default).</td><td data-label="What to do">Make the number smaller or raise the limit (Linux: <code>fs.mqueue.msg_max</code>, <code>fs.mqueue.msgsize_max</code>). Carry large data with an <code>IpcPool</code>.</td></tr><tr><td><b>AlreadyExists</b></td><td data-label="When it comes">There is a queue of this name with another <code>capacity</code> or message size: the processes are of different versions, or a queue of an earlier run is left.</td><td data-label="What to do">Build the processes from the same source; delete the old queue with <code>Remove()</code>.</td></tr><tr><td><b>PermissionDenied</b></td><td data-label="When it comes">Another user created the queue: only processes of the user that created it can open it.</td><td data-label="What to do">Run the processes as the same user.</td></tr><tr><td><b>NoResources</b></td><td data-label="When it comes">Linux: the user's limit of memory for queues is used up (<code>RLIMIT_MSGQUEUE</code>), or the process has no more files to open.</td><td data-label="What to do">Delete old queues, make <code>capacity</code> smaller or raise the limit.</td></tr><tr><td><b>NoSpace</b></td><td data-label="When it comes">Linux: the number of queues in the system is at its limit (<code>fs.mqueue.queues_max</code>, 256 by default).</td><td data-label="What to do">Delete queues nobody uses with <code>Remove()</code>.</td></tr><tr><td><b>NotSupported</b></td><td data-label="When it comes">A platform where <code>IsSupported</code> is false (Windows).</td><td data-label="What to do">Between processes use a <code>TcpStream</code> or <code>UdpSocket</code> on this platform.</td></tr><tr><td><b>Error of the OS</b></td><td data-label="When it comes">The OS refused for another reason; the error of the OS itself comes back.</td><td data-label="What to do">Log it and take the start-up as failed.</td></tr></tbody></table><h5>Rules</h5><ul class="notes"><li>After a failure the object stays not started and <code>StartUp()</code> can be called again. A second call after a successful one is a programming error (<code>RT_ASSERT</code>).</li><li>Two message structs of the same size but with the fields in another order cannot be caught: keep the struct in a common header.</li></ul><h5>Example</h5><pre class="code"><var>rt</var>::<var>os</var>::<var>IpcQueue</var>&lt;<var>Command</var>&gt; commands;
+<b>const</b> <var>rt</var>::<var>Status</var> opened{commands.<em>StartUp</em>(<s>"motor-commands"</s>, <u>8</u>)};
+<b>if</b> (opened.<em>HasFailedWith</em>(<var>rt</var>::<var>ErrKind</var>::<var>AlreadyExists</var>))
+{
+    <var>std</var>::<em>puts</em>(<s>"motor-commands exists with another size: perhaps of an older version"</s>);
+}
+<var>RT_TRY</var>(opened);</pre></article>
+<article class="fn" id="m-IpcQueue-Remove"><div class="fn-title"><h4><a href="#m-IpcQueue-Remove">Remove()</a></h4><span class="chip kind plain">Start-up</span></div><pre><b>static</b> <var>Status</var> <em>Remove</em>(<var>StringView</var> name)</pre><p>Deletes the queue called <code>name</code> together with its messages.</p><h5>Parameters</h5><table class="table params"><thead><tr><th>Parameter</th><th>Way</th><th>Meaning</th></tr></thead><tbody><tr><td><b>name</b><span class="type"><a href="../Api.html#c-StringView">StringView</a></span></td><td data-label="Way"><span class="way in">Input</span></td><td data-label="Meaning">The name of the queue to delete: 1 .. 31 characters; letters, digits, <code>_</code> and <code>-</code>. No <code>/</code> in front. It must be the same in all processes; keep it in a common header.</td></tr></tbody></table><h5>Returns</h5><p class="returns"><span class="type"><a href="../Api.html#c-Status">Status</a></span> <code>Ok</code> if the queue is gone; <code>Ok</code> too if there was none.</p><h5>Errors</h5><table class="table"><thead><tr><th>Error</th><th>When it comes</th><th>What to do</th></tr></thead><tbody><tr><td><b>InvalidArgument</b></td><td data-label="When it comes">The name is empty, longer than 31 characters or has a character that is not allowed.</td><td data-label="What to do">Correct the name.</td></tr><tr><td><b>PermissionDenied</b></td><td data-label="When it comes">The queue belongs to another user.</td><td data-label="What to do">Delete it as the user that created it.</td></tr><tr><td><b>NotSupported</b></td><td data-label="When it comes">A platform where <code>IsSupported</code> is false (Windows).</td><td data-label="What to do">Ignore it: this platform has no queue to delete.</td></tr><tr><td><b>Error of the OS</b></td><td data-label="When it comes">The OS refused for another reason; the error of the OS itself comes back.</td><td data-label="What to do">Log it; stop the start-up if you do not want to go on with the old contents.</td></tr></tbody></table><h5>Rules</h5><ul class="notes"><li>Call it in one place, before all processes start. If you delete the queue after one has opened it, that one uses the old queue and a later one the new queue, and they do not hear each other.</li></ul><h5>Example</h5><pre class="code"><b>if</b> (isFirstProcess)
+{
+    <var>RT_TRY</var>(<var>rt</var>::<var>os</var>::<var>IpcQueue</var>&lt;<var>Command</var>&gt;::<em>Remove</em>(<s>"motor-commands"</s>));   <i>// do not handle the messages of the run before</i>
+}
+<var>RT_TRY</var>(commands.<em>StartUp</em>(<s>"motor-commands"</s>, <u>8</u>));</pre></article>
+<div class="panel simple"><div class="row" id="m-IpcQueue-IsStarted"><code class="sig"><b>bool</b> <em>IsStarted</em>() <b>const</b></code><p>True once StartUp() has succeeded.</p></div></div>
+<h3 class="sub">Sending</h3>
+<article class="fn" id="m-IpcQueue-Send"><div class="fn-title"><h4><a href="#m-IpcQueue-Send">Send()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>void</b> <em>Send</em>(<b>const</b> <var>T</var>&amp; message)</pre><p>Adds a copy of message at the end; waits without limit while the queue is full.</p><h5>Parameters</h5><table class="table params"><thead><tr><th>Parameter</th><th>Way</th><th>Meaning</th></tr></thead><tbody><tr><td><b>message</b><span class="type">const T&amp;</span></td><td data-label="Way"><span class="way in">Input</span></td><td data-label="Meaning">The message to add at the end; its bytes are copied into the kernel. It must not contain a pointer or a reference: the compiler cannot check that.</td></tr></tbody></table><h5>Rules</h5><ul class="notes"><li>Not recommended between processes: if the receiving process has died and the queue is full, it never returns. Use <code>TrySend()</code> or <code>TrySendFor()</code>.</li></ul></article>
+<article class="fn" id="m-IpcQueue-TrySend"><div class="fn-title"><h4><a href="#m-IpcQueue-TrySend">TrySend()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>bool</b> <em>TrySend</em>(<b>const</b> <var>T</var>&amp; message)</pre><p>Adds a copy of <code>message</code> at the end if there is room; never waits.</p><h5>Parameters</h5><table class="table params"><thead><tr><th>Parameter</th><th>Way</th><th>Meaning</th></tr></thead><tbody><tr><td><b>message</b><span class="type">const T&amp;</span></td><td data-label="Way"><span class="way in">Input</span></td><td data-label="Meaning">The message to add at the end; its bytes are copied into the kernel. It must not contain a pointer or a reference: the compiler cannot check that.</td></tr></tbody></table><h5>Returns</h5><p class="returns"><span class="type">bool</span> true: the message is in the queue. false: the queue is full, nothing changed; <code>GetRejectedCount()</code> goes up by one.</p><h5>Rules</h5><ul class="notes"><li>A false does not mean that the receiver is dead, only that the queue is full.</li></ul><h5>Example</h5><pre class="code"><b>if</b> (!commands.<em>TrySend</em>({.<var>Kind</var> = <u>1</u>, .<var>Value</var> = <u>120</u>}))
+{
+    ++lostCount;                     <i>// full: the receiver is behind or not running</i>
+}</pre></article>
+<article class="fn" id="m-IpcQueue-TrySendFor"><div class="fn-title"><h4><a href="#m-IpcQueue-TrySendFor">TrySendFor()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>bool</b> <em>TrySendFor</em>(<b>const</b> <var>T</var>&amp; message, <var>Duration</var> timeout)</pre><p>Adds a copy of <code>message</code> at the end; waits for room for at most <code>timeout</code>.</p><h5>Parameters</h5><table class="table params"><thead><tr><th>Parameter</th><th>Way</th><th>Meaning</th></tr></thead><tbody><tr><td><b>message</b><span class="type">const T&amp;</span></td><td data-label="Way"><span class="way in">Input</span></td><td data-label="Meaning">The message to add at the end; its bytes are copied into the kernel. It must not contain a pointer or a reference: the compiler cannot check that.</td></tr><tr><td><b>timeout</b><span class="type"><a href="../Api.html#c-Duration">Duration</a></span></td><td data-label="Way"><span class="way in">Input</span></td><td data-label="Meaning">The longest wait. Zero or negative: tries once. <code>Duration::Infinite()</code>: without limit. If the system's clock is set back during the wait, it gets longer by that much.</td></tr></tbody></table><h5>Returns</h5><p class="returns"><span class="type">bool</span> true: the message is in the queue. false: the time ran out and the queue is still full; <code>GetRejectedCount()</code> goes up by one.</p><h5>Rules</h5><ul class="notes"><li>A false does not mean that the receiver is dead, only that the queue is full.</li></ul><h5>Example</h5><pre class="code"><b>if</b> (!commands.<em>TrySendFor</em>(command, <u>5_ms</u>))
+{
+    <b>return</b> <var>rt</var>::<var>ErrKind</var>::<var>Timeout</var>;     <i>// no room for 5 ms</i>
+}</pre></article>
+<article class="fn" id="m-IpcQueue-TrySendUntil"><div class="fn-title"><h4><a href="#m-IpcQueue-TrySendUntil">TrySendUntil()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>bool</b> <em>TrySendUntil</em>(<b>const</b> <var>T</var>&amp; message, <var>TimePoint</var> deadline)</pre><p>Adds a copy of <code>message</code> at the end; waits for room until <code>deadline</code> at the latest.</p><h5>Parameters</h5><table class="table params"><thead><tr><th>Parameter</th><th>Way</th><th>Meaning</th></tr></thead><tbody><tr><td><b>message</b><span class="type">const T&amp;</span></td><td data-label="Way"><span class="way in">Input</span></td><td data-label="Meaning">The message to add at the end; its bytes are copied into the kernel. It must not contain a pointer or a reference: the compiler cannot check that.</td></tr><tr><td><b>deadline</b><span class="type"><a href="../Api.html#c-TimePoint">TimePoint</a></span></td><td data-label="Way"><span class="way in">Input</span></td><td data-label="Meaning">The moment the wait ends, on the <code>MonotonicClock</code>. A moment in the past: tries once. <code>TimePoint::Max()</code>: without limit.</td></tr></tbody></table><h5>Returns</h5><p class="returns"><span class="type">bool</span> true: the message is in the queue. false: the deadline came and the queue is still full; <code>GetRejectedCount()</code> goes up by one.</p><h5>Rules</h5><ul class="notes"><li>A false does not mean that the receiver is dead, only that the queue is full.</li></ul></article>
+<h3 class="sub">Taking</h3>
+<article class="fn" id="m-IpcQueue-Receive"><div class="fn-title"><h4><a href="#m-IpcQueue-Receive">Receive()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>void</b> <em>Receive</em>(<var>T</var>&amp; out)</pre><p>Waits without limit until a message comes; copies the oldest one into out.</p><h5>Parameters</h5><table class="table params"><thead><tr><th>Parameter</th><th>Way</th><th>Meaning</th></tr></thead><tbody><tr><td><b>out</b><span class="type">T&amp;</span></td><td data-label="Way"><span class="way out">Output</span></td><td data-label="Meaning">The object the oldest message is copied into. It can be used again in a loop.</td></tr></tbody></table><h5>Rules</h5><ul class="notes"><li>If the sending process dies, it may never return, and the only way to wake it from the same process is to send a message to the queue. In a thread that must be able to stop use <code>TryReceiveFor()</code>.</li></ul></article>
+<article class="fn" id="m-IpcQueue-TryReceive"><div class="fn-title"><h4><a href="#m-IpcQueue-TryReceive">TryReceive()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>bool</b> <em>TryReceive</em>(<var>T</var>&amp; out)</pre><p>Takes the oldest message if there is one; never waits.</p><h5>Parameters</h5><table class="table params"><thead><tr><th>Parameter</th><th>Way</th><th>Meaning</th></tr></thead><tbody><tr><td><b>out</b><span class="type">T&amp;</span></td><td data-label="Way"><span class="way out">Output</span></td><td data-label="Meaning">The object the oldest message is copied into. When false is returned, it is not touched.</td></tr></tbody></table><h5>Returns</h5><p class="returns"><span class="type">bool</span> true: the message is in <code>out</code>. false: the queue is empty; that is not an error.</p></article>
+<article class="fn" id="m-IpcQueue-TryReceiveFor"><div class="fn-title"><h4><a href="#m-IpcQueue-TryReceiveFor">TryReceiveFor()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>bool</b> <em>TryReceiveFor</em>(<var>T</var>&amp; out, <var>Duration</var> timeout)</pre><p>Waits for a message for at most <code>timeout</code>.</p><h5>Parameters</h5><table class="table params"><thead><tr><th>Parameter</th><th>Way</th><th>Meaning</th></tr></thead><tbody><tr><td><b>out</b><span class="type">T&amp;</span></td><td data-label="Way"><span class="way out">Output</span></td><td data-label="Meaning">The object the oldest message is copied into. When false is returned, it is not touched.</td></tr><tr><td><b>timeout</b><span class="type"><a href="../Api.html#c-Duration">Duration</a></span></td><td data-label="Way"><span class="way in">Input</span></td><td data-label="Meaning">The longest wait. Zero or negative: tries once. <code>Duration::Infinite()</code>: without limit. If the system's clock is set back during the wait, it gets longer by that much.</td></tr></tbody></table><h5>Returns</h5><p class="returns"><span class="type">bool</span> true: the message is in <code>out</code>. false: the time ran out and the queue is still empty.</p><h5>Rules</h5><ul class="notes"><li>It does not return false before the time is over.</li><li>Check the contents of the message before you use them: it comes from another process.</li></ul><h5>Example</h5><pre class="code"><var>Command</var> command{};
+<b>while</b> (isRunning.<em>load</em>())                       <i>// looks at the stop flag every 100 ms</i>
+{
+    <b>if</b> (commands.<em>TryReceiveFor</em>(command, <u>100_ms</u>))
+    {
+        <em>Handle</em>(command);
+    }
+}</pre></article>
+<article class="fn" id="m-IpcQueue-TryReceiveUntil"><div class="fn-title"><h4><a href="#m-IpcQueue-TryReceiveUntil">TryReceiveUntil()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>bool</b> <em>TryReceiveUntil</em>(<var>T</var>&amp; out, <var>TimePoint</var> deadline)</pre><p>Waits for a message until <code>deadline</code> at the latest.</p><h5>Parameters</h5><table class="table params"><thead><tr><th>Parameter</th><th>Way</th><th>Meaning</th></tr></thead><tbody><tr><td><b>out</b><span class="type">T&amp;</span></td><td data-label="Way"><span class="way out">Output</span></td><td data-label="Meaning">The object the oldest message is copied into. When false is returned, it is not touched.</td></tr><tr><td><b>deadline</b><span class="type"><a href="../Api.html#c-TimePoint">TimePoint</a></span></td><td data-label="Way"><span class="way in">Input</span></td><td data-label="Meaning">The moment the wait ends, on the <code>MonotonicClock</code>. A moment in the past: tries once. <code>TimePoint::Max()</code>: without limit.</td></tr></tbody></table><h5>Returns</h5><p class="returns"><span class="type">bool</span> true: the message is in <code>out</code>. false: the deadline came and the queue is still empty.</p><h5>Example</h5><pre class="code"><var>rt</var>::<var>TimePoint</var> next{<var>rt</var>::<var>os</var>::<var>MonotonicClock</var>::<em>Now</em>()};
+<var>Command</var> command{};
+<b>while</b> (isRunning.<em>load</em>())
+{
+    next += <u>10_ms</u>;
+    <b>while</b> (commands.<em>TryReceiveUntil</em>(command, next))
+    {
+        <em>Handle</em>(command);                       <i>// handle what comes while waiting for the period</i>
+    }
+    <em>DoCycle</em>();                                 <i>// every 10 ms</i>
+}</pre></article>
+<h3 class="sub">Queries</h3>
+<div class="panel simple"><div class="row" id="m-IpcQueue-GetCapacity"><code class="sig"><var>std</var>::<var>size_t</var> <em>GetCapacity</em>() <b>const</b></code><p>The number of messages the queue can hold; 0 before StartUp().</p></div></div>
+<article class="fn" id="m-IpcQueue-GetSize"><div class="fn-title"><h4><a href="#m-IpcQueue-GetSize">GetSize()</a></h4><span class="chip kind plain">Any time</span></div><pre><var>std</var>::<var>size_t</var> <em>GetSize</em>() <b>const</b></pre><p>The number of messages waiting in the queue at the moment of the call, whoever sent them. For monitoring: another process may have changed it by the time the caller looks.</p><h5>Rules</h5><ul class="notes"><li>Every call asks the OS. Calling it before <code>StartUp()</code> is a programming error (<code>RT_ASSERT</code>).</li></ul></article>
+<div class="panel simple"><div class="row" id="m-IpcQueue-GetRejectedCount"><code class="sig"><var>std</var>::<var>size_t</var> <em>GetRejectedCount</em>() <b>const</b></code><p>How many of the sends made through this object returned false. Every object counts its own.</p></div></div>
+  <footer>Document version 1.44 · 2 January 2027 · <code>[[nodiscard]]</code> is left out of the signatures · this page loads no external resource.</footer>
+</div></main>
+<button class="icon top" id="toTop" type="button" aria-label="Back to the top"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+
+<script>
+(function () {
+  const root = document.documentElement;
+
+  // ---- language ----
+  document.querySelectorAll("[data-lang-toggle]").forEach(function (button) { button.addEventListener("click", window.switchLanguage); });
+
+  // ---- theme ----
+  function showTheme() { document.getElementById("themeName").textContent = root.dataset.theme === "dark" ? "Dark" : "Light"; }
+  document.querySelectorAll("[data-theme-toggle]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+      try { localStorage.setItem("rt-api-theme", root.dataset.theme); } catch (error) { /* private tab: not stored */ }
+      showTheme();
+    });
+  });
+  showTheme();
+
+  // ---- phone menu ----
+  function closeMenu() { document.body.classList.remove("open"); }
+  document.getElementById("menu").addEventListener("click", function () { document.body.classList.toggle("open"); });
+  document.getElementById("scrim").addEventListener("click", closeMenu);
+  document.getElementById("nav").addEventListener("click", function (event) { if (event.target.closest("a")) { closeMenu(); } });
+
+  // ---- copying the #include ----
+  document.querySelectorAll(".inc").forEach(function (button) {
+    button.addEventListener("click", function () {
+      if (!navigator.clipboard) { return; }
+      navigator.clipboard.writeText(button.dataset.copy).then(function () {
+        button.classList.add("done");
+        setTimeout(function () { button.classList.remove("done"); }, 900);
+      }, function () { /* no permission: pass silently */ });
+    });
+  });
+
+  // ---- back to the top ----
+  const toTop = document.getElementById("toTop");
+  window.addEventListener("scroll", function () { toTop.classList.toggle("show", window.scrollY > 900); }, { passive: true });
+  toTop.addEventListener("click", function () { window.scrollTo({ top: 0 }); });
+})();
+</script>
+<script src="../../Search/Search.js"></script>
+<script>
+// Marks the function you are at in the menu.
+(function () {
+  if (!("IntersectionObserver" in window)) { return; }
+  const links = {};
+  document.querySelectorAll(".nav-item").forEach(function (link) { 
+    link.dataset.targets.split(" ").forEach(function (id) { links[id] = link; });
+  });
+  let current = null;
+  const observer = new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      if (!entry.isIntersecting) { return; }
+      if (current) { current.classList.remove("on"); }
+      current = links[entry.target.id];
+      if (current) { current.classList.add("on"); current.scrollIntoView({ block: "nearest" }); }
+    });
+  }, { rootMargin: "-80px 0px -75% 0px" });
+  Object.keys(links).forEach(function (id) { observer.observe(document.getElementById(id)); });
+})();
+</script>
+</body>
+</html>

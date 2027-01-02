@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Architecture overview</title>
+<link rel="alternate" hreflang="tr" href="../Architecture.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere }
+.stack { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 18px; align-items: start }
+.tower { display: grid; gap: 8px }
+.lay { appearance: none; text-align: left; cursor: pointer; border: 1px solid var(--line); border-left: 5px solid var(--dim); background: var(--inset); color: var(--ink); border-radius: 12px; padding: 13px 16px; font: 15px/1.4 var(--sans); transition: .15s }
+.lay b { display: block; font: 700 16px var(--mono); color: var(--strong) } .lay span { color: var(--muted); font-size: 13.5px }
+.lay:hover, .lay:focus-visible { border-color: var(--btn-line-hover) } .lay.on { border-color: var(--ok); background: var(--ok-bg) }
+.lay.project { border-style: dashed; border-left-style: solid }
+.down { text-align: center; color: var(--dim); font: 600 12px var(--mono) }
+.about { min-height: 356px } .about h3 { margin: 0 0 8px; font: 700 19px var(--mono); color: var(--ok) }
+.links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px }
+.links a { border: 1px solid var(--line); border-radius: 999px; padding: 4px 11px; font-size: 13px; color: var(--ink); text-decoration: none } .links a:hover { border-color: var(--ok) }
+.pick { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; font-size: 15px }
+.pick select { padding: 8px 10px; font: 600 14px var(--mono); color: var(--ink); background: var(--inset); border: 1px solid var(--line); border-radius: 9px }
+.verdict { margin-top: 14px; border-left: 4px solid var(--line); padding-left: 14px; min-height: 48px } .verdict.ok { border-color: var(--ok) } .verdict.bad { border-color: var(--err) }
+.verdict b { display: block; color: var(--strong) } .verdict span { color: var(--muted); font-size: 14px }
+.phases { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px }
+.phase { appearance: none; cursor: pointer; text-align: left; border: 1px solid var(--line); border-top: 4px solid var(--dim); background: var(--inset); color: var(--muted); border-radius: 10px; padding: 11px 13px; font: 13px/1.4 var(--sans) }
+.phase b { display: block; font: 700 14px var(--mono); color: var(--strong) } .phase.on { border-color: var(--ok); background: var(--ok-bg) }
+.can { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 8px; margin-top: 14px }
+.can div { border: 1px solid var(--line); border-radius: 10px; background: var(--inset); padding: 10px 12px; font-size: 14px } .can b { margin-right: 8px }
+@media (max-width: 800px) { .stack { grid-template-columns: minmax(0, 1fr) } .about { min-height: 0 } .phases { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+.map { overflow-x: auto } .map svg { width: 100%; min-width: 700px; display: block }
+.map text { font-family: var(--mono); font-size: 12.5px; fill: var(--ink) } .map .mu { fill: var(--muted); font-size: 11px }
+.map .zone { fill: var(--bg2); stroke: var(--line); stroke-dasharray: 4 5 } .map .nd { fill: var(--inset); stroke: var(--line); stroke-width: 1.5 } .map .nd.out { stroke-dasharray: 5 4 }
+.map .pa { fill: none; stroke: var(--line); stroke-width: 2 } .map .pa.on { stroke: var(--ok); stroke-width: 3.5 }
+.say { border-left: 4px solid var(--ok); padding-left: 14px; margin-top: 12px; min-height: 72px; font-size: 14.5px; color: var(--muted) } .say b { color: var(--strong) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>architecture<small>guide</small></a>
+  <a href="#layers">Layers</a><a href="#life">Life</a><a href="#threads">Threads</a><a href="#flow">Flow</a><a href="#up">Upwards</a><a href="#outside">Outside</a><a href="#find">Where</a><a href="#rules">Rules</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · GUIDE · THE BIG PICTURE</div>
+  <h1>Four layers,<br><span class="grad">one direction</span></h1>
+  <p class="lead">RtFramework is made of four layers, and each layer uses only those below it. This page shows all the parts in one picture: where which code lives, on which thread it runs, when memory is taken and which way data goes through the program.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="4">0</b><span>layers: RtBase, RtOs, RtCore, RtExt</span></div>
+    <div class="stat"><b data-count="11">0</b><span>extensions, each a CMake target of its own</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap allocations in the run phase</span></div>
+    <div class="stat"><b data-count="1">0</b><span>place for all code of an operating system: RtOs</span></div>
+  </div>
+</section>
+
+<section id="layers">
+  <div class="eyebrow">01 · LAYERS</div>
+  <h2>Where does which code live?</h2>
+  <p class="sub">Click a layer: what is in it, which target you link, which pages explain it.</p>
+  <div class="stack">
+    <div class="tower" id="tower"></div>
+    <div class="card about" id="about" aria-live="polite"></div>
+  </div>
+  <h3 style="margin-top:34px">May I write this include?</h3>
+  <div class="card">
+    <div class="pick"><label for="from">The code is in:</label><select id="from"></select><label for="to">and includes:</label><select id="to"></select></div>
+    <div class="verdict" id="verdict" aria-live="polite"></div>
+  </div>
+  <div class="tip"><b>✓</b><span><b>Link only what you need.</b> With <code>Rt::Core</code> come <code>Rt::Os</code> and <code>Rt::Base</code> by themselves. If you only need the containers, <code>Rt::Base</code> is enough. An extension you do not link is not in your program.</span></div>
+</section>
+
+<section id="life">
+  <div class="eyebrow">02 · LIFE</div>
+  <h2>The four phases of a program</h2>
+  <p class="sub">Most unexpected delays come from setting things up while running. So the setting up ends at the start: memory and threads are taken only at startup. Click a phase.</p>
+  <div class="card">
+    <div class="phases" id="phases"></div>
+    <div id="phaseText" aria-live="polite"></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><code>main()</code> can go through this order itself, or it adds the components to an <code>rt::core::System</code>: <code>System</code> starts them all in the order they were added and stops them in reverse. It does nothing else.</span></div>
+</section>
+
+<section id="threads">
+  <div class="eyebrow">03 · THREADS</div>
+  <h2>On which thread does my code run?</h2>
+  <p class="sub">Every part that does work of its own has a thread of its own; the rest runs on the thread of its caller. The framework starts no hidden thread: each belongs to an object whose <code>StartUp()</code> or <code>Start()</code> you called.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Part</th><th>Own thread</th><th>When your code runs there</th></tr></thead>
+    <tbody>
+      <tr><td><a href="ActiveObject.html">Every component</a> (<code>ActiveObject</code>)</td><td class="yes">✓</td><td><code>OnStart()</code>, every <code>OnMessage()</code>, <code>OnStop()</code>. But <code>OnInit()</code> on the caller of <code>StartUp()</code>.</td></tr>
+      <tr><td><a href="SysMode.html">SysMode</a>, <a href="BuiltInTest.html">BuiltInTest</a>, <a href="Watchdog.html">Watchdog</a>, <a href="ResourceMonitor.html">ResourceMonitor</a>, <a href="PingMonitor.html">PingMonitor</a>, <a href="Sanitizer.html">Sanitizer</a></td><td class="yes">✓</td><td>They are components too. Your listeners are called on their threads: keep them short.</td></tr>
+      <tr><td><a href="Logger.html">Logger</a></td><td class="yes">✓ Background</td><td>The <a href="FileLogAdapter.html">file</a> and <a href="NetworkLogAdapters.html">network adapters</a> write on this thread; so does an adapter of yours.</td></tr>
+      <tr><td><a href="RecordManager.html">RecordManager</a></td><td class="yes">✓ Background</td><td>The thread that writes to the disk. <code>Record()</code> stays on your thread and does not wait for the disk.</td></tr>
+      <tr><td><a href="TcpClient.html">TcpClient · TcpServer</a>, <a href="NetSender.html">NetReceiver</a>, <a href="IpcReceiver.html">IpcReceiver</a></td><td class="yes">✓</td><td>The thread that waits for the connection or the queue. <code>IpcReceiver</code> and <code>NetReceiver</code> put the message into the mailbox of the component: your handler runs on the component's thread.</td></tr>
+      <tr><td><a href="HealthClient.html">HealthClient</a></td><td class="yes">✓ Background</td><td>Sends the regular signal to the supervisor.</td></tr>
+      <tr><td><a href="ModbusRtuMaster.html">Modbus</a>, <a href="Configuration.html">Configuration</a></td><td class="no">✗</td><td>On the thread of the caller. Modbus waits for the device: give it an I/O thread. Configuration is done at startup.</td></tr>
+      <tr><td>All of RtBase</td><td class="no">✗</td><td>On the thread of the caller.</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span><b>Only its own thread touches the members of a component.</b> This is why a component needs no lock inside. The public functions that others call only <code>Post()</code>.</span></div>
+</section>
+
+<section id="flow">
+  <div class="eyebrow">04 · FLOW</div>
+  <h2>Which way does data go through the program?</h2>
+  <p class="sub">A small control program. The fast side is at the top, the slow work below: disk and network. Between the two there is always a queue or a buffer, so the top does not wait for the bottom. Choose a way.</p>
+  <div class="card">
+    <div class="controls" id="wBtns"></div>
+    <div class="map"><svg viewBox="0 0 780 400" role="img" aria-label="The parts of a control program and the ways of the data">
+      <defs><marker id="aAr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+      <rect class="zone" x="140" y="14" width="626" height="122" rx="14"/><text class="mu" x="154" y="33">fast side: your components</text>
+      <rect class="zone" x="140" y="176" width="626" height="112" rx="14"/><text class="mu" x="154" y="276">slow work: the framework</text>
+      <rect class="nd out" x="12" y="50" width="96" height="66" rx="12"/><text x="60" y="87" text-anchor="middle">device</text>
+      <rect class="nd" x="160" y="50" width="130" height="66" rx="12"/><text x="225" y="87" text-anchor="middle">Sensor</text>
+      <rect class="nd" x="370" y="50" width="150" height="66" rx="12"/><text x="445" y="87" text-anchor="middle">Controller</text>
+      <rect class="nd" x="610" y="50" width="140" height="66" rx="12"/><text x="680" y="87" text-anchor="middle">Motor</text>
+      <rect class="nd" x="160" y="194" width="120" height="62" rx="12"/><text x="220" y="229" text-anchor="middle">Watchdog</text>
+      <rect class="nd" x="310" y="194" width="120" height="62" rx="12"/><text x="370" y="229" text-anchor="middle">Logger</text>
+      <rect class="nd" x="460" y="194" width="130" height="62" rx="12"/><text x="525" y="229" text-anchor="middle">RecordManager</text>
+      <rect class="nd" x="620" y="194" width="130" height="62" rx="12"/><text x="685" y="229" text-anchor="middle">NetSender</text>
+      <rect class="nd out" x="310" y="330" width="120" height="54" rx="12"/><text x="370" y="361" text-anchor="middle">log file</text>
+      <rect class="nd out" x="460" y="330" width="130" height="54" rx="12"/><text x="525" y="361" text-anchor="middle">record file</text>
+      <rect class="nd out" x="620" y="330" width="130" height="54" rx="12"/><text x="685" y="361" text-anchor="middle">other machine</text>
+      <path class="pa" data-w="measure" d="M108 83H158" marker-end="url(#aAr)"/><path class="pa" data-w="measure" d="M290 83H368" marker-end="url(#aAr)"/><path class="pa" data-w="measure" d="M520 83H608" marker-end="url(#aAr)"/>
+      <path class="pa" data-w="log" d="M405 116L378 192" marker-end="url(#aAr)"/><path class="pa" data-w="log" d="M370 256V328" marker-end="url(#aAr)"/>
+      <path class="pa" data-w="record" d="M460 116L512 192" marker-end="url(#aAr)"/><path class="pa" data-w="record" d="M525 256V328" marker-end="url(#aAr)"/>
+      <path class="pa" data-w="net" d="M505 116L650 192" marker-end="url(#aAr)"/><path class="pa" data-w="net" d="M685 256V328" marker-end="url(#aAr)"/>
+      <path class="pa" data-w="watch" d="M212 194V118" marker-end="url(#aAr)"/><path class="pa" data-w="watch" d="M236 116V192" marker-end="url(#aAr)"/>
+    </svg></div>
+    <div class="say" id="wSay" aria-live="polite"></div>
+  </div>
+  <p class="sub" style="margin-top:22px">The full comparison of the ways: <a href="MessagingGuide.html">Messaging guide</a>.</p>
+</section>
+
+<section id="up">
+  <div class="eyebrow">05 · UPWARDS</div>
+  <h2>How does a lower layer tell the one above?</h2>
+  <p class="sub">A lower layer cannot include the one above, but it has to tell it something. The answer is always the same: the lower one defines an interface, the upper one writes it and hands over its address.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ depends on what is above</span><span>does not build, cannot be reused</span></div>
+<pre class="hl">// inside the framework
+#include &lt;project/Motor.h&gt;   // an include upwards
+
+void OnSilent(Motor&amp; motor)
+{
+    motor.Stop();            // of use in this project only
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ interface below, code above</span><span>IWatchdogListener</span></div>
+<pre class="hl">#include &lt;rt/ext/watchdog/IWatchdogListener.h&gt;
+using namespace rt::ext::watchdog;
+
+// inside the project
+class SafeOutputs final : public IWatchdogListener
+{
+    void OnWatchdogReport(const WatchdogReport&amp; report) override;
+};</pre></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Interface</th><th>Defined in</th><th>Who writes it</th></tr></thead>
+    <tbody>
+      <tr><td><code>LogAdapter</code></td><td>RtCore</td><td>The ready adapters in RtExt or your project: where do the lines go?</td></tr>
+      <tr><td><code>FaultHandler</code> (a function)</td><td>RtBase</td><td>Your project: how do the outputs become safe when the program cannot go on?</td></tr>
+      <tr><td><code>ISlaveData</code></td><td>RtExt/Modbus</td><td>Your project: where do the values of the registers come from?</td></tr>
+      <tr><td><code>IDeviceListener</code></td><td>RtExt/PingMonitor</td><td>Your project: what is done when a device is lost?</td></tr>
+      <tr><td><code>ICipher</code>, <code>ICompressor</code></td><td>RtExt/RecordManager</td><td>The ready <code>AsconCipher</code> and <code>Lz4Compressor</code> or your project: how is a record encrypted, compressed?</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="outside">
+  <div class="eyebrow">06 · OUTSIDE THE PROCESS</div>
+  <h2>When the system is more than one program</h2>
+  <p class="sub">The code of the component does not change: the message still comes to <code>OnMessage()</code>. Only the part that carries it is another.</p>
+  <div class="grid g3">
+    <div class="card"><h3>Same process</h3><p class="sub" style="margin:0"><code>Post()</code>, <a href="Topic.html"><code>Topic</code></a> and <a href="ReplyTo.html"><code>ReplyTo</code></a>. The message is one block in memory.</p></div>
+    <div class="card"><h3>Another process, same machine</h3><p class="sub" style="margin:0"><a href="IpcReceiver.html"><code>IpcSender</code> and <code>IpcReceiver</code></a>. Large data passes without a copy through an <a href="IpcPool.html"><code>IpcPool</code></a>. Not on Windows: <code>StartUp()</code> returns <code>NotSupported</code>.</p></div>
+    <div class="card"><h3>Another machine</h3><p class="sub" style="margin:0"><a href="NetSender.html"><code>NetSender</code> and <code>NetReceiver</code></a>, over TCP or UDP. With software that does not use RtFramework <a href="TcpClient.html"><code>TcpClient</code></a>, with a device <a href="ModbusRtuMaster.html">Modbus</a>.</p></div>
+  </div>
+  <div class="note"><b>ℹ</b><span>The program that starts the processes and keeps them alive is a supervisor. With <a href="HealthClient.html"><code>HealthClient</code></a> your program tells it "I am running"; the language they speak is the <a href="SupervisionProtocol.html">supervision protocol</a>.</span></div>
+</section>
+
+<section id="find">
+  <div class="eyebrow">07 · WHERE</div>
+  <h2>Which part does this job?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>You need</th><th>Part</th><th>Target</th></tr></thead>
+    <tbody>
+      <tr><td>To return an error; arrays, text and durations without the heap</td><td><a href="ErrorSystem.html">Result</a>, <a href="StaticVector.html">StaticVector</a>, <a href="FixedString.html">FixedString</a>, <a href="Duration.html">Duration</a></td><td><code>Rt::Base</code></td></tr>
+      <tr><td>A thread, a mutex, a file, a socket, a serial port</td><td><a href="Thread.html">Thread</a>, <a href="Mutex.html">Mutex</a>, <a href="File.html">File</a>, <a href="UdpSocket.html">UdpSocket</a>, <a href="SerialPort.html">SerialPort</a></td><td><code>Rt::Os</code></td></tr>
+      <tr><td>A component with a thread and a mailbox, timers, a log</td><td><a href="ActiveObject.html">ActiveObject</a>, <a href="Logger.html">Logger</a></td><td><code>Rt::Core</code></td></tr>
+      <tr><td>To write the log to a file or to the network</td><td><a href="FileLogAdapter.html">FileLogAdapter</a>, <a href="NetworkLogAdapters.html">network adapters</a></td><td><code>Rt::Ext::LogAdapters</code></td></tr>
+      <tr><td>To read the settings from an INI file</td><td><a href="Configuration.html">Configuration</a></td><td><code>Rt::Ext::Configuration</code></td></tr>
+      <tr><td>To record a lot of data and study it later</td><td><a href="RecordManager.html">RecordManager</a></td><td><code>Rt::Ext::RecordManager</code></td></tr>
+      <tr><td>To manage the modes of the system</td><td><a href="SysMode.html">SysMode</a></td><td><code>Rt::Ext::SysMode</code></td></tr>
+      <tr><td>To test the hardware and judge a fault</td><td><a href="BuiltInTest.html">BuiltInTest</a></td><td><code>Rt::Ext::BuiltInTest</code></td></tr>
+      <tr><td>To find a component that is stuck</td><td><a href="Watchdog.html">Watchdog</a></td><td><code>Rt::Ext::Watchdog</code></td></tr>
+      <tr><td>To watch the CPU, the memory and how full the queues are</td><td><a href="ResourceMonitor.html">ResourceMonitor</a></td><td><code>Rt::Ext::ResourceMonitor</code></td></tr>
+      <tr><td>To know that the devices on the network are alive</td><td><a href="PingMonitor.html">PingMonitor</a></td><td><code>Rt::Ext::PingMonitor</code></td></tr>
+      <tr><td>To talk to a Modbus device</td><td><a href="ModbusRtuMaster.html">RtuMaster</a>, <a href="ModbusTcp.html">TcpMaster</a></td><td><code>Rt::Ext::Modbus</code></td></tr>
+      <tr><td>To report to a supervisor</td><td><a href="HealthClient.html">HealthClient</a></td><td><code>Rt::Ext::Supervision</code></td></tr>
+      <tr><td>To erase secret data on one command</td><td><a href="Sanitizer.html">Sanitizer</a></td><td><code>Rt::Ext::Sanitizer</code></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">08 · RULES</div>
+  <h2>The rules that hold it up</h2>
+  <p class="sub">Most of the rules you need not remember: the compiler or the program does. The last column also shows the gap.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Rule</th><th>When it is broken</th><th>Who catches it</th></tr></thead>
+    <tbody>
+      <tr><td>Dependencies only go down</td><td>The header is not found</td><td class="yes">The build</td></tr>
+      <tr><td>No exceptions, no RTTI</td><td>With GCC <code>throw</code> does not compile, MSVC warns; these flags reach your code too</td><td class="yes">The build</td></tr>
+      <tr><td>An error is not ignored</td><td>A <code>[[nodiscard]]</code> warning for <code>Status</code> and <code>Result</code></td><td class="yes">A compiler warning</td></tr>
+      <tr><td>The contract is kept: capacity, order, the right thread</td><td><code>RT_ASSERT</code> stops and says where</td><td class="yes">The running program</td></tr>
+      <tr><td>A full queue drops no message in silence</td><td>The sender gets <code>Busy</code>, a counter goes up</td><td class="yes">The sender, ResourceMonitor</td></tr>
+      <tr><td>A handler does not wait</td><td>All messages of the component are late</td><td class="mid">Watchdog, if you set it up</td></tr>
+      <tr><td>No heap in the run phase</td><td>The time it takes cannot be foreseen</td><td class="mid"><a href="AllocGuard.html">AllocGuard</a> in a test; nobody while it runs</td></tr>
+    </tbody></table></div>
+  <div class="warn"><b>⚠</b><span>The framework keeps its word of using no heap for its own code. If a <code>std::string</code> grows in your handler, nobody tells you while the program runs: run that path in a test with <code>AllocGuard</code>.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">09 · DESIGN DECISIONS</div>
+  <h2>Why like this?</h2>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why layers?</h3><div class="why"><p>A part that does not know what is above it can be tested alone and used elsewhere. For a new operating system only the platform folder of RtOs is written; the code above stays as it is.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why a thread for every component?</h3><div class="why"><p>No variable is shared, so there is no lock: the code of a component reads as if there were one thread. Each job also gets a priority of its own. The price is a stack for every component and a wake-up for every message; do not make a component of a very small job.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is everything taken at startup?</h3><div class="why"><p>If the memory is not enough, you see it at the start, at your desk, and not three days later in the field. With no allocation in the run phase the memory is not fragmented and the time does not depend on the heap. The price is choosing the capacities beforehand.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why no exceptions?</h3><div class="why"><p>That a function can fail is seen in its signature, and the time an error takes to go up is known. <code>RT_TRY</code> does it in one line.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is every extension a target of its own?</h3><div class="why"><p>A small device need not carry RecordManager. Each extension links RtCore alone; the places where two work together are small headers of their own. <code>SysModeFaultSink</code>, for example, connects BuiltInTest to SysMode, and it comes only if you include it.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why no central framework object?</h3><div class="why"><p><code>main()</code> sets up each part itself; what starts in which order is read in one place, and a test sets up only what it needs. Even <code>System</code> is an optional helper. The one exception is the log: there is one <code>Logger</code> per process, so that a line can be written from everywhere.</p></div></div>
+  </div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">10 · EXAMPLE</div>
+  <h2>Four phases, one program</h2>
+  <p class="sub">A Sensor measures three temperatures, a Controller decides about the fan. The program writes on which thread each function runs. The adapter that writes the lines to the screen belongs to the project: this is the "interface below, code above" from before.</p>
+  <div class="codehead"><span>ArchitectureExample.cpp</span><span>the whole program: it compiles and runs</span></div>
+<pre class="hl">// Four layers in one program: which line comes from which layer, which code runs on which thread.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt; // RtCore: component, message, timer
+#include &lt;rt/core/Log.h&gt;
+#include &lt;rt/core/LogAdapter.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/System.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt; // RtBase: errors, durations, containers
+#include &lt;rt/os/Semaphore.h&gt;   // RtOs: semaphore, thread
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+namespace
+{
+
+const rt::os::ThreadId MainThread{rt::os::ThisThread::GetId()};
+
+rt::StringView WhoRunsThis()
+{
+    return rt::os::ThisThread::GetId() == MainThread ? "main's thread" : "its own thread";
+}
+
+// Part of the project: the interface is in RtCore (LogAdapter), its code here. RtCore does not know this class.
+class ScreenAdapter final : public rt::core::LogAdapter
+{
+public:
+    void Write(const rt::core::LogLine&amp; line) override
+    {
+        std::printf("%.*s\n", static_cast&lt;int&gt;(line.Text.size()), line.Text.data());
+    }
+    void Flush() override { static_cast&lt;void&gt;(std::fflush(stdout)); }
+};
+
+struct Temperature
+{
+    int Celsius{0};
+};
+struct MeasureTick
+{
+};
+
+class Controller final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;Temperature&gt;&gt;
+{
+public:
+    rt::Status Report(int celsius) { return Post(Temperature{.Celsius = celsius}); }
+    bool WaitUntilDone() { return done.TryTakeFor(5_s); }
+
+private:
+    rt::Status OnInit() override
+    {
+        RT_LOG_INFO("  Controller::OnInit     ", WhoRunsThis());
+        return done.StartUp(0, 1);
+    }
+    void OnStop() override { RT_LOG_INFO("  Controller::OnStop     ", WhoRunsThis()); }
+
+    void OnMessage(const Temperature&amp; message) override
+    {
+        RT_LOG_INFO("  Controller::OnMessage  ", WhoRunsThis(), ": ", message.Celsius, " degrees, fan ",
+                    message.Celsius &gt; Limit ? "on" : "off");
+        if (++messageCount == ExpectedCount)
+        {
+            done.Give();
+        }
+    }
+
+    static constexpr int Limit{70};
+    static constexpr int ExpectedCount{3};
+    int messageCount{0}; // only the thread of this component touches it: no lock
+    rt::os::Semaphore done;
+};
+
+class Sensor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;MeasureTick&gt;&gt;
+{
+public:
+    explicit Sensor(Controller&amp; receiver) :
+        controller{receiver}
+    { }
+
+private:
+    rt::Status OnInit() override
+    {
+        RT_LOG_INFO("  Sensor::OnInit         ", WhoRunsThis());
+        return rt::Ok();
+    }
+    void OnStart() override
+    {
+        RT_LOG_INFO("  Sensor::OnStart        ", WhoRunsThis());
+        timer = StartPeriodicTimer(5_ms, MeasureTick{});
+    }
+    void OnStop() override { RT_LOG_INFO("  Sensor::OnStop         ", WhoRunsThis()); }
+
+    void OnMessage(const MeasureTick&amp; /*message*/) override
+    {
+        if (!controller.Report(Measurements.at(next)).IsOk())
+        {
+            RT_LOG_WARNING("measurement not accepted");
+        }
+        if (++next == Measurements.size())
+        {
+            CancelTimer(timer);
+        }
+    }
+
+    static constexpr std::array&lt;int, 3&gt; Measurements{68, 71, 74};
+    std::size_t next{0};
+    rt::core::TimerHandle timer;
+    Controller&amp; controller;
+};
+
+rt::core::ActiveObjectSettings MakeSettings(rt::StringView name)
+{
+    return {.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+            .MailboxCapacity = 8,
+            .UrgentMailboxCapacity = 2,
+            .TimerCapacity = 1,
+            .PendingRequestCapacity = 0};
+}
+
+ScreenAdapter screen;
+rt::core::Logger logger;
+rt::core::MessagePool pool;
+Controller controller;
+Sensor sensor{controller};
+rt::core::System&lt;2&gt; components;
+
+} // namespace
+
+int main()
+{
+    // The log first: from here on everyone can write.
+    RT_ASSERT(logger.StartUp(rt::core::LoggerSettings{}).IsOk());
+    RT_ASSERT(logger.AddAdapter(screen).IsOk());
+    RT_ASSERT(logger.Start().IsOk());
+
+    RT_LOG_INFO("1. StartUp: memory is taken, no component thread yet");
+    RT_ASSERT(pool.StartUp({16, 0, 0, 0}).IsOk());
+    components.Add(controller, MakeSettings("controller")); // the receiver first
+    components.Add(sensor, MakeSettings("sensor"));         // then the sender
+    RT_ASSERT(components.StartUp(pool).IsOk());
+
+    RT_LOG_INFO("2. Start: the threads run");
+    RT_ASSERT(components.Start().IsOk());
+    const bool isDone{controller.WaitUntilDone()};
+
+    RT_LOG_INFO("3. Stop: in reverse order");
+    components.Stop();
+
+    logger.RequestStop(); // the log last: the lines of the end are written too
+    logger.Join();
+    return isDone ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>1. StartUp: memory is taken, no component thread yet
+  Controller::OnInit     main's thread
+  Sensor::OnInit         main's thread
+2. Start: the threads run
+  Sensor::OnStart        its own thread
+  Controller::OnMessage  its own thread: 68 degrees, fan off
+  Controller::OnMessage  its own thread: 71 degrees, fan on
+  Controller::OnMessage  its own thread: 74 degrees, fan on
+3. Stop: in reverse order
+  Sensor::OnStop         its own thread
+  Controller::OnStop     its own thread</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice?</b> <code>OnInit()</code> runs on main's thread: that is the right place to take memory. The receiving component starts first, the sending one after it; at the end the order is reversed, so no measurement goes to a component that has closed. The Logger opens first and closes last.</span></div>
+  <p class="sub" style="margin-top:22px">The next step: <a href="GettingStarted.html">Getting started</a> if you have never used it, <a href="AppThermostat.html">Tank heating control</a> for a real application, <a href="AppRecorder.html">AppRecorder</a> for two processes.</p>
+</section>
+</main>
+
+<footer>RtFramework · Architecture overview · code: <code>Src/</code> · <a href="index.html">All components</a></footer>
+
+<script>
+"use strict";
+const byId = function (id) { return document.getElementById(id); };
+const LINK = function (page, text) { return '<a href="' + page + '.html">' + text + "</a>"; };
+
+// The tower of the layers, from top to bottom. The same order decides which include is allowed.
+const LAYERS = [
+  { id: "project", name: "Your project", short: "business logic, components, main()", target: "your own target", space: "your own namespace",
+    text: "The only place that knows what your device does. It writes the components, sets them up in main() and connects them. The framework never knows this code.",
+    links: [["GettingStarted", "Getting started"], ["AppThermostat", "Example application"]] },
+  { id: "ext", name: "RtExt", short: "optional ready-made jobs, 11 extensions", target: "Rt::Ext::<Name>", space: "rt::ext::<name>",
+    text: "Jobs most devices need but not every program wants: recording, modes, tests for faults, monitoring, Modbus. Each is a folder and a target of its own; you link only what you want.",
+    links: [["RecordManager", "RecordManager"], ["SysMode", "SysMode"], ["BuiltInTest", "BuiltInTest"], ["Configuration", "Configuration"], ["Watchdog", "Watchdog"], ["FileLogAdapter", "FileLogAdapter"]] },
+  { id: "core", name: "RtCore", short: "components, messages, the log", target: "Rt::Core", space: "rt::core",
+    text: "The skeleton of a program: components with a thread and a mailbox of their own, timers, topics, question and answer, messages to other processes and machines, the Logger. It does not know on which operating system it runs.",
+    links: [["ActiveObject", "ActiveObject"], ["Topic", "Topic"], ["ReplyTo", "ReplyTo"], ["Logger", "Logger"], ["TcpClient", "TcpClient"], ["NetSender", "NetSender"]] },
+  { id: "os", name: "RtOs", short: "the operating system: threads, files, network", target: "Rt::Os", space: "rt::os",
+    text: "One face for Linux, the POSIX-based custom OS and Windows. Code of a system is only in src/posix/ and src/windows/; no header of the operating system shows in the public headers.",
+    links: [["Thread", "Thread"], ["Mutex", "Mutex"], ["MessageQueue", "MessageQueue"], ["File", "File"], ["UdpSocket", "UdpSocket"], ["SerialPort", "SerialPort"]] },
+  { id: "base", name: "RtBase", short: "errors, containers, memory, text, time", target: "Rt::Base", space: "rt",
+    text: "Everything that needs no operating system: error results, containers of fixed capacity, pools, text, durations. It starts no thread and knows no file; so it can be used everywhere and is easy to test.",
+    links: [["ErrorSystem", "Error system"], ["StaticVector", "StaticVector"], ["RingBuffer", "RingBuffer"], ["FixedString", "FixedString"], ["MessagePool", "MessagePool"], ["Duration", "Duration"]] }
+];
+const escapeText = function (text) { return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); };
+function showLayer(index) {
+  const layer = LAYERS[index];
+  byId("tower").querySelectorAll(".lay").forEach(function (button, at) { button.classList.toggle("on", at === index); button.setAttribute("aria-pressed", at === index ? "true" : "false"); });
+  byId("about").innerHTML = "<h3>" + layer.name + "</h3><p>" + escapeText(layer.text) + '</p><div class="out"><div class="orow"><span>target</span><b>' + escapeText(layer.target) + '</b></div><div class="orow"><span>namespace</span><b>' + escapeText(layer.space) +
+    '</b></div><div class="orow"><span>' + "may use" + "</span><b>" + (LAYERS.slice(index + 1).map(function (other) { return other.name; }).join(", ") || "only the C++ standard library") +
+    '</b></div></div><div class="links">' + layer.links.map(function (link) { return LINK(link[0], link[1]); }).join("") + "</div>";
+}
+byId("tower").innerHTML = LAYERS.map(function (layer, index) {
+  return '<button class="lay ' + layer.id + '" data-i="' + index + '"><b>' + layer.name + "</b><span>" + layer.short + "</span></button>"; }).join('<div class="down" aria-hidden="true">↓ ' + "uses" + "</div>");
+byId("tower").querySelectorAll(".lay").forEach(function (button) { button.onclick = function () { showLayer(Number(button.dataset.i)); }; });
+showLayer(2);
+
+// May code of one layer include a header of another one? The rule of the CMake targets.
+function showVerdict() {
+  const from = Number(byId("from").value), to = Number(byId("to").value), box = byId("verdict");
+  let isAllowed = to >= from, title, why;
+  if (from === to) {
+    title = "Yes"; why = LAYERS[from].id === "ext" ? "An extension may use another extension. You have to link the target of that one too." : "Inside the same layer.";
+  } else if (isAllowed) {
+    title = "Yes"; why = LAYERS[to].name + " " + "is further down. Skipping a layer is fine.";
+  } else {
+    title = "No: an include upwards"; why = "The header is not found and the build stops. If you want to tell it something, define an interface below.";
+  }
+  box.className = "verdict " + (isAllowed ? "ok" : "bad");
+  box.innerHTML = "<b>" + title + "</b><span>" + why + "</span>";
+}
+["from", "to"].forEach(function (id) {
+  byId(id).innerHTML = LAYERS.map(function (layer, index) { return '<option value="' + index + '">' + layer.name + "</option>"; }).join("");
+  byId(id).onchange = showVerdict;
+});
+byId("from").value = "2"; byId("to").value = "1";
+showVerdict();
+
+// The phases of a program and what is allowed in each.
+const YES = "yes", NO = "no", CARE = "mid";
+const PHASES = [
+  { name: "1 · StartUp", short: "resources are taken", text: "main()'s thread is alone. The StartUp() of every part takes its memory, its queues and its locks. OnInit() of a component runs here too. Whatever can fail fails here and returns a Status.",
+    can: [[YES, "To take memory from the heap"], [YES, "To open files, sockets, ports"], [YES, "To wait"], [YES, "Post() to a component whose StartUp() is done: it waits in the mailbox"]] },
+  { name: "2 · Start", short: "the threads start", text: "Start() creates the threads of the components. Each thread first runs OnStart(), then handles the first message. Periodic work begins here with a timer.",
+    can: [[YES, "To create threads"], [YES, "To start timers in OnStart()"], [YES, "Post() to all components"], [NO, "To add another component"]] },
+  { name: "3 · Run", short: "the real work", text: "The program spends nearly all its life here. The components talk through messages; the memory they use is what was taken at startup.",
+    can: [[NO, "To take memory from the heap"], [NO, "To create threads"], [NO, "To wait long in a handler"], [CARE, "To open files: only on the threads of the slow work (Logger, RecordManager)"], [YES, "Post(), the log, Record()"]] },
+  { name: "4 · Stop", short: "closes in reverse order", text: "RequestStop() refuses new messages; those in the mailbox are handled, OnStop() runs and the thread ends. Join() waits for that. What started last stops first, the Logger comes at the very end.",
+    can: [[NO, "Post() to a component that stops: returns InvalidState"], [YES, "To wait in main(): Join()"], [YES, "To make the outputs safe in OnStop()"], [YES, "To log: the Logger still runs"]] }
+];
+function showPhase(index) {
+  const marks = { yes: "✓", no: "✗", mid: "~" };
+  byId("phases").querySelectorAll(".phase").forEach(function (button, at) { button.classList.toggle("on", at === index); button.setAttribute("aria-pressed", at === index ? "true" : "false"); });
+  byId("phaseText").innerHTML = "<p>" + PHASES[index].text + '</p><div class="can">' + PHASES[index].can.map(function (item) { return '<div><b class="' + item[0] + '">' + marks[item[0]] + "</b>" + item[1] + "</div>"; }).join("") + "</div>";
+}
+byId("phases").innerHTML = PHASES.map(function (phase, index) { return '<button class="phase" data-i="' + index + '"><b>' + phase.name + "</b>" + phase.short + "</button>"; }).join("");
+byId("phases").querySelectorAll(".phase").forEach(function (button) { button.onclick = function () { showPhase(Number(button.dataset.i)); }; });
+showPhase(0);
+
+// The map: one way at a time.
+const WAYS = {
+  measure: ["A measurement", "The Sensor reads the value from the device and posts it to the Controller. The Controller decides on its own thread and posts a command to the Motor. At no step does the sender wait for the receiver."],
+  log: ["A log line", "RT_LOG_INFO copies the raw bytes of the arguments into a lock-free queue and returns. The Logger's thread builds the text, the FileLogAdapter writes it to the file. When the queue is full the line is dropped and counted; the component does not wait."],
+  record: ["A record", "Record() copies the data into a buffer in memory and returns. Writing to the disk is the work of RecordManager's own thread. When the disk is slow, the rules of the channel say which record is dropped."],
+  net: ["A message to another machine", "Send() puts the message into the buffer of the connection; with TCP a thread of its own waits for the network. On the other machine the NetReceiver puts it into the mailbox of the component."],
+  watch: ["A component that is stuck", "The Watchdog sends the components a message at regular times; the answer comes in the order of the mailbox. When it is late the component is stuck: the Watchdog reports it or calls the fault handler."]
+};
+function showWay(key) {
+  document.querySelectorAll(".map .pa").forEach(function (line) { line.classList.toggle("on", line.dataset.w === key); });
+  document.querySelectorAll("#wBtns .btn").forEach(function (button) { button.classList.toggle("on", button.dataset.w === key); });
+  byId("wSay").innerHTML = "<b>" + WAYS[key][0] + ".</b> " + WAYS[key][1];
+}
+byId("wBtns").innerHTML = Object.keys(WAYS).map(function (key) { return '<button class="btn sm" data-w="' + key + '">' + WAYS[key][0] + "</button>"; }).join("");
+document.querySelectorAll("#wBtns .btn").forEach(function (button) { button.onclick = function () { showWay(button.dataset.w); }; });
+showWay("measure");
+</script>
+</body>
+</html>

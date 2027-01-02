@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<meta name="doc-version" content="1.1" data-date="2027-01-02">
 <title>Supervisor · User guide</title>
 <meta name="description" content="How to use the Supervisor: it starts programs in order, watches them and restarts the ones that crash or hang.">
 <link rel="alternate" hreflang="tr" href="../../supervisor/index.html">
@@ -76,6 +76,7 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--info); outl
   .keys td:nth-child(2):before { content: "if left out: "; color: var(--dim) }
   .keys td:nth-child(3):before { content: "allowed: "; color: var(--dim) }
 }
+.step > div, .grid > pre { min-width: 0 } .step pre { margin: 8px 0 }
 </style>
 </head>
 <body>
@@ -83,7 +84,7 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--info); outl
 <nav><div class="in">
   <a class="brand" href="#top">Super<span>visor</span></a>
   <a href="../../dokuman/en/">← Documentation</a>
-  <a href="#use">Usage</a><a href="#how">Try it</a><a href="#life">Life cycle</a><a href="#health">Health</a><a href="#modes">Modes</a><a href="#restart">Recovery</a><a href="#settings">Settings</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#trouble">Problems</a><a href="#example">Example</a>
+  <a href="#use">Usage</a><a href="#how">Try it</a><a href="#life">Life cycle</a><a href="#health">Health</a><a href="#modes">Modes</a><a href="#restart">Recovery</a><a href="#settings">Settings</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#trouble">Problems</a><a href="#field">In the field</a><a href="#example">Example</a>
 </div></nav>
 
 <main>
@@ -212,7 +213,15 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now supervisor
 
 journalctl -u supervisor -f          # follow the log</pre>
-      <p class="sub">If you write your own service file, <code>KillMode=process</code> is a must. Without it systemd closes all programs too when the Supervisor crashes.</p></div>
+      <p class="sub">If you write your own service file, <code>KillMode=process</code> is a must. Without it systemd closes all programs too when the Supervisor crashes.</p>
+<pre># On the machine after the installation
+/opt/supervisor/Supervisor                 # the Supervisor itself
+/opt/sys/Sensor, /opt/sys/Tracker          # your programs
+/etc/supervisor/supervisor.ini             # the settings; keep a copy
+/etc/systemd/system/supervisor.service     # the service that starts it at boot
+/var/lib/supervisor/supervisor-state.ini   # StateFolder: written while running, not edited by hand
+/var/log/supervisor/                       # LogFolder: if you write it in the settings file</pre>
+      <div class="warn" style="margin-top:12px"><b>⚠</b><span><b>Look at the network before you install.</b> The messages are neither signed nor encrypted: anyone in the same network can read the health messages and show another machine a false status. A request to stop is accepted only from inside the machine. Use the Supervisor only in a closed network that you trust.</span></div></div>
     <div class="tab">
 <pre>sudo systemctl stop supervisor       # if it runs as a service
 # If it runs in a terminal: Ctrl+C</pre>
@@ -477,6 +486,7 @@ journalctl -u supervisor -f          # follow the log</pre>
 <tr><td><code>AliveFor</code></td><td><code>3s</code></td><td>1ms – 24h</td><td>The time for <code>ReadyWhen = Alive</code>.</td></tr>
 <tr><td><code>StartTimeout</code></td><td><code>10s</code></td><td>1ms – 24h</td><td>For <code>ReadyWhen = Reported</code>: a program that is not ready within this time counts as failed to start.</td></tr>
 </tbody></table></div>
+  <div class="warn"><b>⚠</b><span><b>What does <code>Health = ProcessOnly</code> cost?</b> The Supervisor only sees whether the program runs. One that is frozen or in an endless loop looks as if it runs for ever and is not restarted; its mode and health are missing too. Use it only for programs whose code you cannot touch, not to avoid writing <code>ReportReady()</code>.</span></div>
   <h3 class="part">Restarting and closing</h3>
   <div class="card" style="overflow:auto"><table class="tbl keys"><thead><tr><th>Key</th><th>If left out</th><th>Allowed values</th><th>What it does</th></tr></thead><tbody>
 <tr><td><code>Restart</code></td><td><code>OnFailure</code></td><td><code>Never</code>, <code>OnFailure</code>, <code>Always</code></td><td><code>OnFailure</code>: a crash, a hang, an exit code other than 0 or the program's own request. <code>Always</code>: restarted even if it closes with code 0.</td></tr>
@@ -488,6 +498,30 @@ journalctl -u supervisor -f          # follow the log</pre>
 <tr><td><code>StopTimeout</code></td><td><code>5s</code></td><td>1ms – 24h</td><td>The time waited after the request to stop. When it is over, the program is ended by force.</td></tr>
 <tr><td><code>OnDependencyLost</code></td><td><code>KeepRunning</code></td><td><code>KeepRunning</code>, <code>Restart</code></td><td>If a program it depends on falls while running: go on running, or restart together with it.</td></tr>
 </tbody></table></div>
+  <h3 class="part">Several machines</h3>
+  <p class="sub">Each machine runs its own Supervisor, which manages the programs of that machine only. <code>SystemId</code> is different on every machine, <code>HealthGroup</code> is the same on all.</p>
+  <div class="grid g2">
+<pre># Machine A: control
+[supervisor]
+SystemId        = 1
+StateFolder     = /var/lib/supervisor
+HealthGroup     = 239.255.77.9:47110
+HealthInterface = 192.168.10.1
+
+[app.Controller]
+Path     = /opt/sys/Controller
+Critical = yes</pre>
+<pre># Machine B: recording
+[supervisor]
+SystemId        = 2
+StateFolder     = /var/lib/supervisor
+HealthGroup     = 239.255.77.9:47110
+HealthInterface = 192.168.10.2
+
+[app.Recorder]
+Path = /opt/sys/Recorder</pre>
+  </div>
+  <div class="note"><b>ℹ</b><span><code>HealthInterface</code> is the machine's own address; write it if there is more than one network card, or the messages can leave on the wrong network. <code>DependsOn</code> knows only the programs in the same file: to wait for one on another machine is the program's own task. With a router in between, raise <code>HealthTtl</code>.</span></div>
 </section>
 
 <section id="rules">
@@ -537,7 +571,7 @@ journalctl -u supervisor -f          # follow the log</pre>
   <div class="card" style="overflow:auto"><table class="tbl">
     <thead><tr><th>Log line or symptom</th><th>Cause</th><th>Solution</th></tr></thead>
     <tbody>
-      <tr><td><code>Starting -&gt; Stopping (StartTimedOut)</code></td><td>The program did not say "I am ready" within <code>StartTimeout</code>.</td><td>Add the call to <code>ReportReady()</code>, make the time longer, or write <code>Health = ProcessOnly</code>.</td></tr>
+      <tr><td><code>Starting -&gt; Stopping (StartTimedOut)</code></td><td>The program did not say "I am ready" within <code>StartTimeout</code>.</td><td>Add the call to <code>ReportReady()</code>, or make the time longer. <code>Health = ProcessOnly</code> is only for a program that cannot send messages at all: a hang is not noticed then.</td></tr>
       <tr><td><code>checkpoint Cycle is silent</code></td><td>The loop of that checkpoint did not turn within its time.</td><td>Find the call that hangs in the loop. If the loop really is slow, give the checkpoint more time.</td></tr>
       <tr><td><code>did not stop in time, ended by force</code></td><td>The program did not follow the request to stop.</td><td>Use <code>StopSignal</code> or increase <code>StopTimeout</code>.</td></tr>
       <tr><td><code>cannot be started</code></td><td>The file cannot be run.</td><td>Check the path and the permission to execute.</td></tr>
@@ -548,8 +582,66 @@ journalctl -u supervisor -f          # follow the log</pre>
     </tbody></table></div>
 </section>
 
+<section id="field">
+  <div class="eyebrow">13 · IN THE FIELD</div>
+  <h2>When something goes wrong, step by step</h2>
+
+  <h3 class="part">If the Supervisor itself has crashed</h3>
+  <div class="steps">
+    <div class="step"><div><h3>Leave the programs alone</h3><p class="sub" style="margin:0">They go on running. Do not close them by hand and do not delete <code>StateFolder</code>: the new Supervisor recognizes them by the file in it.</p></div></div>
+    <div class="step"><div><h3>Is it back?</h3>
+<pre>systemctl status supervisor
+/opt/supervisor/Supervisor --status /etc/supervisor/supervisor.ini</pre><p class="sub" style="margin:0">Mostly systemd has started it again within a second, and all programs show "running". Then only the cause is left to find.</p></div></div>
+    <div class="step"><div><h3>If not, read why</h3>
+<pre>journalctl -u supervisor -n 100
+/opt/supervisor/Supervisor --check /etc/supervisor/supervisor.ini</pre><p class="sub" style="margin:0">With exit code 1 the settings file is wrong: <code>--check</code> tells the line. With 3, another Supervisor with the same <code>SystemId</code> may be running.</p></div></div>
+    <div class="step"><div><h3>Start it again</h3>
+<pre>sudo systemctl reset-failed supervisor   # if systemd has given up trying
+sudo systemctl start supervisor</pre><p class="sub" style="margin:0"><code>start</code> adopts the running programs. <code>restart</code> and <code>stop</code> make a running Supervisor close all programs.</p></div></div>
+  </div>
+
+  <h3 class="part">If a program keeps restarting</h3>
+  <p class="sub">If <code>RESTARTS</code> grows in the output of <code>--status</code>, how long the program lives tells the cause.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>How long does it live?</th><th>Most likely</th><th>What to do</th></tr></thead>
+    <tbody>
+      <tr><td>It ends at once</td><td>A missing file, a wrong argument, a port that cannot be opened, or a missing permission.</td><td>Run it by hand as the same user in the same <code>WorkingDirectory</code> and read the first error.</td></tr>
+      <tr><td>Exactly <code>StartTimeout</code></td><td>It does not say "I am ready", or starts slowly.</td><td>Add <code>ReportReady()</code>, or make <code>StartTimeout</code> longer.</td></tr>
+      <tr><td>Some seconds, then "silent"</td><td>A loop hangs; the log names the checkpoint.</td><td>Give the call that waits in that loop a timeout.</td></tr>
+      <tr><td>A little longer than <code>ResetAfter</code></td><td>The count returns to zero each time, so it is never given up.</td><td>Set <code>ResetAfter</code> to several times the life you see.</td></tr>
+      <tr><td>Hours</td><td>A leak of memory or files, a disk that fills up.</td><td>Watch it with the <a href="../../rtframework/en/ResourceMonitor.html">ResourceMonitor</a>.</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span>To be left in peace while you search, write <code>Restart = Never</code> in that program's section for a while; do not forget to take it back.</span></div>
+
+  <h3 class="part">What to collect for finding the fault</h3>
+  <p class="sub">Collect before you restart: a restart removes some of the traces.</p>
+<pre>mkdir -p /tmp/fault
+/opt/supervisor/Supervisor --status /etc/supervisor/supervisor.ini > /tmp/fault/status.txt
+journalctl -u supervisor --since "2 hours ago" > /tmp/fault/supervisor.txt
+cp /etc/supervisor/supervisor.ini /var/lib/supervisor/supervisor-state.ini /tmp/fault/
+cp -r /var/log/supervisor /tmp/fault/log      # if you set LogFolder; add the programs' own logs too
+date -u > /tmp/fault/time.txt
+tar czf fault.tar.gz -C /tmp fault</pre>
+  <div class="steps" style="margin-top:14px">
+    <div class="step"><div><h3>First the Supervisor's log</h3><p class="sub" style="margin:0">Find the <b>first</b> change of state of the program in question. The later ones are mostly its result.</p></div></div>
+    <div class="step"><div><h3>Then that program's own log</h3><p class="sub" style="margin:0">Read backwards from the same moment. The last <code>ERROR</code> line mostly tells the cause.</p></div></div>
+    <div class="step"><div><h3>With several machines compare the clocks</h3><p class="sub" style="margin:0">If the clocks differ, the order of the logs misleads; that is what <code>time.txt</code> is for.</p></div></div>
+  </div>
+
+  <h3 class="part">Which versions work together?</h3>
+  <p class="sub">What the Supervisor and the programs agree on is the version number of the <a href="../../rtframework/en/SupervisionProtocol.html">supervision protocol</a>. Today there is one version: 1.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Supervisor</th><th>Program</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>protocol 1</td><td><code>HealthClient</code>, protocol 1 (RtFramework 0.1.0)</td><td>They work together.</td></tr>
+      <tr><td>protocol 1</td><td>without the framework, writes protocol 1 itself</td><td>They work together.</td></tr>
+      <tr><td>protocol 1</td><td>sends no messages, <code>ProcessOnly</code></td><td>Works; a hang is not noticed.</td></tr>
+      <tr><td>another protocol number</td><td>any</td><td>The messages are dropped: at the end of <code>StartTimeout</code> the program counts as not ready. Update both together.</td></tr>
+    </tbody></table></div>
+</section>
+
 <section id="example">
-  <div class="eyebrow">13 · EXAMPLE</div>
+  <div class="eyebrow">14 · EXAMPLE</div>
   <h2>An example from start to finish</h2>
   <p class="sub">Two programs: Sensor, and Tracker, which depends on it. At its first start Tracker hangs on purpose after one second. The Supervisor is expected to notice this and restart it.</p>
   <div class="codehead"><span>Try it</span><span>in the Supervisor repository, after building</span></div>

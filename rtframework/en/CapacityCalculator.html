@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Capacity calculator</title>
+<link rel="alternate" hreflang="tr" href="../CapacityCalculator.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+.sieve { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-bottom: 14px; font-size: 14.5px }
+.sieve input, .sieve select { padding: 8px 11px; font: 600 14px var(--sans); color: var(--ink); background: var(--inset); border: 1px solid var(--line); border-radius: 9px; max-width: 100% } .sieve input { min-width: 190px; flex: 1 } .sieve label { min-width: 0; max-width: 100% }
+.sieve output { color: var(--muted) }
+main :not(pre) > code { overflow-wrap: anywhere }
+.step > div { min-width: 0 }
+.scroll { overflow: auto }
+.parts input, .parts select, .knobs input { width: 100%; padding: 7px 9px; font: 600 14px var(--mono); color: var(--ink); background: var(--inset); border: 1px solid var(--line); border-radius: 8px } .parts { min-width: 820px } .parts td { padding: 6px 5px } .parts th { padding: 6px 5px; white-space: nowrap } .parts td:first-child { min-width: 130px } .parts td:last-child { width: 40px }
+.knobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-top: 16px } .knobs label { font-size: 13.5px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; justify-content: space-between }
+.sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin: 4px 0 14px } .sum b { font: 700 34px var(--mono); color: var(--strong) } .sum span { color: var(--muted) }
+.bar { display: flex; height: 16px; border-radius: 8px; overflow: hidden; background: var(--inset); border: 1px solid var(--line); margin-bottom: 14px } .bar i { display: block; height: 100%; min-width: 2px }
+.part-0 { background: var(--ok) } .part-1 { background: var(--busy) } .part-2 { background: var(--dim) } .part-3 { background: var(--err) }
+.key { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 8px } .tbl .num { text-align: right; font-family: var(--mono); white-space: nowrap }
+.del { border: 1px solid var(--line); background: none; color: var(--muted); border-radius: 8px; padding: 6px 10px; cursor: pointer; font: inherit } .row-btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>capacity<small>tool</small></a>
+  <a href="#calc">Calculate</a><a href="#result">Result</a><a href="#how">How it is worked out</a><a href="#measure">Measure and correct</a><a href="#other">Other numbers</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · TOOL · CAPACITY</div>
+  <h1>How many blocks,<br><span class="grad">how much memory?</span></h1>
+  <p class="lead">Memory is allocated at startup only, so the numbers have to be given in advance. Enter your components and get the <code>StartUp()</code> line of the message pool and the total memory. The calculation is for the worst moment: all queues full, all timers running.</p>
+  <div class="note"><b>ℹ</b><span>Nothing you enter leaves this page or is stored; the browser does the calculation.</span></div>
+</section>
+
+<section id="calc">
+  <div class="eyebrow">01 · CALCULATE</div>
+  <h2>Your components</h2>
+  <div class="card">
+    <div class="scroll"><table class="tbl parts">
+      <thead><tr><th>Name</th><th>MailboxCapacity</th><th>Largest normal message</th><th>UrgentMailbox…</th><th>Largest urgent message</th><th>Running timers</th><th>PendingRequest…</th><th></th></tr></thead>
+      <tbody id="parts"></tbody></table></div>
+    <div class="row-btns"><button class="btn" type="button" id="add">+ Add a component</button><button class="btn" type="button" id="reset">Back to the example</button></div>
+    <div class="knobs">
+      <label>Messages being prepared at the same time (for each size used)<input id="inFlight" type="number" min="0" max="1000" value="4"></label>
+      <label>How full do the queues get at the same time, in percent?<input id="fill" type="number" min="1" max="100" value="100"></label>
+      <label>Safety margin, percent<input id="margin" type="number" min="0" max="200" value="10"></label>
+      <label>Logger queue, records (0: no Logger)<input id="logQueue" type="number" min="0" max="1000000" value="1024"></label>
+      <label>Stack of each thread, KiB<input id="stack" type="number" min="16" max="8192" value="64"></label>
+      <label>Threads that are no components<input id="threads" type="number" min="0" max="500" value="1"></label>
+    </div>
+  </div>
+</section>
+
+<section id="result">
+  <div class="eyebrow">02 · RESULT</div>
+  <h2>Memory to set aside at startup</h2>
+  <div class="card">
+    <div class="sum"><b id="total"></b><span id="totalText"></span></div>
+    <div class="bar" id="bar" aria-hidden="true"></div>
+    <div class="scroll"><table class="tbl"><tbody id="shares"></tbody></table></div>
+  </div>
+  <h3 style="margin-top:28px">Message pool</h3>
+  <div class="card scroll"><table class="tbl">
+    <thead><tr><th>Size of a block</th><th class="num">In queues</th><th class="num">In timers</th><th class="num">Handled and prepared</th><th class="num">With the margin</th><th class="num">Memory</th></tr></thead>
+    <tbody id="classes"></tbody></table></div>
+  <div class="codehead" style="margin-top:16px"><span>put it into your code</span><span>C++</span></div>
+<pre><span id="code"></span></pre>
+  <div class="note" id="advice"><b>ℹ</b><span id="adviceText"></span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · HOW IT IS WORKED OUT</div>
+  <h2>Who holds a block?</h2>
+  <div class="grid g3">
+    <div class="card"><h3>A waiting message</h3><p class="sub" style="margin:0">Each message in the mailbox holds a block. At most <code>MailboxCapacity + UrgentMailboxCapacity</code>.</p></div>
+    <div class="card"><h3>A running timer</h3><p class="sub" style="margin:0">The message of a timer lives until the timer ends or is cancelled. Here all count as 64 bytes.</p></div>
+    <div class="card"><h3>A handled message</h3><p class="sub" style="margin:0">The block does not come back before the handler returns: one for each component, of its largest size.</p></div>
+  </div>
+  <h3 style="margin-top:28px">The numbers used</h3>
+  <p class="sub">Found on 64-bit Linux by measuring what a program built with GCC allocates at startup. On another platform they may differ by a few bytes.</p>
+  <div class="card scroll"><table class="tbl">
+    <thead><tr><th>What</th><th class="num">Bytes</th></tr></thead>
+    <tbody>
+      <tr><td>A block of the pool</td><td class="num">its size + 16</td></tr>
+      <tr><td>A place in a mailbox, full or empty</td><td class="num">40</td></tr>
+      <tr><td>For each of <code>TimerCapacity</code></td><td class="num">64</td></tr>
+      <tr><td>For each of <code>PendingRequestCapacity</code></td><td class="num">24</td></tr>
+      <tr><td>A place in the Logger's queue; the number is rounded up to a power of two</td><td class="num">264</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span><b>A topic needs few blocks.</b> A message published once shares one block among all subscribers. The calculation does not know this and counts each mailbox; with a topic of many subscribers the result is larger than needed.</span></div>
+  <div class="warn"><b>⚠</b><span><b>Not included:</b> the component objects and their members, static data, the buffers of RecordManager and the sockets, and what the operating system takes. Add them with the table <a href="#other">below</a>.</span></div>
+</section>
+
+<section id="measure">
+  <div class="eyebrow">04 · MEASURE AND CORRECT</div>
+  <h2>The calculation is the start, the measurement decides</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Start with the calculated numbers</h3><p class="sub" style="margin:0">They are made for the worst moment and so are generous. While developing that is good.</p></div></div>
+    <div class="step"><div><h3>Run it above the real load</h3><p class="sub" style="margin:0">Include the busiest moment and a fault: a slow disk, a cable that comes out, a new connection. Queues mostly fill at such moments.</p></div></div>
+    <div class="step"><div><h3>Read the highest values</h3><p class="sub" style="margin:0">Print them right before the end, or watch them all the time with the <a href="ResourceMonitor.html">ResourceMonitor</a>.</p>
+<pre class="hl">for (std::size_t i = 0; i &lt; rt::core::MessagePool::ClassCount; ++i)
+{
+    RT_LOG_INFO("pool ", pool.GetBlockSize(i), ": peak ", pool.GetPeakUsedCount(i), ", refused ", pool.GetExhaustedCount(i));
+}
+const rt::core::ActiveObjectCounters counters{controller.GetCounters()};
+RT_LOG_INFO("controller: peak ", counters.MailboxPeak, " of ", counters.MailboxCapacity, ", refused ", counters.RejectedCount);</pre></div></div>
+    <div class="step"><div><h3>Correct</h3><p class="sub" style="margin:0">With "refused" above zero raise that number. If the peak never passes half of the capacity you can lower it; twice the measured peak is a good number.</p></div></div>
+  </div>
+</section>
+
+<section id="other">
+  <div class="eyebrow">05 · OTHER NUMBERS</div>
+  <h2>The large parts outside the pool</h2>
+  <div class="card scroll"><table class="tbl">
+    <thead><tr><th>Setting</th><th>Memory</th><th>How to choose</th></tr></thead>
+    <tbody>
+      <tr><td><code>FileLogAdapterSettings::BufferSize</code></td><td>64 KiB (default)</td><td>The lines that come while the disk is stuck once. A line has about 100 bytes. <a href="FileLogAdapter.html">FileLogAdapter</a></td></tr>
+      <tr><td>RecordManager, <code>BufferSize</code></td><td>what you give, for each channel</td><td>Data rate × the longest time the disk is stuck × 2. For example 5 MB/s × 0.5 s × 2 = 5 MB. <a href="RecordManagerGuide.html">Guide</a></td></tr>
+      <tr><td><code>IpcPool</code>, <code>SharedMemory</code></td><td>blocks × size, once for all processes</td><td>On Linux <code>/dev/shm</code> has to be large enough. <a href="IpcPool.html">IpcPool</a></td></tr>
+      <tr><td>Stack</td><td>64 KiB (default)</td><td>Keep large arrays off the stack. Watch the use with the <a href="ResourceMonitor.html">ResourceMonitor</a>.</td></tr>
+    </tbody></table></div>
+</section>
+</main>
+
+<footer>RtFramework · Capacity calculator · <a href="index.html">All components</a></footer>
+
+<script>
+"use strict";
+const byId = function (id) { return document.getElementById(id); };
+const SIZES = [64, 256, 1024, 4096], BLOCK_EXTRA = 16, PLACE = 40, TIMER = 64, REQUEST = 24, LOG_PLACE = 264;
+const EXAMPLE = [["controller", 32, 64, 4, 64, 2, 1], ["sensor", 16, 64, 2, 64, 1, 0], ["telemetry", 64, 256, 2, 64, 1, 0], ["planner", 8, 1024, 2, 64, 0, 2]];
+const FIELDS = ["name", "normal", "normalSize", "urgent", "urgentSize", "timers", "requests"];
+
+function addRow(values) {
+  const row = byId("parts").insertRow();
+  FIELDS.forEach(function (field, i) {
+    const isSize = field.endsWith("Size"), input = document.createElement(isSize ? "select" : "input");
+    if (isSize) { SIZES.forEach(function (size) { input.add(new Option("≤ " + size + " byte", size)); }); }
+    else if (field !== "name") { input.type = "number"; input.min = field === "normal" || field === "urgent" ? 1 : 0; input.max = 100000; }
+    input.value = values[i]; input.dataset.field = field; input.setAttribute("aria-label", field);
+    input.oninput = calculate;
+    row.insertCell().appendChild(input);
+  });
+  const button = document.createElement("button");
+  button.type = "button"; button.className = "del"; button.textContent = "✕"; button.setAttribute("aria-label", "Remove the row");
+  button.onclick = function () { row.remove(); calculate(); };
+  row.insertCell().appendChild(button);
+}
+function readNumber(input) {
+  const value = Math.floor(Number(input.value));
+  return Number.isFinite(value) ? Math.min(Math.max(value, Number(input.min)), Number(input.max)) : Number(input.min);
+}
+function formatBytes(count) {
+  const text = count < 10240 ? [count, "byte"] : count < 1048576 ? [(count / 1024).toFixed(1), "KiB"] : [(count / 1048576).toFixed(2), "MiB"];
+  return Number(text[0]).toLocaleString("en-GB") + " " + text[1];
+}
+function calculate() {
+  const rows = Array.from(byId("parts").rows).map(function (row) {
+    const part = {};
+    row.querySelectorAll("[data-field]").forEach(function (input) {
+      part[input.dataset.field] = input.dataset.field === "name" ? input.value : input.tagName === "SELECT" ? Number(input.value) : readNumber(input);
+    });
+    return part;
+  });
+  const fill = readNumber(byId("fill")) / 100, margin = 1 + readNumber(byId("margin")) / 100, inFlight = readNumber(byId("inFlight"));
+  const classes = SIZES.map(function (size) { return { size: size, queued: 0, timers: 0, working: 0, count: 0 }; });
+  const at = function (size) { return classes[SIZES.indexOf(size)]; };
+  let places = 0, timers = 0, requests = 0;
+  rows.forEach(function (part) {
+    at(part.normalSize).queued += part.normal;
+    at(part.urgentSize).queued += part.urgent;
+    at(SIZES[0]).timers += part.timers;
+    at(Math.max(part.normalSize, part.urgentSize)).working += 1;
+    places += part.normal + part.urgent; timers += part.timers; requests += part.requests;
+  });
+  let poolBytes = 0;
+  classes.forEach(function (c) {
+    c.queued = Math.ceil(c.queued * fill);
+    if (c.queued + c.timers + c.working > 0) { c.working += inFlight; }
+    c.count = Math.ceil(Math.round((c.queued + c.timers + c.working) * margin * 1000) / 1000);
+    c.bytes = c.count * (c.size + BLOCK_EXTRA); poolBytes += c.bytes;
+  });
+  const logQueue = readNumber(byId("logQueue")), logPlaces = logQueue === 0 ? 0 : Math.max(2, Math.pow(2, Math.ceil(Math.log2(logQueue))));
+  const threadCount = rows.length + readNumber(byId("threads")) + (logQueue === 0 ? 0 : 1);
+  const shares = [
+    ["Message pool", poolBytes],
+    ["Mailboxes, timer and request tables", places * PLACE + timers * TIMER + requests * REQUEST],
+    ["Thread stacks (" + threadCount + ")", threadCount * readNumber(byId("stack")) * 1024],
+    ["Logger queue", logPlaces * LOG_PLACE]
+  ];
+  const total = shares.reduce(function (sum, share) { return sum + share[1]; }, 0);
+  byId("total").textContent = formatBytes(total);
+  byId("totalText").textContent = rows.length + " components, " + threadCount + " threads, " + classes.reduce(function (sum, c) { return sum + c.count; }, 0) + " blocks";
+  byId("bar").innerHTML = shares.map(function (share, i) { return share[1] > 0 ? '<i class="part-' + i + '" style="width:' + (100 * share[1] / total) + '%"></i>' : ""; }).join("");
+  byId("shares").innerHTML = shares.map(function (share, i) { return '<tr><td><span class="key part-' + i + '"></span>' + share[0] + '</td><td class="num">' + formatBytes(share[1]) + '</td><td class="num">' + (total ? Math.round(100 * share[1] / total) : 0) + " %</td></tr>"; }).join("");
+  byId("classes").innerHTML = classes.map(function (c) { return "<tr><td>" + c.size + ' byte</td><td class="num">' + c.queued + '</td><td class="num">' + c.timers + '</td><td class="num">' + c.working + '</td><td class="num"><b>' + c.count + '</b></td><td class="num">' + formatBytes(c.bytes) + "</td></tr>"; }).join("");
+  byId("code").innerHTML = RtDoc.highlight("rt::core::MessagePool pool;\nRT_TRY(pool.StartUp({" + classes.map(function (c) { return c.count; }).join(", ") + "})); // 64, 256, 1024, 4096 byte: " + formatBytes(poolBytes));
+  byId("adviceText").innerHTML = fill < 1
+    ? "If all queues fill at once, <code>Post()</code> can return <code>NoResources</code>. If you choose this on purpose, handle that error too."
+    : "With these numbers the pool does not run out before the queues: a full mailbox returns <code>Busy</code>, and no <code>NoResources</code> is expected.";
+}
+function showExample() { byId("parts").innerHTML = ""; EXAMPLE.forEach(addRow); calculate(); }
+byId("add").onclick = function () { addRow(["component" + (byId("parts").rows.length + 1), 16, 64, 2, 64, 1, 0]); calculate(); };
+byId("reset").onclick = showExample;
+document.querySelectorAll(".knobs input").forEach(function (input) { input.oninput = calculate; });
+document.addEventListener("DOMContentLoaded", showExample); // after RtDoc.js, which colours the code
+</script>
+</body>
+</html>

@@ -6,6 +6,7 @@
 //   - the version and the date of the document, from <meta name="doc-version"> (Tools/DocCheck/doc_version.py)
 //   - the reading-progress line and the highlight of the current section in the navigation bar
 //   - C++ syntax colours for <pre class="hl">, and a "copy" button on every <pre>
+//   - the search over all the pages, where they are published (Search/Search.js, made by Tools/ApiDoc)
 //   - tabs (.tabs), click-to-open cards (.dec) and count-up numbers ([data-count])
 // A page with its own script may use window.RtDoc.highlight(text) and RtDoc.highlightAll().
 // <body data-rt-manual> switches off everything but the theme, the language and the version, for a page that
@@ -16,6 +17,7 @@
   var KEY = "rt-doc-theme";
   var LANGUAGE_KEY = "rt-doc-lang";
   var root = document.documentElement;
+  var ASSETS = document.currentScript.src.replace(/[^/]*$/, "");
   var language = root.lang === "en" ? "en" : "tr";
   // The words this script writes itself, in the page's language.
   var WORDS = {
@@ -128,6 +130,14 @@
     applyTheme(root.getAttribute("data-theme"));
   }
 
+  // The search needs the index of all the pages, which is only beside the published ones. Without that folder
+  // the script does not load and there is no button.
+  function addSearch() {
+    var script = document.createElement("script");
+    script.src = ASSETS + "../Search/Search.js";
+    document.head.appendChild(script);
+  }
+
   // Beside the line above the title; a page without that line shows it under its title.
   function addVersion() {
     var meta = document.querySelector('meta[name="doc-version"]');
@@ -205,7 +215,7 @@
   }
 
   document.addEventListener("DOMContentLoaded", function () {
-    addBarButtons(); addVersion();
+    addBarButtons(); addVersion(); addSearch();
     if (document.body.hasAttribute("data-rt-manual")) { return; }
     highlightAll(); addCopyButtons(); trackScroll(); wireTabs(); wireOpenCards(); countUp();
   });

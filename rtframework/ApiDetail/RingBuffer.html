@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>RingBuffer · RtFramework API</title>
+<link rel="alternate" hreflang="en" href="../en/ApiDetail/RingBuffer.html">
+<script>
+// Dil: son seçilen dil bu sayfanınki değilse, sayfa çizilmeden öteki dildeki eşine geçilir. Kayıt ve "?lang=" anlatım sayfalarınınkiyle aynıdır (Assets/RtDoc.js).
+(function () {
+  var KEY = "rt-doc-lang";
+  var root = document.documentElement, language = root.lang;
+  var other = document.querySelector('link[rel="alternate"][hreflang]');
+  function store(value) { try { localStorage.setItem(KEY, value); } catch (error) { /* gizli sekme: kaydedilmez */ } }
+  function goTo() { location.replace(other.href + "?lang=" + other.hreflang + location.hash); }
+  function follow() {
+    var stored = null;
+    try { stored = localStorage.getItem(KEY); } catch (error) { stored = null; }
+    if (stored !== other.hreflang || location.search === "?lang=" + language) { root.style.visibility = ""; return; }
+    root.style.visibility = "hidden";
+    goTo();
+  }
+  if (location.search === "?lang=" + language) {
+    store(language);
+    try { history.replaceState(history.state, "", location.pathname + location.hash); } catch (error) { /* adreste kalır */ }
+  }
+  follow();
+  window.addEventListener("pageshow", function (event) { if (event.persisted) { follow(); } });
+  window.switchLanguage = function () { store(other.hreflang); goTo(); };
+})();
+// Tema sayfa çizilmeden seçilir: kayıtlı tercih, yoksa sistemin tercihi.
+(function () {
+  var saved = null;
+  try { saved = localStorage.getItem("rt-api-theme"); } catch (error) { saved = null; }
+  var dark = saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+})();
+</script>
+<style>
+:root {
+  --bg: #f7f5f0; --panel: #fffdf9; --rail: #f1eee7; --line: #e2ddd2; --line-soft: #ece8df;
+  --text: #3a3f47; --strong: #14171c; --muted: #6f7480; --faint: #9a9ea8;
+  --accent: #b4470f; --accent-soft: #f8e7d9; --accent-ink: #8a340a;
+  --code-bg: #f3efe7; --kw: #9a3412; --type: #1d5fa8; --fn: #14171c; --str: #3f7a2e; --num: #7c3aed; --cmt: #8d8a80;
+  --shadow: 0 1px 2px rgba(40, 30, 10, .05), 0 8px 24px -12px rgba(40, 30, 10, .12);
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, monospace;
+  --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --rail-width: 292px;
+}
+:root[data-theme="dark"] {
+  --bg: #0d0f13; --panel: #14171d; --rail: #101318; --line: #262b35; --line-soft: #1d222b;
+  --text: #b9c0cc; --strong: #f2f4f7; --muted: #8791a1; --faint: #5f6878;
+  --accent: #ffb454; --accent-soft: #2e2314; --accent-ink: #ffcf8f;
+  --code-bg: #0f1217; --kw: #ff9d5c; --type: #7cc4ff; --fn: #f2f4f7; --str: #a5d6a0; --num: #c4a7ff; --cmt: #6b7382;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 12px 32px -16px rgba(0, 0, 0, .7);
+}
+* { box-sizing: border-box }
+html { scroll-behavior: smooth; scroll-padding-top: 76px }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto } }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(--sans); -webkit-font-smoothing: antialiased }
+a { color: inherit }
+code, pre, kbd { font-family: var(--mono) }
+::selection { background: var(--accent); color: var(--bg) }
+
+/* ---- rail ---- */
+.rail { position: fixed; inset: 0 auto 0 0; width: var(--rail-width); background: var(--rail); border-right: 1px solid var(--line); display: flex; flex-direction: column; z-index: 30 }
+.brand { padding: 22px 22px 14px; text-decoration: none; display: block }
+.brand small { display: block; font: 600 10.5px var(--mono); letter-spacing: .18em; color: var(--accent) }
+.brand strong { display: block; font: 700 21px/1.2 var(--sans); letter-spacing: -.02em; color: var(--strong); margin-top: 4px }
+.brand strong span { color: var(--accent) }
+.search { margin: 0 16px 10px; position: relative }
+.search input { width: 100%; height: 38px; padding: 0 44px 0 34px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--strong); font: 14px var(--sans); outline: none }
+.search input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft) }
+.search input::placeholder { color: var(--faint) }
+.search svg { position: absolute; left: 11px; top: 11px; width: 16px; height: 16px; stroke: var(--faint); fill: none; stroke-width: 2; stroke-linecap: round }
+.search input:focus ~ kbd, .search input:not(:placeholder-shown) ~ kbd { display: none }
+.search kbd { position: absolute; right: 9px; top: 8px; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; background: var(--rail) }
+.nav { flex: 1; overflow-y: auto; padding: 4px 10px 24px; scrollbar-width: thin; scrollbar-color: var(--line) transparent }
+.nav-module { font: 700 10.5px var(--mono); letter-spacing: .18em; color: var(--faint); padding: 16px 12px 4px }
+.nav-group { display: block; text-decoration: none; font-weight: 650; font-size: 13.5px; color: var(--strong); padding: 8px 12px 3px }
+.nav-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-decoration: none; font: 500 12.75px var(--mono); color: var(--muted); padding: 4px 12px 4px 22px; border-radius: 8px; border-left: 2px solid transparent }
+.nav-item span { font-size: 10.5px; color: var(--faint) }
+.nav-item:hover { color: var(--strong); background: var(--line-soft) }
+.nav-item.on { color: var(--accent-ink); background: var(--accent-soft); border-left-color: var(--accent) }
+.nav-item.on span { color: var(--accent) }
+.nav-item.hide, .nav-group.hide, .nav-module.hide { display: none }
+.rail-foot { border-top: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 8px; align-items: center; justify-content: space-between; font-size: 12.5px; color: var(--muted) }
+.rail-foot a { text-decoration: none; margin-right: auto }
+.rail-foot a:hover { color: var(--accent) }
+.theme { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--panel); color: var(--strong); font: 600 12.5px var(--sans); cursor: pointer }
+.theme:hover { border-color: var(--accent) }
+.theme svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+:root[data-theme="dark"] .theme .sun, :root[data-theme="light"] .theme .moon { display: none }
+
+/* ---- top bar (phone) ---- */
+.bar { display: none; position: sticky; top: 0; z-index: 20; height: 54px; align-items: center; gap: 10px; padding: 0 14px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line) }
+.bar strong { font-weight: 700; color: var(--strong); letter-spacing: -.01em; flex: 1 }
+.bar strong span { color: var(--accent) }
+.icon { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--strong); cursor: pointer }
+.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round }
+.icon.lang { font: 600 12.5px var(--sans) }
+.scrim { display: none }
+
+/* ---- content ---- */
+main { margin-left: var(--rail-width); padding: 0 clamp(18px, 4vw, 56px) 96px }
+.wrap { max-width: 940px; margin: 0 auto }
+.hero { padding: 64px 0 28px; border-bottom: 1px solid var(--line) }
+.eyebrow { font: 600 11px var(--mono); letter-spacing: .2em; color: var(--accent) }
+.docver { margin-top: 6px; font-size: 12.5px; color: var(--muted) }
+.hero h1 { margin: 12px 0 12px; font: 750 clamp(32px, 5vw, 50px)/1.05 var(--sans); letter-spacing: -.035em; color: var(--strong); text-wrap: balance }
+.hero h1 span { color: var(--accent) }
+.hero p { max-width: 64ch; margin: 0; font-size: 16.5px; color: var(--text) }
+.facts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px }
+.fact { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 10px 16px; min-width: 118px }
+.fact b { display: block; font: 700 22px/1.1 var(--sans); letter-spacing: -.02em; color: var(--strong) }
+.fact span { font-size: 12.5px; color: var(--muted) }
+.legend { margin-top: 22px; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px }
+.legend div { font-size: 13.5px; color: var(--muted); border-left: 2px solid var(--accent); padding: 2px 0 2px 12px }
+.legend b { color: var(--strong); font-weight: 650 }
+.empty { display: none; margin: 40px 0; padding: 28px; text-align: center; border: 1px dashed var(--line); border-radius: 14px; color: var(--muted) }
+.empty.show { display: block }
+
+.group { padding-top: 56px }
+.group.hide, .comp.hide, .members.hide, .member.hide { display: none }
+.group-head h2 { margin: 10px 0 4px; font: 750 28px/1.15 var(--sans); letter-spacing: -.025em; color: var(--strong) }
+.group-head p { margin: 0; color: var(--muted) }
+.chip { display: inline-block; font: 600 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; padding: 3px 9px; border-radius: 99px }
+.chip.mod { background: var(--accent-soft); color: var(--accent-ink) }
+.chip.kind { border: 1px solid var(--line); color: var(--muted); white-space: nowrap }
+.chip.plain { text-transform: none; letter-spacing: 0; font-size: 11.5px; white-space: normal }
+
+.comp { margin-top: 22px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 24px clamp(16px, 3vw, 28px) 10px; min-width: 0 }
+.comp:target { border-color: var(--accent) }
+.comp-title { display: flex; flex-wrap: wrap; align-items: center; gap: 10px }
+.comp-title h3 { margin: 0; font: 650 clamp(17px, 2.4vw, 21px)/1.3 var(--mono); letter-spacing: -.02em; color: var(--strong); overflow-wrap: anywhere; min-width: 0 }
+.comp-title h3 a { text-decoration: none }
+.comp-title h3 a:hover { color: var(--accent) }
+.comp-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 10px }
+.inc { font: 500 12.5px var(--mono); color: var(--text); background: var(--code-bg); border: 1px solid var(--line-soft); border-radius: 8px; padding: 5px 10px; cursor: copy; overflow-wrap: anywhere; text-align: left }
+.inc b { color: var(--kw); font-weight: 500 }
+.inc:hover { border-color: var(--accent) }
+.inc.done { border-color: var(--str); color: var(--str) }
+.guide { font-size: 13px; font-weight: 600; color: var(--accent); text-decoration: none; white-space: nowrap }
+.guide:hover { text-decoration: underline }
+.summary { margin: 16px 0 0; font-size: 15.5px; color: var(--strong) }
+.notes { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 6px }
+.notes li { position: relative; padding-left: 18px; font-size: 14px; color: var(--text) }
+.notes li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 6px; height: 6px; border-radius: 2px; background: var(--accent); transform: rotate(45deg) }
+p code, li code { font-size: .88em; background: var(--code-bg); border: 1px solid var(--line-soft); border-radius: 5px; padding: 1px 5px; color: var(--strong); overflow-wrap: anywhere }
+.example { margin-top: 16px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--code-bg); overflow: hidden }
+.example summary { cursor: pointer; list-style: none; padding: 8px 14px; font: 600 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); user-select: none }
+.example summary::-webkit-details-marker { display: none }
+.example summary::after { content: "−"; float: right; color: var(--faint) }
+.example:not([open]) summary::after { content: "+" }
+pre { margin: 0; padding: 4px 14px 14px; overflow-x: auto; font-size: 12.75px; line-height: 1.6; color: var(--strong); tab-size: 4 }
+pre b, .sig b, pre i, .sig i, pre s, .sig s, pre u, .sig u, pre em, .sig em, pre var, .sig var { font: inherit; text-decoration: none }
+pre b, .sig b { color: var(--kw) } pre var, .sig var { color: var(--type) } pre em, .sig em { color: var(--fn); font-weight: 650 }
+pre s, .sig s { color: var(--str) } pre u, .sig u { color: var(--num) } pre i, .sig i { color: var(--cmt) }
+
+.members { margin-top: 22px }
+.members h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 2px; font: 700 11px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted) }
+.members h4 span { font-weight: 600; letter-spacing: 0; color: var(--faint); border: 1px solid var(--line); border-radius: 99px; padding: 0 7px }
+.members h4::after { content: ""; flex: 1; height: 1px; background: var(--line-soft) }
+.member { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 9fr); gap: 4px 22px; padding: 11px 0; border-bottom: 1px solid var(--line-soft) }
+.member:last-child { border-bottom: 0 }
+.sig { font-size: 12.75px; line-height: 1.55; color: var(--strong); overflow-wrap: anywhere; white-space: pre-wrap }
+.member > a { text-decoration: none; min-width: 0 }
+.member > a:hover .sig { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px }
+.member p { margin: 0; font-size: 13.75px; color: var(--text) }
+mark { background: var(--accent-soft); color: var(--accent-ink); border-radius: 3px; padding: 0 1px }
+footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted) }
+.top { position: fixed; right: 20px; bottom: 20px; opacity: 0; pointer-events: none; transition: opacity .2s; box-shadow: var(--shadow) }
+.top.show { opacity: 1; pointer-events: auto }
+
+@media (max-width: 900px) {
+  .bar { display: flex }
+  .rail { transform: translateX(-102%); transition: transform .22s ease; width: min(86vw, 320px); box-shadow: var(--shadow) }
+  body.open .rail { transform: none }
+  body.open .scrim { display: block; position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 25 }
+  main { margin-left: 0 }
+  .hero { padding-top: 36px }
+  .member { grid-template-columns: minmax(0, 1fr) }
+  .search kbd { display: none }
+}
+@media print { .rail, .bar, .top { display: none } main { margin: 0 } .comp { box-shadow: none; break-inside: avoid } }
+
+/* ---- detail page ---- */
+.comp { padding-bottom: 24px }
+.crumbs { font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 16px }
+.crumbs a { color: var(--accent); font-weight: 600; text-decoration: none }
+.crumbs a:hover, .table a:hover, .returns a:hover { text-decoration: underline }
+.hero h1 { font-family: var(--mono); font-size: clamp(22px, 4vw, 36px); overflow-wrap: anywhere }
+h2.part { overflow-wrap: anywhere }
+.part ~ .comp-meta { margin-bottom: 14px }
+.hero .comp-meta { margin-top: 18px }
+h2.part { margin: 52px 0 6px; font: 750 24px/1.2 var(--sans); letter-spacing: -.02em; color: var(--strong) }
+h3.sub { margin: 34px 0 0; font: 700 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted) }
+.nav-item { font-size: 12.25px }
+.fn { margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 20px clamp(14px, 3vw, 26px) 22px; min-width: 0 }
+.fn:target, .simple .row:target { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft) }
+.fn-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px }
+.fn-title h4 { margin: 0; font: 650 18px/1.3 var(--mono); letter-spacing: -.02em; color: var(--strong) }
+.fn-title h4 a { text-decoration: none }
+.fn-title h4 a:hover { color: var(--accent) }
+.fn > pre { margin-top: 12px; padding: 10px 14px; background: var(--code-bg); border: 1px solid var(--line-soft); border-radius: 10px }
+.fn > p { margin: 12px 0 0; color: var(--text) }
+.fn h5 { margin: 20px 0 6px; font: 700 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted) }
+.fn .notes { margin-top: 4px }
+.returns { margin: 0; font-size: 14px }
+.returns .type { margin-right: 8px }
+.type { font: 500 12.75px var(--mono); color: var(--strong); overflow-wrap: anywhere }
+.type a { color: var(--type); text-decoration: none }
+.chip.no { border: 1px solid var(--line); color: var(--muted) }
+.chip.care { background: var(--accent-soft); color: var(--accent-ink) }
+.chip.yes { border: 1px solid var(--str); color: var(--str) }
+.table { width: 100%; border-collapse: collapse; font-size: 13.75px; line-height: 1.5 }
+.table th { text-align: left; font-weight: 600; font-size: 12.5px; color: var(--muted); padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); white-space: nowrap }
+.table td { padding: 9px 14px 9px 0; border-bottom: 1px solid var(--line-soft); vertical-align: top }
+.table tr:last-child td { border-bottom: 0 }
+.table td:last-child, .table th:last-child { padding-right: 0 }
+.table b { color: var(--strong); font: 650 13px var(--mono) }
+.table td code { font-size: .88em; background: var(--code-bg); border: 1px solid var(--line-soft); border-radius: 5px; padding: 1px 5px; color: var(--strong); overflow-wrap: anywhere }
+.table .type { display: block; margin-top: 2px }
+.table td > a { font: 600 13px var(--mono); color: var(--strong); text-decoration: none }
+.params td:first-child, .params th:first-child { min-width: 190px; width: 32% }
+.params td:nth-child(2), .params th:nth-child(2) { width: 84px }
+.way { font-weight: 600; white-space: nowrap }
+.way.out { color: var(--accent) }
+.panel { margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 12px clamp(14px, 3vw, 26px) }
+.simple { margin-top: 16px }
+.row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 4px 22px; padding: 11px 0; border: 1px solid transparent; border-bottom-color: var(--line-soft) }
+.row:last-child { border-bottom-color: transparent }
+.row p a { font-size: 12.5px; font-weight: 600; color: var(--accent); text-decoration: none; white-space: nowrap }
+.row p { margin: 0; font-size: 13.75px }
+@media (max-width: 760px) {
+  .row { grid-template-columns: minmax(0, 1fr) }
+  .table thead { display: none }
+  .table, .table tbody, .table tr, .table td { display: block }
+  .table tr { padding: 10px 0; border-bottom: 1px solid var(--line-soft) }
+  .table tr:last-child { border-bottom: 0 }
+  .table td { padding: 2px 0; border: 0; min-width: 0 }
+  .table td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-weight: 600 }
+}
+@media print { .fn, .panel { box-shadow: none } .fn { break-inside: auto } }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button class="icon" id="menu" type="button" aria-label="Menüyü aç"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <strong>RingBuffer <span>API</span></strong>
+  <button class="icon lang" type="button" data-lang-toggle lang="en" title="English" aria-label="English">EN</button>
+</div>
+<div class="scrim" id="scrim"></div>
+
+<aside class="rail" id="rail">
+  <a class="brand" href="#top"><small>API</small><strong>RingBuffer</strong></a>
+  <nav class="nav" id="nav">
+<a class="nav-group" href="#c-RingBuffer">RingBuffer</a>
+<a class="nav-item" href="#m-RingBuffer-RingBuffer" data-targets="m-RingBuffer-RingBuffer">RingBuffer()</a>
+<a class="nav-item" href="#m-RingBuffer-RingBuffer-2" data-targets="m-RingBuffer-RingBuffer-2">~RingBuffer()</a>
+<a class="nav-item" href="#m-RingBuffer-Push" data-targets="m-RingBuffer-Push m-RingBuffer-Push-2">Push()</a>
+<a class="nav-item" href="#m-RingBuffer-Emplace" data-targets="m-RingBuffer-Emplace">Emplace()</a>
+<a class="nav-item" href="#m-RingBuffer-PopOldest" data-targets="m-RingBuffer-PopOldest">PopOldest()</a>
+<a class="nav-item" href="#m-RingBuffer-TryPopOldest" data-targets="m-RingBuffer-TryPopOldest">TryPopOldest()</a>
+<a class="nav-item" href="#m-RingBuffer-Clear" data-targets="m-RingBuffer-Clear">Clear()</a>
+<a class="nav-item" href="#m-RingBuffer-GetOldest" data-targets="m-RingBuffer-GetOldest">GetOldest()</a>
+<a class="nav-item" href="#m-RingBuffer-GetNewest" data-targets="m-RingBuffer-GetNewest">GetNewest()</a>
+<a class="nav-item" href="#m-RingBuffer-operator" data-targets="m-RingBuffer-operator">operator[]()</a>
+<a class="nav-item" href="#m-RingBuffer-begin" data-targets="m-RingBuffer-begin">begin()</a>
+<a class="nav-item" href="#m-RingBuffer-end" data-targets="m-RingBuffer-end">end()</a>
+<a class="nav-item" href="#m-RingBuffer-size" data-targets="m-RingBuffer-size">size()</a>
+<a class="nav-item" href="#m-RingBuffer-empty" data-targets="m-RingBuffer-empty">empty()</a>
+<a class="nav-item" href="#m-RingBuffer-IsFull" data-targets="m-RingBuffer-IsFull">IsFull()</a>
+<a class="nav-item" href="#m-RingBuffer-GetCapacity" data-targets="m-RingBuffer-GetCapacity">GetCapacity()</a>
+<a class="nav-item" href="#m-RingBuffer-GetOverwrittenCount" data-targets="m-RingBuffer-GetOverwrittenCount">GetOverwrittenCount()</a>
+<a class="nav-item" href="#m-RingBuffer-ResetCounters" data-targets="m-RingBuffer-ResetCounters">ResetCounters()</a>
+<a class="nav-item" href="#m-RingBuffer-value-type" data-targets="m-RingBuffer-value-type">value_type</a>
+<a class="nav-item" href="#m-RingBuffer-iterator" data-targets="m-RingBuffer-iterator">iterator</a>
+<a class="nav-item" href="#m-RingBuffer-const-iterator" data-targets="m-RingBuffer-const-iterator">const_iterator</a>
+<a class="nav-group" href="#c-DynamicRingBuffer">DynamicRingBuffer</a>
+<a class="nav-item" href="#m-DynamicRingBuffer-DynamicRingBuffer" data-targets="m-DynamicRingBuffer-DynamicRingBuffer">DynamicRingBuffer()</a>
+<a class="nav-item" href="#m-DynamicRingBuffer-StartUp" data-targets="m-DynamicRingBuffer-StartUp">StartUp()</a>
+<a class="nav-item" href="#m-DynamicRingBuffer-IsStarted" data-targets="m-DynamicRingBuffer-IsStarted">IsStarted()</a>
+<a class="nav-item" href="#m-DynamicRingBuffer-DynamicRingBuffer-2" data-targets="m-DynamicRingBuffer-DynamicRingBuffer-2">~DynamicRingBuffer()</a>
+<a class="nav-item" href="#m-DynamicRingBuffer-begin" data-targets="m-DynamicRingBuffer-begin">begin()</a>
+<a class="nav-item" href="#m-DynamicRingBuffer-end" data-targets="m-DynamicRingBuffer-end">end()</a>
+<a class="nav-item" href="#m-DynamicRingBuffer-size" data-targets="m-DynamicRingBuffer-size">size()</a>
+<a class="nav-item" href="#m-DynamicRingBuffer-empty" data-targets="m-DynamicRingBuffer-empty">empty()</a>
+<a class="nav-item" href="#m-DynamicRingBuffer-IsFull" data-targets="m-DynamicRingBuffer-IsFull">IsFull()</a>
+<a class="nav-item" href="#m-DynamicRingBuffer-GetCapacity" data-targets="m-DynamicRingBuffer-GetCapacity">GetCapacity()</a>
+<a class="nav-item" href="#m-DynamicRingBuffer-ResetCounters" data-targets="m-DynamicRingBuffer-ResetCounters">ResetCounters()</a>
+<a class="nav-item" href="#m-DynamicRingBuffer-MaxCapacity" data-targets="m-DynamicRingBuffer-MaxCapacity">MaxCapacity</a>
+<a class="nav-item" href="#m-DynamicRingBuffer-value-type" data-targets="m-DynamicRingBuffer-value-type">value_type</a>
+<a class="nav-item" href="#m-DynamicRingBuffer-iterator" data-targets="m-DynamicRingBuffer-iterator">iterator</a>
+<a class="nav-item" href="#m-DynamicRingBuffer-const-iterator" data-targets="m-DynamicRingBuffer-const-iterator">const_iterator</a>
+  </nav>
+  <div class="rail-foot">
+    <a href="../Api.html">← API dizini</a>
+    <button class="theme" type="button" data-lang-toggle lang="en" title="English" aria-label="English">EN</button>
+    <button class="theme" type="button" data-theme-toggle aria-label="Temayı değiştir">
+      <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>
+      <svg class="moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+      <span id="themeName">Tema</span>
+    </button>
+  </div>
+</aside>
+
+<main id="top"><div class="wrap">
+<header class="hero" id="c-RingBuffer"><div class="crumbs"><a href="../Api.html#c-RingBuffer">← API dizini</a><a href="../RingBuffer.html">Anlatım sayfası →</a></div><h1>rt::RingBuffer&lt;T, Capacity&gt;</h1><p>Son N eleman: sabit kapasiteli, dolunca en eski elemanının üzerine yazan buffer. Belleği nesnenin içindedir; hiç heap kullanmaz.</p><div class="comp-meta"><button class="inc" type="button" title="Kopyala" data-copy="#include &lt;rt/container/RingBuffer.hpp&gt;"><b>#include</b> &lt;rt/container/RingBuffer.hpp&gt;</button></div></header>
+<h3 class="sub">Çağrılar bir bakışta</h3><div class="panel"><table class="table"><thead><tr><th>Çağrı</th><th>Maliyet</th></tr></thead><tbody><tr><td><a href="#m-RingBuffer-Push">Push()</a></td><td data-label="Maliyet">O(1)</td></tr><tr><td><a href="#m-RingBuffer-Emplace">Emplace()</a></td><td data-label="Maliyet">O(1)</td></tr><tr><td><a href="#m-RingBuffer-PopOldest">PopOldest()</a></td><td data-label="Maliyet">O(1)</td></tr><tr><td><a href="#m-RingBuffer-TryPopOldest">TryPopOldest()</a></td><td data-label="Maliyet">O(1)</td></tr><tr><td><a href="#m-RingBuffer-Clear">Clear()</a></td><td data-label="Maliyet">O(n)</td></tr><tr><td><a href="#m-RingBuffer-GetOldest">GetOldest()</a></td><td data-label="Maliyet">O(1)</td></tr><tr><td><a href="#m-RingBuffer-GetNewest">GetNewest()</a></td><td data-label="Maliyet">O(1)</td></tr><tr><td><a href="#m-RingBuffer-operator">operator[]()</a></td><td data-label="Maliyet">O(1)</td></tr><tr><td><a href="#m-RingBuffer-GetOverwrittenCount">GetOverwrittenCount()</a></td><td data-label="Maliyet">O(1)</td></tr></tbody></table></div>
+<h2 class="part">Her çağrı için geçerli</h2><ul class="notes"><li>Kopyalanmaz, taşınmaz.</li><li>Ekleme başarısız olamaz, bu yüzden <code>Push()</code> bir şey döndürmez; kaybedilenler sayılır. Eleman kaybı kabul edilemiyorsa <code>rt::StaticQueue</code> kullanılır.</li><li>Thread güvenli değildir: tek thread ya da çağıranın lock'u.</li><li>Boş buffer'da <code>GetOldest()</code>, <code>GetNewest()</code>, <code>PopOldest()</code> programcı hatasıdır (RT_ASSERT). <code>Capacity</code> en az 1 olmalıdır.</li></ul>
+<details class="example" open><summary>Örnek</summary><pre><var>rt</var>::<var>RingBuffer</var>&lt;<var>Sample</var>, <u>256</u>&gt; history;
+
+history.<em>Push</em>(sample);                      <i>// hiç başarısız olmaz; 257. eleman en eskiyi atar</i>
+
+<b>for</b> (<b>const</b> <var>Sample</var>&amp; sample : history)       <i>// en eskiden en yeniye</i>
+{
+    <em>Record</em>(sample);
+}
+<b>const</b> <var>std</var>::<var>uint64_t</var> lost{history.<em>GetOverwrittenCount</em>()};</pre></details>
+<h3 class="sub">Kurulum</h3>
+<div class="panel simple"><div class="row" id="m-RingBuffer-RingBuffer"><code class="sig"><em>RingBuffer</em>()</code><p>Boş bir buffer kurar.</p></div><div class="row" id="m-RingBuffer-RingBuffer-2"><code class="sig">~<em>RingBuffer</em>()</code><p>Kalan elemanları yok eder.</p></div></div>
+<h3 class="sub">Ekleme ve çıkarma</h3>
+<article class="fn" id="m-RingBuffer-Push"><div class="fn-title"><h4><a href="#m-RingBuffer-Push">Push()</a></h4><span class="chip kind plain">O(1)</span></div><pre><b>void</b> <em>Push</em>(<b>const</b> <var>T</var>&amp; value)</pre><p><code>value</code>'nun bir kopyasını en yeni eleman olarak ekler; buffer doluysa en eski eleman atılır ve sayılır.</p><h5>Parametreler</h5><table class="table params"><thead><tr><th>Parametre</th><th>Yön</th><th>Anlamı</th></tr></thead><tbody><tr><td><b>value</b><span class="type">const T&amp;</span></td><td data-label="Yön"><span class="way in">Girdi</span></td><td data-label="Anlamı">Kopyalanacak eleman; çağrıdan sonra sizde kalır. Buffer'ın kendi elemanlarından biri de olabilir, atılacak olan en eskisi bile.</td></tr></tbody></table><h5>Kurallar</h5><ul class="notes"><li>Dolu buffer'da en eski elemana alınmış reference geçersiz olur; ötekiler geçerli kalır.</li><li>Dolu buffer'da her elemanın <code>operator[]</code> index'i bir azalır.</li></ul><h5>Örnek</h5><pre class="code"><var>rt</var>::<var>RingBuffer</var>&lt;<b>int</b>, <u>3</u>&gt; last;
+<b>for</b> (<b>int</b> value{<u>1</u>}; value &lt;= <u>5</u>; ++value)
+{
+    last.<em>Push</em>(value);
+}
+<b>const</b> <b>int</b> oldest{last.<em>GetOldest</em>()};                       <i>// 3</i>
+<b>const</b> <var>std</var>::<var>uint64_t</var> lost{last.<em>GetOverwrittenCount</em>()};     <i>// 2: 1 ve 2</i></pre></article>
+<article class="fn" id="m-RingBuffer-Push-2"><div class="fn-title"><h4><a href="#m-RingBuffer-Push-2">Push()</a></h4><span class="chip kind plain">O(1)</span></div><pre><b>void</b> <em>Push</em>(<var>T</var>&amp;&amp; value)</pre><p><code>value</code>'yu taşıyarak en yeni eleman olarak ekler.</p><h5>Parametreler</h5><table class="table params"><thead><tr><th>Parametre</th><th>Yön</th><th>Anlamı</th></tr></thead><tbody><tr><td><b>value</b><span class="type">T&amp;&amp;</span></td><td data-label="Yön"><span class="way in">Girdi</span></td><td data-label="Anlamı">Taşınacak eleman; başarıdan sonra içi boşalmış olabilir. Buffer'ın kendi elemanlarından biri de olabilir, atılacak olan en eskisi bile.</td></tr></tbody></table></article>
+<article class="fn" id="m-RingBuffer-Emplace"><div class="fn-title"><h4><a href="#m-RingBuffer-Emplace">Emplace()</a></h4><span class="chip kind plain">O(1)</span></div><pre><b>template</b> &lt;<b>typename</b>... <var>TArgs</var>&gt; <b>void</b> <em>Emplace</em>(<var>TArgs</var>&amp;&amp;... arguments)</pre><p>En yeni elemanı yerinde kurar; buffer doluysa en eski eleman atılır ve sayılır.</p><h5>Parametreler</h5><table class="table params"><thead><tr><th>Parametre</th><th>Yön</th><th>Anlamı</th></tr></thead><tbody><tr><td><b>arguments</b><span class="type">TArgs&amp;&amp;...</span></td><td data-label="Yön"><span class="way in">Girdi</span></td><td data-label="Anlamı"><code>T</code>'nin constructor'ına sırayla verilen argümanlar. Aggregate bir struct'ta alanların değerleridir. Dolu buffer'ın en eski elemanına başvuramazlar: o eleman, yenisi kurulmadan önce yok edilir.</td></tr></tbody></table><h5>Örnek</h5><pre class="code">history.<em>Emplace</em>(tick, <em>ReadPressure</em>());   <i>// buffer içinde Sample{tick, basınç}</i></pre></article>
+<article class="fn" id="m-RingBuffer-PopOldest"><div class="fn-title"><h4><a href="#m-RingBuffer-PopOldest">PopOldest()</a></h4><span class="chip kind plain">O(1)</span></div><pre><b>void</b> <em>PopOldest</em>()</pre><p>En eski elemanı çıkarır ve yok eder.</p><h5>Kurallar</h5><ul class="notes"><li>Buffer boşsa <code>RT_ASSERT</code>: önce <code>empty()</code>'ye bakın ya da <code>TryPopOldest()</code> kullanın.</li><li><code>GetOverwrittenCount()</code>'u artırmaz.</li></ul></article>
+<article class="fn" id="m-RingBuffer-TryPopOldest"><div class="fn-title"><h4><a href="#m-RingBuffer-TryPopOldest">TryPopOldest()</a></h4><span class="chip kind plain">O(1)</span></div><pre><b>bool</b> <em>TryPopOldest</em>(<var>T</var>&amp; out)</pre><p>En eski elemanı, varsa, <code>out</code>'a taşır ve buffer'dan çıkarır.</p><h5>Parametreler</h5><table class="table params"><thead><tr><th>Parametre</th><th>Yön</th><th>Anlamı</th></tr></thead><tbody><tr><td><b>out</b><span class="type">T&amp;</span></td><td data-label="Yön"><span class="way out">Çıktı</span></td><td data-label="Anlamı">Elemanın taşındığı nesne; eski değerinin üzerine yazılır. Buffer boşsa dokunulmaz.</td></tr></tbody></table><h5>Dönüş</h5><p class="returns"><span class="type">bool</span> Eleman alındıysa true. Buffer boşsa false; bu bir hata değildir.</p><h5>Kurallar</h5><ul class="notes"><li><code>T</code> move assignable değilse bu fonksiyon yoktur; <code>GetOldest()</code> ve <code>PopOldest()</code> kullanın.</li></ul><h5>Örnek</h5><pre class="code"><var>Sample</var> next;
+<b>while</b> (history.<em>TryPopOldest</em>(next))   <i>// en eskiden en yeniye boşaltır</i>
+{
+    <em>Record</em>(next);
+}</pre></article>
+<article class="fn" id="m-RingBuffer-Clear"><div class="fn-title"><h4><a href="#m-RingBuffer-Clear">Clear()</a></h4><span class="chip kind plain">O(n)</span></div><pre><b>void</b> <em>Clear</em>()</pre><p>Bütün elemanları en eskiden başlayarak çıkarır ve yok eder.</p><h5>Kurallar</h5><ul class="notes"><li>Bunlar üzerine yazılmış sayılmaz: <code>GetOverwrittenCount()</code> değişmez.</li></ul></article>
+<h3 class="sub">Erişim</h3>
+<article class="fn" id="m-RingBuffer-GetOldest"><div class="fn-title"><h4><a href="#m-RingBuffer-GetOldest">GetOldest()</a></h4><span class="chip kind plain">O(1)</span></div><pre><var>T</var>&amp; <em>GetOldest</em>()</pre><p>Hâlâ tutulan en eski eleman; çıkarmaz. <code>const</code> sürümü <code>const T&amp;</code> döndürür.</p><h5>Dönüş</h5><p class="returns"><span class="type">T&amp;</span> Elemanın kendisi. Buffer doluysa reference yalnızca bir sonraki eklemeye kadar geçerlidir.</p><h5>Kurallar</h5><ul class="notes"><li>Buffer boşsa <code>RT_ASSERT</code>.</li></ul></article>
+<article class="fn" id="m-RingBuffer-GetNewest"><div class="fn-title"><h4><a href="#m-RingBuffer-GetNewest">GetNewest()</a></h4><span class="chip kind plain">O(1)</span></div><pre><var>T</var>&amp; <em>GetNewest</em>()</pre><p>En son eklenen eleman; çıkarmaz. <code>const</code> sürümü <code>const T&amp;</code> döndürür.</p><h5>Dönüş</h5><p class="returns"><span class="type">T&amp;</span> Elemanın kendisi. Reference, eleman atılana ya da çıkarılana kadar geçerlidir; yeni bir eklemeden sonra artık en yeniyi göstermez.</p><h5>Kurallar</h5><ul class="notes"><li>Buffer boşsa <code>RT_ASSERT</code>.</li></ul><h5>Örnek</h5><pre class="code"><b>if</b> (!history.<em>empty</em>())
+{
+    <b>const</b> <b>double</b> change{history.<em>GetNewest</em>().<var>Value</var> - history.<em>GetOldest</em>().<var>Value</var>};   <i>// penceredeki değişim</i>
+}</pre></article>
+<article class="fn" id="m-RingBuffer-operator"><div class="fn-title"><h4><a href="#m-RingBuffer-operator">operator[]()</a></h4><span class="chip kind plain">O(1)</span></div><pre><var>T</var>&amp; <b>operator</b>[](<var>std</var>::<var>size_t</var> index)</pre><p>En eskiden <code>index</code> sıra sonraki eleman. <code>const</code> sürümü <code>const T&amp;</code> döndürür.</p><h5>Parametreler</h5><table class="table params"><thead><tr><th>Parametre</th><th>Yön</th><th>Anlamı</th></tr></thead><tbody><tr><td><b>index</b><span class="type">std::size_t</span></td><td data-label="Yön"><span class="way in">Girdi</span></td><td data-label="Anlamı">0 en eski eleman, <code>size() - 1</code> en yeni. <code>size()</code> ya da daha büyükse <code>RT_ASSERT</code>.</td></tr></tbody></table><h5>Dönüş</h5><p class="returns"><span class="type">T&amp;</span> Elemanın kendisi. Reference, eleman atılana ya da çıkarılana kadar geçerlidir.</p><h5>Kurallar</h5><ul class="notes"><li>Index en eskiye göre sayılır. En yeniden geriye <code>n</code> eleman: <code>size() - 1 - n</code>.</li></ul><h5>Örnek</h5><pre class="code"><b>if</b> (history.<em>size</em>() &gt;= <u>2</u>)
+{
+    <b>const</b> <var>Sample</var>&amp; previous{history[history.<em>size</em>() - <u>2</u>]};   <i>// en yeniden bir önceki</i>
+}</pre></article>
+<div class="panel simple"><div class="row" id="m-RingBuffer-begin"><code class="sig">iterator <em>begin</em>()</code><p>En eski elemanı gösteren iterator; dolaşma en eskiden en yeniye gider. Dolaşırken eleman eklenmez ve alınmaz. <code>const</code> sürümü <code>const_iterator</code> döner.</p></div><div class="row" id="m-RingBuffer-end"><code class="sig">iterator <em>end</em>()</code><p>En yeni elemanın bir ötesini gösteren iterator. <code>const</code> sürümü <code>const_iterator</code> döner.</p></div></div>
+<h3 class="sub">Sorgular</h3>
+<div class="panel simple"><div class="row" id="m-RingBuffer-size"><code class="sig"><var>std</var>::<var>size_t</var> <em>size</em>() <b>const</b></code><p>Buffer'da tutulan eleman sayısı.</p></div><div class="row" id="m-RingBuffer-empty"><code class="sig"><b>bool</b> <em>empty</em>() <b>const</b></code><p>Buffer'da eleman yoksa true.</p></div><div class="row" id="m-RingBuffer-IsFull"><code class="sig"><b>bool</b> <em>IsFull</em>() <b>const</b></code><p>Bir sonraki <code>Push()</code> en eski elemanı atacaksa true.</p></div><div class="row" id="m-RingBuffer-GetCapacity"><code class="sig"><var>std</var>::<var>size_t</var> <em>GetCapacity</em>() <b>const</b></code><p>Buffer'ın tuttuğu en çok eleman sayısı.</p></div></div>
+<h3 class="sub">Sayaçlar</h3>
+<article class="fn" id="m-RingBuffer-GetOverwrittenCount"><div class="fn-title"><h4><a href="#m-RingBuffer-GetOverwrittenCount">GetOverwrittenCount()</a></h4><span class="chip kind plain">O(1)</span></div><pre><var>std</var>::<var>uint64_t</var> <em>GetOverwrittenCount</em>() <b>const</b></pre><p>Yer açmak için atılan eleman sayısı.</p><h5>Dönüş</h5><p class="returns"><span class="type">std::uint64_t</span> Başlangıçtan ya da son <code>ResetCounters()</code>'tan beri atılanlar. <code>PopOldest()</code>, <code>TryPopOldest()</code> ve <code>Clear()</code> sayılmaz.</p><h5>Örnek</h5><pre class="code"><b>if</b> (history.<em>GetOverwrittenCount</em>() &gt; <u>0</u>)   <i>// kaydeden taraf geride kaldı</i>
+{
+    <em>ReportLoss</em>(history.<em>GetOverwrittenCount</em>());
+    history.<em>ResetCounters</em>();             <i>// elemanlar yerinde kalır</i>
+}</pre></article>
+<div class="panel simple"><div class="row" id="m-RingBuffer-ResetCounters"><code class="sig"><b>void</b> <em>ResetCounters</em>()</code><p>Üzerine yazılan eleman sayacını sıfırlar. Elemanlar yerinde kalır.</p></div></div>
+<h3 class="sub">Sabitler ve tipler</h3>
+<div class="panel simple"><div class="row" id="m-RingBuffer-value-type"><code class="sig"><b>using</b> value_type = <var>T</var></code><p>Eleman tipi.</p></div><div class="row" id="m-RingBuffer-iterator"><code class="sig"><b>using</b> iterator = <var>RingIterator</var>&lt;<var>T</var>&gt;</code><p>En eskiden en yeniye yürüyen çift yönlü iterator tipi.</p></div><div class="row" id="m-RingBuffer-const-iterator"><code class="sig"><b>using</b> const_iterator = <var>RingIterator</var>&lt;<b>const</b> <var>T</var>&gt;</code><p>Elemanları değiştirmeyen çift yönlü iterator tipi.</p></div></div>
+<h2 class="part" id="c-DynamicRingBuffer">rt::DynamicRingBuffer&lt;T&gt;</h2><p class="summary">Kapasitesi başlangıçta verilen ring buffer: <code>StartUp()</code> içinde tek bir bellek ayırma, sonrasında hiç. Kapasitenin yapılandırmadan geldiği durumlar için <code>rt::RingBuffer&lt;T, N&gt;</code> ile aynıdır.</p><div class="comp-meta"><button class="inc" type="button" title="Kopyala" data-copy="#include &lt;rt/container/RingBuffer.hpp&gt;"><b>#include</b> &lt;rt/container/RingBuffer.hpp&gt;</button></div>
+<ul class="notes"><li>Kopyalanmaz, taşınmaz.</li><li><code>StartUp()</code> öncesinde buffer hiçbir şey tutmaz ve eleman eklemek programcı hatasıdır (RT_ASSERT).</li><li>Thread güvenli değildir: tek thread ya da çağıranın lock'u.</li></ul>
+<details class="example" open><summary>Örnek</summary><pre><var>rt</var>::<var>DynamicRingBuffer</var>&lt;<var>Sample</var>&gt; history;
+
+<var>rt</var>::<var>Status</var> <var>Recorder</var>::<em>StartUp</em>(<b>const</b> <var>Config</var>&amp; config)
+{
+    <var>RT_TRY</var>(history.<em>StartUp</em>(config.<var>HistoryLength</var>));
+    <b>return</b> <var>rt</var>::<em>Ok</em>();
+}</pre></details>
+<h3 class="sub">Kurulum</h3>
+<div class="panel simple"><div class="row" id="m-DynamicRingBuffer-DynamicRingBuffer"><code class="sig"><em>DynamicRingBuffer</em>()</code><p>Belleği olmayan boş bir buffer kurar; kapasiteyi <code>StartUp()</code> verir.</p></div></div>
+<article class="fn" id="m-DynamicRingBuffer-StartUp"><div class="fn-title"><h4><a href="#m-DynamicRingBuffer-StartUp">StartUp()</a></h4><span class="chip kind plain">Startup</span></div><pre><var>Status</var> <em>StartUp</em>(<var>std</var>::<var>size_t</var> count)</pre><p><code>count</code> eleman için belleği bir kez ayırır. Startup'ta bir kez çağrılır.</p><h5>Parametreler</h5><table class="table params"><thead><tr><th>Parametre</th><th>Yön</th><th>Anlamı</th></tr></thead><tbody><tr><td><b>count</b><span class="type">std::size_t</span></td><td data-label="Yön"><span class="way in">Girdi</span></td><td data-label="Anlamı">Kapasite: aynı anda durabilecek en çok eleman sayısı, 1 ile <code>MaxCapacity</code> arası. Sonradan değişmez. Bellek: <code>count * sizeof(T)</code> byte.</td></tr></tbody></table><h5>Dönüş</h5><p class="returns"><span class="type"><a href="../Api.html#c-Status">Status</a></span> Başarılıysa <code>Ok</code>; buffer artık kullanılabilir ve boştur.</p><h5>Hatalar</h5><table class="table"><thead><tr><th>Hata</th><th>Ne zaman döner</th><th>Ne yapmalı</th></tr></thead><tbody><tr><td><b>InvalidArgument</b></td><td data-label="Ne zaman döner"><code>count</code> 0 ya da <code>MaxCapacity</code>'den büyük.</td><td data-label="Ne yapmalı">Konfigürasyondaki değeri düzeltin.</td></tr><tr><td><b>NoResources</b></td><td data-label="Ne zaman döner">Bellek ayrılamadı.</td><td data-label="Ne yapmalı">Startup'ı başarısız sayın ya da daha küçük bir kapasiteyle yeniden çağırın.</td></tr></tbody></table><h5>Kurallar</h5><ul class="notes"><li>Başarısızlıkta nesne başlamamış kalır; <code>StartUp()</code> yeniden çağrılabilir.</li><li>Başarılı bir <code>StartUp()</code>'tan sonra ikinci çağrı programcı hatasıdır (<code>RT_ASSERT</code>).</li></ul><h5>Örnek</h5><pre class="code"><var>rt</var>::<var>DynamicRingBuffer</var>&lt;<var>Sample</var>&gt; trace;
+<var>RT_TRY</var>(trace.<em>StartUp</em>(config.<var>HistoryLength</var>));   <i>// 0 ise InvalidArgument: startup burada durur</i>
+trace.<em>Push</em>(sample);</pre></article>
+<div class="panel simple"><div class="row" id="m-DynamicRingBuffer-IsStarted"><code class="sig"><b>bool</b> <em>IsStarted</em>() <b>const</b></code><p><code>StartUp()</code> başarılı olduktan sonra true döner.</p></div><div class="row" id="m-DynamicRingBuffer-DynamicRingBuffer-2"><code class="sig">~<em>DynamicRingBuffer</em>()</code><p>Kalan elemanları yok eder ve belleği serbest bırakır.</p></div></div>
+<h3 class="sub">Ekleme ve çıkarma</h3>
+<div class="panel simple"><div class="row" id="m-DynamicRingBuffer-Push"><code class="sig"><b>void</b> <em>Push</em>(<b>const</b> <var>T</var>&amp; value)</code><p><code>value</code>'nun bir kopyasını en yeni eleman olarak ekler; buffer doluysa en eski eleman atılır ve sayılır. <a href="#m-RingBuffer-Push">Ayrıntısı: RingBuffer::Push()</a></p></div><div class="row" id="m-DynamicRingBuffer-Push-2"><code class="sig"><b>void</b> <em>Push</em>(<var>T</var>&amp;&amp; value)</code><p><code>value</code>'yu taşıyarak en yeni eleman olarak ekler. <a href="#m-RingBuffer-Push-2">Ayrıntısı: RingBuffer::Push()</a></p></div><div class="row" id="m-DynamicRingBuffer-Emplace"><code class="sig"><b>template</b> &lt;<b>typename</b>... <var>TArgs</var>&gt; <b>void</b> <em>Emplace</em>(<var>TArgs</var>&amp;&amp;... arguments)</code><p>En yeni elemanı yerinde kurar; buffer doluysa en eski eleman atılır ve sayılır. <a href="#m-RingBuffer-Emplace">Ayrıntısı: RingBuffer::Emplace()</a></p></div><div class="row" id="m-DynamicRingBuffer-PopOldest"><code class="sig"><b>void</b> <em>PopOldest</em>()</code><p>En eski elemanı çıkarır ve yok eder. <a href="#m-RingBuffer-PopOldest">Ayrıntısı: RingBuffer::PopOldest()</a></p></div><div class="row" id="m-DynamicRingBuffer-TryPopOldest"><code class="sig"><b>bool</b> <em>TryPopOldest</em>(<var>T</var>&amp; out)</code><p>En eski elemanı, varsa, <code>out</code>'a taşır ve buffer'dan çıkarır. <a href="#m-RingBuffer-TryPopOldest">Ayrıntısı: RingBuffer::TryPopOldest()</a></p></div><div class="row" id="m-DynamicRingBuffer-Clear"><code class="sig"><b>void</b> <em>Clear</em>()</code><p>Bütün elemanları en eskiden başlayarak çıkarır ve yok eder. <a href="#m-RingBuffer-Clear">Ayrıntısı: RingBuffer::Clear()</a></p></div></div>
+<h3 class="sub">Erişim</h3>
+<div class="panel simple"><div class="row" id="m-DynamicRingBuffer-GetOldest"><code class="sig"><var>T</var>&amp; <em>GetOldest</em>()</code><p>Hâlâ tutulan en eski eleman; çıkarmaz. <code>const</code> sürümü <code>const T&amp;</code> döndürür. <a href="#m-RingBuffer-GetOldest">Ayrıntısı: RingBuffer::GetOldest()</a></p></div><div class="row" id="m-DynamicRingBuffer-GetNewest"><code class="sig"><var>T</var>&amp; <em>GetNewest</em>()</code><p>En son eklenen eleman; çıkarmaz. <code>const</code> sürümü <code>const T&amp;</code> döndürür. <a href="#m-RingBuffer-GetNewest">Ayrıntısı: RingBuffer::GetNewest()</a></p></div><div class="row" id="m-DynamicRingBuffer-operator"><code class="sig"><var>T</var>&amp; <b>operator</b>[](<var>std</var>::<var>size_t</var> index)</code><p>En eskiden <code>index</code> sıra sonraki eleman. <code>const</code> sürümü <code>const T&amp;</code> döndürür. <a href="#m-RingBuffer-operator">Ayrıntısı: RingBuffer::operator[]()</a></p></div><div class="row" id="m-DynamicRingBuffer-begin"><code class="sig">iterator <em>begin</em>()</code><p>En eski elemanı gösteren iterator; dolaşma en eskiden en yeniye gider. Dolaşırken eleman eklenmez ve alınmaz. <code>const</code> sürümü <code>const_iterator</code> döner.</p></div><div class="row" id="m-DynamicRingBuffer-end"><code class="sig">iterator <em>end</em>()</code><p>En yeni elemanın bir ötesini gösteren iterator. <code>const</code> sürümü <code>const_iterator</code> döner.</p></div></div>
+<h3 class="sub">Sorgular</h3>
+<div class="panel simple"><div class="row" id="m-DynamicRingBuffer-size"><code class="sig"><var>std</var>::<var>size_t</var> <em>size</em>() <b>const</b></code><p>Buffer'da tutulan eleman sayısı.</p></div><div class="row" id="m-DynamicRingBuffer-empty"><code class="sig"><b>bool</b> <em>empty</em>() <b>const</b></code><p>Buffer'da eleman yoksa true.</p></div><div class="row" id="m-DynamicRingBuffer-IsFull"><code class="sig"><b>bool</b> <em>IsFull</em>() <b>const</b></code><p>Bir sonraki <code>Push()</code> en eski elemanı atacaksa true.</p></div><div class="row" id="m-DynamicRingBuffer-GetCapacity"><code class="sig"><var>std</var>::<var>size_t</var> <em>GetCapacity</em>() <b>const</b></code><p>Buffer'ın tuttuğu en çok eleman sayısı.</p></div></div>
+<h3 class="sub">Sayaçlar</h3>
+<div class="panel simple"><div class="row" id="m-DynamicRingBuffer-GetOverwrittenCount"><code class="sig"><var>std</var>::<var>uint64_t</var> <em>GetOverwrittenCount</em>() <b>const</b></code><p>Yer açmak için atılan eleman sayısı. <a href="#m-RingBuffer-GetOverwrittenCount">Ayrıntısı: RingBuffer::GetOverwrittenCount()</a></p></div><div class="row" id="m-DynamicRingBuffer-ResetCounters"><code class="sig"><b>void</b> <em>ResetCounters</em>()</code><p>Üzerine yazılan eleman sayacını sıfırlar. Elemanlar yerinde kalır.</p></div></div>
+<h3 class="sub">Sabitler ve tipler</h3>
+<div class="panel simple"><div class="row" id="m-DynamicRingBuffer-MaxCapacity"><code class="sig"><b>static</b> <b>constexpr</b> <var>std</var>::<var>size_t</var> <var>MaxCapacity</var></code><p>Bir buffer'ın tutabileceği en çok eleman sayısı.</p></div><div class="row" id="m-DynamicRingBuffer-value-type"><code class="sig"><b>using</b> value_type = <var>T</var></code><p>Eleman tipi.</p></div><div class="row" id="m-DynamicRingBuffer-iterator"><code class="sig"><b>using</b> iterator = <var>RingIterator</var>&lt;<var>T</var>&gt;</code><p>En eskiden en yeniye yürüyen çift yönlü iterator tipi.</p></div><div class="row" id="m-DynamicRingBuffer-const-iterator"><code class="sig"><b>using</b> const_iterator = <var>RingIterator</var>&lt;<b>const</b> <var>T</var>&gt;</code><p>Elemanları değiştirmeyen çift yönlü iterator tipi.</p></div></div>
+  <footer>Doküman sürümü 1.44 · 2 Ocak 2027 · imzalarda <code>[[nodiscard]]</code> yazılmadı · bu sayfa dış kaynak yüklemez.</footer>
+</div></main>
+<button class="icon top" id="toTop" type="button" aria-label="Başa dön"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+
+<script>
+(function () {
+  const root = document.documentElement;
+
+  // ---- dil ----
+  document.querySelectorAll("[data-lang-toggle]").forEach(function (button) { button.addEventListener("click", window.switchLanguage); });
+
+  // ---- tema ----
+  function showTheme() { document.getElementById("themeName").textContent = root.dataset.theme === "dark" ? "Koyu" : "Açık"; }
+  document.querySelectorAll("[data-theme-toggle]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+      try { localStorage.setItem("rt-api-theme", root.dataset.theme); } catch (error) { /* gizli sekme: kaydedilmez */ }
+      showTheme();
+    });
+  });
+  showTheme();
+
+  // ---- telefon menüsü ----
+  function closeMenu() { document.body.classList.remove("open"); }
+  document.getElementById("menu").addEventListener("click", function () { document.body.classList.toggle("open"); });
+  document.getElementById("scrim").addEventListener("click", closeMenu);
+  document.getElementById("nav").addEventListener("click", function (event) { if (event.target.closest("a")) { closeMenu(); } });
+
+  // ---- #include kopyalama ----
+  document.querySelectorAll(".inc").forEach(function (button) {
+    button.addEventListener("click", function () {
+      if (!navigator.clipboard) { return; }
+      navigator.clipboard.writeText(button.dataset.copy).then(function () {
+        button.classList.add("done");
+        setTimeout(function () { button.classList.remove("done"); }, 900);
+      }, function () { /* izin yok: sessizce geç */ });
+    });
+  });
+
+  // ---- başa dön ----
+  const toTop = document.getElementById("toTop");
+  window.addEventListener("scroll", function () { toTop.classList.toggle("show", window.scrollY > 900); }, { passive: true });
+  toTop.addEventListener("click", function () { window.scrollTo({ top: 0 }); });
+})();
+</script>
+<script src="../Search/Search.js"></script>
+<script>
+// Menüde bulunduğun fonksiyonu işaretler.
+(function () {
+  if (!("IntersectionObserver" in window)) { return; }
+  const links = {};
+  document.querySelectorAll(".nav-item").forEach(function (link) { 
+    link.dataset.targets.split(" ").forEach(function (id) { links[id] = link; });
+  });
+  let current = null;
+  const observer = new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      if (!entry.isIntersecting) { return; }
+      if (current) { current.classList.remove("on"); }
+      current = links[entry.target.id];
+      if (current) { current.classList.add("on"); current.scrollIntoView({ block: "nearest" }); }
+    });
+  }, { rootMargin: "-80px 0px -75% 0px" });
+  Object.keys(links).forEach(function (id) { observer.observe(document.getElementById(id)); });
+})();
+</script>
+</body>
+</html>

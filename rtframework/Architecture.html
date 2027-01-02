@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Mimariye genel bakış</title>
+<link rel="alternate" hreflang="en" href="en/Architecture.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere }
+.stack { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 18px; align-items: start }
+.tower { display: grid; gap: 8px }
+.lay { appearance: none; text-align: left; cursor: pointer; border: 1px solid var(--line); border-left: 5px solid var(--dim); background: var(--inset); color: var(--ink); border-radius: 12px; padding: 13px 16px; font: 15px/1.4 var(--sans); transition: .15s }
+.lay b { display: block; font: 700 16px var(--mono); color: var(--strong) } .lay span { color: var(--muted); font-size: 13.5px }
+.lay:hover, .lay:focus-visible { border-color: var(--btn-line-hover) } .lay.on { border-color: var(--ok); background: var(--ok-bg) }
+.lay.project { border-style: dashed; border-left-style: solid }
+.down { text-align: center; color: var(--dim); font: 600 12px var(--mono) }
+.about { min-height: 356px } .about h3 { margin: 0 0 8px; font: 700 19px var(--mono); color: var(--ok) }
+.links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px }
+.links a { border: 1px solid var(--line); border-radius: 999px; padding: 4px 11px; font-size: 13px; color: var(--ink); text-decoration: none } .links a:hover { border-color: var(--ok) }
+.pick { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; font-size: 15px }
+.pick select { padding: 8px 10px; font: 600 14px var(--mono); color: var(--ink); background: var(--inset); border: 1px solid var(--line); border-radius: 9px }
+.verdict { margin-top: 14px; border-left: 4px solid var(--line); padding-left: 14px; min-height: 48px } .verdict.ok { border-color: var(--ok) } .verdict.bad { border-color: var(--err) }
+.verdict b { display: block; color: var(--strong) } .verdict span { color: var(--muted); font-size: 14px }
+.phases { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px }
+.phase { appearance: none; cursor: pointer; text-align: left; border: 1px solid var(--line); border-top: 4px solid var(--dim); background: var(--inset); color: var(--muted); border-radius: 10px; padding: 11px 13px; font: 13px/1.4 var(--sans) }
+.phase b { display: block; font: 700 14px var(--mono); color: var(--strong) } .phase.on { border-color: var(--ok); background: var(--ok-bg) }
+.can { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 8px; margin-top: 14px }
+.can div { border: 1px solid var(--line); border-radius: 10px; background: var(--inset); padding: 10px 12px; font-size: 14px } .can b { margin-right: 8px }
+@media (max-width: 800px) { .stack { grid-template-columns: minmax(0, 1fr) } .about { min-height: 0 } .phases { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+.map { overflow-x: auto } .map svg { width: 100%; min-width: 700px; display: block }
+.map text { font-family: var(--mono); font-size: 12.5px; fill: var(--ink) } .map .mu { fill: var(--muted); font-size: 11px }
+.map .zone { fill: var(--bg2); stroke: var(--line); stroke-dasharray: 4 5 } .map .nd { fill: var(--inset); stroke: var(--line); stroke-width: 1.5 } .map .nd.out { stroke-dasharray: 5 4 }
+.map .pa { fill: none; stroke: var(--line); stroke-width: 2 } .map .pa.on { stroke: var(--ok); stroke-width: 3.5 }
+.say { border-left: 4px solid var(--ok); padding-left: 14px; margin-top: 12px; min-height: 72px; font-size: 14.5px; color: var(--muted) } .say b { color: var(--strong) }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>mimari<small>rehber</small></a>
+  <a href="#layers">Katmanlar</a><a href="#life">Yaşam</a><a href="#threads">Thread'ler</a><a href="#flow">Akış</a><a href="#up">Yukarı haber</a><a href="#outside">Process dışı</a><a href="#find">Nerede</a><a href="#rules">Kurallar</a><a href="#decisions">Kararlar</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · REHBER · BÜYÜK RESİM</div>
+  <h1>Dört katman,<br><span class="grad">tek yön</span></h1>
+  <p class="lead">RtFramework dört katmandan oluşur ve her katman yalnızca altındakileri kullanır. Bu sayfa bütün parçaları tek resimde gösterir: hangi kod nerede durur, hangi thread'de çalışır, bellek ne zaman ayrılır ve bir veri programın içinde nereden geçer.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="4">0</b><span>katman: RtBase, RtOs, RtCore, RtExt</span></div>
+    <div class="stat"><b data-count="11">0</b><span>eklenti; her biri ayrı bir CMake target'ı</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap ayırma, çalışma evresinde</span></div>
+    <div class="stat"><b data-count="1">0</b><span>yer: işletim sistemine özgü kodun tamamı RtOs'ta</span></div>
+  </div>
+</section>
+
+<section id="layers">
+  <div class="eyebrow">01 · KATMANLAR</div>
+  <h2>Hangi kod nerede durur?</h2>
+  <p class="sub">Bir katmana tıkla: içinde ne var, hangi target'ı bağlarsın, hangi sayfalar onu anlatır.</p>
+  <div class="stack">
+    <div class="tower" id="tower"></div>
+    <div class="card about" id="about" aria-live="polite"></div>
+  </div>
+  <h3 style="margin-top:34px">Bu include'u yazabilir miyim?</h3>
+  <div class="card">
+    <div class="pick"><label for="from">Kod şurada:</label><select id="from"></select><label for="to">şunu include ediyor:</label><select id="to"></select></div>
+    <div class="verdict" id="verdict" aria-live="polite"></div>
+  </div>
+  <div class="tip"><b>✓</b><span><b>Yalnızca gerekeni bağla.</b> <code>Rt::Core</code> yazınca <code>Rt::Os</code> ve <code>Rt::Base</code> kendiliğinden gelir. Yalnızca container'lar gerekiyorsa <code>Rt::Base</code> yeter. Bağlamadığın eklenti programına girmez.</span></div>
+</section>
+
+<section id="life">
+  <div class="eyebrow">02 · YAŞAM</div>
+  <h2>Bir programın dört evresi</h2>
+  <p class="sub">Beklenmedik gecikmelerin çoğu çalışırken yapılan kurulumdan gelir. Bu yüzden kurulum başta biter: bellek ve thread'ler yalnızca startup'ta alınır. Bir evreye tıkla.</p>
+  <div class="card">
+    <div class="phases" id="phases"></div>
+    <div id="phaseText" aria-live="polite"></div>
+  </div>
+  <div class="note"><b>ℹ</b><span>Bu sırayı <code>main()</code> kendisi yürütebilir ya da component'leri bir <code>rt::core::System</code>'a ekler: <code>System</code> hepsini eklenme sırasıyla başlatır, ters sırayla durdurur. Başka bir iş yapmaz.</span></div>
+</section>
+
+<section id="threads">
+  <div class="eyebrow">03 · THREAD'LER</div>
+  <h2>Kodum hangi thread'de çalışıyor?</h2>
+  <p class="sub">Kendi işini yapan her parçanın kendi thread'i vardır; gerisi onu çağıranın thread'inde çalışır. Framework gizli bir thread açmaz: her biri senin <code>StartUp()</code> ya da <code>Start()</code> çağırdığın bir nesneye aittir.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Parça</th><th>Kendi thread'i</th><th>Senin kodun orada ne zaman çalışır</th></tr></thead>
+    <tbody>
+      <tr><td><a href="ActiveObject.html">Her component</a> (<code>ActiveObject</code>)</td><td class="yes">✓</td><td><code>OnStart()</code>, bütün <code>OnMessage()</code>'lar, <code>OnStop()</code>. <code>OnInit()</code> ise <code>StartUp()</code>'ı çağıranda.</td></tr>
+      <tr><td><a href="SysMode.html">SysMode</a>, <a href="BuiltInTest.html">BuiltInTest</a>, <a href="Watchdog.html">Watchdog</a>, <a href="ResourceMonitor.html">ResourceMonitor</a>, <a href="PingMonitor.html">PingMonitor</a>, <a href="Sanitizer.html">Sanitizer</a></td><td class="yes">✓</td><td>Bunlar da birer component'tir. Listener'ların onların thread'inde çağrılır: kısa tut.</td></tr>
+      <tr><td><a href="Logger.html">Logger</a></td><td class="yes">✓ Background</td><td><a href="FileLogAdapter.html">Dosya</a> ve <a href="NetworkLogAdapters.html">ağ adapter'ları</a> bu thread'de yazar; kendi adapter'ın da.</td></tr>
+      <tr><td><a href="RecordManager.html">RecordManager</a></td><td class="yes">✓ Background</td><td>Diske yazan thread. <code>Record()</code> senin thread'inde kalır ve diski beklemez.</td></tr>
+      <tr><td><a href="TcpClient.html">TcpClient · TcpServer</a>, <a href="NetSender.html">NetReceiver</a>, <a href="IpcReceiver.html">IpcReceiver</a></td><td class="yes">✓</td><td>Bağlantıyı ya da queue'yu bekleyen thread. <code>IpcReceiver</code> ve <code>NetReceiver</code> message'ı component'in mailbox'ına bırakır: handler'ın component'in thread'inde çalışır.</td></tr>
+      <tr><td><a href="HealthClient.html">HealthClient</a></td><td class="yes">✓ Background</td><td>Supervisor'a düzenli sinyal gönderir.</td></tr>
+      <tr><td><a href="ModbusRtuMaster.html">Modbus</a>, <a href="Configuration.html">Configuration</a></td><td class="no">✗</td><td>Çağıranın thread'inde. Modbus cihazı bekler: ona ayrı bir I/O thread'i ver. Configuration startup'ta işini bitirir.</td></tr>
+      <tr><td>RtBase'in tamamı</td><td class="no">✗</td><td>Çağıranın thread'inde.</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span><b>Bir component'in alanlarına yalnızca kendi thread'i dokunur.</b> Component içinde lock gerekmemesinin nedeni budur. Dışarıdan çağrılan public fonksiyonlar yalnızca <code>Post()</code> eder.</span></div>
+</section>
+
+<section id="flow">
+  <div class="eyebrow">04 · AKIŞ</div>
+  <h2>Veri programın içinde nereden geçer?</h2>
+  <p class="sub">Küçük bir kontrol programı. Üstte hızlı taraf, altta yavaş işler var: disk ve ağ. İkisinin arasında her zaman bir queue ya da buffer durur, bu yüzden üstteki alttakini beklemez. Bir yol seç.</p>
+  <div class="card">
+    <div class="controls" id="wBtns"></div>
+    <div class="map"><svg viewBox="0 0 780 400" role="img" aria-label="Bir kontrol programının parçaları ve verinin yolları">
+      <defs><marker id="aAr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+      <rect class="zone" x="140" y="14" width="626" height="122" rx="14"/><text class="mu" x="154" y="33">hızlı taraf: senin component'lerin</text>
+      <rect class="zone" x="140" y="176" width="626" height="112" rx="14"/><text class="mu" x="154" y="276">yavaş işler: framework</text>
+      <rect class="nd out" x="12" y="50" width="96" height="66" rx="12"/><text x="60" y="87" text-anchor="middle">cihaz</text>
+      <rect class="nd" x="160" y="50" width="130" height="66" rx="12"/><text x="225" y="87" text-anchor="middle">Sensor</text>
+      <rect class="nd" x="370" y="50" width="150" height="66" rx="12"/><text x="445" y="87" text-anchor="middle">Controller</text>
+      <rect class="nd" x="610" y="50" width="140" height="66" rx="12"/><text x="680" y="87" text-anchor="middle">Motor</text>
+      <rect class="nd" x="160" y="194" width="120" height="62" rx="12"/><text x="220" y="229" text-anchor="middle">Watchdog</text>
+      <rect class="nd" x="310" y="194" width="120" height="62" rx="12"/><text x="370" y="229" text-anchor="middle">Logger</text>
+      <rect class="nd" x="460" y="194" width="130" height="62" rx="12"/><text x="525" y="229" text-anchor="middle">RecordManager</text>
+      <rect class="nd" x="620" y="194" width="130" height="62" rx="12"/><text x="685" y="229" text-anchor="middle">NetSender</text>
+      <rect class="nd out" x="310" y="330" width="120" height="54" rx="12"/><text x="370" y="361" text-anchor="middle">log dosyası</text>
+      <rect class="nd out" x="460" y="330" width="130" height="54" rx="12"/><text x="525" y="361" text-anchor="middle">kayıt dosyası</text>
+      <rect class="nd out" x="620" y="330" width="130" height="54" rx="12"/><text x="685" y="361" text-anchor="middle">başka makine</text>
+      <path class="pa" data-w="measure" d="M108 83H158" marker-end="url(#aAr)"/><path class="pa" data-w="measure" d="M290 83H368" marker-end="url(#aAr)"/><path class="pa" data-w="measure" d="M520 83H608" marker-end="url(#aAr)"/>
+      <path class="pa" data-w="log" d="M405 116L378 192" marker-end="url(#aAr)"/><path class="pa" data-w="log" d="M370 256V328" marker-end="url(#aAr)"/>
+      <path class="pa" data-w="record" d="M460 116L512 192" marker-end="url(#aAr)"/><path class="pa" data-w="record" d="M525 256V328" marker-end="url(#aAr)"/>
+      <path class="pa" data-w="net" d="M505 116L650 192" marker-end="url(#aAr)"/><path class="pa" data-w="net" d="M685 256V328" marker-end="url(#aAr)"/>
+      <path class="pa" data-w="watch" d="M212 194V118" marker-end="url(#aAr)"/><path class="pa" data-w="watch" d="M236 116V192" marker-end="url(#aAr)"/>
+    </svg></div>
+    <div class="say" id="wSay" aria-live="polite"></div>
+  </div>
+  <p class="sub" style="margin-top:22px">Yolların tam karşılaştırması: <a href="MessagingGuide.html">Mesajlaşma rehberi</a>.</p>
+</section>
+
+<section id="up">
+  <div class="eyebrow">05 · YUKARI HABER</div>
+  <h2>Alttaki katman yukarıya nasıl haber verir?</h2>
+  <p class="sub">Alttaki katman üsttekini include edemez, ama ona bir şey söylemesi gerekir. Çözüm hep aynıdır: alttaki bir arayüz tanımlar, üstteki onu yazar ve adresini verir.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ yukarıya bağımlı</span><span>derlenmez, yeniden kullanılmaz</span></div>
+<pre class="hl">// framework'ün içinde
+#include &lt;project/Motor.h&gt;   // yukarı include
+
+void OnSilent(Motor&amp; motor)
+{
+    motor.Stop();            // yalnızca bu projede işe yarar
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ arayüz aşağıda, kod yukarıda</span><span>IWatchdogListener</span></div>
+<pre class="hl">#include &lt;rt/ext/watchdog/IWatchdogListener.h&gt;
+using namespace rt::ext::watchdog;
+
+// projenin içinde
+class SafeOutputs final : public IWatchdogListener
+{
+    void OnWatchdogReport(const WatchdogReport&amp; report) override;
+};</pre></div>
+  </div>
+  <div class="card" style="overflow:auto;margin-top:16px"><table class="tbl">
+    <thead><tr><th>Arayüz</th><th>Tanımlandığı yer</th><th>Kim yazar</th></tr></thead>
+    <tbody>
+      <tr><td><code>LogAdapter</code></td><td>RtCore</td><td>RtExt'teki hazır adapter'lar ya da projen: satırlar nereye gider?</td></tr>
+      <tr><td><code>FaultHandler</code> (fonksiyon)</td><td>RtBase</td><td>Projen: program devam edemeyecekse çıkışlar nasıl güvenli olur?</td></tr>
+      <tr><td><code>ISlaveData</code></td><td>RtExt/Modbus</td><td>Projen: register'ların değeri nereden gelir?</td></tr>
+      <tr><td><code>IDeviceListener</code></td><td>RtExt/PingMonitor</td><td>Projen: bir cihaz kaybolunca ne yapılır?</td></tr>
+      <tr><td><code>ICipher</code>, <code>ICompressor</code></td><td>RtExt/RecordManager</td><td>Hazır <code>AsconCipher</code> ve <code>Lz4Compressor</code> ya da projen: kayıt nasıl şifrelenir, sıkıştırılır?</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="outside">
+  <div class="eyebrow">06 · PROCESS DIŞI</div>
+  <h2>Sistem birden fazla programdan oluşuyorsa</h2>
+  <p class="sub">Component'in kodu değişmez: message yine <code>OnMessage()</code>'a gelir. Yalnızca arada onu taşıyan parça değişir.</p>
+  <div class="grid g3">
+    <div class="card"><h3>Aynı process</h3><p class="sub" style="margin:0"><code>Post()</code>, <a href="Topic.html"><code>Topic</code></a> ve <a href="ReplyTo.html"><code>ReplyTo</code></a>. Message bellekte tek bir block'tur.</p></div>
+    <div class="card"><h3>Aynı makinede başka process</h3><p class="sub" style="margin:0"><a href="IpcReceiver.html"><code>IpcSender</code> ve <code>IpcReceiver</code></a>. Büyük veri <a href="IpcPool.html"><code>IpcPool</code></a> ile kopyalanmadan geçer. Windows'ta yok: <code>StartUp()</code> <code>NotSupported</code> döner.</p></div>
+    <div class="card"><h3>Başka makine</h3><p class="sub" style="margin:0"><a href="NetSender.html"><code>NetSender</code> ve <code>NetReceiver</code></a>, TCP ya da UDP ile. RtFramework kullanmayan bir yazılımla <a href="TcpClient.html"><code>TcpClient</code></a>, bir cihazla <a href="ModbusRtuMaster.html">Modbus</a>.</p></div>
+  </div>
+  <div class="note"><b>ℹ</b><span>Process'leri başlatan ve ayakta tutan program bir supervisor'dır. <a href="HealthClient.html"><code>HealthClient</code></a> programının ona "çalışıyorum" demesini sağlar; konuştukları dil <a href="SupervisionProtocol.html">Supervision protokolüdür</a>.</span></div>
+</section>
+
+<section id="find">
+  <div class="eyebrow">07 · NEREDE</div>
+  <h2>Bu iş hangi parçanın?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>İhtiyacın</th><th>Parça</th><th>Target</th></tr></thead>
+    <tbody>
+      <tr><td>Hata döndürmek, heap'siz dizi, metin, süre</td><td><a href="ErrorSystem.html">Result</a>, <a href="StaticVector.html">StaticVector</a>, <a href="FixedString.html">FixedString</a>, <a href="Duration.html">Duration</a></td><td><code>Rt::Base</code></td></tr>
+      <tr><td>Thread, mutex, dosya, socket, seri port</td><td><a href="Thread.html">Thread</a>, <a href="Mutex.html">Mutex</a>, <a href="File.html">File</a>, <a href="UdpSocket.html">UdpSocket</a>, <a href="SerialPort.html">SerialPort</a></td><td><code>Rt::Os</code></td></tr>
+      <tr><td>Thread'i ve mailbox'ı olan component, timer, log</td><td><a href="ActiveObject.html">ActiveObject</a>, <a href="Logger.html">Logger</a></td><td><code>Rt::Core</code></td></tr>
+      <tr><td>Log'u dosyaya ya da ağa yazmak</td><td><a href="FileLogAdapter.html">FileLogAdapter</a>, <a href="NetworkLogAdapters.html">ağ adapter'ları</a></td><td><code>Rt::Ext::LogAdapters</code></td></tr>
+      <tr><td>Ayarları INI dosyasından okumak</td><td><a href="Configuration.html">Configuration</a></td><td><code>Rt::Ext::Configuration</code></td></tr>
+      <tr><td>Çok veriyi kaydetmek, sonra incelemek</td><td><a href="RecordManager.html">RecordManager</a></td><td><code>Rt::Ext::RecordManager</code></td></tr>
+      <tr><td>Sistemin mode'larını yönetmek</td><td><a href="SysMode.html">SysMode</a></td><td><code>Rt::Ext::SysMode</code></td></tr>
+      <tr><td>Donanımı sınamak, arızayı değerlendirmek</td><td><a href="BuiltInTest.html">BuiltInTest</a></td><td><code>Rt::Ext::BuiltInTest</code></td></tr>
+      <tr><td>Takılan component'i bulmak</td><td><a href="Watchdog.html">Watchdog</a></td><td><code>Rt::Ext::Watchdog</code></td></tr>
+      <tr><td>CPU, bellek ve queue doluluğunu izlemek</td><td><a href="ResourceMonitor.html">ResourceMonitor</a></td><td><code>Rt::Ext::ResourceMonitor</code></td></tr>
+      <tr><td>Ağdaki cihazların yaşadığını bilmek</td><td><a href="PingMonitor.html">PingMonitor</a></td><td><code>Rt::Ext::PingMonitor</code></td></tr>
+      <tr><td>Modbus cihazıyla konuşmak</td><td><a href="ModbusRtuMaster.html">RtuMaster</a>, <a href="ModbusTcp.html">TcpMaster</a></td><td><code>Rt::Ext::Modbus</code></td></tr>
+      <tr><td>Supervisor'a durum bildirmek</td><td><a href="HealthClient.html">HealthClient</a></td><td><code>Rt::Ext::Supervision</code></td></tr>
+      <tr><td>Gizli veriyi tek komutla silmek</td><td><a href="Sanitizer.html">Sanitizer</a></td><td><code>Rt::Ext::Sanitizer</code></td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">08 · KURALLAR</div>
+  <h2>Mimariyi ayakta tutan kurallar</h2>
+  <p class="sub">Kuralların çoğunu sen hatırlamazsın: derleyici ya da program hatırlatır. Son sütun boşluğu da gösterir.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Kural</th><th>Bozulursa</th><th>Kim yakalar</th></tr></thead>
+    <tbody>
+      <tr><td>Bağımlılık yalnızca aşağıya</td><td>Header bulunamaz</td><td class="yes">Derleme</td></tr>
+      <tr><td>Exception ve RTTI yok</td><td>GCC'de <code>throw</code> derlenmez, MSVC uyarır; bu bayraklar senin koduna da geçer</td><td class="yes">Derleme</td></tr>
+      <tr><td>Hata görmezden gelinmez</td><td><code>Status</code> ve <code>Result</code> için <code>[[nodiscard]]</code> uyarısı</td><td class="yes">Derleyici uyarısı</td></tr>
+      <tr><td>Sözleşmeye uyulur: kapasite, sıra, doğru thread</td><td><code>RT_ASSERT</code> durdurur ve yerini söyler</td><td class="yes">Çalışan program</td></tr>
+      <tr><td>Dolan queue message'ı sessizce atmaz</td><td>Gönderen <code>Busy</code> alır, sayaç artar</td><td class="yes">Gönderen, ResourceMonitor</td></tr>
+      <tr><td>Handler beklemez</td><td>Component'in bütün message'ları gecikir</td><td class="mid">Watchdog, kurduysan</td></tr>
+      <tr><td>Çalışma evresinde heap yok</td><td>Süre öngörülemez olur</td><td class="mid">Testte <a href="AllocGuard.html">AllocGuard</a>; çalışırken yakalayan yok</td></tr>
+    </tbody></table></div>
+  <div class="warn"><b>⚠</b><span>Framework kendi kodu için heap kullanmama sözünü tutar. Senin handler'ında bir <code>std::string</code> büyürse bunu çalışırken kimse söylemez: o yolu bir testte <code>AllocGuard</code> ile çalıştır.</span></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">09 · TASARIM KARARLARI</div>
+  <h2>Neden böyle?</h2>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden katmanlar?</h3><div class="why"><p>Alttaki bir parça üsttekini tanımadığı için tek başına test edilir ve başka bir yerde kullanılır. Yeni bir işletim sistemine geçerken yalnızca RtOs'un platform klasörü yazılır; üstündeki kod aynı kalır.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden her component'e bir thread?</h3><div class="why"><p>Paylaşılan değişken kalmaz, dolayısıyla lock da kalmaz: bir component'in kodu tek thread'li gibi okunur. Her işin önceliği de ayrıca verilir. Bedeli her component için bir stack ve message başına bir uyandırmadır; çok küçük işler için ayrı component açma.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden her şey startup'ta ayrılır?</h3><div class="why"><p>Bellek yetmiyorsa bu açılışta, masanın başındayken görülür; üç gün sonra sahada değil. Çalışma evresinde ayırma olmadığı için bellek parçalanmaz ve süre heap'e bağlı değildir. Bedeli kapasiteleri baştan seçmektir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden exception yok?</h3><div class="why"><p>Bir fonksiyonun başarısız olabileceği imzasında görünür ve hatanın yukarı çıkma süresi bellidir. <code>RT_TRY</code> bunu tek satırda yapar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden eklentiler ayrı target?</h3><div class="why"><p>Küçük bir cihaz RecordManager'ı taşımak zorunda kalmaz. Her eklenti tek başına RtCore'a bağlanır; birlikte çalıştıkları yerler ayrı, küçük header'lardır. Örneğin <code>SysModeFaultSink</code> BuiltInTest'i SysMode'a bağlar ve yalnızca onu include edersen gelir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden merkezi bir framework nesnesi yok?</h3><div class="why"><p><code>main()</code> her parçayı kendisi kurar; neyin hangi sırayla başladığı tek yerde okunur ve testte yalnızca gereken parça kurulur. <code>System</code> bile isteğe bağlı bir yardımcıdır. Tek istisna log'dur: satır her yerden yazılabilsin diye process başına bir <code>Logger</code> vardır.</p></div></div>
+  </div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">10 · ÖRNEK</div>
+  <h2>Dört evre, tek program</h2>
+  <p class="sub">Bir Sensor üç sıcaklık ölçer, Controller fan'a karar verir. Program her fonksiyonun hangi thread'de çalıştığını yazar. Satırları ekrana yazan adapter projenindir: yukarıda anlatılan "arayüz aşağıda, kod yukarıda" budur.</p>
+  <div class="codehead"><span>ArchitectureExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Dört katman tek programda: hangi satır hangi katmandan gelir, hangi kod hangi thread'de çalışır.
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt; // RtCore: component, message, timer
+#include &lt;rt/core/Log.h&gt;
+#include &lt;rt/core/LogAdapter.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/System.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt; // RtBase: hata, süre, container
+#include &lt;rt/os/Semaphore.h&gt;   // RtOs: semaphore, thread
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+namespace
+{
+
+const rt::os::ThreadId MainThread{rt::os::ThisThread::GetId()};
+
+rt::StringView WhoRunsThis()
+{
+    return rt::os::ThisThread::GetId() == MainThread ? "main'in thread'i" : "kendi thread'i";
+}
+
+// Projenin parçası: arayüz RtCore'da (LogAdapter), kodu burada. RtCore bu sınıfı tanımaz.
+class ScreenAdapter final : public rt::core::LogAdapter
+{
+public:
+    void Write(const rt::core::LogLine&amp; line) override
+    {
+        std::printf("%.*s\n", static_cast&lt;int&gt;(line.Text.size()), line.Text.data());
+    }
+    void Flush() override { static_cast&lt;void&gt;(std::fflush(stdout)); }
+};
+
+struct Temperature
+{
+    int Celsius{0};
+};
+struct MeasureTick
+{
+};
+
+class Controller final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;Temperature&gt;&gt;
+{
+public:
+    rt::Status Report(int celsius) { return Post(Temperature{.Celsius = celsius}); }
+    bool WaitUntilDone() { return done.TryTakeFor(5_s); }
+
+private:
+    rt::Status OnInit() override
+    {
+        RT_LOG_INFO("  Controller::OnInit     ", WhoRunsThis());
+        return done.StartUp(0, 1);
+    }
+    void OnStop() override { RT_LOG_INFO("  Controller::OnStop     ", WhoRunsThis()); }
+
+    void OnMessage(const Temperature&amp; message) override
+    {
+        RT_LOG_INFO("  Controller::OnMessage  ", WhoRunsThis(), ": ", message.Celsius, " derece, fan ",
+                    message.Celsius &gt; Limit ? "açık" : "kapalı");
+        if (++messageCount == ExpectedCount)
+        {
+            done.Give();
+        }
+    }
+
+    static constexpr int Limit{70};
+    static constexpr int ExpectedCount{3};
+    int messageCount{0}; // yalnızca bu component'in thread'i dokunur: lock yok
+    rt::os::Semaphore done;
+};
+
+class Sensor final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;MeasureTick&gt;&gt;
+{
+public:
+    explicit Sensor(Controller&amp; receiver) :
+        controller{receiver}
+    { }
+
+private:
+    rt::Status OnInit() override
+    {
+        RT_LOG_INFO("  Sensor::OnInit         ", WhoRunsThis());
+        return rt::Ok();
+    }
+    void OnStart() override
+    {
+        RT_LOG_INFO("  Sensor::OnStart        ", WhoRunsThis());
+        timer = StartPeriodicTimer(5_ms, MeasureTick{});
+    }
+    void OnStop() override { RT_LOG_INFO("  Sensor::OnStop         ", WhoRunsThis()); }
+
+    void OnMessage(const MeasureTick&amp; /*message*/) override
+    {
+        if (!controller.Report(Measurements.at(next)).IsOk())
+        {
+            RT_LOG_WARNING("ölçüm kabul edilmedi");
+        }
+        if (++next == Measurements.size())
+        {
+            CancelTimer(timer);
+        }
+    }
+
+    static constexpr std::array&lt;int, 3&gt; Measurements{68, 71, 74};
+    std::size_t next{0};
+    rt::core::TimerHandle timer;
+    Controller&amp; controller;
+};
+
+rt::core::ActiveObjectSettings MakeSettings(rt::StringView name)
+{
+    return {.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+            .MailboxCapacity = 8,
+            .UrgentMailboxCapacity = 2,
+            .TimerCapacity = 1,
+            .PendingRequestCapacity = 0};
+}
+
+ScreenAdapter screen;
+rt::core::Logger logger;
+rt::core::MessagePool pool;
+Controller controller;
+Sensor sensor{controller};
+rt::core::System&lt;2&gt; components;
+
+} // namespace
+
+int main()
+{
+    // Önce log: bundan sonra herkes yazabilsin.
+    RT_ASSERT(logger.StartUp(rt::core::LoggerSettings{}).IsOk());
+    RT_ASSERT(logger.AddAdapter(screen).IsOk());
+    RT_ASSERT(logger.Start().IsOk());
+
+    RT_LOG_INFO("1. StartUp: bellek ayrılır, component thread'i yok");
+    RT_ASSERT(pool.StartUp({16, 0, 0, 0}).IsOk());
+    components.Add(controller, MakeSettings("controller")); // önce alan
+    components.Add(sensor, MakeSettings("sensor"));         // sonra gönderen
+    RT_ASSERT(components.StartUp(pool).IsOk());
+
+    RT_LOG_INFO("2. Start: thread'ler çalışır");
+    RT_ASSERT(components.Start().IsOk());
+    const bool isDone{controller.WaitUntilDone()};
+
+    RT_LOG_INFO("3. Stop: ters sırayla");
+    components.Stop();
+
+    logger.RequestStop(); // en son log: kapanıştaki satırlar da yazılsın
+    logger.Join();
+    return isDone ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Çıktı</span><span>çıkış kodu 0</span></div>
+<pre>1. StartUp: bellek ayrılır, component thread'i yok
+  Controller::OnInit     main'in thread'i
+  Sensor::OnInit         main'in thread'i
+2. Start: thread'ler çalışır
+  Sensor::OnStart        kendi thread'i
+  Controller::OnMessage  kendi thread'i: 68 derece, fan kapalı
+  Controller::OnMessage  kendi thread'i: 71 derece, fan açık
+  Controller::OnMessage  kendi thread'i: 74 derece, fan açık
+3. Stop: ters sırayla
+  Sensor::OnStop         kendi thread'i
+  Controller::OnStop     kendi thread'i</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>Nelere dikkat et?</b> <code>OnInit()</code> main'in thread'inde çalışır: bellek almak için doğru yer orasıdır. Alan component önce başlar, gönderen sonra; kapanışta sıra tersinedir, bu yüzden hiçbir ölçüm kapanmış bir component'e gitmez. Logger en önce açılır, en son kapanır.</span></div>
+  <p class="sub" style="margin-top:22px">Sonraki adım: hiç kullanmadıysan <a href="GettingStarted.html">Başlarken</a>, gerçek bir uygulama için <a href="AppThermostat.html">Tank ısıtma kontrolü</a>, iki process için <a href="AppRecorder.html">AppRecorder</a>.</p>
+</section>
+</main>
+
+<footer>RtFramework · Mimariye genel bakış · kod: <code>Src/</code> · <a href="index.html">Tüm bileşenler</a></footer>
+
+<script>
+"use strict";
+const byId = function (id) { return document.getElementById(id); };
+const LINK = function (page, text) { return '<a href="' + page + '.html">' + text + "</a>"; };
+
+// The tower of the layers, from top to bottom. The same order decides which include is allowed.
+const LAYERS = [
+  { id: "project", name: "Projen", short: "iş mantığı, component'ler, main()", target: "senin target'ın", space: "senin namespace'in",
+    text: "Cihazının ne yaptığını bilen tek yer. Component'leri yazar, main() içinde kurar ve birbirine bağlar. Framework bu kodu hiç tanımaz.",
+    links: [["GettingStarted", "Başlarken"], ["AppThermostat", "Örnek uygulama"]] },
+  { id: "ext", name: "RtExt", short: "isteğe bağlı hazır işler, 11 eklenti", target: "Rt::Ext::<Ad>", space: "rt::ext::<ad>",
+    text: "Çoğu cihazın ihtiyaç duyduğu ama her programın istemediği işler: kayıt, mode yönetimi, arıza testi, izleme, Modbus. Her biri ayrı bir klasör ve target'tır; yalnızca istediğini bağlarsın.",
+    links: [["RecordManager", "RecordManager"], ["SysMode", "SysMode"], ["BuiltInTest", "BuiltInTest"], ["Configuration", "Configuration"], ["Watchdog", "Watchdog"], ["FileLogAdapter", "FileLogAdapter"]] },
+  { id: "core", name: "RtCore", short: "component'ler, message'lar, log", target: "Rt::Core", space: "rt::core",
+    text: "Programın iskeleti: kendi thread'i ve mailbox'ı olan component'ler, timer'lar, topic'ler, soru ve cevap, başka process ve makineye message, Logger. Hangi işletim sisteminde çalıştığını bilmez.",
+    links: [["ActiveObject", "ActiveObject"], ["Topic", "Topic"], ["ReplyTo", "ReplyTo"], ["Logger", "Logger"], ["TcpClient", "TcpClient"], ["NetSender", "NetSender"]] },
+  { id: "os", name: "RtOs", short: "işletim sistemi: thread, dosya, ağ", target: "Rt::Os", space: "rt::os",
+    text: "Linux, POSIX tabanlı custom OS ve Windows'un aynı yüzü. Sisteme özgü kod yalnızca src/posix/ ve src/windows/ içindedir; header'larda işletim sisteminin header'ı görünmez.",
+    links: [["Thread", "Thread"], ["Mutex", "Mutex"], ["MessageQueue", "MessageQueue"], ["File", "File"], ["UdpSocket", "UdpSocket"], ["SerialPort", "SerialPort"]] },
+  { id: "base", name: "RtBase", short: "hata, container, bellek, metin, zaman", target: "Rt::Base", space: "rt",
+    text: "İşletim sistemi istemeyen her şey: hata sonuçları, sabit kapasiteli container'lar, pool'lar, metin, süreler. Thread açmaz, dosya bilmez; bu yüzden her yerde kullanılır ve kolay test edilir.",
+    links: [["ErrorSystem", "Hata sistemi"], ["StaticVector", "StaticVector"], ["RingBuffer", "RingBuffer"], ["FixedString", "FixedString"], ["MessagePool", "MessagePool"], ["Duration", "Duration"]] }
+];
+const escapeText = function (text) { return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); };
+function showLayer(index) {
+  const layer = LAYERS[index];
+  byId("tower").querySelectorAll(".lay").forEach(function (button, at) { button.classList.toggle("on", at === index); button.setAttribute("aria-pressed", at === index ? "true" : "false"); });
+  byId("about").innerHTML = "<h3>" + layer.name + "</h3><p>" + escapeText(layer.text) + '</p><div class="out"><div class="orow"><span>target</span><b>' + escapeText(layer.target) + '</b></div><div class="orow"><span>namespace</span><b>' + escapeText(layer.space) +
+    '</b></div><div class="orow"><span>' + "kullanabildiği" + "</span><b>" + (LAYERS.slice(index + 1).map(function (other) { return other.name; }).join(", ") || "yalnızca C++ standart kütüphanesi") +
+    '</b></div></div><div class="links">' + layer.links.map(function (link) { return LINK(link[0], link[1]); }).join("") + "</div>";
+}
+byId("tower").innerHTML = LAYERS.map(function (layer, index) {
+  return '<button class="lay ' + layer.id + '" data-i="' + index + '"><b>' + layer.name + "</b><span>" + layer.short + "</span></button>"; }).join('<div class="down" aria-hidden="true">↓ ' + "kullanır" + "</div>");
+byId("tower").querySelectorAll(".lay").forEach(function (button) { button.onclick = function () { showLayer(Number(button.dataset.i)); }; });
+showLayer(2);
+
+// May code of one layer include a header of another one? The rule of the CMake targets.
+function showVerdict() {
+  const from = Number(byId("from").value), to = Number(byId("to").value), box = byId("verdict");
+  let isAllowed = to >= from, title, why;
+  if (from === to) {
+    title = "Evet"; why = LAYERS[from].id === "ext" ? "Bir eklenti başka bir eklentiyi kullanabilir. O eklentinin target'ını da bağlaman gerekir." : "Aynı katmanın içinde.";
+  } else if (isAllowed) {
+    title = "Evet"; why = LAYERS[to].name + " " + "daha aşağıda. Arada katman atlamak serbesttir.";
+  } else {
+    title = "Hayır: yukarı include"; why = "Header bulunamaz ve derleme durur. Haber vermek istiyorsan aşağıda bir arayüz tanımla.";
+  }
+  box.className = "verdict " + (isAllowed ? "ok" : "bad");
+  box.innerHTML = "<b>" + title + "</b><span>" + why + "</span>";
+}
+["from", "to"].forEach(function (id) {
+  byId(id).innerHTML = LAYERS.map(function (layer, index) { return '<option value="' + index + '">' + layer.name + "</option>"; }).join("");
+  byId(id).onchange = showVerdict;
+});
+byId("from").value = "2"; byId("to").value = "1";
+showVerdict();
+
+// The phases of a program and what is allowed in each.
+const YES = "yes", NO = "no", CARE = "mid";
+const PHASES = [
+  { name: "1 · StartUp", short: "kaynaklar alınır", text: "main()'in thread'i tek başınadır. Her parçanın StartUp()'ı belleğini, queue'larını ve kilitlerini alır. Bir component'in OnInit()'i de burada çalışır. Başarısız olabilecek her şey burada başarısız olur ve bir Status döner.",
+    can: [[YES, "Heap'ten bellek almak"], [YES, "Dosya, socket, port açmak"], [YES, "Beklemek"], [YES, "StartUp()'ı bitmiş component'e Post(): mailbox'ta bekler"]] },
+  { name: "2 · Start", short: "thread'ler başlar", text: "Start() component'lerin thread'lerini oluşturur. Her thread önce OnStart()'ı, sonra ilk message'ı işler. Periyodik işler burada bir timer ile başlar.",
+    can: [[YES, "Thread oluşturmak"], [YES, "OnStart() içinde timer başlatmak"], [YES, "Bütün component'lere Post()"], [NO, "Yeni component eklemek"]] },
+  { name: "3 · Çalışma", short: "asıl iş", text: "Program ömrünün neredeyse tamamını burada geçirir. Component'ler message'larla konuşur; kullanılan bellek startup'ta alınmış olandır.",
+    can: [[NO, "Heap'ten bellek almak"], [NO, "Thread oluşturmak"], [NO, "Handler içinde uzun beklemek"], [CARE, "Dosya açmak: yalnızca yavaş işlerin thread'inde (Logger, RecordManager)"], [YES, "Post(), log, Record()"]] },
+  { name: "4 · Stop", short: "ters sırayla kapanır", text: "RequestStop() yeni message'ları reddeder; mailbox'taki message'lar işlenir, OnStop() çalışır ve thread biter. Join() bunu bekler. Son başlayan ilk durur, Logger en sona kalır.",
+    can: [[NO, "Duran component'e Post(): InvalidState döner"], [YES, "main()'de beklemek: Join()"], [YES, "OnStop() içinde çıkışları güvenli duruma almak"], [YES, "Log yazmak: Logger hâlâ çalışıyor"]] }
+];
+function showPhase(index) {
+  const marks = { yes: "✓", no: "✗", mid: "~" };
+  byId("phases").querySelectorAll(".phase").forEach(function (button, at) { button.classList.toggle("on", at === index); button.setAttribute("aria-pressed", at === index ? "true" : "false"); });
+  byId("phaseText").innerHTML = "<p>" + PHASES[index].text + '</p><div class="can">' + PHASES[index].can.map(function (item) { return '<div><b class="' + item[0] + '">' + marks[item[0]] + "</b>" + item[1] + "</div>"; }).join("") + "</div>";
+}
+byId("phases").innerHTML = PHASES.map(function (phase, index) { return '<button class="phase" data-i="' + index + '"><b>' + phase.name + "</b>" + phase.short + "</button>"; }).join("");
+byId("phases").querySelectorAll(".phase").forEach(function (button) { button.onclick = function () { showPhase(Number(button.dataset.i)); }; });
+showPhase(0);
+
+// The map: one way at a time.
+const WAYS = {
+  measure: ["Bir ölçüm", "Sensor cihazdan değeri okur ve Controller'a Post() eder. Controller kendi thread'inde karar verir, Motor'a bir komut Post() eder. Gönderen hiçbir adımda alıcıyı beklemez."],
+  log: ["Bir log satırı", "RT_LOG_INFO argümanların ham byte'larını lock-free bir queue'ya kopyalar ve döner. Metni Logger'ın thread'i kurar, FileLogAdapter dosyaya yazar. Queue dolarsa satır düşer ve sayılır; component beklemez."],
+  record: ["Bir kayıt", "Record() veriyi bellekteki bir buffer'a kopyalar ve döner. Diske yazmak RecordManager'ın kendi thread'inin işidir. Disk yavaşlarsa kanalın kuralları hangi kaydın düşeceğini söyler."],
+  net: ["Başka makineye message", "Send() message'ı bağlantının buffer'ına koyar; TCP'de ağı ayrı bir thread bekler. Karşı makinede NetReceiver onu component'in mailbox'ına bırakır."],
+  watch: ["Takılan bir component", "Watchdog component'lere düzenli olarak bir message gönderir, cevabı mailbox sırasında gelir. Cevap gecikirse component takılmıştır: Watchdog bunu bildirir ya da fault handler'ı çağırır."]
+};
+function showWay(key) {
+  document.querySelectorAll(".map .pa").forEach(function (line) { line.classList.toggle("on", line.dataset.w === key); });
+  document.querySelectorAll("#wBtns .btn").forEach(function (button) { button.classList.toggle("on", button.dataset.w === key); });
+  byId("wSay").innerHTML = "<b>" + WAYS[key][0] + ".</b> " + WAYS[key][1];
+}
+byId("wBtns").innerHTML = Object.keys(WAYS).map(function (key) { return '<button class="btn sm" data-w="' + key + '">' + WAYS[key][0] + "</button>"; }).join("");
+document.querySelectorAll("#wBtns .btn").forEach(function (button) { button.onclick = function () { showWay(button.dataset.w); }; });
+showWay("measure");
+</script>
+</body>
+</html>

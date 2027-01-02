@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<meta name="doc-version" content="1.1" data-date="2027-01-02">
 <title>Supervisor · Kullanım dokümanı</title>
 <meta name="description" content="Supervisor'ın kullanımı: exe'leri sırayla başlatır, izler, çöken ya da takılanı yeniden başlatır.">
 <link rel="alternate" hreflang="en" href="../supervisor/en/index.html">
@@ -76,6 +76,7 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--info); outl
   .keys td:nth-child(2):before { content: "yazılmazsa: "; color: var(--dim) }
   .keys td:nth-child(3):before { content: "yazılabilir: "; color: var(--dim) }
 }
+.step > div, .grid > pre { min-width: 0 } .step pre { margin: 8px 0 }
 </style>
 </head>
 <body>
@@ -83,7 +84,7 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--info); outl
 <nav><div class="in">
   <a class="brand" href="#top">Super<span>visor</span></a>
   <a href="../dokuman/">← Dokümantasyon</a>
-  <a href="#use">Kullanım</a><a href="#how">Dene</a><a href="#life">Yaşam döngüsü</a><a href="#health">Sağlık</a><a href="#modes">Modlar</a><a href="#restart">Kurtarma</a><a href="#settings">Ayarlar</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#trouble">Sorunlar</a><a href="#example">Örnek</a>
+  <a href="#use">Kullanım</a><a href="#how">Dene</a><a href="#life">Yaşam döngüsü</a><a href="#health">Sağlık</a><a href="#modes">Modlar</a><a href="#restart">Kurtarma</a><a href="#settings">Ayarlar</a><a href="#rules">Kurallar</a><a href="#rt">RT</a><a href="#decisions">Kararlar</a><a href="#trouble">Sorunlar</a><a href="#field">Sahada</a><a href="#example">Örnek</a>
 </div></nav>
 
 <main>
@@ -212,7 +213,15 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now supervisor
 
 journalctl -u supervisor -f          # logu izle</pre>
-      <p class="sub">Kendi servis dosyanızı yazarsanız <code>KillMode=process</code> şarttır. Yoksa Supervisor çökünce systemd bütün exe'leri de kapatır.</p></div>
+      <p class="sub">Kendi servis dosyanızı yazarsanız <code>KillMode=process</code> şarttır. Yoksa Supervisor çökünce systemd bütün exe'leri de kapatır.</p>
+<pre># Kurulduktan sonra makinede
+/opt/supervisor/Supervisor                 # Supervisor'ın kendisi
+/opt/sys/Sensor, /opt/sys/Tracker          # sizin exe'leriniz
+/etc/supervisor/supervisor.ini             # ayarlar; yedeğini alın
+/etc/systemd/system/supervisor.service     # açılışta başlatan servis
+/var/lib/supervisor/supervisor-state.ini   # StateFolder: çalışırken yazılır, elle değiştirilmez
+/var/log/supervisor/                       # LogFolder: ayar dosyasında yazarsanız</pre>
+      <div class="warn" style="margin-top:12px"><b>⚠</b><span><b>Kurmadan önce ağa bakın.</b> Mesajlar imzasız ve şifresizdir: aynı ağdaki herkes sağlık mesajlarını okuyabilir ve başka bir makineye sahte durum gösterebilir. "Kapan" isteği ise yalnızca makinenin içinden kabul edilir. Supervisor'ı yalnızca güvendiğiniz, dışarıya kapalı bir ağda kullanın.</span></div></div>
     <div class="tab">
 <pre>sudo systemctl stop supervisor       # servis olarak çalışıyorsa
 # Terminalde çalışıyorsa: Ctrl+C</pre>
@@ -477,6 +486,7 @@ journalctl -u supervisor -f          # logu izle</pre>
 <tr><td><code>AliveFor</code></td><td><code>3s</code></td><td>1ms – 24h</td><td><code>ReadyWhen = Alive</code> için süre.</td></tr>
 <tr><td><code>StartTimeout</code></td><td><code>10s</code></td><td>1ms – 24h</td><td><code>ReadyWhen = Reported</code> için: bu sürede hazır olmayan exe başlayamamış sayılır.</td></tr>
 </tbody></table></div>
+  <div class="warn"><b>⚠</b><span><b><code>Health = ProcessOnly</code> neyi kaybettirir?</b> Supervisor yalnızca exe'nin çalışıp çalışmadığını görür. Donmuş ya da sonsuz döngüye girmiş bir exe sonsuza kadar "çalışıyor" görünür, yeniden başlatılmaz; mode ve sağlık bilgisi de gelmez. Bunu yalnızca koduna dokunamadığınız exe'ler için kullanın, <code>ReportReady()</code> yazmamak için değil.</span></div>
   <h3 class="part">Yeniden başlatma ve kapatma</h3>
   <div class="card" style="overflow:auto"><table class="tbl keys"><thead><tr><th>Anahtar</th><th>Yazılmazsa</th><th>Yazılabilecekler</th><th>Ne yapar</th></tr></thead><tbody>
 <tr><td><code>Restart</code></td><td><code>OnFailure</code></td><td><code>Never</code>, <code>OnFailure</code>, <code>Always</code></td><td><code>OnFailure</code>: çökme, takılma, 0 dışı çıkış kodu ya da exe'nin kendi isteği. <code>Always</code>: 0 koduyla kapansa da yeniden başlatılır.</td></tr>
@@ -488,6 +498,30 @@ journalctl -u supervisor -f          # logu izle</pre>
 <tr><td><code>StopTimeout</code></td><td><code>5s</code></td><td>1ms – 24h</td><td>"Kapan" isteğinden sonra beklenen süre. Dolunca exe zorla kapatılır.</td></tr>
 <tr><td><code>OnDependencyLost</code></td><td><code>KeepRunning</code></td><td><code>KeepRunning</code>, <code>Restart</code></td><td>Bağımlı olduğu exe çalışırken düşerse: çalışmaya devam et ya da onunla birlikte yeniden başla.</td></tr>
 </tbody></table></div>
+  <h3 class="part">Birden çok makine</h3>
+  <p class="sub">Her makinede kendi Supervisor'ı çalışır ve yalnızca kendi exe'lerini yönetir. <code>SystemId</code> her makinede farklı, <code>HealthGroup</code> hepsinde aynıdır.</p>
+  <div class="grid g2">
+<pre># A makinesi: kontrol
+[supervisor]
+SystemId        = 1
+StateFolder     = /var/lib/supervisor
+HealthGroup     = 239.255.77.9:47110
+HealthInterface = 192.168.10.1
+
+[app.Controller]
+Path     = /opt/sys/Controller
+Critical = yes</pre>
+<pre># B makinesi: kayıt
+[supervisor]
+SystemId        = 2
+StateFolder     = /var/lib/supervisor
+HealthGroup     = 239.255.77.9:47110
+HealthInterface = 192.168.10.2
+
+[app.Recorder]
+Path = /opt/sys/Recorder</pre>
+  </div>
+  <div class="note"><b>ℹ</b><span><code>HealthInterface</code> o makinenin kendi adresidir; birden çok ağ kartı varsa yazın, yoksa mesajlar yanlış ağa gidebilir. <code>DependsOn</code> yalnızca aynı dosyadaki exe'leri tanır: diğer makinedeki bir exe'yi beklemek exe'nin kendi işidir. Arada router varsa <code>HealthTtl</code>'i artırın.</span></div>
 </section>
 
 <section id="rules">
@@ -537,7 +571,7 @@ journalctl -u supervisor -f          # logu izle</pre>
   <div class="card" style="overflow:auto"><table class="tbl">
     <thead><tr><th>Log ya da belirti</th><th>Nedeni</th><th>Çözüm</th></tr></thead>
     <tbody>
-      <tr><td><code>Starting -&gt; Stopping (StartTimedOut)</code></td><td>Exe <code>StartTimeout</code> içinde "hazırım" demedi.</td><td><code>ReportReady()</code> çağrısını ekleyin, süreyi uzatın ya da <code>Health = ProcessOnly</code> yazın.</td></tr>
+      <tr><td><code>Starting -&gt; Stopping (StartTimedOut)</code></td><td>Exe <code>StartTimeout</code> içinde "hazırım" demedi.</td><td><code>ReportReady()</code> çağrısını ekleyin, ya da süreyi uzatın. <code>Health = ProcessOnly</code> yalnızca hiç mesaj gönderemeyen exe içindir: donmayı fark etmez.</td></tr>
       <tr><td><code>checkpoint Cycle is silent</code></td><td>O checkpoint'in döngüsü süresi içinde dönmedi.</td><td>Döngüde takılan çağrıyı bulun. Döngü gerçekten yavaşsa checkpoint süresini uzatın.</td></tr>
       <tr><td><code>did not stop in time, ended by force</code></td><td>Exe "kapan" isteğine uymadı.</td><td><code>StopSignal</code> kullanın ya da <code>StopTimeout</code> değerini büyütün.</td></tr>
       <tr><td><code>cannot be started</code></td><td>Dosya çalıştırılamıyor.</td><td>Yolu ve çalıştırma iznini denetleyin.</td></tr>
@@ -548,8 +582,66 @@ journalctl -u supervisor -f          # logu izle</pre>
     </tbody></table></div>
 </section>
 
+<section id="field">
+  <div class="eyebrow">13 · SAHADA</div>
+  <h2>Bir şey ters gittiğinde, adım adım</h2>
+
+  <h3 class="part">Supervisor'ın kendisi çöktüyse</h3>
+  <div class="steps">
+    <div class="step"><div><h3>Exe'lere dokunmayın</h3><p class="sub" style="margin:0">Çalışmaya devam ediyorlar. Elle kapatmayın ve <code>StateFolder</code>'ı silmeyin: yeni Supervisor onları o dosyadan tanır.</p></div></div>
+    <div class="step"><div><h3>Geri geldi mi?</h3>
+<pre>systemctl status supervisor
+/opt/supervisor/Supervisor --status /etc/supervisor/supervisor.ini</pre><p class="sub" style="margin:0">Genellikle systemd onu bir saniye içinde kaldırmıştır ve bütün exe'ler "running" görünür. O zaman yalnızca nedenini arayın.</p></div></div>
+    <div class="step"><div><h3>Gelmediyse nedenini okuyun</h3>
+<pre>journalctl -u supervisor -n 100
+/opt/supervisor/Supervisor --check /etc/supervisor/supervisor.ini</pre><p class="sub" style="margin:0">Çıkış kodu 1 ise ayar dosyası hatalıdır: <code>--check</code> satırını söyler. 3 ise aynı <code>SystemId</code> ile başka bir Supervisor çalışıyor olabilir.</p></div></div>
+    <div class="step"><div><h3>Yeniden başlatın</h3>
+<pre>sudo systemctl reset-failed supervisor   # systemd denemeyi bıraktıysa
+sudo systemctl start supervisor</pre><p class="sub" style="margin:0"><code>start</code> çalışan exe'leri devralır. <code>restart</code> ve <code>stop</code> çalışan bir Supervisor'a bütün exe'leri kapattırır.</p></div></div>
+  </div>
+
+  <h3 class="part">Bir exe durmadan yeniden başlıyorsa</h3>
+  <p class="sub"><code>--status</code> çıktısında <code>RESTARTS</code> büyüyorsa nedeni ne kadar yaşadığından anlaşılır.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Ne kadar yaşıyor?</th><th>Büyük olasılıkla</th><th>Ne yapmalı?</th></tr></thead>
+    <tbody>
+      <tr><td>Hemen ölüyor</td><td>Eksik dosya, yanlış argüman, açılamayan port ya da eksik izin.</td><td>Exe'yi elle, aynı kullanıcı ve <code>WorkingDirectory</code> ile çalıştırıp ilk hatayı okuyun.</td></tr>
+      <tr><td>Tam <code>StartTimeout</code> kadar</td><td>"Hazırım" demiyor ya da açılışı uzun sürüyor.</td><td><code>ReportReady()</code> ekleyin ya da <code>StartTimeout</code>'u uzatın.</td></tr>
+      <tr><td>Birkaç saniye, sonra "silent"</td><td>Bir döngü takılıyor; log hangi checkpoint olduğunu yazar.</td><td>O döngüdeki bekleyen çağrıya timeout verin.</td></tr>
+      <tr><td><code>ResetAfter</code>'dan biraz uzun</td><td>Deneme sayısı her seferinde sıfırlandığı için hiç bırakılmıyor.</td><td><code>ResetAfter</code>'ı, gördüğünüz yaşam süresinin birkaç katı yapın.</td></tr>
+      <tr><td>Saatler</td><td>Bellek ya da dosya sızıntısı, dolan disk.</td><td><a href="../rtframework/ResourceMonitor.html">ResourceMonitor</a> ile izleyin.</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span>Ararken exe'yi rahat bırakmak için onun bölümüne geçici olarak <code>Restart = Never</code> yazın; işiniz bitince geri almayı unutmayın.</span></div>
+
+  <h3 class="part">Arızayı incelemek için ne toplamalı?</h3>
+  <p class="sub">Yeniden başlatmadan önce toplayın: yeniden başlatma bazı izleri siler.</p>
+<pre>mkdir -p /tmp/fault
+/opt/supervisor/Supervisor --status /etc/supervisor/supervisor.ini > /tmp/fault/status.txt
+journalctl -u supervisor --since "2 hours ago" > /tmp/fault/supervisor.txt
+cp /etc/supervisor/supervisor.ini /var/lib/supervisor/supervisor-state.ini /tmp/fault/
+cp -r /var/log/supervisor /tmp/fault/log      # LogFolder yazdıysanız; exe'lerin kendi loglarını da ekleyin
+date -u > /tmp/fault/time.txt
+tar czf fault.tar.gz -C /tmp fault</pre>
+  <div class="steps" style="margin-top:14px">
+    <div class="step"><div><h3>Önce Supervisor'ın logu</h3><p class="sub" style="margin:0">Sorunlu exe'nin <b>ilk</b> durum değişikliğini bulun. Sonrakiler çoğunlukla onun sonucudur.</p></div></div>
+    <div class="step"><div><h3>Sonra o exe'nin kendi logu</h3><p class="sub" style="margin:0">Aynı andan geriye doğru okuyun. Son <code>ERROR</code> satırı genellikle nedeni söyler.</p></div></div>
+    <div class="step"><div><h3>Birden çok makine varsa saatleri karşılaştırın</h3><p class="sub" style="margin:0">Saatler ayrıysa logların sırası yanıltır; <code>time.txt</code> bunun için.</p></div></div>
+  </div>
+
+  <h3 class="part">Hangi sürümler birlikte çalışır?</h3>
+  <p class="sub">Supervisor ile exe'ler arasındaki anlaşma, <a href="../rtframework/SupervisionProtocol.html">supervision protokolünün</a> sürüm numarasıdır. Bugün tek sürüm vardır: 1.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Supervisor</th><th>Exe</th><th>Sonuç</th></tr></thead>
+    <tbody>
+      <tr><td>protokol 1</td><td><code>HealthClient</code>, protokol 1 (RtFramework 0.1.0)</td><td>Birlikte çalışır.</td></tr>
+      <tr><td>protokol 1</td><td>framework'süz, protokol 1'i kendisi yazan</td><td>Birlikte çalışır.</td></tr>
+      <tr><td>protokol 1</td><td>mesaj göndermeyen, <code>ProcessOnly</code></td><td>Çalışır; donma fark edilmez.</td></tr>
+      <tr><td>farklı protokol numarası</td><td>herhangi biri</td><td>Mesajlar atılır: exe <code>StartTimeout</code> sonunda "hazır olmadı" sayılır. İkisini birlikte güncelleyin.</td></tr>
+    </tbody></table></div>
+</section>
+
 <section id="example">
-  <div class="eyebrow">13 · ÖRNEK</div>
+  <div class="eyebrow">14 · ÖRNEK</div>
   <h2>Baştan sona bir örnek</h2>
   <p class="sub">İki exe: Sensor ve ona bağımlı Tracker. Tracker ilk açılışında bir saniye sonra bilerek takılır. Supervisor'ın bunu fark edip onu yeniden başlatması beklenir.</p>
   <div class="codehead"><span>Dene</span><span>Supervisor deposunun içinde, derledikten sonra</span></div>

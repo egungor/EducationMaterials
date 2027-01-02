@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Kapasite hesaplayıcı</title>
+<link rel="alternate" hreflang="en" href="en/CapacityCalculator.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+.sieve { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-bottom: 14px; font-size: 14.5px }
+.sieve input, .sieve select { padding: 8px 11px; font: 600 14px var(--sans); color: var(--ink); background: var(--inset); border: 1px solid var(--line); border-radius: 9px; max-width: 100% } .sieve input { min-width: 190px; flex: 1 } .sieve label { min-width: 0; max-width: 100% }
+.sieve output { color: var(--muted) }
+main :not(pre) > code { overflow-wrap: anywhere }
+.step > div { min-width: 0 }
+.scroll { overflow: auto }
+.parts input, .parts select, .knobs input { width: 100%; padding: 7px 9px; font: 600 14px var(--mono); color: var(--ink); background: var(--inset); border: 1px solid var(--line); border-radius: 8px } .parts { min-width: 820px } .parts td { padding: 6px 5px } .parts th { padding: 6px 5px; white-space: nowrap } .parts td:first-child { min-width: 130px } .parts td:last-child { width: 40px }
+.knobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-top: 16px } .knobs label { font-size: 13.5px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; justify-content: space-between }
+.sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin: 4px 0 14px } .sum b { font: 700 34px var(--mono); color: var(--strong) } .sum span { color: var(--muted) }
+.bar { display: flex; height: 16px; border-radius: 8px; overflow: hidden; background: var(--inset); border: 1px solid var(--line); margin-bottom: 14px } .bar i { display: block; height: 100%; min-width: 2px }
+.part-0 { background: var(--ok) } .part-1 { background: var(--busy) } .part-2 { background: var(--dim) } .part-3 { background: var(--err) }
+.key { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 8px } .tbl .num { text-align: right; font-family: var(--mono); white-space: nowrap }
+.del { border: 1px solid var(--line); background: none; color: var(--muted); border-radius: 8px; padding: 6px 10px; cursor: pointer; font: inherit } .row-btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>kapasite<small>araç</small></a>
+  <a href="#calc">Hesapla</a><a href="#result">Sonuç</a><a href="#how">Nasıl hesaplanıyor?</a><a href="#measure">Ölç ve düzelt</a><a href="#other">Diğer sayılar</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · ARAÇ · KAPASİTE</div>
+  <h1>Kaç block,<br><span class="grad">ne kadar bellek?</span></h1>
+  <p class="lead">Bellek yalnızca açılışta ayrılır; bu yüzden sayıları baştan vermek gerekir. Component'lerini gir, message pool'un <code>StartUp()</code> satırını ve toplam belleği al. Hesap en kötü an içindir: bütün queue'lar dolu, bütün timer'lar kurulu.</p>
+  <div class="note"><b>ℹ</b><span>Girdiğin hiçbir şey bu sayfadan çıkmaz ve saklanmaz; hesap tarayıcıda yapılır.</span></div>
+</section>
+
+<section id="calc">
+  <div class="eyebrow">01 · HESAPLA</div>
+  <h2>Component'lerin</h2>
+  <div class="card">
+    <div class="scroll"><table class="tbl parts">
+      <thead><tr><th>Ad</th><th>MailboxCapacity</th><th>En büyük normal message</th><th>UrgentMailbox…</th><th>En büyük urgent message</th><th>Çalışan timer</th><th>PendingRequest…</th><th></th></tr></thead>
+      <tbody id="parts"></tbody></table></div>
+    <div class="row-btns"><button class="btn" type="button" id="add">+ Component ekle</button><button class="btn" type="button" id="reset">Örneğe dön</button></div>
+    <div class="knobs">
+      <label>Aynı anda hazırlanan message (kullanılan her boy için)<input id="inFlight" type="number" min="0" max="1000" value="4"></label>
+      <label>Queue'lar aynı anda en çok yüzde kaç dolar?<input id="fill" type="number" min="1" max="100" value="100"></label>
+      <label>Güvenlik payı, yüzde<input id="margin" type="number" min="0" max="200" value="10"></label>
+      <label>Logger queue'su, kayıt (0: Logger yok)<input id="logQueue" type="number" min="0" max="1000000" value="1024"></label>
+      <label>Thread başına stack, KiB<input id="stack" type="number" min="16" max="8192" value="64"></label>
+      <label>Component olmayan thread sayısı<input id="threads" type="number" min="0" max="500" value="1"></label>
+    </div>
+  </div>
+</section>
+
+<section id="result">
+  <div class="eyebrow">02 · SONUÇ</div>
+  <h2>Açılışta ayrılacak bellek</h2>
+  <div class="card">
+    <div class="sum"><b id="total"></b><span id="totalText"></span></div>
+    <div class="bar" id="bar" aria-hidden="true"></div>
+    <div class="scroll"><table class="tbl"><tbody id="shares"></tbody></table></div>
+  </div>
+  <h3 style="margin-top:28px">Message pool</h3>
+  <div class="card scroll"><table class="tbl">
+    <thead><tr><th>Block boyu</th><th class="num">Queue'larda</th><th class="num">Timer'larda</th><th class="num">İşlenen ve hazırlanan</th><th class="num">Payla birlikte</th><th class="num">Bellek</th></tr></thead>
+    <tbody id="classes"></tbody></table></div>
+  <div class="codehead" style="margin-top:16px"><span>koduna koy</span><span>C++</span></div>
+<pre><span id="code"></span></pre>
+  <div class="note" id="advice"><b>ℹ</b><span id="adviceText"></span></div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · NASIL HESAPLANIYOR?</div>
+  <h2>Bir block'u kim tutar?</h2>
+  <div class="grid g3">
+    <div class="card"><h3>Bekleyen message</h3><p class="sub" style="margin:0">Mailbox'taki her message bir block tutar. En çok <code>MailboxCapacity + UrgentMailboxCapacity</code> kadar.</p></div>
+    <div class="card"><h3>Çalışan timer</h3><p class="sub" style="margin:0">Timer'ın message'ı timer bitene ya da iptal edilene kadar yaşar. Burada hepsi 64 byte sayılır.</p></div>
+    <div class="card"><h3>İşlenen message</h3><p class="sub" style="margin:0">Handler dönene kadar block geri gelmez: component başına bir tane, en büyük boydan.</p></div>
+  </div>
+  <h3 style="margin-top:28px">Kullanılan sayılar</h3>
+  <p class="sub">64 bitlik Linux'ta, GCC ile derlenmiş bir programda açılışta ayrılan bellek ölçülerek bulundu. Başka platformda birkaç byte farklı olabilir.</p>
+  <div class="card scroll"><table class="tbl">
+    <thead><tr><th>Ne</th><th class="num">Byte</th></tr></thead>
+    <tbody>
+      <tr><td>Pool block'u</td><td class="num">boyu + 16</td></tr>
+      <tr><td>Mailbox'ta bir yer, dolu ya da boş</td><td class="num">40</td></tr>
+      <tr><td><code>TimerCapacity</code> başına</td><td class="num">64</td></tr>
+      <tr><td><code>PendingRequestCapacity</code> başına</td><td class="num">24</td></tr>
+      <tr><td>Logger queue'sunda bir yer; sayı ikinin kuvvetine yuvarlanır</td><td class="num">264</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span><b>Topic az block ister.</b> Bir kez yayınlanan message bütün abonelerde aynı block'u paylaşır. Hesap bunu bilmez ve her mailbox'ı ayrı sayar; çok abonesi olan bir topic varsa sonuç gerekenden büyüktür.</span></div>
+  <div class="warn"><b>⚠</b><span><b>Hesaba girmeyenler:</b> component nesnelerinin kendisi ve üyeleri, static veri, RecordManager ve socket buffer'ları, işletim sisteminin payı. Bunları <a href="#other">aşağıdaki</a> tabloyla ekle.</span></div>
+</section>
+
+<section id="measure">
+  <div class="eyebrow">04 · ÖLÇ VE DÜZELT</div>
+  <h2>Hesap başlangıçtır, son söz ölçümün</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Hesaptaki sayılarla başla</h3><p class="sub" style="margin:0">En kötü an için hesaplandıkları için bol gelirler. Geliştirirken bu iyidir.</p></div></div>
+    <div class="step"><div><h3>Gerçek yükün üstünde çalıştır</h3><p class="sub" style="margin:0">En yoğun anı ve bir arızayı da yaşat: yavaş disk, kopan kablo, yeniden bağlanma. Queue'lar çoğu zaman o anlarda dolar.</p></div></div>
+    <div class="step"><div><h3>En yüksek değerleri oku</h3><p class="sub" style="margin:0">Kapanıştan hemen önce yazdır ya da <a href="ResourceMonitor.html">ResourceMonitor</a> ile sürekli izle.</p>
+<pre class="hl">for (std::size_t i = 0; i &lt; rt::core::MessagePool::ClassCount; ++i)
+{
+    RT_LOG_INFO("pool ", pool.GetBlockSize(i), ": peak ", pool.GetPeakUsedCount(i), ", refused ", pool.GetExhaustedCount(i));
+}
+const rt::core::ActiveObjectCounters counters{controller.GetCounters()};
+RT_LOG_INFO("controller: peak ", counters.MailboxPeak, " of ", counters.MailboxCapacity, ", refused ", counters.RejectedCount);</pre></div></div>
+    <div class="step"><div><h3>Düzelt</h3><p class="sub" style="margin:0">"refused" sıfırdan büyükse o sayıyı artır. Peak kapasitenin yarısını hiç geçmiyorsa küçültebilirsin; ölçülen peak'in iki katı iyi bir sayıdır.</p></div></div>
+  </div>
+</section>
+
+<section id="other">
+  <div class="eyebrow">05 · DİĞER SAYILAR</div>
+  <h2>Pool dışındaki büyük parçalar</h2>
+  <div class="card scroll"><table class="tbl">
+    <thead><tr><th>Ayar</th><th>Bellek</th><th>Nasıl seçilir?</th></tr></thead>
+    <tbody>
+      <tr><td><code>FileLogAdapterSettings::BufferSize</code></td><td>64 KiB (varsayılan)</td><td>Diskin bir takılma süresinde gelen satırlar. Satır ortalama 100 byte'tır. <a href="FileLogAdapter.html">FileLogAdapter</a></td></tr>
+      <tr><td>RecordManager, <code>BufferSize</code></td><td>channel başına verdiğin kadar</td><td>Veri hızı × diskin en uzun takılması × 2. Örneğin 5 MB/s × 0,5 s × 2 = 5 MB. <a href="RecordManagerGuide.html">Rehber</a></td></tr>
+      <tr><td><code>IpcPool</code>, <code>SharedMemory</code></td><td>block sayısı × boy, process'ler arasında bir kez</td><td>Linux'ta <code>/dev/shm</code> yeterince büyük olmalı. <a href="IpcPool.html">IpcPool</a></td></tr>
+      <tr><td>Stack</td><td>64 KiB (varsayılan)</td><td>Büyük local dizi kullanma. <a href="ResourceMonitor.html">ResourceMonitor</a> ile en derin kullanımı izle.</td></tr>
+    </tbody></table></div>
+</section>
+</main>
+
+<footer>RtFramework · Kapasite hesaplayıcı · <a href="index.html">Tüm bileşenler</a></footer>
+
+<script>
+"use strict";
+const byId = function (id) { return document.getElementById(id); };
+const SIZES = [64, 256, 1024, 4096], BLOCK_EXTRA = 16, PLACE = 40, TIMER = 64, REQUEST = 24, LOG_PLACE = 264;
+const EXAMPLE = [["controller", 32, 64, 4, 64, 2, 1], ["sensor", 16, 64, 2, 64, 1, 0], ["telemetry", 64, 256, 2, 64, 1, 0], ["planner", 8, 1024, 2, 64, 0, 2]];
+const FIELDS = ["name", "normal", "normalSize", "urgent", "urgentSize", "timers", "requests"];
+
+function addRow(values) {
+  const row = byId("parts").insertRow();
+  FIELDS.forEach(function (field, i) {
+    const isSize = field.endsWith("Size"), input = document.createElement(isSize ? "select" : "input");
+    if (isSize) { SIZES.forEach(function (size) { input.add(new Option("≤ " + size + " byte", size)); }); }
+    else if (field !== "name") { input.type = "number"; input.min = field === "normal" || field === "urgent" ? 1 : 0; input.max = 100000; }
+    input.value = values[i]; input.dataset.field = field; input.setAttribute("aria-label", field);
+    input.oninput = calculate;
+    row.insertCell().appendChild(input);
+  });
+  const button = document.createElement("button");
+  button.type = "button"; button.className = "del"; button.textContent = "✕"; button.setAttribute("aria-label", "Satırı sil");
+  button.onclick = function () { row.remove(); calculate(); };
+  row.insertCell().appendChild(button);
+}
+function readNumber(input) {
+  const value = Math.floor(Number(input.value));
+  return Number.isFinite(value) ? Math.min(Math.max(value, Number(input.min)), Number(input.max)) : Number(input.min);
+}
+function formatBytes(count) {
+  const text = count < 10240 ? [count, "byte"] : count < 1048576 ? [(count / 1024).toFixed(1), "KiB"] : [(count / 1048576).toFixed(2), "MiB"];
+  return Number(text[0]).toLocaleString("tr-TR") + " " + text[1];
+}
+function calculate() {
+  const rows = Array.from(byId("parts").rows).map(function (row) {
+    const part = {};
+    row.querySelectorAll("[data-field]").forEach(function (input) {
+      part[input.dataset.field] = input.dataset.field === "name" ? input.value : input.tagName === "SELECT" ? Number(input.value) : readNumber(input);
+    });
+    return part;
+  });
+  const fill = readNumber(byId("fill")) / 100, margin = 1 + readNumber(byId("margin")) / 100, inFlight = readNumber(byId("inFlight"));
+  const classes = SIZES.map(function (size) { return { size: size, queued: 0, timers: 0, working: 0, count: 0 }; });
+  const at = function (size) { return classes[SIZES.indexOf(size)]; };
+  let places = 0, timers = 0, requests = 0;
+  rows.forEach(function (part) {
+    at(part.normalSize).queued += part.normal;
+    at(part.urgentSize).queued += part.urgent;
+    at(SIZES[0]).timers += part.timers;
+    at(Math.max(part.normalSize, part.urgentSize)).working += 1;
+    places += part.normal + part.urgent; timers += part.timers; requests += part.requests;
+  });
+  let poolBytes = 0;
+  classes.forEach(function (c) {
+    c.queued = Math.ceil(c.queued * fill);
+    if (c.queued + c.timers + c.working > 0) { c.working += inFlight; }
+    c.count = Math.ceil(Math.round((c.queued + c.timers + c.working) * margin * 1000) / 1000);
+    c.bytes = c.count * (c.size + BLOCK_EXTRA); poolBytes += c.bytes;
+  });
+  const logQueue = readNumber(byId("logQueue")), logPlaces = logQueue === 0 ? 0 : Math.max(2, Math.pow(2, Math.ceil(Math.log2(logQueue))));
+  const threadCount = rows.length + readNumber(byId("threads")) + (logQueue === 0 ? 0 : 1);
+  const shares = [
+    ["Message pool", poolBytes],
+    ["Mailbox, timer ve istek tabloları", places * PLACE + timers * TIMER + requests * REQUEST],
+    ["Thread stack'leri (" + threadCount + ")", threadCount * readNumber(byId("stack")) * 1024],
+    ["Logger queue'su", logPlaces * LOG_PLACE]
+  ];
+  const total = shares.reduce(function (sum, share) { return sum + share[1]; }, 0);
+  byId("total").textContent = formatBytes(total);
+  byId("totalText").textContent = rows.length + " component, " + threadCount + " thread, " + classes.reduce(function (sum, c) { return sum + c.count; }, 0) + " block";
+  byId("bar").innerHTML = shares.map(function (share, i) { return share[1] > 0 ? '<i class="part-' + i + '" style="width:' + (100 * share[1] / total) + '%"></i>' : ""; }).join("");
+  byId("shares").innerHTML = shares.map(function (share, i) { return '<tr><td><span class="key part-' + i + '"></span>' + share[0] + '</td><td class="num">' + formatBytes(share[1]) + '</td><td class="num">' + (total ? Math.round(100 * share[1] / total) : 0) + " %</td></tr>"; }).join("");
+  byId("classes").innerHTML = classes.map(function (c) { return "<tr><td>" + c.size + ' byte</td><td class="num">' + c.queued + '</td><td class="num">' + c.timers + '</td><td class="num">' + c.working + '</td><td class="num"><b>' + c.count + '</b></td><td class="num">' + formatBytes(c.bytes) + "</td></tr>"; }).join("");
+  byId("code").innerHTML = RtDoc.highlight("rt::core::MessagePool pool;\nRT_TRY(pool.StartUp({" + classes.map(function (c) { return c.count; }).join(", ") + "})); // 64, 256, 1024, 4096 byte: " + formatBytes(poolBytes));
+  byId("adviceText").innerHTML = fill < 1
+    ? "Queue'ların hepsi birden dolarsa <code>Post()</code> <code>NoResources</code> dönebilir. Bunu bilerek seçtiysen o hatayı da karşıla."
+    : "Bu sayılarla pool, queue'lardan önce bitmez: dolan bir mailbox <code>Busy</code> döner, <code>NoResources</code> beklenmez.";
+}
+function showExample() { byId("parts").innerHTML = ""; EXAMPLE.forEach(addRow); calculate(); }
+byId("add").onclick = function () { addRow(["component" + (byId("parts").rows.length + 1), 16, 64, 2, 64, 1, 0]); calculate(); };
+byId("reset").onclick = showExample;
+document.querySelectorAll(".knobs input").forEach(function (input) { input.oninput = calculate; });
+document.addEventListener("DOMContentLoaded", showExample); // after RtDoc.js, which colours the code
+</script>
+</body>
+</html>
