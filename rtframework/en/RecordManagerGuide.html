@@ -495,7 +495,7 @@ python3 Tools/RecordTools/recdump/recdump.py --verify /tmp/sim</pre>
     <thead><tr><th>Function</th><th>What it does</th><th>Watch out</th></tr></thead>
     <tbody>
       <tr><td>Flush(ch) · FlushAll()</td><td>Asks the writer to write what is in the buffer; returns at once.</td><td>Normally not needed: the threshold, the time and the end of a chunk trigger writing anyway.</td></tr>
-      <tr><td>FlushAndWait(ch, timeout)</td><td>Has everything written that is in the buffer at the moment of the call, and waits until the writer is done (including the fsync, if the QoS says so).</td><td><code>ErrKind::Timeout</code>: the writing still happens. <code>Err::ChannelFaulted</code>: the channel is faulty. Cannot be called from an event callback (<code>Err::NotAllowed</code>).</td></tr>
+      <tr><td>FlushAndWait(ch, timeout)</td><td>Has everything written that is in the buffer at the moment of the call, and waits until the writer is done (including the fsync, if the QoS says so).</td><td><code>Ok</code>: every record from before the call is written. <code>ErrKind::WouldBlock</code>: something is left because of an open slot or a write that will be tried again; call again. <code>Err::DiskFull</code>: there is no room. <code>Err::ChannelFaulted</code>: the channel is faulty. <code>ErrKind::Timeout</code>: the writing still happens. Cannot be called from an event callback (<code>Err::NotAllowed</code>).</td></tr>
       <tr><td>Pause(ch) · Resume(ch)<br>PauseAll() · ResumeAll()</td><td>Records that come to a paused channel are dropped and counted; what is in the buffer is written, and the file stays consistent.</td><td>The file stays open; after <code>Resume()</code> recording goes on in the same file. With <code>IsStartPaused</code> the channel starts paused.</td></tr>
       <tr><td>SetTypeEnabled(ch, type, isEnabled)</td><td>Switches the record types 0–255 on or off while running; a type that is off is dropped before it enters the buffer.</td><td>Needs a Framed channel and <code>IsFilterable</code>, otherwise <code>Err::NotAllowed</code>. Types 256 and above always pass; for them the call returns <code>ErrKind::InvalidArgument</code>.</td></tr>
     </tbody>
@@ -1052,7 +1052,7 @@ public:
     <li><b>Block mode suits better:</b> in hardware every job has a fixed cost; in block mode there is one job per half.</li>
     <li><b>Memory:</b> if the engine wants memory with a special alignment or managed cache, put the buffers there or use an intermediate buffer in the adapter.</li>
     <li><b>AAD:</b> the engine must support additional authenticated data (AES-GCM and CCM do); if it cannot work in place, the adapter copies.</li>
-    <li><b>A nonce of 12 bytes:</b> only the lower 4 bytes of the counter are used; there must not be more than 2³² encryptions in one file.</li>
+    <li><b>A nonce of 12 bytes:</b> only the lower 4 bytes of the counter are used; there must not be more than 2³² encryptions in one file. A shorter nonce is refused by <code>AddChannel()</code>.</li>
     <li><b>The key</b> can stay in a key slot of the engine; the library only sees the <code>KeyId</code>. If others use the engine too, the adapter takes a lock.</li>
     <li><b>Readers</b> need a decoder for the user id: <code>--codec-module</code> in recdump, the <b>Plug-in…</b> button in recview.</li>
   </ul>
