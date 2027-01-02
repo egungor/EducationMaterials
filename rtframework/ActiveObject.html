@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.2" data-date="2027-01-01">
+<meta name="doc-version" content="1.3" data-date="2027-01-02">
 <title>RtFramework · ActiveObject</title>
 <link rel="alternate" hreflang="en" href="en/ActiveObject.html">
 <link rel="stylesheet" href="Assets/RtDoc.css">
@@ -42,7 +42,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
 <main>
 <section class="hero" id="top">
   <div class="eyebrow">RTFRAMEWORK · RTCORE · ACTIVEOBJECT</div>
-  <h1>Kendi thread'i olan component:<br><span class="grad">message gelir, sırayla işlenir, lock yok</span></h1>
+  <h1>Kendi thread'i olan component:<br><span class="grad">message gelir, sırayla işlenir, kendi state'i için lock gerekmez</span></h1>
   <p class="lead"><code>rt::core::ActiveObject</code>, thread'li bir component'in iskeletidir: bir thread, bir mailbox ve handle ettiği her message tipi için bir <code>OnMessage(const T&amp;)</code>. Diğer thread'ler component'in public fonksiyonlarını çağırır; o fonksiyonlar yalnızca bir message <code>Post</code> eder ve hemen döner.</p>
   <div class="stats">
     <div class="stat"><b data-count="1">0</b><span>thread + 1 mailbox</span></div><div class="stat"><b data-count="2">0</b><span>seviye: urgent, normal</span></div><div class="stat"><b data-count="0">0</b><span>heap: run phase</span></div><div class="stat"><b data-count="0">0</b><span>lock: component'in içinde</span></div>
@@ -173,7 +173,8 @@ RT_TRY(system.Start());                   // thread'ler çalışıyor
 ...
 system.Stop();                            // ters sırada, tek tek: panel, motor, logger
 
-// Biri başarısız olursa: system.GetFailedName() hangisi olduğunu söyler.</pre></div>
+// Biri başarısız olursa: system.GetFailedName() hangisi olduğunu söyler. Start() başarısızsa çalışanlar
+// durdurulur, hiç başlamamış olanlar dahil hepsi artık Post() kabul etmez.</pre></div>
   </div>
 </section>
 
@@ -200,7 +201,7 @@ system.Stop();                            // ters sırada, tek tek: panel, motor
       <tr><td><code>OnMessage(const T&amp;)</code></td><td>Component'in kendi thread'i</td><td>Tek tek: urgent, due timer'lar, sonra bir normal message</td></tr>
       <tr><td>Public fonksiyon (<code>motor.SetSpeed()</code>)</td><td>Çağıranın</td><td>Hemen döner</td></tr>
       </tbody></table></div>
-  <div class="flow"><div><b>StartUp(settings, pool)</b>Mailbox ve timer listesi ayrılır, <code>OnInit()</code> çalışır. Thread yok; <code>Post()</code> kabul edilir ve bekler.</div><div><b>Start()</b>Thread yaratılır: <code>OnStart()</code>, sonra loop.</div><div><b>RequestStop()</b>Yeni <code>Post()</code> reddedilir, timer çalışmaz; kuyruktakiler işlenir.</div><div><b>Join()</b><code>OnStop()</code> çalışmış, thread bitmiştir. Component bir kez yaşar.</div></div>
+  <div class="flow"><div><b>StartUp(settings, pool)</b>Mailbox ve timer listesi ayrılır, <code>OnInit()</code> çalışır. Thread yok; <code>Post()</code> kabul edilir ve bekler.</div><div><b>Start()</b>Thread yaratılır: <code>OnStart()</code>, sonra loop.</div><div><b>RequestStop()</b>Yeni <code>Post()</code> reddedilir; o turda zamanı gelmiş olanlar dahil hiçbir timer ya da reply timeout artık işlenmez. Başlamış handler biter, kuyruktakiler işlenir.</div><div><b>Join()</b><code>OnStop()</code> çalışmış, thread bitmiştir. Component bir kez yaşar.</div></div>
   <div class="note" style="margin-top:16px"><b>ℹ</b><span><b>Timer'lar.</b> Ayrı bir timer thread'i yoktur: loop "bir message gelene ya da en yakın timer'a kadar" bekler. Timer'ın message'ı timer başlatılırken bir kez kurulur; zamanı geldiğinde ne pool'dan block ne de mailbox'ta yer gerekir, yani bir tick kaybolamaz. Periodic timer ilk tick'in grid'inde kalır (drift yok); component bir periyottan fazla gecikirse kaçan tick'ler arka arkaya çalıştırılmaz, atlanır ve <code>GetTimerOverrunCount()</code> ile sayılır.</span></div>
 </section>
 
@@ -226,7 +227,7 @@ system.Stop();                            // ters sırada, tek tek: panel, motor
   <div class="card" style="overflow:auto"><table class="tbl">
     <thead><tr><th>İşlem</th><th>RT-güvenli</th><th>Neden</th></tr></thead>
     <tbody>
-      <tr><td><code>Post()</code>, <code>PostUrgent()</code></td><td class="yes">✓</td><td>Beklemez, heap kullanmaz. Pool lock-free; mailbox'ın mutex'i birkaç instruction için tutulur ve priority inheritance'lıdır.</td></tr>
+      <tr><td><code>Post()</code>, <code>PostUrgent()</code></td><td class="yes">✓</td><td>Queue doluysa yer açılmasını beklemez, <code>Busy</code> döner; heap kullanmaz, pool lock-free. Mailbox'ın <a href="Mutex.html">mutex</a>'i birkaç instruction için tutulur: o an başka bir thread'deyse kısa bir bekleme olabilir. POSIX'te priority inheritance bu beklemeyi sınırlar; Windows'ta priority inheritance yoktur.</td></tr>
       <tr><td><code>OnMessage()</code> dispatch'i</td><td class="yes">✓</td><td>Bir function pointer çağrısı; <code>switch</code> ya da arama yok.</td></tr>
       <tr><td>Timer başlat / iptal / restart</td><td class="yes">✓</td><td>Sabit boylu listede gezinir (kapasite kadar adım); heap yok.</td></tr>
       <tr><td><code>RequestStop()</code>, <code>GetCounters()</code></td><td class="yes">✓</td><td>Beklemez.</td></tr>
