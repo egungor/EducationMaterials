@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.1" data-date="2026-12-30">
-<title>RtFramework · ThreadList · ThisProcess</title>
+<meta name="doc-version" content="1.2" data-date="2027-01-01">
+<title>RtFramework · ThreadList · ThisProcess · ThisMachine</title>
 <link rel="alternate" hreflang="tr" href="../ThreadList.html">
 <link rel="stylesheet" href="../Assets/RtDoc.css">
 <script src="../Assets/RtDoc.js"></script>
@@ -28,14 +28,14 @@ main .tbl td:first-child > code { white-space: nowrap }
 <section class="hero" id="top">
   <div class="eyebrow">RTFRAMEWORK · RTOS</div>
   <h1>Threads and the process,<br><span class="grad">how much have they used?</span></h1>
-  <p class="lead"><code>rt::os::ThreadList</code> knows the threads of the program that run: the name, the processor time used, the deepest place reached in the stack. <code>rt::os::ThisProcess</code> answers the same question for the whole program: processor time, memory, open files. Both only give the number of the moment; what watches all the time and warns is the <a href="ResourceMonitor.html">ResourceMonitor</a>.</p>
+  <p class="lead"><code>rt::os::ThreadList</code> knows the threads of the program that run: the name, the processor time used, the deepest place reached in the stack. <code>rt::os::ThisProcess</code> answers the same question for the whole program: processor time, memory, open files. <code>rt::os::ThisMachine</code> looks at the whole machine: how much each processor core has worked, and the memory that is left. All of them only give the number of the moment; what watches all the time and warns is the <a href="ResourceMonitor.html">ResourceMonitor</a>.</p>
   <div class="stats">
     <div class="stat"><b data-count="1">0</b><span>list for a program</span></div>
     <div class="stat"><b data-count="0">0</b><span>entries and locks in a program that opens no list</span></div>
     <div class="stat"><b data-count="3">0</b><span>numbers: CPU time, memory, open files</span></div>
     <div class="stat"><b data-count="0">0</b><span>heap use after <code>StartUp()</code></span></div>
   </div>
-  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/</code>, tests: <code>ThreadListTest.cpp</code>, <code>ThisProcessTest.cpp</code>, CMake: <code>Rt::Os</code>. Tested on Linux and Windows.</span></div>
+  <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtOs/</code>, tests: <code>ThreadListTest.cpp</code>, <code>ThisProcessTest.cpp</code>, <code>ThisMachineTest.cpp</code>, CMake: <code>Rt::Os</code>. Tested on Linux and Windows, <code>ThisMachine</code> only on Linux so far.</span></div>
 </section>
 
 <section id="why">
@@ -56,7 +56,7 @@ settings.StackSize = 64 * 1024;</pre></div>
   <div class="eyebrow">02 · USAGE</div>
   <h2>The most common jobs</h2>
   <div class="tabs">
-    <div class="seg"><button class="on">Threads</button><button>The whole program</button><button>CPU percentage</button></div>
+    <div class="seg"><button class="on">Threads</button><button>The whole program</button><button>CPU percentage</button><button>The whole machine</button></div>
     <div class="tab on">
 <pre class="hl">#include &lt;rt/os/ThreadList.h&gt;
 
@@ -86,6 +86,19 @@ RT_TRY_ASSIGN(const rt::Duration after, rt::os::ThisProcess::GetCpuTime());
 const rt::Duration elapsed{rt::os::MonotonicClock::Now() - begin};
 const double percent{100.0 * (after - before).GetSecondsAsDouble() / elapsed.GetSecondsAsDouble()};
 // 100: one core fully busy; several threads can exceed it</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/ThisMachine.h&gt;
+
+std::array&lt;rt::os::CoreTimes, 64&gt; before{};
+std::array&lt;rt::os::CoreTimes, 64&gt; after{};
+RT_TRY_ASSIGN(const std::size_t coreCount, rt::os::ThisMachine::GetCoreTimes(before));
+rt::os::ThisThread::SleepFor(1_s);
+RT_TRY(rt::os::ThisMachine::GetCoreTimes(after));
+const rt::Duration busy{after[0].Busy - before[0].Busy};       // the place in the array is the number of the core
+const rt::Duration total{after[0].Total - before[0].Total};    // 0: the core is switched off
+
+RT_TRY_ASSIGN(const rt::os::MachineMemory memory, rt::os::ThisMachine::GetMemory());
+// memory.Capacity, memory.Available: byte</pre></div>
   </div>
 </section>
 
@@ -105,6 +118,8 @@ const double percent{100.0 * (after - before).GetSecondsAsDouble() / elapsed.Get
       <tr><td>Deepest place of the stack</td><td>by painting</td><td>the number of the operating system, in steps of 4 KB</td></tr>
       <tr><td>Memory</td><td>what is in RAM, with shared libraries</td><td>what only this program has (private bytes)</td></tr>
       <tr><td>Open files</td><td>files, sockets, pipes, queues</td><td>all handles: threads and events too</td></tr>
+      <tr><td>Times of the cores</td><td><code>/proc/stat</code>, in steps of 10 ms</td><td>in steps of about 15 ms; with more than 64 cores only the processor group of the thread</td></tr>
+      <tr><td>Memory of the machine</td><td><code>MemAvailable</code>: with the file cache that can be given back at once</td><td>the physical memory that is available</td></tr>
     </tbody></table></div>
   <p class="sub">A number that the operating system does not tell is <code>ErrKind::NotSupported</code>; the others still come.</p>
 </section>
@@ -130,6 +145,7 @@ const double percent{100.0 * (after - before).GetSecondsAsDouble() / elapsed.Get
       <tr><td><code>ThisProcess::GetCpuTime()</code></td><td class="yes">✓</td><td>A single system call.</td></tr>
       <tr><td><code>ThreadList::Read()</code></td><td class="no">✗</td><td>Looks through the stacks; the time depends on their size.</td></tr>
       <tr><td><code>ThisProcess::GetMemorySize()</code>, <code>GetOpenFileCount()</code></td><td class="no">✗</td><td>Read a file of the operating system on Linux, about 20 µs.</td></tr>
+      <tr><td><code>ThisMachine::GetCoreTimes()</code>, <code>GetMemory()</code></td><td class="no">✗</td><td>Read a file of the operating system on Linux; takes longer with more cores.</td></tr>
       <tr><td><code>ThreadList::StartUp()</code></td><td class="no">✗</td><td>Startup only: allocates memory.</td></tr>
     </tbody></table></div>
 </section>
@@ -261,6 +277,6 @@ now 0 threads in the list</pre>
 </section>
 </main>
 
-<footer>RtFramework · ThreadList · ThisProcess · code: <code>Src/RtOs/include/rt/os/ThreadList.h</code>, <code>ThisProcess.h</code> · <a href="index.html">All components</a></footer>
+<footer>RtFramework · ThreadList · ThisProcess · ThisMachine · code: <code>Src/RtOs/include/rt/os/ThreadList.h</code>, <code>ThisProcess.h</code>, <code>ThisMachine.h</code> · <a href="index.html">All components</a></footer>
 </body>
 </html>

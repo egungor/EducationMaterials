@@ -9,7 +9,7 @@ Oyunlar, etkileşimli eğitim sayfaları ve yazılım dokümanları. Hepsi stati
 | `egitim/` | Eğitim sayfası: `ew-lab-pwa/` içindeki sayfalara bağlantı verir |
 | `dokuman/` | Dokümantasyon sayfası: `rtframework/` ve `supervisor/` bağlantılarını verir |
 | `cizgi-film/` | Can Çizdi, Canlandı: filmlerin bağlantıları ve konuşan karakterler (tek sayfa, kendi biçimi var; `stil.css` ya da `site.js` değişince `index.html` içindeki `?v=` sayısını artırın) |
-| `ortak/` | Bu sayfaların ortak biçimi (`site.css`) ve açık / koyu tema düğmesi (`tema.js`) |
+| `shared/` | Bu sayfaların ortak biçimi (`site.css`) ve açık / koyu tema düğmesi (`theme.js`) |
 | `ew-lab-pwa/` | EW Lab: Elektronik Harp Akademisi (telefona kurulabilen PWA) ve `PDW.html` eğitim sayfası |
 | `rtframework/` | RtFramework C++ bileşen dokümanları (`index.html` hepsini listeler) |
 | `supervisor/` | Supervisor programının kullanım dokümanı (tek sayfa) |
@@ -20,7 +20,7 @@ Oyunlar, etkileşimli eğitim sayfaları ve yazılım dokümanları. Hepsi stati
 
 1. Sayfayı kendi klasörüne koy (yeni bir konuysa yeni klasör aç).
 2. Kartını konusuna göre `oyun/index.html`, `egitim/index.html` ya da `dokuman/index.html` içine ekle. Kökteki `index.html` değişmez.
-3. Sayfayı açık ve koyu temalı yap: `<head>` içine `ortak/tema.js` betiğini koy, renkleri `[data-theme="light"]` ile ayır,
+3. Sayfayı açık ve koyu temalı yap: `<head>` içine `shared/theme.js` betiğini koy, renkleri `[data-theme="light"]` ile ayır,
    düğme için `<button type="button" data-tema></button>` ekle. Seçim `rt-doc-theme` anahtarıyla bütün sayfalarda ortaktır.
 4. Kökte yeni bir klasör açtıysan `.github/workflows/pages.yml` içindeki `paths` ve kopyalama satırlarına klasörü ekle.
 
@@ -48,14 +48,14 @@ Bileşen başlıklarına ayrılmıştır, bileşenler konularına göre gruplanm
 üstüne kaynaktaki index.html'i kopyalama. Yeni bir bileşen sayfası gelince kartını `rtframework/index.html`
 ve İngilizce eşi `rtframework/en/index.html` içinde uyan gruba ekle; kökteki `index.html` artık bileşen listelemez.
 
-`rtframework/Tasarim/` bu sitenindir, RtFramework deposundan gelmez: ana sayfanın açık / koyu düğmesinin yanındaki
+`rtframework/Layouts/` bu sitenindir, RtFramework deposundan gelmez: ana sayfanın açık / koyu düğmesinin yanındaki
 menüden seçilen tasarımları (Halkalar, Bağlantılar, Rota, Komut satırı, Periyodik tablo) çizer. Bileşenleri
 `index.html` içindeki kartlardan okur, yeni kart bütün tasarımlarda görünür. Hangi bileşenin neye dayandığı
-`Tasarim/Iliski.js` içindedir ve elle eklenir. Bu klasörde bir dosya değişince `index.html` içindeki `?v=` sayısını ve
-`Tasarim.js` içindeki `SURUM` değerini artır. Yazı tipleri SIL OFL 1.1 lisanslıdır.
+`Layouts/Relations.js` içindedir ve elle eklenir. Bu klasörde bir dosya değişince `index.html` içindeki `?v=` sayısını ve
+`Layouts.js` içindeki `SURUM` değerini artır. Yazı tipleri SIL OFL 1.1 lisanslıdır.
 
 `rtframework/en/` aynı sayfaların İngilizcesidir (`en/index.html` da kaynaktan ayrılır). Dil düğmesi temanın yanındadır; son
-seçilen dil hatırlanır. `Tasarim/` dosyalarında görünen her metin iki dilde durur: `d("Türkçe", "English")`.
+seçilen dil hatırlanır. `Layouts/` dosyalarında görünen her metin iki dilde durur: `d("Türkçe", "English")`.
 
 ## supervisor/ klasörü
 
@@ -68,7 +68,7 @@ yenilenince bu sayfaya da bakın. Ayar tabloları, örnek program ve çıktısı
 
 `dokuman/`, `rtframework/` ve `supervisor/` iki dillidir: Türkçe sayfanın İngilizcesi yanındaki `en/` klasöründedir. Birini
 değiştirince ötekini de değiştirin. Dil düğmesi ve son seçilen dil `rtframework/Assets/RtDoc.js` içinden, `dokuman/`
-sayfasında `ortak/dil.js` içinden gelir. Sitenin diğer sayfaları Türkçedir.
+sayfasında `shared/language.js` içinden gelir. Sitenin diğer sayfaları Türkçedir.
 
 `supervisor/` ve `dokuman/` sayfaları eşlerini klasör adıyla yazar (`../supervisor/en/index.html`): Vercel klasörü sonunda
 `/` olmadan da açabildiği için `en/index.html` yanlış yere giderdi. Kökteki `vercel.json` de böyle bir adresi `/` ile

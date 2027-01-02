@@ -1,10 +1,10 @@
-const CACHE_NAME = "ew-lab-academy-v12";
+const CACHE_NAME = "ew-lab-academy-v13";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
   "./PDW.html",
-  "../ortak/tema.js",
+  "../shared/theme.js",
   "./icons/icon-192.png",
   "./icons/icon-512.png"
 ];

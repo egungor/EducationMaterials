@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-01">
+<title>RtFramework · PingMonitor</title>
+<link rel="alternate" hreflang="tr" href="../PingMonitor.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
+.stat { min-width: 0 }
+.controls { flex-wrap: wrap }
+.controls label { flex: 1 1 200px; min-width: 0; font: 500 13px var(--mono) }
+.controls input { width: 100%; display: block; margin-top: 6px }
+.qrow { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 }
+.qrow button { width: 38px; height: 38px; border-radius: 9px; border: 1px solid var(--line); background: transparent; color: var(--ink); font: 600 14px var(--mono); cursor: pointer }
+.qrow button.no { border-style: dashed; color: var(--dim) }
+.qrow button.lost { box-shadow: inset 0 -5px 0 #d64045 }
+.qrow button.here { box-shadow: inset 0 -5px 0 #17a673 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ext<span>::</span>PingMonitor<small>v0.1</small></a>
+  <a href="#why">Why</a><a href="#use">Usage</a><a href="#how">How it works</a><a href="#rules">Rules</a><a href="#rt">RT</a><a href="#decisions">Decisions</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · RTEXT</div>
+  <h1>Is the device gone,<br><span class="grad">or back again?</span></h1>
+  <p class="lead"><code>rt::ext::pingmonitor::PingMonitor</code> is an Active Object that pings the devices on the network regularly. It does not report every answer, only what changes: a device is lost, a device is back.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="3">0</b><span>questions in a row without an answer: lost (a setting)</span></div>
+    <div class="stat"><b data-count="1">0</b><span>answer: back</span></div>
+    <div class="stat"><b data-count="1">0</b><span>thread for all devices</span></div>
+    <div class="stat"><b data-count="0">0</b><span>heap use after <code>StartUp()</code></span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span><b>In the repository.</b> Code: <code>Src/RtExt/PingMonitor/</code>, CMake: <code>Rt::Ext::PingMonitor</code>. It is optional: a program that does not link it pays nothing. For a single question <a href="Ping.html">Ping</a> is enough.</span></div>
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · PROBLEM</div>
+  <h2>Which problem does it solve?</h2>
+  <p class="sub">A single packet may get lost on a network. Code that raises an alarm at the first unanswered question gives false alarms; code that logs every result buries the real event under lines.</p>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ a loop written by hand</span><span>log</span></div>
+<pre>12:04:07 INFO  controller: ok 0.3 ms
+12:04:08 ERROR controller: timeout
+12:04:09 INFO  controller: ok 0.4 ms
+12:04:10 INFO  controller: ok 0.3 ms
+...
+(was it really gone, or was it one lost packet?)</pre></div>
+    <div class="good"><div class="codehead"><span>✓ PingMonitor</span><span>log</span></div>
+<pre>12:00:01 INFO    controller (192.168.1.10): answers
+12:31:45 WARNING controller (192.168.1.10): lost (timed out)
+12:32:10 INFO    controller (192.168.1.10): back after 25s</pre></div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="eyebrow">02 · USAGE</div>
+  <h2>The most common tasks</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Setting up</button><button>Subscribing</button><button>Asking for the state</button><button>A slow line</button><button>Listener</button></div>
+    <div class="tab on">
+<pre class="hl">#include &lt;rt/ext/pingmonitor/PingMonitor.h&gt;
+
+static PingMonitor monitor{{.Period = 1_s, .Timeout = 200_ms, .LostAfterCount = 3}};
+RT_TRY(monitor.StartUp({.Thread = {.Name = "ping", .Priority = rt::os::ThreadPriority::Normal()},
+                        .MailboxCapacity = 1,
+                        .UrgentMailboxCapacity = 1,
+                        .TimerCapacity = 1,           // the timer of the questions
+                        .PendingRequestCapacity = 0}, pool));
+
+RT_TRY(monitor.AddDevice("controller", controllerAddress));   // between StartUp() and Start()
+RT_TRY(monitor.AddDevice("camera", cameraAddress));
+RT_TRY(monitor.Start());</pre></div>
+    <div class="tab">
+<pre class="hl">class Panel final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;DeviceChange&gt;&gt;
+{
+    void OnMessage(const DeviceChange&amp; change) override       // on the Panel's own thread
+    {
+        SetLamp(change.Name.GetView(), change.State == DeviceState::Reachable);
+        if (change.Cause.HasFailedWith(rt::ErrKind::IoError))
+        {
+            ShowText("no network connection");                 // not the device: our side
+        }
+    }
+};
+
+monitor.Changes.Subscribe(panel);                             // before monitor.Start()</pre></div>
+    <div class="tab">
+<pre class="hl">// from any thread; does not wait for the network
+const rt::Result&lt;DeviceReading&gt; reading{monitor.GetReading("controller")};
+if (reading.IsOk())
+{
+    reading-&gt;State;              // Unknown, Reachable, Lost
+    reading-&gt;LastAnswerTime;     // how long the last answer took
+    reading-&gt;AnswerTimes;        // shortest, longest, mean
+    reading-&gt;AskedCount;
+    reading-&gt;UnansweredCount;    // also grows while Reachable: a line that gets worse
+}
+
+RT_LOG_INFO(*reading);           // controller (192.168.1.10): reachable, 99 of 100 answered, ...</pre></div>
+    <div class="tab">
+<pre class="hl">// a satellite or radio line: different for this device only
+RT_TRY(monitor.AddDevice("remote", remoteAddress, {.Timeout = 2_s, .LostAfterCount = 5}));</pre></div>
+    <div class="tab">
+<pre class="hl">// runs on the monitor's thread: must return at once
+class Lamp final : public IDeviceListener
+{
+    void OnDeviceChanged(const DeviceChange&amp; change) override { SetLamp(change.State == DeviceState::Reachable); }
+};
+
+Lamp lamp;
+const std::array&lt;IDeviceListener*, 1&gt; listeners{&amp;lamp};
+PingMonitor monitor{{.Listeners = listeners}};</pre></div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="eyebrow">03 · INSIDE</div>
+  <h2>When does it count as lost, when as back?</h2>
+  <p class="sub">Each box is a question, one per second. Press a box to give it an answer or take it away, and see what the monitor writes into the log.</p>
+  <div class="card try">
+    <p class="cap"><b>TRY IT</b></p>
+    <div class="controls">
+      <label>LostAfterCount: <b id="pNv"></b><input id="pN" type="range" min="1" max="6" step="1" value="3"></label>
+    </div>
+    <div id="pQ" class="qrow"></div>
+    <div id="pOut"></div>
+  </div>
+  <div class="steps" style="margin-top:22px">
+    <div class="step"><div><h3>The devices are asked in turn</h3><p class="sub" style="margin:0">Each device gets one question in <code>Period</code>, and the questions are spread evenly over it. With 10 devices and 1 second that is one question every 100 ms.</p></div></div>
+    <div class="step"><div><h3>A silent device makes the round longer</h3><p class="sub" style="margin:0">A device that does not answer costs its <code>Timeout</code>. If all of 10 devices are silent for 200 ms, a round takes 2 seconds; the questions go on without a pause and do not pile up.</p></div></div>
+    <div class="step"><div><h3>The first certain result is reported too</h3><p class="sub" style="margin:0">A device starts as <code>Unknown</code>. So one that was off from the beginning is heard of as well: <code>no answer</code>.</p></div></div>
+    <div class="step"><div><h3>The cause is written too</h3><p class="sub" style="margin:0"><code>Timeout</code>: the device was silent. <code>IoError</code>: there is no way from this machine to the address (a cable is out, no route). Both count as no answer.</p></div></div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="eyebrow">04 · RULES</div>
+  <h2>What to keep to</h2>
+  <div class="steps">
+    <div class="step"><div><h3>The program must be allowed to ping</h3><p class="sub" style="margin:0">Otherwise <code>StartUp()</code> returns <code>PermissionDenied</code>. What Linux needs is on the page of <a href="Ping.html">Ping</a>.</p></div></div>
+    <div class="step"><div><h3>An answer does not prove that the program works</h3><p class="sub" style="margin:0">The operating system of the other machine answers. Whether its program works shows on the connection you talk to it over.</p></div></div>
+    <div class="step"><div><h3>Add the devices before <code>Start()</code></h3><p class="sub" style="margin:0">The list does not change while the monitor runs. Subscriptions are made before <code>Start()</code> too.</p></div></div>
+    <div class="step"><div><h3>Under a watchdog, choose a limit longer than <code>Timeout</code></h3><p class="sub" style="margin:0">While the monitor waits for an answer it cannot answer the <a href="Watchdog.html">Watchdog</a>. Take the longest <code>Timeout</code> of a device and add a margin.</p></div></div>
+    <div class="step"><div><h3><code>LostAfterCount</code> 1 gives false alarms</h3><p class="sub" style="margin:0">To notice sooner, shorten <code>Period</code> first.</p></div></div>
+  </div>
+</section>
+
+<section id="rt">
+  <div class="eyebrow">05 · REAL TIME</div>
+  <h2>Which call is safe on an RT thread?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Operation</th><th>RT-safe</th><th>Note</th></tr></thead>
+    <tbody>
+      <tr><td><code>GetReading()</code></td><td class="yes">✓</td><td>A short mutex and a copy; the mutex is not held while the network is waited for.</td></tr>
+      <tr><td><code>GetReadings()</code></td><td class="yes">✓</td><td>The same, with one copy for each device.</td></tr>
+      <tr><td>A subscription to <code>Changes</code></td><td class="yes">✓</td><td>The message comes to the subscriber's thread.</td></tr>
+      <tr><td>The monitor's thread</td><td class="no">✗</td><td>Waits up to <code>Timeout</code> for each question: an I/O thread of normal priority.</td></tr>
+      <tr><td><code>AddDevice()</code></td><td class="no">✗</td><td>Only between <code>StartUp()</code> and <code>Start()</code>.</td></tr>
+      <tr><td><code>RequestStop()</code> + <code>Join()</code></td><td class="no">✗</td><td>Waits for the question under way: one <code>Timeout</code> at most.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="decisions">
+  <div class="eyebrow">06 · DESIGN DECISIONS</div>
+  <h2>Why like this?</h2>
+  <p class="sub">Short reasons: why like this, and why not differently.</p>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why three to be lost, but one to be back?</h3><div class="why"><p>Silence is uncertain: a packet may have been lost. An answer proves that the device can be reached; waiting for a second one only costs time.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why are not all devices asked at once?</h3><div class="why"><p>Where noticing within seconds is enough, asking one by one is much simpler and works the same on every platform. Many silent devices make the round longer; for that many, shorten <code>Timeout</code> or split the list between two monitors.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why has a device no <code>Period</code> of its own?</h3><div class="why"><p>The devices are asked in turn; different periods would make the order and the worst delay hard to work out. Where a different pace is really needed, use a second monitor.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why is there no warning for a line that gets slow?</h3><div class="why"><p>The right limit differs from network to network and needs measurements. The numbers are there: <code>AnswerTimes</code> and <code>UnansweredCount</code>.</p></div></div>
+  </div>
+</section>
+<section id="example">
+  <div class="eyebrow">07 · EXAMPLE</div>
+  <h2>A complete example</h2>
+  <p class="sub">One of two devices answers, the other never does; the panel hears of both.</p>
+  <div class="codehead"><span>PingMonitorExample.cpp</span><span>a complete program: it compiles and runs</span></div>
+<pre class="hl">// Example: devices on the network are watched; a panel shows which one answers and which one is lost.
+//
+//   monitor   pings two devices every 100 ms (in practice 1 s is enough)
+//   panel     subscribes to what the monitor reports, and prints it on its own thread
+#include &lt;rt/Macros.h&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/System.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/pingmonitor/PingMonitor.h&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::pingmonitor;
+
+struct Limits
+{
+    static constexpr std::size_t ComponentCount{2};
+    static constexpr std::size_t DeviceCount{2};
+    static constexpr rt::Duration Period{100_ms};
+    static constexpr rt::Duration Timeout{50_ms};
+    static constexpr rt::Duration LongestWait{10_s};
+    static constexpr int NoPermission{77};
+};
+
+class Panel final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;DeviceChange&gt;&gt;
+{
+public:
+    [[nodiscard]] bool WaitForChange() { return hasChanged.TryTakeFor(Limits::LongestWait); }
+
+private:
+    [[nodiscard]] virtual rt::Status OnInit() override { return hasChanged.StartUp(0, Limits::DeviceCount); }
+
+    virtual void OnMessage(const DeviceChange&amp; change) override
+    {
+        std::printf("panel: %s %s\n", change.Name.GetCString(),
+                    change.State == DeviceState::Reachable ? "answers" : "is lost");
+        hasChanged.Give();
+    }
+
+    rt::os::Semaphore hasChanged;
+};
+
+rt::core::ActiveObjectSettings MakeSettings(rt::StringView name, std::size_t timerCapacity)
+{
+    return {.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+            .MailboxCapacity = 8,
+            .UrgentMailboxCapacity = 1,
+            .TimerCapacity = timerCapacity,
+            .PendingRequestCapacity = 0};
+}
+
+void PrintReading(const PingMonitor&amp; monitor, rt::StringView name)
+{
+    const rt::Result&lt;DeviceReading&gt; reading{monitor.GetReading(name)};
+    if (reading.IsOk())
+    {
+        std::printf("%s: %s, %s\n", name.data(), GetStateName(reading-&gt;State).data(),
+                    reading-&gt;UnansweredCount == 0 ? "no packet lost" : "some questions had no answer");
+    }
+}
+
+rt::Status Run()
+{
+    // The reports and the summary at the end go to the log too. There is no adapter here: the lines go nowhere.
+    static rt::core::Logger logger;
+    RT_TRY(logger.StartUp(rt::core::LoggerSettings{}));
+
+    static rt::core::MessagePool pool;
+    RT_TRY(pool.StartUp({16, 0, 0, 0}));
+    static Panel panel;
+    static PingMonitor monitor{{.Period = Limits::Period, .Timeout = Limits::Timeout}};
+
+    static rt::core::System&lt;Limits::ComponentCount&gt; system;
+    system.Add(panel, MakeSettings("panel", 0));
+    system.Add(monitor, MakeSettings("monitor", 1)); // one timer
+    RT_TRY(system.StartUp(pool));                    // PermissionDenied here if we may not ping
+
+    monitor.Changes.Subscribe(panel);
+    // In a real system the addresses come from the configuration. The first is this machine itself; the
+    // second is a reserved address that no device can have.
+    RT_TRY(monitor.AddDevice("controller", rt::os::Ipv4Address::Loopback()));
+    RT_TRY(monitor.AddDevice("camera", rt::os::Ipv4Address{240, 0, 0, 1}, {.LostAfterCount = 2}));
+    RT_TRY(logger.Start());
+    RT_TRY(system.Start());
+
+    const bool hasBoth{panel.WaitForChange() &amp;&amp; panel.WaitForChange()};
+    PrintReading(monitor, "controller");
+    PrintReading(monitor, "camera");
+    system.Stop();
+    logger.RequestStop();
+    logger.Join();
+    return hasBoth ? rt::Ok() : rt::Status{rt::ErrKind::Timeout};
+}
+
+int main()
+{
+    const rt::Status status{Run()};
+    if (status.HasFailedWith(rt::ErrKind::PermissionDenied))
+    {
+        std::printf("this program may not ping\n");
+        return Limits::NoPermission;
+    }
+    if (status.HasFailed())
+    {
+        std::printf("error: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>panel: controller answers
+panel: camera is lost
+controller: reachable, no packet lost
+camera: lost, some questions had no answer</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to look at?</b> The panel knows nothing of the monitor; it only handles the message <code>DeviceChange</code>. Who hears whom is written in the code that builds the system.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · RtExt · code: <code>Src/RtExt/PingMonitor/</code> · <a href="index.html">All components</a></footer>
+<script>
+"use strict";
+// Model: the same calculation as DeviceTable::Note().
+(function () {
+  const el = function (id) { return document.getElementById(id); };
+  const answers = [1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 1];
+  function row(second, text, bad) { return '<div class="orow"><span>' + second + " s</span><b" + (bad ? ' style="color:var(--bad,#c0392b)"' : "") + ">" + text + "</b></div>"; }
+  function render() {
+    const limit = Number(el("pN").value);
+    el("pNv").textContent = limit;
+    let state = "unknown", silent = 0, since = 0, html = "", boxes = "";
+    answers.forEach(function (hasAnswer, second) {
+      silent = hasAnswer ? 0 : Math.min(silent + 1, limit);
+      const next = hasAnswer ? "here" : (silent === limit ? "lost" : state);
+      if (next !== state) {
+        const text = next === "lost" ? "WARNING controller: " + (state === "unknown" ? "no answer" : "lost") + " (timed out)"
+          : "INFO controller: " + (state === "lost" ? "back after " + (second - since) + "s" : "answers");
+        html += row(second, text, next === "lost");
+        state = next; since = second;
+      }
+      const says = hasAnswer ? "answered" : "no answer";
+      boxes += '<button type="button" data-i="' + second + '" class="' + (hasAnswer ? "" : "no ") + state + '" aria-label="' + second + " s: " + says + '">' + (hasAnswer ? "✓" : "–") + "</button>";
+    });
+    el("pQ").innerHTML = boxes;
+    el("pOut").innerHTML = html || row(0, "nothing to report yet");
+  }
+  el("pQ").addEventListener("click", function (event) {
+    const button = event.target.closest("button");
+    if (!button) { return; }
+    const index = Number(button.dataset.i);
+    answers[index] = answers[index] ? 0 : 1;
+    render();
+    el("pQ").children[index].focus();
+  });
+  el("pN").oninput = render;
+  render();
+})();
+</script>
+</body>
+</html>

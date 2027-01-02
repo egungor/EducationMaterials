@@ -97,6 +97,8 @@
     // Network
     Ipv4Address: ["info", '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.5 3 3.5 15 0 18M12 3c-3.5 3-3.5 15 0 18"/>'],
     UdpSocket: ["info", '<path d="M21 3L3 10.5l7 2.5 2.5 7L21 3zM10 13L21 3"/>'],
+    PingMonitor: ["ok", '<rect x="3" y="4" width="18" height="12" rx="1.6"/><path d="M6 10.5h3l1.5-3 2.5 5.5 1.5-2.5H18M9 20h6M12 16v4"/>'],
+    Ping: ["info", '<circle cx="5" cy="12" r="2"/><path d="M9 8.5a5 5 0 0 1 0 7M12 6a8.5 8.5 0 0 1 0 12"/><rect x="16.5" y="8" width="5" height="8" rx="1.2"/>'],
     SocketWaiter: ["info", '<circle cx="4" cy="5" r="2"/><circle cx="4" cy="12" r="2"/><circle cx="4" cy="19" r="2"/><path d="M6 5h4l4 5M6 12h8M6 19h4l4-5"/><circle cx="18" cy="12" r="3.5"/>'],
     TcpStream: ["info", '<circle cx="4" cy="12" r="2"/><circle cx="20" cy="12" r="2"/><path d="M7.5 10h9M14.5 8l2 2M16.5 14h-9M9.5 16l-2-2"/>'],
     SerialPort: ["info", '<path d="M4 6h16l-2.5 9h-11zM12 15v6"/><path d="M8 9.2h.01M12 9.2h.01M16 9.2h.01M10 12h.01M14 12h.01" stroke-width="2.4"/>'],
@@ -106,6 +108,7 @@
     // Guide and example applications
     RecordManagerGuide: ["file", '<path d="M4 4h6c1.2 0 2 .8 2 2v14c0-1.2-.8-2-2-2H4zM20 4h-6c-1.2 0-2 .8-2 2v14c0-1.2.8-2 2-2h6z"/>'],
     StandardAlgorithms: ["file", '<path d="M4 20v-5M8 20v-8M12 20V9M16 20V6M20 20V3"/><path d="M4 11 15 2M11 2h4v4"/>'],
+    MessagingGuide: ["dom", '<path d="M12 21v-7M12 14L5 7M12 14l7-7M5 12V7h5M14 7h5v5"/>'],
     AppThermostat: ["wire", '<path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0zM12 9v8M17 6h3M17 10h3"/>'],
     AppRecorder: ["wire", '<path d="M3 5h7v14H3zM14 5h7v14h-7zM10 12h4"/><circle cx="17.5" cy="12" r="1.5"/>'],
     // Files

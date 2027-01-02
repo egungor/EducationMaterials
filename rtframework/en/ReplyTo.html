@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<meta name="doc-version" content="1.2" data-date="2027-01-01">
 <title>RtFramework · ReplyTo</title>
 <link rel="alternate" hreflang="tr" href="../ReplyTo.html">
 <link rel="stylesheet" href="../Assets/RtDoc.css">
@@ -45,6 +45,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
     <div class="stat"><b data-count="1">0</b><span>outcome: a reply or a timeout</span></div><div class="stat"><b data-count="0">0</b><span>handlers that wait</span></div><div class="stat"><b data-count="3">0</b><span>words: the size of the address</span></div><div class="stat"><b data-count="0">0</b><span>heap: run phase</span></div>
   </div>
   <div class="note"><b>ℹ</b><span><b>State in the repository.</b> Code: <code>Src/RtCore/include/rt/core/ReplyTo.hpp</code>, <code>ReplyWaiter.hpp</code> and <code>ActiveObject.hpp</code> (<code>MakeReplyTo</code>); tests: <code>Src/RtCore/tests/ReplyTest.cpp</code>. Read the page <a href="ActiveObject.html">ActiveObject</a> first: this page builds on it.</span></div>
+  <div class="tip"><b>→</b><span><b>Not sure which way to take?</b> The <a href="MessagingGuide.html">messaging guide</a> finds the right one with a few questions.</span></div>
 </section>
 
 <section id="why">
@@ -198,7 +199,8 @@ else if (reply.IsOk()) { Use(reply.GetValue().Rpm); }</pre></div>
     <thead><tr><th>Event</th><th>What the thread of the one who asks does</th></tr></thead>
     <tbody>
       <tr><td>A reply came, the request is waiting</td><td>Deletes the entry, <code>OnMessage(const T&amp;)</code> runs</td></tr>
-      <tr><td>The deadline has passed, the request is waiting</td><td>Deletes the entry, <code>OnMessage(const ReplyTimeout&lt;T&gt;&amp;)</code> runs</td></tr>
+      <tr><td>The deadline has passed, but a reply sent in time waits in the mailbox</td><td>No timeout; <code>OnMessage(const T&amp;)</code> runs when its turn comes</td></tr>
+      <tr><td>The deadline has passed and no reply was sent in time</td><td>Deletes the entry, <code>OnMessage(const ReplyTimeout&lt;T&gt;&amp;)</code> runs</td></tr>
       <tr><td>A reply came, there is no entry (timed out or cancelled)</td><td>The block of the reply goes back to the pool, <code>LateReplyCount</code> goes up; no handler is called</td></tr>
       <tr><td>A second reply to the same request</td><td>As above: dropped and counted</td></tr>
       </tbody></table></div>
@@ -242,6 +244,7 @@ else if (reply.IsOk()) { Use(reply.GetValue().Rpm); }</pre></div>
   <div class="grid g2">
     <div class="card dec"><span class="plus">+</span><h3>Why is the reply a message and not a return value?</h3><div class="why"><p>A return value means waiting. A reply that is a message means that still only its own thread touches the state of the one who asked: no lock, and no callback running in another thread.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why is the timeout the job of the one who asks?</h3><div class="why"><p>It is the one who knows how long it can wait. The one who answers needs no settings such as "how many requests can pile up" or "when to give up"; the framework drops an answer that comes too late.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>What if the one who asks is busy?</h3><div class="why"><p>What counts is when the reply was <b>sent</b>, not when it is read. If a handler of the one who asks took longer than the timeout, a reply that came in time meanwhile is still handled; the one who answers does not get the blame for a slow asker. One sent after the deadline is late, even if it is in the mailbox by then. So a reply can also be handled after the deadline: if something must happen at a fixed time, use a timer.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why is a late reply dropped?</h3><div class="why"><p>Giving an old answer to a component that has already handled the timeout and set its display to "---" would make every handler check "is this request still valid?". A request ends with one outcome.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why is the inside of the address closed?</h3><div class="why"><p><code>ReplyTo</code> is a plain, small value that can be copied, and the user does not see the inside. So it can later also point to somebody in another process; the request message does not change.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Why is <code>ReplyWaiter</code> a separate type?</h3><div class="why"><p>Waiting is acceptable only in threads that are not Active Objects. A separate type makes it visible in the code where waiting happens.</p></div></div>

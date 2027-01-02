@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.1" data-date="2026-12-30">
-<title>RtFramework · ThreadList · ThisProcess</title>
+<meta name="doc-version" content="1.2" data-date="2027-01-01">
+<title>RtFramework · ThreadList · ThisProcess · ThisMachine</title>
 <link rel="alternate" hreflang="en" href="en/ThreadList.html">
 <link rel="stylesheet" href="Assets/RtDoc.css">
 <script src="Assets/RtDoc.js"></script>
@@ -28,14 +28,14 @@ main .tbl td:first-child > code { white-space: nowrap }
 <section class="hero" id="top">
   <div class="eyebrow">RTFRAMEWORK · RTOS</div>
   <h1>Thread'ler ve process,<br><span class="grad">ne kadar kullandı?</span></h1>
-  <p class="lead"><code>rt::os::ThreadList</code> programın çalışan thread'lerini bilir: adı, kullandığı işlemci zamanı, stack'inde inilen en derin yer. <code>rt::os::ThisProcess</code> aynı soruyu bütün program için yanıtlar: işlemci zamanı, bellek, açık dosyalar. İkisi de yalnızca o anki sayıyı verir; sürekli izleyen ve uyaran <a href="ResourceMonitor.html">ResourceMonitor</a>'dür.</p>
+  <p class="lead"><code>rt::os::ThreadList</code> programın çalışan thread'lerini bilir: adı, kullandığı işlemci zamanı, stack'inde inilen en derin yer. <code>rt::os::ThisProcess</code> aynı soruyu bütün program için yanıtlar: işlemci zamanı, bellek, açık dosyalar. <code>rt::os::ThisMachine</code> bütün makineye bakar: her işlemci çekirdeğinin ne kadar çalıştığı ve kalan bellek. Hepsi yalnızca o anki sayıyı verir; sürekli izleyen ve uyaran <a href="ResourceMonitor.html">ResourceMonitor</a>'dür.</p>
   <div class="stats">
     <div class="stat"><b data-count="1">0</b><span>liste, bir program için</span></div>
     <div class="stat"><b data-count="0">0</b><span>liste açılmamış programda kayıt ve lock</span></div>
     <div class="stat"><b data-count="3">0</b><span>sayı: CPU zamanı, bellek, açık dosya</span></div>
     <div class="stat"><b data-count="0">0</b><span><code>StartUp()</code>'tan sonra heap kullanımı</span></div>
   </div>
-  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/</code>, testler: <code>ThreadListTest.cpp</code>, <code>ThisProcessTest.cpp</code>, CMake: <code>Rt::Os</code>. Linux'ta ve Windows'ta test edildi.</span></div>
+  <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtOs/</code>, testler: <code>ThreadListTest.cpp</code>, <code>ThisProcessTest.cpp</code>, <code>ThisMachineTest.cpp</code>, CMake: <code>Rt::Os</code>. Linux'ta ve Windows'ta test edildi, <code>ThisMachine</code> şimdilik yalnızca Linux'ta.</span></div>
 </section>
 
 <section id="why">
@@ -56,7 +56,7 @@ settings.StackSize = 64 * 1024;</pre></div>
   <div class="eyebrow">02 · KULLANIM</div>
   <h2>En sık yapılan işler</h2>
   <div class="tabs">
-    <div class="seg"><button class="on">Thread'ler</button><button>Bütün program</button><button>CPU yüzdesi</button></div>
+    <div class="seg"><button class="on">Thread'ler</button><button>Bütün program</button><button>CPU yüzdesi</button><button>Bütün makine</button></div>
     <div class="tab on">
 <pre class="hl">#include &lt;rt/os/ThreadList.h&gt;
 
@@ -86,6 +86,19 @@ RT_TRY_ASSIGN(const rt::Duration after, rt::os::ThisProcess::GetCpuTime());
 const rt::Duration elapsed{rt::os::MonotonicClock::Now() - begin};
 const double percent{100.0 * (after - before).GetSecondsAsDouble() / elapsed.GetSecondsAsDouble()};
 // 100: bir core tam dolu; birden çok thread bunu aşabilir</pre></div>
+    <div class="tab">
+<pre class="hl">#include &lt;rt/os/ThisMachine.h&gt;
+
+std::array&lt;rt::os::CoreTimes, 64&gt; before{};
+std::array&lt;rt::os::CoreTimes, 64&gt; after{};
+RT_TRY_ASSIGN(const std::size_t coreCount, rt::os::ThisMachine::GetCoreTimes(before));
+rt::os::ThisThread::SleepFor(1_s);
+RT_TRY(rt::os::ThisMachine::GetCoreTimes(after));
+const rt::Duration busy{after[0].Busy - before[0].Busy};       // dizideki yer, core'un numarasıdır
+const rt::Duration total{after[0].Total - before[0].Total};    // 0: core kapalı
+
+RT_TRY_ASSIGN(const rt::os::MachineMemory memory, rt::os::ThisMachine::GetMemory());
+// memory.Capacity, memory.Available: byte</pre></div>
   </div>
 </section>
 
@@ -105,6 +118,8 @@ const double percent{100.0 * (after - before).GetSecondsAsDouble() / elapsed.Get
       <tr><td>Stack'in en derin yeri</td><td>boyama ile</td><td>işletim sisteminin sayısı, 4 KB adımlı</td></tr>
       <tr><td>Bellek</td><td>RAM'deki kısım, ortak kütüphanelerle</td><td>yalnızca bu programın olan (private bytes)</td></tr>
       <tr><td>Açık dosya</td><td>dosya, socket, pipe, queue</td><td>bütün handle'lar: thread ve event'ler de</td></tr>
+      <tr><td>Core'ların zamanı</td><td><code>/proc/stat</code>, 10 ms adımlı</td><td>yaklaşık 15 ms adımlı; 64'ten çok core'da yalnızca thread'in processor group'u</td></tr>
+      <tr><td>Makinenin belleği</td><td><code>MemAvailable</code>: hemen bırakılabilecek dosya cache'i de sayılır</td><td>kullanılabilir fiziksel bellek</td></tr>
     </tbody></table></div>
   <p class="sub">İşletim sisteminin söylemediği bir sayı <code>ErrKind::NotSupported</code>'tır; diğerleri gelir.</p>
 </section>
@@ -130,6 +145,7 @@ const double percent{100.0 * (after - before).GetSecondsAsDouble() / elapsed.Get
       <tr><td><code>ThisProcess::GetCpuTime()</code></td><td class="yes">✓</td><td>Tek bir system call.</td></tr>
       <tr><td><code>ThreadList::Read()</code></td><td class="no">✗</td><td>Stack'leri tarar; süre stack boyuna bağlıdır.</td></tr>
       <tr><td><code>ThisProcess::GetMemorySize()</code>, <code>GetOpenFileCount()</code></td><td class="no">✗</td><td>Linux'ta işletim sisteminin bir dosyasını okur, yaklaşık 20 µs.</td></tr>
+      <tr><td><code>ThisMachine::GetCoreTimes()</code>, <code>GetMemory()</code></td><td class="no">✗</td><td>Linux'ta işletim sisteminin bir dosyasını okur; süresi core sayısıyla uzar.</td></tr>
       <tr><td><code>ThreadList::StartUp()</code></td><td class="no">✗</td><td>Yalnızca startup: bellek ayırır.</td></tr>
     </tbody></table></div>
 </section>
@@ -261,6 +277,6 @@ programın tümü: 5 ms'den çok işlemci zamanı
 </section>
 </main>
 
-<footer>RtFramework · ThreadList · ThisProcess · kod: <code>Src/RtOs/include/rt/os/ThreadList.h</code>, <code>ThisProcess.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<footer>RtFramework · ThreadList · ThisProcess · ThisMachine · kod: <code>Src/RtOs/include/rt/os/ThreadList.h</code>, <code>ThisProcess.h</code>, <code>ThisMachine.h</code> · <a href="index.html">Tüm bileşenler</a></footer>
 </body>
 </html>

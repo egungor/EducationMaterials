@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="doc-version" content="1.0" data-date="2026-12-29">
+<meta name="doc-version" content="1.2" data-date="2027-01-01">
 <title>RtFramework · ReplyTo</title>
 <link rel="alternate" hreflang="en" href="en/ReplyTo.html">
 <link rel="stylesheet" href="Assets/RtDoc.css">
@@ -45,6 +45,7 @@ main :not(pre) > code { overflow-wrap: anywhere; white-space: normal }
     <div class="stat"><b data-count="1">0</b><span>sonuç: reply ya da timeout</span></div><div class="stat"><b data-count="0">0</b><span>bekleyen handler</span></div><div class="stat"><b data-count="3">0</b><span>word: adresin boyu</span></div><div class="stat"><b data-count="0">0</b><span>heap: run phase</span></div>
   </div>
   <div class="note"><b>ℹ</b><span><b>Repodaki durum.</b> Kod: <code>Src/RtCore/include/rt/core/ReplyTo.hpp</code>, <code>ReplyWaiter.hpp</code> ve <code>ActiveObject.hpp</code> (<code>MakeReplyTo</code>); testler: <code>Src/RtCore/tests/ReplyTest.cpp</code>. Önce <a href="ActiveObject.html">ActiveObject</a> sayfasını oku: bu sayfa onun üstüne kurulur.</span></div>
+  <div class="tip"><b>→</b><span><b>Hangi yolu seçeceğinden emin değil misin?</b> <a href="MessagingGuide.html">Mesajlaşma rehberi</a> birkaç soruda doğru olanı buldurur.</span></div>
 </section>
 
 <section id="why">
@@ -198,7 +199,8 @@ else if (reply.IsOk()) { Use(reply.GetValue().Rpm); }</pre></div>
     <thead><tr><th>Olay</th><th>Soranın thread'i ne yapar</th></tr></thead>
     <tbody>
       <tr><td>Reply geldi, request bekliyor</td><td>Kaydı siler, <code>OnMessage(const T&amp;)</code> çalışır</td></tr>
-      <tr><td>Deadline geçti, request bekliyor</td><td>Kaydı siler, <code>OnMessage(const ReplyTimeout&lt;T&gt;&amp;)</code> çalışır</td></tr>
+      <tr><td>Deadline geçti ama zamanında gönderilmiş reply mailbox'ta bekliyor</td><td>Timeout çalışmaz; sırası gelince <code>OnMessage(const T&amp;)</code> çalışır</td></tr>
+      <tr><td>Deadline geçti, zamanında gönderilmiş reply yok</td><td>Kaydı siler, <code>OnMessage(const ReplyTimeout&lt;T&gt;&amp;)</code> çalışır</td></tr>
       <tr><td>Reply geldi, kayıt yok (timeout olmuş ya da iptal edilmiş)</td><td>Reply'ın block'u pool'a döner, <code>LateReplyCount</code> artar; handler çağrılmaz</td></tr>
       <tr><td>Aynı request'e ikinci reply</td><td>Yukarıdaki gibi: atılır ve sayılır</td></tr>
       </tbody></table></div>
@@ -242,6 +244,7 @@ else if (reply.IsOk()) { Use(reply.GetValue().Rpm); }</pre></div>
   <div class="grid g2">
     <div class="card dec"><span class="plus">+</span><h3>Neden reply bir message, bir return değeri değil?</h3><div class="why"><p>Return değeri beklemek demektir. Reply'ın message olması, soranın state'ine yine yalnızca kendi thread'inin dokunması demektir: lock yok, callback başka thread'de çalışmıyor.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden timeout soranın işi?</h3><div class="why"><p>Ne kadar bekleyebileceğini bilen odur. Cevap veren için "kaç request birikebilir", "ne zaman vazgeçilir" gibi ayarlar gerekmez; geç kalan cevabı framework atar.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Soran meşgulse ne olur?</h3><div class="why"><p>Reply'ın ne zaman <b>gönderildiğine</b> bakılır, ne zaman okunduğuna değil. Soranın handler'ı timeout'tan uzun sürdüyse, bu sırada zamanında gelmiş reply yine işlenir; yavaş olan soran iken cevap veren suçlanmaz. Deadline'dan sonra gönderilen ise o sırada mailbox'ta olsa bile geçtir. Bu yüzden bir reply deadline'dan sonra da işlenebilir: belli bir anda mutlaka bir şey yapılacaksa timer kullan.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden geç reply atılıyor?</h3><div class="why"><p>Timeout'u işleyip göstergeyi "---" yapan bir component'e sonradan eski cevabı vermek, her handler'a "bu request hâlâ geçerli mi" kontrolü yazdırırdı. Bir request tek sonuçla biter.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden adresin içi kapalı?</h3><div class="why"><p><code>ReplyTo</code> düz, kopyalanabilir küçük bir değerdir ve içini kullanıcı görmez. Böylece ileride başka bir process'teki soranı da gösterebilir; request message'ı değişmez.</p></div></div>
     <div class="card dec"><span class="plus">+</span><h3>Neden <code>ReplyWaiter</code> ayrı bir tip?</h3><div class="why"><p>Beklemek yalnızca Active Object olmayan thread'lerde kabul edilebilir. Ayrı tip, beklemenin nerede yapıldığını kodda görünür kılar.</p></div></div>

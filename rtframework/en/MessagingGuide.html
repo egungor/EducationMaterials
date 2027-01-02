@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.2" data-date="2027-01-01">
+<title>RtFramework · Messaging guide</title>
+<link rel="alternate" hreflang="tr" href="../MessagingGuide.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere }
+.tbl td:first-child { white-space: nowrap }
+.crumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; min-height: 30px }
+.crumb { appearance: none; border: 1px solid var(--dom-line); background: var(--dom-bg); color: var(--dom-ink); border-radius: 999px; font: 600 12.5px var(--sans); padding: 5px 12px; cursor: pointer; text-align: left }
+.ask { font-size: 21px; font-weight: 700; color: var(--strong); margin: 0 0 12px }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px }
+.choice { appearance: none; text-align: left; border: 1px solid var(--line); background: var(--inset); color: var(--ink); border-radius: 12px; padding: 14px 16px; cursor: pointer; font: 15px/1.45 var(--sans); transition: .15s }
+.choice:hover, .choice:focus-visible { border-color: var(--ok); background: var(--ok-bg) }
+.choice b { display: block; color: var(--strong) } .choice span { color: var(--muted); font-size: 13.5px }
+.answer { border-left: 4px solid var(--ok); padding-left: 16px }
+.answer .name { font: 700 24px/1.25 var(--mono); color: var(--ok); overflow-wrap: anywhere; margin-bottom: 6px }
+.answer pre { margin: 12px 0 }
+.boxes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px }
+@media (max-width: 700px) { .boxes { grid-template-columns: minmax(0, 1fr) } }
+.bx { border: 1px solid var(--line); border-radius: 12px; background: var(--inset); padding: 14px }
+.slots { display: flex; gap: 8px; margin: 10px 0 }
+.slot { flex: 1; height: 46px; border-radius: 9px; border: 1px dashed var(--line); display: grid; place-items: center; font: 700 17px var(--mono); color: var(--dim) }
+.slot.full { border: 1px solid var(--ok-line); background: var(--ok-bg); color: var(--ok-ink) }
+.say { font: 13px/1.5 var(--mono); color: var(--muted); min-height: 42px }
+.map { overflow-x: auto } .map svg { width: 100%; min-width: 680px; display: block }
+.map text { font-family: var(--mono); font-size: 12px; fill: var(--ink) } .map .mu { fill: var(--muted); font-size: 11px }
+.map .nd { fill: var(--inset); stroke: var(--line); stroke-width: 1.5 } .map .nd.th { stroke-dasharray: 5 4 }
+.map .pa { fill: none; stroke: var(--line); stroke-width: 2 } .map .pa.on { stroke: var(--ok); stroke-width: 3.5 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>messaging<small>guide</small></a>
+  <a href="#choose">Choose</a><a href="#compare">Compare</a><a href="#full">When full</a><a href="#cost">Cost</a><a href="#system">A system</a><a href="#mistakes">Mistakes</a><a href="#outside">Other processes</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · GUIDE · RTBASE, RTOS, RTCORE</div>
+  <h1>Which way<br><span class="grad">for a message?</span></h1>
+  <p class="lead">The threads and components of a program have several ways to hand data to each other: <code>Post()</code>, <code>Topic</code>, <code>MessageQueue</code>, <code>LatestValue</code>, <code>SpscQueue</code> and others. All of them are right, but each is for another job. This guide finds the right one with a few questions.</p>
+  <div class="grid g3">
+    <div class="card"><h3>Each one counts</h3><p class="sub" style="margin:0">A command, a fault, a change of mode. None may be skipped: it goes into a <b>queue</b> and is handled in order.</p></div>
+    <div class="card"><h3>Only the newest</h3><p class="sub" style="margin:0">A measurement, a position, a state. The old one is of no use any more: it is <b>overwritten</b>.</p></div>
+    <div class="card"><h3>An answer</h3><p class="sub" style="margin:0">A question is asked and an answer expected. It may not come: every question has a <b>timeout</b>.</p></div>
+  </div>
+</section>
+
+<section id="choose">
+  <div class="eyebrow">01 · CHOOSE</div>
+  <h2>The right way in a few questions</h2>
+  <p class="sub">Click your answer. The labels above are the answers you gave; click one to go back to that question.</p>
+  <div class="card">
+    <div class="crumbs" id="crumbs"></div>
+    <div id="stage" aria-live="polite"></div>
+  </div>
+</section>
+
+<section id="compare">
+  <div class="eyebrow">02 · COMPARE</div>
+  <h2>All side by side</h2>
+  <p class="sub">Start from the receiver most of the time: if it is a component, the first three rows; if it is a plain thread with a loop of its own, the later ones.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Way</th><th>Senders → receivers</th><th>Wakes the receiver</th><th>When full</th><th>From an interrupt</th></tr></thead>
+    <tbody>
+      <tr><td><a href="ActiveObject.html"><code>Post()</code> / <code>PostUrgent()</code></a></td><td>many → 1 component</td><td class="yes">✓</td><td>refuses: <code>Busy</code></td><td class="no">✗</td></tr>
+      <tr><td><a href="Topic.html"><code>Topic&lt;T, N&gt;</code></a></td><td>many → several subscribers</td><td class="yes">✓</td><td>only the full subscriber misses it; <code>Busy</code></td><td class="no">✗</td></tr>
+      <tr><td><a href="ReplyTo.html"><code>ReplyTo&lt;T&gt;</code></a></td><td>asker ⇄ answerer</td><td class="yes">✓</td><td>the asker gets its timeout</td><td class="no">✗</td></tr>
+      <tr><td><a href="MessageQueue.html"><code>MessageQueue&lt;T, N&gt;</code></a></td><td>many → many threads</td><td class="yes">✓</td><td><code>TrySend()</code> refuses, <code>Send()</code> waits</td><td class="no">✗</td></tr>
+      <tr><td><a href="SpscQueue.html"><code>SpscQueue&lt;T, N&gt;</code></a></td><td>1 → 1</td><td class="no">✗</td><td>refuses and counts</td><td class="yes">✓</td></tr>
+      <tr><td><a href="MpscQueue.html"><code>MpscQueue&lt;T, N&gt;</code></a></td><td>many → 1</td><td class="no">✗</td><td>refuses and counts</td><td class="mid">~</td></tr>
+      <tr><td><a href="ByteRing.html"><code>ByteRing&lt;N&gt;</code></a></td><td>1 → 1, a stream of bytes</td><td class="no">✗</td><td>takes what fits</td><td class="yes">✓</td></tr>
+      <tr><td><a href="LatestValue.html"><code>LatestValue&lt;T&gt;</code></a></td><td>1 → as many as you like</td><td class="no">✗</td><td>never full: it overwrites</td><td class="yes">✓</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>~</b> <code>MpscQueue</code> takes no lock, but it is meant for many threads to one thread. If an interrupt is the only one to write, <code>SpscQueue</code> does less work.</span></div>
+  <div class="tip"><b>✓</b><span><b>With the ways that do not wake</b>, the receiver looks in its own period. If you want both a wake-up and a lock-free queue, put a <a href="Semaphore.html"><code>Semaphore</code></a> beside it; from an interrupt it is given with <code>GiveFromInterrupt()</code>.</span></div>
+</section>
+
+<section id="full">
+  <div class="eyebrow">03 · WHEN FULL</div>
+  <h2>What happens when the receiver is slow?</h2>
+  <p class="sub">This is the most important question of the choice. We write the same values into both ways. Write a few times, then read: which one keeps the old, which one the new?</p>
+  <div class="card">
+    <div class="controls"><button class="btn pri" id="fWrite">Write a value</button><button class="btn" id="fBurst">6 values at once</button><button class="btn" id="fRead">Let the receiver read</button><button class="btn" id="fReset">Reset</button></div>
+    <div class="boxes">
+      <div class="bx"><b><code>MessageQueue&lt;int, 4&gt;</code></b><div class="slots" id="fQ"></div><div class="say" id="fQs"></div></div>
+      <div class="bx"><b><code>LatestValue&lt;int&gt;</code></b><div class="slots" id="fL"></div><div class="say" id="fLs"></div></div>
+    </div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Queue: choose the capacity for the longest pause</h3><p class="sub" style="margin:0">A full queue keeps the old ones and refuses the new one. Capacity = the messages that can come while the receiver does not look for its longest time, plus a margin. If one is lost, the sender learns it at once (<code>Busy</code> or <code>false</code>) and the queue counts it.</p></div>
+    <div class="card"><h3>Watch for losses</h3><p class="sub" style="margin:0"><a href="ResourceMonitor.html"><code>ResourceMonitor</code></a> watches the mailboxes of the components, the pool and the queues you give it with <code>WatchQueue()</code>; it warns when a message was refused.</p></div>
+  </div>
+</section>
+
+<section id="cost">
+  <div class="eyebrow">04 · COST</div>
+  <h2>Waking up is the real cost</h2>
+  <p class="sub">Copying a message is cheap; waking a thread that sleeps is expensive. That is why all the ways that wake the receiver are close to each other.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Way</th><th>For the sender</th><th>Until the receiver has it</th></tr></thead>
+    <tbody>
+      <tr><td><code>Post()</code></td><td>~8 µs</td><td>~12 µs</td></tr>
+      <tr><td><code>MessageQueue::Send()</code></td><td>~8 µs</td><td>~12 µs</td></tr>
+      <tr><td><code>Topic::Publish()</code>, 4 subscribers</td><td>~35 µs</td><td>not measured</td></tr>
+      <tr><td><code>SpscQueue</code>, <code>LatestValue</code> (64 bytes)</td><td>&lt; 0.02 µs</td><td>when the receiver looks</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>Medians, measured on a cloud machine with 4 cores, on Linux, with g++ Release and without real-time priority. The numbers on your target will differ; only the relation between them counts.</span></div>
+  <div class="tip"><b>✓</b><span>Do not think about this difference for a few hundred messages a second; take the way that is easiest to understand. If thousands of values flow and the receiver has a period of its own anyway, take a way that does not wake it.</span></div>
+</section>
+
+<section id="system">
+  <div class="eyebrow">05 · A SYSTEM</div>
+  <h2>All of them together</h2>
+  <p class="sub">A small motor control. Choose a way: see where it goes and why it was chosen. The working code of the same system is at the end of the page.</p>
+  <div class="card">
+    <div class="controls" id="mBtns"></div>
+    <div class="map"><svg viewBox="0 0 760 330" role="img" aria-label="The threads of the motor control and the ways between them">
+      <defs><marker id="mAr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+      <rect class="nd th" x="20" y="30" width="150" height="110" rx="12"/><text x="95" y="80" text-anchor="middle">main</text><text class="mu" x="95" y="98" text-anchor="middle">plain thread</text>
+      <rect class="nd" x="320" y="30" width="150" height="110" rx="12"/><text x="395" y="80" text-anchor="middle">Motor</text><text class="mu" x="395" y="98" text-anchor="middle">component</text>
+      <rect class="nd" x="600" y="30" width="140" height="110" rx="12"/><text x="670" y="80" text-anchor="middle">Display</text><text class="mu" x="670" y="98" text-anchor="middle">component</text>
+      <rect class="nd th" x="320" y="225" width="150" height="80" rx="12"/><text x="395" y="262" text-anchor="middle">ControlLoop</text><text class="mu" x="395" y="280" text-anchor="middle">plain thread</text>
+      <rect class="nd th" x="600" y="225" width="140" height="80" rx="12"/><text x="670" y="262" text-anchor="middle">Sensor</text><text class="mu" x="670" y="280" text-anchor="middle">interrupt</text>
+      <path class="pa" data-w="post" d="M170 52H318" marker-end="url(#mAr)"/><text class="mu" x="244" y="45" text-anchor="middle">Post</text>
+      <path class="pa" data-w="urgent" d="M170 84H318" marker-end="url(#mAr)"/><text class="mu" x="244" y="77" text-anchor="middle">PostUrgent</text>
+      <path class="pa" data-w="reply" d="M170 116H318M318 128H172" marker-end="url(#mAr)"/><text class="mu" x="244" y="109" text-anchor="middle">ReplyWaiter</text>
+      <path class="pa" data-w="topic" d="M470 85H598" marker-end="url(#mAr)"/><path class="pa" data-w="topic" d="M395 140V223" marker-end="url(#mAr)"/><text class="mu" x="534" y="77" text-anchor="middle">Topic</text><text class="mu" x="403" y="186">Topic → MessageQueue</text>
+      <path class="pa" data-w="spsc" d="M600 265H472" marker-end="url(#mAr)"/><text class="mu" x="536" y="257" text-anchor="middle">SpscQueue</text>
+      <path class="pa" data-w="latest" d="M320 265H95V142" marker-end="url(#mAr)"/><text class="mu" x="207" y="257" text-anchor="middle">LatestValue</text>
+    </svg></div>
+    <div class="say" id="mSay" aria-live="polite"></div>
+  </div>
+</section>
+
+<section id="mistakes">
+  <div class="eyebrow">06 · MISTAKES</div>
+  <h2>Common wrong choices</h2>
+  <div class="grid g2">
+    <div class="bad"><div class="codehead"><span>✗ a command through LatestValue</span><span>gets lost</span></div>
+<pre class="hl">command.Write(Command::OpenValve);
+command.Write(Command::TurnPumpOn);   // if the receiver did not look, the valve never opens</pre></div>
+    <div class="good"><div class="codehead"><span>✓ a queue when each one counts</span><span>in order</span></div>
+<pre class="hl">RT_TRY(valve.Open());                // Post(): both go into the mailbox
+RT_TRY(pump.TurnOn());</pre></div>
+    <div class="bad"><div class="codehead"><span>✗ waiting inside a handler</span><span>the component freezes</span></div>
+<pre class="hl">void OnMessage(const RefreshCommand&amp; message) override
+{
+    static_cast&lt;void&gt;(motor.AskStatus(waiter.MakeReplyTo()));
+    auto answer = waiter.WaitFor(1_s);   // no message is handled in this time
+}</pre></div>
+    <div class="good"><div class="codehead"><span>✓ the answer is a message too</span><span>nobody waits</span></div>
+<pre class="hl">void OnMessage(const RefreshCommand&amp; message) override
+{
+    static_cast&lt;void&gt;(motor.AskStatus(MakeReplyTo&lt;StatusReply&gt;(200_ms)));
+}   // later OnMessage(const StatusReply&amp;) or ReplyTimeout comes</pre></div>
+  </div>
+  <div class="steps" style="margin-top:20px">
+    <div class="step"><div><h3>Do not call <code>Post()</code> from an interrupt</h3><p class="sub" style="margin:0"><code>Post()</code>, <code>Publish()</code> and <code>MessageQueue</code> take a short lock. If the interrupt stopped the thread that holds it, it waits for ever. An interrupt writes into an <code>SpscQueue</code> and, if needed, wakes the thread with <code>GiveFromInterrupt()</code>.</p></div></div>
+    <div class="step"><div><h3>Do not make everything urgent</h3><p class="sub" style="margin:0"><code>PostUrgent()</code> and <code>SubscribeUrgent()</code> go ahead of the timers and of all normal messages. If everything is urgent, nothing is. An urgent message does not remove those that wait either: after an emergency stop the handler must refuse the older commands.</p></div></div>
+    <div class="step"><div><h3>Look at the returned <code>Status</code></h3><p class="sub" style="margin:0"><code>Busy</code> says that the message did not go. For a command this is an error and is reported upwards. For a measurement that comes a hundred times a second it may be ignored on purpose: <code>static_cast&lt;void&gt;(...)</code> says so in the code.</p></div></div>
+    <div class="step"><div><h3>Keep to the number of writers and readers</h3><p class="sub" style="margin:0"><code>SpscQueue</code>, <code>ByteRing</code> and <code>LatestValue</code> are for one writer; the first two have one reader as well. A second writer corrupts the data, and neither the compiler nor the program notices it.</p></div></div>
+    <div class="step"><div><h3>Put no pointer into a message</h3><p class="sub" style="margin:0">The receiver reads the message later; what a pointer or a view refers to may have changed by then. Copy the value; if it is large, put an <a href="Shared.html"><code>rt::Shared&lt;T&gt;</code></a> into it.</p></div></div>
+  </div>
+</section>
+
+<section id="outside">
+  <div class="eyebrow">07 · OUTSIDE THE PROGRAM</div>
+  <h2>If the receiver is in another process or machine</h2>
+  <p class="sub">The ways above are for one process. On the way out the code of the components does not change: a sender and a receiver go in between.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Need</th><th>Way</th></tr></thead>
+    <tbody>
+      <tr><td>Another process, same machine</td><td><a href="IpcReceiver.html"><code>IpcSender</code>, <code>IpcReceiver</code></a>: the sender subscribes to a <code>Topic</code></td></tr>
+      <tr><td>Another machine, UDP</td><td><a href="NetSender.html"><code>NetSender</code>, <code>NetReceiver</code></a></td></tr>
+      <tr><td>A connection that has to stay up, TCP</td><td><a href="TcpClient.html"><code>TcpClient</code>, <code>TcpServer</code></a></td></tr>
+      <tr><td>Large data between processes</td><td><a href="IpcPool.html"><code>IpcPool</code></a>: only its handle travels</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="example">
+  <div class="eyebrow">08 · EXAMPLE</div>
+  <h2>Six ways in one program</h2>
+  <p class="sub">The whole motor control from above. The motor and the display are components; the control loop and <code>main</code> are plain threads. Here <code>main</code>, not a clock, gives the period of the control loop, and calls from <code>main</code> stand in for the sensor interrupt. So the output is the same at every run.</p>
+  <div class="codehead"><span>MessagingGuideExample.cpp</span><span>the whole program: it compiles and runs</span></div>
+<pre class="hl">// Six ways in one program: a command to the motor (Post), an emergency stop (PostUrgent), a question (ReplyWaiter), a
+// change of speed (Topic), samples from a sensor interrupt (SpscQueue) and the state of the control loop (LatestValue).
+#include &lt;rt/container/LatestValue.hpp&gt;
+#include &lt;rt/container/SpscQueue.hpp&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/ReplyTo.hpp&gt;
+#include &lt;rt/core/ReplyWaiter.hpp&gt;
+#include &lt;rt/core/Topic.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/os/MessageQueue.hpp&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/Thread.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;atomic&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+struct TargetChanged // an event: the target speed of the motor changed
+{
+    int Rpm{0};
+};
+struct SetTargetCommand
+{
+    int Rpm{0};
+};
+struct EmergencyStopCommand
+{
+};
+struct StatusReply
+{
+    int Rpm{0};
+    bool IsStopped{false};
+};
+struct StatusRequest
+{
+    rt::core::ReplyTo&lt;StatusReply&gt; ReplyTo;
+};
+
+// A component: it takes only messages from outside, and publishes the change without knowing who listens.
+class Motor final
+    : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SetTargetCommand, EmergencyStopCommand, StatusRequest&gt;&gt;
+{
+public:
+    rt::Status SetTarget(int rpm) { return Post(SetTargetCommand{.Rpm = rpm}); }
+    rt::Status EmergencyStop() { return PostUrgent(EmergencyStopCommand{}); } // goes ahead of those in line
+    rt::Status AskStatus(rt::core::ReplyTo&lt;StatusReply&gt; replyTo) { return Post(StatusRequest{.ReplyTo = replyTo}); }
+
+    rt::core::Topic&lt;TargetChanged, 4&gt; TargetChangedTopic;
+
+private:
+    virtual void OnMessage(const SetTargetCommand&amp; message) override
+    {
+        // An urgent message goes ahead but does not remove those that wait: older commands must not start a stopped motor.
+        if (!isStopped)
+        {
+            ChangeTarget(message.Rpm);
+        }
+    }
+
+    virtual void OnMessage(const EmergencyStopCommand&amp; message) override
+    {
+        static_cast&lt;void&gt;(message);
+        isStopped = true;
+        ChangeTarget(0);
+    }
+
+    virtual void OnMessage(const StatusRequest&amp; message) override
+    {
+        static_cast&lt;void&gt;(message.ReplyTo.Send(StatusReply{.Rpm = target, .IsStopped = isStopped}));
+    }
+
+    void ChangeTarget(int rpm)
+    {
+        target = rpm;
+        // If a subscriber misses it, the topic counts; the motor goes on.
+        static_cast&lt;void&gt;(TargetChangedTopic.Publish(TargetChanged{.Rpm = rpm}));
+    }
+
+    int target{0};
+    bool isStopped{false};
+};
+
+// A component: it gets the change as a message on its own thread.
+class Display final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;TargetChanged&gt;&gt;
+{
+public:
+    Display() { static_cast&lt;void&gt;(shown.StartUp(0, 16)); }
+    bool WaitUntilShown() { return shown.TryTakeFor(5_s); } // only for the example: main waits
+
+private:
+    virtual void OnMessage(const TargetChanged&amp; message) override
+    {
+        std::printf("[display] target: %d rpm\n", message.Rpm);
+        shown.Give();
+    }
+
+    rt::os::Semaphore shown;
+};
+
+struct LoopState // the last state of the control loop: only the newest counts
+{
+    int Target{0};
+    int Measured{0};
+    int SampleCount{0};
+};
+
+// No component: a plain thread with a period of its own. It looks into its boxes at the start, and waits at none.
+class ControlLoop
+{
+public:
+    rt::Status StartUp(rt::core::Topic&lt;TargetChanged, 4&gt;&amp; targetChanges)
+    {
+        RT_TRY(targets.StartUp());
+        RT_TRY(period.StartUp(0, 1));
+        RT_TRY(stepDone.StartUp(0, 1));
+        targetChanges.Subscribe(targets);
+        const rt::os::ThreadSettings settings{.Name = "control", .Priority = rt::os::ThreadPriority::Normal()};
+        return thread.StartUp(settings, &amp;ControlLoop::RunEntry, this);
+    }
+
+    // Where the sensor interrupt writes. A full queue drops the sample and counts it; the writer never waits.
+    void OnSensorInterrupt(int rpm) { static_cast&lt;void&gt;(samples.TryPush(rpm)); }
+
+    // Only for the example: main gives the period, not a clock, so the output is the same at every run.
+    bool RunOnePeriod()
+    {
+        period.Give();
+        return stepDone.TryTakeFor(5_s);
+    }
+
+    void ShutDown()
+    {
+        isRunning.store(false);
+        period.Give();
+        thread.Join();
+    }
+
+    rt::LatestValue&lt;LoopState&gt; State; // this loop is the one writer; anybody may read
+
+private:
+    static void RunEntry(void* context) { static_cast&lt;ControlLoop*&gt;(context)-&gt;Run(); }
+
+    void Run()
+    {
+        while (true) // ends: ShutDown() makes isRunning false
+        {
+            period.Take();
+            if (!isRunning.load())
+            {
+                return;
+            }
+            Step();
+            stepDone.Give();
+        }
+    }
+
+    void Step()
+    {
+        TargetChanged change;
+        while (targets.TryReceive(change)) // ends: when the queue is empty; the last one counts
+        {
+            state.Target = change.Rpm;
+        }
+        int sample{0};
+        while (samples.TryPop(sample)) // ends: the interrupt is not faster than the loop
+        {
+            state.Measured = sample;
+            ++state.SampleCount;
+        }
+        State.Write(state);
+    }
+
+    rt::os::MessageQueue&lt;TargetChanged, 8&gt; targets; // the Topic copies into this
+    rt::SpscQueue&lt;int, 16&gt; samples;                 // one writer (the interrupt), one reader (the loop)
+    LoopState state;
+    rt::os::Semaphore period;
+    rt::os::Semaphore stepDone;
+    std::atomic&lt;bool&gt; isRunning{true};
+    rt::os::Thread thread;
+};
+
+rt::core::ActiveObjectSettings MakeSettings(rt::StringView name)
+{
+    return rt::core::ActiveObjectSettings{.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+                                          .MailboxCapacity = 8,
+                                          .UrgentMailboxCapacity = 2,
+                                          .TimerCapacity = 0,
+                                          .PendingRequestCapacity = 0};
+}
+
+void PrintState(const LoopState&amp; state)
+{
+    std::printf("[main] last state of the loop: target %d, measured %d, samples so far %d\n", state.Target, state.Measured,
+                state.SampleCount);
+}
+
+rt::core::MessagePool pool;
+Motor motor;
+Display display;
+ControlLoop controlLoop;
+rt::core::ReplyWaiter&lt;StatusReply&gt; waiter; // main is no component: it asks and waits
+
+// The answer comes within 5 seconds, or Timeout is returned.
+bool AskMotor()
+{
+    if (!motor.AskStatus(waiter.MakeReplyTo()).IsOk())
+    {
+        return false;
+    }
+    const rt::Result&lt;StatusReply&gt; answer{waiter.WaitFor(5_s)};
+    if (!answer.IsOk())
+    {
+        return false;
+    }
+    std::printf("[main] answer of the motor: %d rpm, %s\n", answer.GetValue().Rpm,
+                answer.GetValue().IsStopped ? "stopped" : "running");
+    return true;
+}
+
+int main()
+{
+    // Startup phase: here it is settled who listens to whom; it does not change later.
+    if (!pool.StartUp({16, 0, 0, 0}).IsOk() || !motor.StartUp(MakeSettings("motor"), pool).IsOk() ||
+        !display.StartUp(MakeSettings("display"), pool).IsOk() || !waiter.StartUp().IsOk())
+    {
+        return 1;
+    }
+    motor.TargetChangedTopic.StartUp(pool);
+    if (!controlLoop.StartUp(motor.TargetChangedTopic).IsOk()) // the loop first: when the display prints, its queue has it too
+    {
+        return 1;
+    }
+    motor.TargetChangedTopic.Subscribe(display);
+
+    if (!display.Start().IsOk() || !motor.Start().IsOk())
+    {
+        return 1;
+    }
+
+    // 1) Two commands: the motor handles both in order, the display and the loop hear of it from the topic.
+    if (!motor.SetTarget(800).IsOk() || !motor.SetTarget(1500).IsOk() || !display.WaitUntilShown() ||
+        !display.WaitUntilShown())
+    {
+        return 1;
+    }
+
+    // 2) Three interrupts come between the periods; the loop takes all of them at the start of its period.
+    controlLoop.OnSensorInterrupt(400);
+    controlLoop.OnSensorInterrupt(900);
+    controlLoop.OnSensorInterrupt(1300);
+    if (!controlLoop.RunOnePeriod())
+    {
+        return 1;
+    }
+    PrintState(controlLoop.State.Read()); // without stopping the loop or holding it up
+
+    // 3) A question to the motor: this is how a thread that is no component asks.
+    if (!AskMotor())
+    {
+        return 1;
+    }
+
+    // 4) The emergency stop. A command that comes after it does not change the target any more.
+    if (!motor.EmergencyStop().IsOk() || !display.WaitUntilShown() || !motor.SetTarget(1000).IsOk() || !AskMotor() ||
+        !controlLoop.RunOnePeriod())
+    {
+        return 1;
+    }
+    PrintState(controlLoop.State.Read());
+
+    motor.RequestStop();
+    motor.Join();
+    display.RequestStop();
+    display.Join();
+    controlLoop.ShutDown();
+    std::printf("[main] missed: topic %u, blocks still out of the pool: %zu\n",
+                static_cast&lt;unsigned&gt;(motor.TargetChangedTopic.GetMissedCount()), pool.GetUsedCount(0));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>Output</span><span>exit code 0</span></div>
+<pre>[display] target: 800 rpm
+[display] target: 1500 rpm
+[main] last state of the loop: target 1500, measured 1300, samples so far 3
+[main] answer of the motor: 1500 rpm, running
+[display] target: 0 rpm
+[main] answer of the motor: 0 rpm, stopped
+[main] last state of the loop: target 0, measured 1300, samples so far 3
+[main] missed: topic 0, blocks still out of the pool: 0</pre>
+  <div class="tip" style="margin-top:16px"><b>✓</b><span><b>What to notice.</b> The display showed every target: events are not skipped. The control loop looked into its queue later and used only the last target. The <code>SetTarget(1000)</code> sent after the emergency stop went into the mailbox, but the motor did not carry it out. Nobody touched a shared variable, and not one mutex was written in the program.</span></div>
+</section>
+</main>
+
+<footer>RtFramework · Messaging guide · code: <code>Src/RtCore/examples/MessagingGuideExample.cpp</code> · <a href="index.html">All components</a></footer>
+
+<script>
+"use strict";
+// The chooser: each question has choices; a choice leads to the next question (q) or to an answer (a).
+const QUESTIONS = {
+  start: { ask: "What will you send?", choices: [
+    { text: "An event or a command", hint: "each one counts, none may be skipped", q: "receiver" },
+    { text: "A measurement or a state", hint: "only the newest is of use", q: "writers" },
+    { text: "A stream of bytes", hint: "a serial port, pieces of a file", a: "bytes" },
+    { text: "Large data", hint: "an image, a scan: a copy is expensive", a: "shared" }] },
+  receiver: { ask: "Who receives it?", choices: [
+    { text: "One component", hint: "I want it to do something", q: "component" },
+    { text: "Several receivers", hint: "or I do not want to know who listens", q: "subscriber" },
+    { text: "A plain thread", hint: "it has a loop of its own, it is no component", q: "plain" },
+    { text: "Myself, after some time", hint: "periodic work, delayed work, a watchdog", a: "timer" }] },
+  component: { ask: "What does the sender expect?", choices: [
+    { text: "Nothing", hint: "send and go on", a: "post" },
+    { text: "Nothing, but it must be handled at once", hint: "an emergency stop, a fault", a: "urgent" },
+    { text: "An answer; the asker is a component", hint: "a handler cannot wait", a: "reply" },
+    { text: "An answer; the asker is a plain thread", hint: "it can wait", a: "waiter" }] },
+  subscriber: { ask: "How will this receiver listen?", choices: [
+    { text: "A component, in its turn", hint: "most cases", a: "subscribe" },
+    { text: "A component, before everything else", hint: "a change of mode, a fault", a: "subscribeUrgent" },
+    { text: "A plain thread", hint: "such as a control loop", a: "subscribeQueue" }] },
+  plain: { ask: "How will the thread take the message?", choices: [
+    { text: "It is woken when a message comes", hint: "it sleeps until then", a: "queue" },
+    { text: "It looks in its own period; one sender", hint: "the sender may be an interrupt", a: "spsc" },
+    { text: "It looks in its own period; many senders", hint: "from any thread", a: "mpsc" }] },
+  writers: { ask: "Who writes the value?", choices: [
+    { text: "One thread or interrupt", hint: "the readers look at their own pace", a: "latest" },
+    { text: "One thread, but the reader must be woken", hint: "it must hear of a change", q: "subscriber" },
+    { text: "Several threads", hint: "all of them change the same value", a: "owner" }] }
+};
+const ANSWERS = {
+  post: { name: "Post()", page: "ActiveObject", why: "The public function of the component puts the message into the mailbox and returns at once. The work is done on the component's own thread; you need no lock.",
+    code: "rt::Status SetTarget(int rpm) { return Post(SetTargetCommand{.Rpm = rpm}); }\n\nRT_TRY(motor.SetTarget(1500));", full: "Returns Busy; the message does not go." },
+  urgent: { name: "PostUrgent()", page: "ActiveObject", why: "It goes into a small queue of its own and is handled before the timers and the normal messages. Use it rarely. It does not remove older commands that wait: the handler must refuse them.",
+    code: "rt::Status EmergencyStop() { return PostUrgent(EmergencyStopCommand{}); }\n\n.UrgentMailboxCapacity = 2,      // make room in the settings", full: "Returns Busy; it does not go to the normal queue." },
+  reply: { name: "MakeReplyTo<T>()", page: "ReplyTo", why: "You put a reply address into the question, and the handler ends. Later the answer or the timeout comes as a message: only one of the two.",
+    code: "static_cast<void>(motor.AskStatus(MakeReplyTo<StatusReply>(200_ms)));\n\nvoid OnMessage(const StatusReply& message) override;\nvoid OnMessage(const rt::core::ReplyTimeout<StatusReply>& message) override;", full: "If the question or the answer cannot go, the timeout comes." },
+  waiter: { name: "ReplyWaiter<T>", page: "ReplyTo", why: "main or a plain thread asks and waits. Never in the handler of a component: the component would freeze for that time.",
+    code: "rt::core::ReplyWaiter<StatusReply> waiter;      // StartUp() in the startup phase\n\nRT_TRY(motor.AskStatus(waiter.MakeReplyTo()));\nRT_TRY_ASSIGN(const StatusReply status, waiter.WaitFor(1_s));", full: "WaitFor() returns Timeout." },
+  subscribe: { name: "Topic + Subscribe()", page: "Topic", why: "The publisher does not know who listens. The message is built once, and all components read the same block on their own threads.",
+    code: "motor.TargetChangedTopic.Subscribe(display);     // in the startup phase\n\nstatic_cast<void>(TargetChangedTopic.Publish(TargetChanged{.Rpm = rpm}));", full: "Only the full subscriber misses it; Publish() returns Busy." },
+  subscribeUrgent: { name: "Topic + SubscribeUrgent()", page: "Topic", why: "The same topic, but this component gets the message through its urgent queue. The listener chooses the level, the code of the publisher stays the same. Do not use it for data that is published often.",
+    code: "controller.Modes.SubscribeUrgent(motor);         // at once\ncontroller.Modes.Subscribe(display);             // in its turn", full: "Missed if the urgent queue is full; it does not go to the normal one." },
+  subscribeQueue: { name: "Topic + MessageQueue<T, N>", page: "Topic", why: "The topic copies every message into the queue of the thread. The loop empties the queue in its period; if it needs only the last one, it uses that.",
+    code: "rt::os::MessageQueue<TargetChanged, 8> targets;\nRT_TRY(targets.StartUp());\nmotor.TargetChangedTopic.Subscribe(targets);\n\nTargetChanged change;\nwhile (targets.TryReceive(change)) { target = change.Rpm; }", full: "The old ones stay, the new one is missed and counted." },
+  queue: { name: "MessageQueue<T, N>", page: "MessageQueue", why: "The thread sleeps until a message comes. Any number of senders and receivers; you limit the time it waits.",
+    code: "if (!jobs.TrySend(job)) { ... }                  // any thread; does not wait\n\nJob job;\nif (jobs.TryReceiveFor(job, 100_ms)) { Run(job); }", full: "TrySend() returns false; Send() waits for room." },
+  spsc: { name: "SpscQueue<T, N>", page: "SpscQueue", why: "No lock, no heap, no waiting. This is the way from an interrupt to a thread. There must be exactly one writer and one reader.",
+    code: "rt::SpscQueue<int, 64> samples;\n\nstatic_cast<void>(samples.TryPush(ReadAdc()));   // in the interrupt\n\nint sample{0};\nwhile (samples.TryPop(sample)) { Filter(sample); }   // in the loop", full: "TryPush() returns false, and it is counted." },
+  mpsc: { name: "MpscQueue<T, N>", page: "MpscQueue", why: "Many threads write without a lock, and one thread empties it. The Logger uses this queue too. It does not wake the receiver.",
+    code: "rt::MpscQueue<Event, 256> events;\n\nstatic_cast<void>(events.TryPush(event));        // from any thread\n\nEvent event;\nwhile (events.TryPop(event)) { Write(event); }   // the one reader", full: "TryPush() returns false, and it is counted." },
+  latest: { name: "LatestValue<T>", page: "LatestValue", why: "The writer overwrites, a reader always sees a whole value, the newest one. Nobody waits for anybody. T must be plain data (trivially copyable).",
+    code: "rt::LatestValue<Pose> pose;\n\npose.Write(newPose);                             // the one writer\nconst Pose current{pose.Read()};                 // any thread", full: "Never full; old values nobody read are gone." },
+  owner: { name: "Give the value an owner", page: "ActiveObject", why: "If several threads change the same value, give it to one component. The others tell it the change with Post(), and it announces the result with a Topic or a LatestValue. So there is one writer again.",
+    code: "rt::Status SetLimit(int limit) { return Post(SetLimitCommand{.Limit = limit}); }\n\nvoid OnMessage(const SetLimitCommand& message) override\n{\n    settings.Limit = message.Limit;\n    Settings.Write(settings);                    // the one writer: this component\n}", full: "Post() returns Busy." },
+  bytes: { name: "ByteRing<N>", page: "ByteRing", why: "It moves bytes in blocks; a driver can write straight into it. It knows no message borders: the receiver finds the packets. One writer, one reader.",
+    code: "rt::ByteRing<4096> received;\n\nconst std::size_t written{received.Write(bytes)};   // the writer\nconst std::size_t length{received.Read(block)};     // the reader", full: "Takes what fits and returns how much that was." },
+  shared: { name: "Shared<T>", page: "Shared", why: "The data stays in a pool, and the message carries only an owner of it: no copy. When the last owner lets go, the block returns to the pool. The message itself still goes with Post() or a Topic. Messages of up to 4096 bytes fit into a block of the message pool; with a Topic they need nothing more.",
+    code: "struct ScanReady\n{\n    rt::Shared<Scan> Data;                       // from an rt::SharedPool<Scan, 8>\n};", full: "No block when the pool is empty: slow receivers hold the blocks." },
+  timer: { name: "StartPeriodicTimer(), StartOneShotTimer()", page: "ActiveObject", why: "The component gives itself a message when the time has come. It needs no extra thread and no sleep; the timer's message comes to OnMessage like the others.",
+    code: "const rt::core::TimerHandle poll{StartPeriodicTimer(100_ms, PollTick{})};\n// in OnStart() or in a handler; check IsValid()", full: "If there is no timer place or no block, the handle is invalid." }
+};
+const byId = function (id) { return document.getElementById(id); };
+const escapeText = function (text) { return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); };
+let path = []; // the choices made so far: {q, index}
+
+function showQuestion(key) {
+  const question = QUESTIONS[key];
+  byId("stage").innerHTML = '<p class="ask">' + question.ask + '</p><div class="choices">' + question.choices.map(function (choice, index) {
+    return '<button class="choice" data-i="' + index + '"><b>' + choice.text + "</b><span>" + choice.hint + "</span></button>"; }).join("") + "</div>";
+  byId("stage").querySelectorAll(".choice").forEach(function (button) {
+    button.onclick = function () { path.push({ q: key, index: Number(button.dataset.i) }); render(); };
+  });
+}
+function showAnswer(key) {
+  const answer = ANSWERS[key];
+  byId("stage").innerHTML = '<div class="answer"><div class="name">' + escapeText(answer.name) + "</div><div>" + escapeText(answer.why) + "</div><pre>" + RtDoc.highlight(answer.code) +
+    '</pre><div class="out"><div class="orow"><span>when full</span><b>' + escapeText(answer.full) + '</b></div></div><div class="controls" style="margin:14px 0 0"><a class="btn pri" style="text-decoration:none" href="' + answer.page + '.html">' +
+    "Open its page" + '</a><button class="btn" id="again">' + "Start again" + "</button></div></div>";
+  byId("again").onclick = function () { path = []; render(); };
+}
+function render() {
+  byId("crumbs").innerHTML = path.map(function (step, index) { return '<button class="crumb" data-i="' + index + '">' + QUESTIONS[step.q].choices[step.index].text + "</button>"; }).join("");
+  byId("crumbs").querySelectorAll(".crumb").forEach(function (button) { button.onclick = function () { path = path.slice(0, Number(button.dataset.i)); render(); }; });
+  const last = path.length === 0 ? { q: "start" } : QUESTIONS[path[path.length - 1].q].choices[path[path.length - 1].index];
+  if (last.a) { showAnswer(last.a); } else { showQuestion(last.q); }
+}
+render();
+
+// The same values into both ways. Mirrors the C++: a full MessageQueue refuses (TrySend() is false, GetRejectedCount()), LatestValue overwrites.
+const CAPACITY = 4;
+let next, queue, latest, refused, queueText, latestText;
+function resetBoxes() { next = 1; queue = []; latest = null; refused = 0; queueText = "empty"; latestText = "not written yet"; drawBoxes(); }
+function drawBoxes() {
+  let slots = "";
+  for (let i = 0; i < CAPACITY; i += 1) { slots += '<div class="slot' + (i < queue.length ? " full" : "") + '">' + (i < queue.length ? queue[i] : "·") + "</div>"; }
+  byId("fQ").innerHTML = slots;
+  byId("fL").innerHTML = '<div class="slot' + (latest === null ? "" : " full") + '">' + (latest === null ? "·" : latest) + "</div>";
+  byId("fQs").textContent = queueText + " · GetRejectedCount(): " + refused;
+  byId("fLs").textContent = latestText;
+}
+function writeValue() {
+  const value = next; next += 1;
+  if (queue.length < CAPACITY) { queue.push(value); queueText = "TrySend(" + value + "): true"; } else { refused += 1; queueText = "TrySend(" + value + "): false"; }
+  latest = value; latestText = "Write(" + value + ")";
+}
+byId("fWrite").onclick = function () { writeValue(); drawBoxes(); };
+byId("fBurst").onclick = function () { for (let i = 0; i < 6; i += 1) { writeValue(); } drawBoxes(); };
+byId("fRead").onclick = function () {
+  queueText = queue.length === 0 ? "the queue is empty" : "read: " + queue.join(", ");
+  queue = [];
+  latestText = latest === null ? "not written yet" : "read: " + latest;
+  drawBoxes();
+};
+byId("fReset").onclick = resetBoxes;
+resetBoxes();
+
+// The map of the example system.
+const WAYS = {
+  post: ["Post()", "main gives the motor a new target. Each command counts and is handled in order; main expects no answer."],
+  urgent: ["PostUrgent()", "The emergency stop goes ahead of the commands that wait. Once stopped, the motor does not carry out older commands."],
+  reply: ["ReplyWaiter", "main asks for the state of the motor. As a plain thread main can wait; the time is limited."],
+  topic: ["Topic", "The motor announces that the target changed and does not know who listens. The display gets the message on its own thread; a copy goes into the queue of the control loop."],
+  spsc: ["SpscQueue", "The interrupt leaves the measurements without a lock, and the loop collects all of them at the start of its period. One writer, one reader."],
+  latest: ["LatestValue", "The loop writes its state in every period. main reads the newest one whenever it likes and never holds the loop up."]
+};
+function showWay(key) {
+  document.querySelectorAll(".map .pa").forEach(function (line) { line.classList.toggle("on", line.dataset.w === key); });
+  document.querySelectorAll("#mBtns .btn").forEach(function (button) { button.classList.toggle("on", button.dataset.w === key); });
+  byId("mSay").textContent = WAYS[key][0] + ": " + WAYS[key][1];
+}
+byId("mBtns").innerHTML = Object.keys(WAYS).map(function (key) { return '<button class="btn sm" data-w="' + key + '">' + WAYS[key][0] + "</button>"; }).join("");
+document.querySelectorAll("#mBtns .btn").forEach(function (button) { button.onclick = function () { showWay(button.dataset.w); }; });
+showWay("post");
+</script>
+</body>
+</html>
