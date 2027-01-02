@@ -10,7 +10,7 @@
 // biçimini Layouts/<dosya>.css içine yaz. Görünen her metni iki dilde ver: d("Türkçe", "English"), tasarımın içinde y.d(...). Bir tasarımı kaldırmak için satırını ve iki dosyasını sil.
 (function () {
   "use strict";
-  var SURUM = "3", ANAHTAR = "rt-ana-tasarim", MEVCUT = "mevcut";
+  var SURUM = "4", ANAHTAR = "rt-ana-tasarim", MEVCUT = "mevcut";
   var KLASOR = document.currentScript.src.replace(/[^\/]*$/, "");
   var kok = document.documentElement, INGILIZCE = kok.lang === "en";
   // Metnin sayfanın dilindeki hali: index.html Türkçe, en/index.html İngilizce.
@@ -19,7 +19,7 @@
   var TASARIMLAR = [
     { id: MEVCUT, ad: d("Şimdiki sayfa", "Current page"), alt: d("Konulara göre kartlar", "Cards by topic"),
       resim: '<rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/>' },
-    { id: "halkalar", dosya: "Rings", ad: d("Halkalar", "Rings"), alt: d("İçten dışa dört katman", "Four layers from the inside out"),
+    { id: "halkalar", dosya: "Rings", ad: d("Halkalar", "Rings"), alt: d("İçten dışa dört katman ve dokümanlar", "Four layers from the inside out, and the documents"),
       resim: '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.2"/><circle cx="12" cy="12" r="9.4"/>' },
     { id: "baglantilar", dosya: "Connections", ad: d("Bağlantılar", "Connections"), alt: d("Kim kimi kullanıyor", "Who uses whom"),
       resim: '<circle cx="4.5" cy="6" r="2"/><circle cx="4.5" cy="18" r="2"/><circle cx="12" cy="12" r="2.6"/><circle cx="19.5" cy="6" r="2"/><circle cx="19.5" cy="18" r="2"/><path d="M6.3 7l3.6 3.4M6.3 17l3.6-3.4M17.7 7l-3.6 3.4M17.7 17l-3.6-3.4"/>' },
@@ -37,7 +37,9 @@
     { id: "core", etiket: "RTCORE", ad: "RtCore", uzay: "rt::core", ne: d("Platformdan bağımsız servisler: Active Object, Logger, RecordSession.", "Services independent of the platform: Active Object, Logger, RecordSession.") },
     { id: "ext", etiket: "RTEXT", ad: "RtExt", uzay: "rt::ext", ne: d("İsteğe bağlı paketler: RecordManager ve log adapter’ları.", "Optional packages: RecordManager and the log adapters.") }
   ];
-  var KATMANSIZ = { id: "yok", etiket: "", ad: d("Katman dışı", "No layer"), uzay: "", ne: d("Bir katmana ait olmayan sayfalar: örnek uygulamalar ve C++ rehberi.", "Pages that belong to no layer: the example applications and the C++ guide.") };
+  // Rehberler ve örnek uygulamalar bir kod katmanı değildir; hepsi "Documents" adıyla en dışta toplanır. Etiketinde RTEXT
+  // gibi bir katman adı geçen rehber de buradadır: katman kartın grubundan gelir, etiketten değil.
+  var BELGELER = { id: "yok", etiket: "", ad: "Documents", uzay: "", ne: d("Rehberler ve örnek uygulamalar: birkaç bileşeni bir arada anlatan sayfalar.", "Guides and example applications: pages that show several components together.") };
 
   function sakli() { try { return localStorage.getItem(ANAHTAR); } catch (e) { return null; } }
   function sakla(id) { try { localStorage.setItem(ANAHTAR, id); } catch (e) { /* gizli sekme: seçim bu açılışta kalır */ } }
@@ -78,8 +80,8 @@
       };
       if (d.closest("#api")) { api = b; return; }
       if (!grup) { grup = { id: "diger", ad: d("Diğer", "Other"), bilesenler: [] }; gruplar.push(grup); }
-      b.katmanlar = KATMANLAR.filter(function (k) { return new RegExp("(^|[^A-Z])" + k.etiket + "([^A-Z]|$)").test(etiket); });
-      b.katman = b.katmanlar[0] || KATMANSIZ;
+      b.katmanlar = grup.id === "rehber" || grup.id === "ornek" ? [] : KATMANLAR.filter(function (k) { return new RegExp("(^|[^A-Z])" + k.etiket + "([^A-Z]|$)").test(etiket); });
+      b.katman = b.katmanlar[0] || BELGELER;
       b.grup = grup; b.no = bilesenler.length + 1;
       b.baslik = iliski[b.kok] && iliski[b.kok].baslik || "";
       grup.bilesenler.push(b); bilesenler.push(b); kokten[b.kok] = b;
@@ -87,14 +89,14 @@
     bilesenler.forEach(function (b) {
       ((iliski[b.kok] || {}).kullanir || []).forEach(function (k) { if (kokten[k]) { b.kullanir.push(kokten[k]); kokten[k].kullanan.push(b); } });
     });
-    var katmanlar = KATMANLAR.concat(KATMANSIZ).map(function (k) {
+    var katmanlar = KATMANLAR.concat(BELGELER).map(function (k) {
       return { id: k.id, ad: k.ad, uzay: k.uzay, ne: k.ne, bilesenler: bilesenler.filter(function (b) { return b.katman.id === k.id; }) };
     }).filter(function (k) { return k.bilesenler.length; });
     return { api: api, bilesenler: bilesenler, gruplar: gruplar.filter(function (g) { return g.bilesenler.length; }), katmanlar: katmanlar, bul: function (k) { return kokten[k] || null; } };
   }
 
   // ------------------------------------------------------------------ bütün tasarımların ortak parçaları
-  function katmanAdi(b) { return b.katmanlar.length ? b.katmanlar.map(function (k) { return k.ad; }).join(" + ") : KATMANSIZ.ad; }
+  function katmanAdi(b) { return b.katmanlar.length ? b.katmanlar.map(function (k) { return k.ad; }).join(" + ") : BELGELER.ad; }
   // Bir bileşenin tanıtımı: simge, ad, katman, cümle, sayfasının bağlantısı.
   function tanitim(b) {
     return '<div class="tsr-tanitim k-' + b.katman.id + '"><div class="tsr-bas"><span class="tsr-kutu">' + simge(b, 26) + "</span><div><strong>" + kacir(b.ad) +

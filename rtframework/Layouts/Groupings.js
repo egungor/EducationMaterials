@@ -130,7 +130,7 @@
       ["RTEXT", "RtExt", d("Projenin isteğe bağlı aldığı paketler.", "Packages that a project takes when it wants them.")]];
     return liste.map(function (l) {
       return { ad: l[1], ne: l[2], kartlar: kartlar.filter(function (k) { return !k.rehber && k.etiket.split(" ")[0] === l[0]; }) };
-    }).concat({ ad: d("Rehberler ve örnekler", "Guides and examples"), ne: d("Birkaç bileşeni bir arada anlatan sayfalar.", "Pages that show several components together."), kartlar: kartlar.filter(function (k) { return k.rehber; }) });
+    }).concat({ ad: "Documents", ne: d("Rehberler ve örnek uygulamalar: birkaç bileşeni bir arada anlatan sayfalar.", "Guides and example applications: pages that show several components together."), kartlar: kartlar.filter(function (k) { return k.rehber; }) });
   }
   // Listede adı geçmeyen kartlar, kalan numaralı gruba düşer.
   function dagit(gruplar, kalan) {
