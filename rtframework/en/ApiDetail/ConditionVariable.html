@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>ConditionVariable · RtFramework API</title>
+<link rel="alternate" hreflang="tr" href="../../ApiDetail/ConditionVariable.html">
+<script>
+// Language: if the language chosen last is not that of this page, go to its counterpart before the page is painted. The stored choice and "?lang=" are the same as in the guide pages (Assets/RtDoc.js).
+(function () {
+  var KEY = "rt-doc-lang";
+  var root = document.documentElement, language = root.lang;
+  var other = document.querySelector('link[rel="alternate"][hreflang]');
+  function store(value) { try { localStorage.setItem(KEY, value); } catch (error) { /* private tab: not stored */ } }
+  function goTo() { location.replace(other.href + "?lang=" + other.hreflang + location.hash); }
+  function follow() {
+    var stored = null;
+    try { stored = localStorage.getItem(KEY); } catch (error) { stored = null; }
+    if (stored !== other.hreflang || location.search === "?lang=" + language) { root.style.visibility = ""; return; }
+    root.style.visibility = "hidden";
+    goTo();
+  }
+  if (location.search === "?lang=" + language) {
+    store(language);
+    try { history.replaceState(history.state, "", location.pathname + location.hash); } catch (error) { /* it stays in the address */ }
+  }
+  follow();
+  window.addEventListener("pageshow", function (event) { if (event.persisted) { follow(); } });
+  window.switchLanguage = function () { store(other.hreflang); goTo(); };
+})();
+// The theme is chosen before the page is painted: the stored choice, otherwise that of the system.
+(function () {
+  var saved = null;
+  try { saved = localStorage.getItem("rt-api-theme"); } catch (error) { saved = null; }
+  var dark = saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+})();
+</script>
+<style>
+:root {
+  --bg: #f7f5f0; --panel: #fffdf9; --rail: #f1eee7; --line: #e2ddd2; --line-soft: #ece8df;
+  --text: #3a3f47; --strong: #14171c; --muted: #6f7480; --faint: #9a9ea8;
+  --accent: #b4470f; --accent-soft: #f8e7d9; --accent-ink: #8a340a;
+  --code-bg: #f3efe7; --kw: #9a3412; --type: #1d5fa8; --fn: #14171c; --str: #3f7a2e; --num: #7c3aed; --cmt: #8d8a80;
+  --shadow: 0 1px 2px rgba(40, 30, 10, .05), 0 8px 24px -12px rgba(40, 30, 10, .12);
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, monospace;
+  --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --rail-width: 292px;
+}
+:root[data-theme="dark"] {
+  --bg: #0d0f13; --panel: #14171d; --rail: #101318; --line: #262b35; --line-soft: #1d222b;
+  --text: #b9c0cc; --strong: #f2f4f7; --muted: #8791a1; --faint: #5f6878;
+  --accent: #ffb454; --accent-soft: #2e2314; --accent-ink: #ffcf8f;
+  --code-bg: #0f1217; --kw: #ff9d5c; --type: #7cc4ff; --fn: #f2f4f7; --str: #a5d6a0; --num: #c4a7ff; --cmt: #6b7382;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 12px 32px -16px rgba(0, 0, 0, .7);
+}
+* { box-sizing: border-box }
+html { scroll-behavior: smooth; scroll-padding-top: 76px }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto } }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(--sans); -webkit-font-smoothing: antialiased }
+a { color: inherit }
+code, pre, kbd { font-family: var(--mono) }
+::selection { background: var(--accent); color: var(--bg) }
+
+/* ---- rail ---- */
+.rail { position: fixed; inset: 0 auto 0 0; width: var(--rail-width); background: var(--rail); border-right: 1px solid var(--line); display: flex; flex-direction: column; z-index: 30 }
+.brand { padding: 22px 22px 14px; text-decoration: none; display: block }
+.brand small { display: block; font: 600 10.5px var(--mono); letter-spacing: .18em; color: var(--accent) }
+.brand strong { display: block; font: 700 21px/1.2 var(--sans); letter-spacing: -.02em; color: var(--strong); margin-top: 4px }
+.brand strong span { color: var(--accent) }
+.search { margin: 0 16px 10px; position: relative }
+.search input { width: 100%; height: 38px; padding: 0 44px 0 34px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--strong); font: 14px var(--sans); outline: none }
+.search input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft) }
+.search input::placeholder { color: var(--faint) }
+.search svg { position: absolute; left: 11px; top: 11px; width: 16px; height: 16px; stroke: var(--faint); fill: none; stroke-width: 2; stroke-linecap: round }
+.search input:focus ~ kbd, .search input:not(:placeholder-shown) ~ kbd { display: none }
+.search kbd { position: absolute; right: 9px; top: 8px; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; background: var(--rail) }
+.nav { flex: 1; overflow-y: auto; padding: 4px 10px 24px; scrollbar-width: thin; scrollbar-color: var(--line) transparent }
+.nav-module { font: 700 10.5px var(--mono); letter-spacing: .18em; color: var(--faint); padding: 16px 12px 4px }
+.nav-group { display: block; text-decoration: none; font-weight: 650; font-size: 13.5px; color: var(--strong); padding: 8px 12px 3px }
+.nav-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-decoration: none; font: 500 12.75px var(--mono); color: var(--muted); padding: 4px 12px 4px 22px; border-radius: 8px; border-left: 2px solid transparent }
+.nav-item span { font-size: 10.5px; color: var(--faint) }
+.nav-item:hover { color: var(--strong); background: var(--line-soft) }
+.nav-item.on { color: var(--accent-ink); background: var(--accent-soft); border-left-color: var(--accent) }
+.nav-item.on span { color: var(--accent) }
+.nav-item.hide, .nav-group.hide, .nav-module.hide { display: none }
+.rail-foot { border-top: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 8px; align-items: center; justify-content: space-between; font-size: 12.5px; color: var(--muted) }
+.rail-foot a { text-decoration: none; margin-right: auto }
+.rail-foot a:hover { color: var(--accent) }
+.theme { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--panel); color: var(--strong); font: 600 12.5px var(--sans); cursor: pointer }
+.theme:hover { border-color: var(--accent) }
+.theme svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+:root[data-theme="dark"] .theme .sun, :root[data-theme="light"] .theme .moon { display: none }
+
+/* ---- top bar (phone) ---- */
+.bar { display: none; position: sticky; top: 0; z-index: 20; height: 54px; align-items: center; gap: 10px; padding: 0 14px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line) }
+.bar strong { font-weight: 700; color: var(--strong); letter-spacing: -.01em; flex: 1 }
+.bar strong span { color: var(--accent) }
+.icon { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--strong); cursor: pointer }
+.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round }
+.icon.lang { font: 600 12.5px var(--sans) }
+.scrim { display: none }
+
+/* ---- content ---- */
+main { margin-left: var(--rail-width); padding: 0 clamp(18px, 4vw, 56px) 96px }
+.wrap { max-width: 940px; margin: 0 auto }
+.hero { padding: 64px 0 28px; border-bottom: 1px solid var(--line) }
+.eyebrow { font: 600 11px var(--mono); letter-spacing: .2em; color: var(--accent) }
+.docver { margin-top: 6px; font-size: 12.5px; color: var(--muted) }
+.hero h1 { margin: 12px 0 12px; font: 750 clamp(32px, 5vw, 50px)/1.05 var(--sans); letter-spacing: -.035em; color: var(--strong); text-wrap: balance }
+.hero h1 span { color: var(--accent) }
+.hero p { max-width: 64ch; margin: 0; font-size: 16.5px; color: var(--text) }
+.facts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px }
+.fact { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 10px 16px; min-width: 118px }
+.fact b { display: block; font: 700 22px/1.1 var(--sans); letter-spacing: -.02em; color: var(--strong) }
+.fact span { font-size: 12.5px; color: var(--muted) }
+.legend { margin-top: 22px; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px }
+.legend div { font-size: 13.5px; color: var(--muted); border-left: 2px solid var(--accent); padding: 2px 0 2px 12px }
+.legend b { color: var(--strong); font-weight: 650 }
+.empty { display: none; margin: 40px 0; padding: 28px; text-align: center; border: 1px dashed var(--line); border-radius: 14px; color: var(--muted) }
+.empty.show { display: block }
+
+.group { padding-top: 56px }
+.group.hide, .comp.hide, .members.hide, .member.hide { display: none }
+.group-head h2 { margin: 10px 0 4px; font: 750 28px/1.15 var(--sans); letter-spacing: -.025em; color: var(--strong) }
+.group-head p { margin: 0; color: var(--muted) }
+.chip { display: inline-block; font: 600 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; padding: 3px 9px; border-radius: 99px }
+.chip.mod { background: var(--accent-soft); color: var(--accent-ink) }
+.chip.kind { border: 1px solid var(--line); color: var(--muted); white-space: nowrap }
+.chip.plain { text-transform: none; letter-spacing: 0; font-size: 11.5px; white-space: normal }
+
+.comp { margin-top: 22px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 24px clamp(16px, 3vw, 28px) 10px; min-width: 0 }
+.comp:target { border-color: var(--accent) }
+.comp-title { display: flex; flex-wrap: wrap; align-items: center; gap: 10px }
+.comp-title h3 { margin: 0; font: 650 clamp(17px, 2.4vw, 21px)/1.3 var(--mono); letter-spacing: -.02em; color: var(--strong); overflow-wrap: anywhere; min-width: 0 }
+.comp-title h3 a { text-decoration: none }
+.comp-title h3 a:hover { color: var(--accent) }
+.comp-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 10px }
+.inc { font: 500 12.5px var(--mono); color: var(--text); background: var(--code-bg); border: 1px solid var(--line-soft); border-radius: 8px; padding: 5px 10px; cursor: copy; overflow-wrap: anywhere; text-align: left }
+.inc b { color: var(--kw); font-weight: 500 }
+.inc:hover { border-color: var(--accent) }
+.inc.done { border-color: var(--str); color: var(--str) }
+.guide { font-size: 13px; font-weight: 600; color: var(--accent); text-decoration: none; white-space: nowrap }
+.guide:hover { text-decoration: underline }
+.summary { margin: 16px 0 0; font-size: 15.5px; color: var(--strong) }
+.notes { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 6px }
+.notes li { position: relative; padding-left: 18px; font-size: 14px; color: var(--text) }
+.notes li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 6px; height: 6px; border-radius: 2px; background: var(--accent); transform: rotate(45deg) }
+p code, li code { font-size: .88em; background: var(--code-bg); border: 1px solid var(--line-soft); border-radius: 5px; padding: 1px 5px; color: var(--strong); overflow-wrap: anywhere }
+.example { margin-top: 16px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--code-bg); overflow: hidden }
+.example summary { cursor: pointer; list-style: none; padding: 8px 14px; font: 600 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); user-select: none }
+.example summary::-webkit-details-marker { display: none }
+.example summary::after { content: "−"; float: right; color: var(--faint) }
+.example:not([open]) summary::after { content: "+" }
+pre { margin: 0; padding: 4px 14px 14px; overflow-x: auto; font-size: 12.75px; line-height: 1.6; color: var(--strong); tab-size: 4 }
+pre b, .sig b, pre i, .sig i, pre s, .sig s, pre u, .sig u, pre em, .sig em, pre var, .sig var { font: inherit; text-decoration: none }
+pre b, .sig b { color: var(--kw) } pre var, .sig var { color: var(--type) } pre em, .sig em { color: var(--fn); font-weight: 650 }
+pre s, .sig s { color: var(--str) } pre u, .sig u { color: var(--num) } pre i, .sig i { color: var(--cmt) }
+
+.members { margin-top: 22px }
+.members h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 2px; font: 700 11px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted) }
+.members h4 span { font-weight: 600; letter-spacing: 0; color: var(--faint); border: 1px solid var(--line); border-radius: 99px; padding: 0 7px }
+.members h4::after { content: ""; flex: 1; height: 1px; background: var(--line-soft) }
+.member { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 9fr); gap: 4px 22px; padding: 11px 0; border-bottom: 1px solid var(--line-soft) }
+.member:last-child { border-bottom: 0 }
+.sig { font-size: 12.75px; line-height: 1.55; color: var(--strong); overflow-wrap: anywhere; white-space: pre-wrap }
+.member > a { text-decoration: none; min-width: 0 }
+.member > a:hover .sig { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px }
+.member p { margin: 0; font-size: 13.75px; color: var(--text) }
+mark { background: var(--accent-soft); color: var(--accent-ink); border-radius: 3px; padding: 0 1px }
+footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted) }
+.top { position: fixed; right: 20px; bottom: 20px; opacity: 0; pointer-events: none; transition: opacity .2s; box-shadow: var(--shadow) }
+.top.show { opacity: 1; pointer-events: auto }
+
+@media (max-width: 900px) {
+  .bar { display: flex }
+  .rail { transform: translateX(-102%); transition: transform .22s ease; width: min(86vw, 320px); box-shadow: var(--shadow) }
+  body.open .rail { transform: none }
+  body.open .scrim { display: block; position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 25 }
+  main { margin-left: 0 }
+  .hero { padding-top: 36px }
+  .member { grid-template-columns: minmax(0, 1fr) }
+  .search kbd { display: none }
+}
+@media print { .rail, .bar, .top { display: none } main { margin: 0 } .comp { box-shadow: none; break-inside: avoid } }
+
+/* ---- detail page ---- */
+.comp { padding-bottom: 24px }
+.crumbs { font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 16px }
+.crumbs a { color: var(--accent); font-weight: 600; text-decoration: none }
+.crumbs a:hover, .table a:hover, .returns a:hover { text-decoration: underline }
+.hero h1 { font-family: var(--mono); font-size: clamp(22px, 4vw, 36px); overflow-wrap: anywhere }
+h2.part { overflow-wrap: anywhere }
+.part ~ .comp-meta { margin-bottom: 14px }
+.hero .comp-meta { margin-top: 18px }
+h2.part { margin: 52px 0 6px; font: 750 24px/1.2 var(--sans); letter-spacing: -.02em; color: var(--strong) }
+h3.sub { margin: 34px 0 0; font: 700 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted) }
+.nav-item { font-size: 12.25px }
+.fn { margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 20px clamp(14px, 3vw, 26px) 22px; min-width: 0 }
+.fn:target, .simple .row:target { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft) }
+.fn-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px }
+.fn-title h4 { margin: 0; font: 650 18px/1.3 var(--mono); letter-spacing: -.02em; color: var(--strong) }
+.fn-title h4 a { text-decoration: none }
+.fn-title h4 a:hover { color: var(--accent) }
+.fn > pre { margin-top: 12px; padding: 10px 14px; background: var(--code-bg); border: 1px solid var(--line-soft); border-radius: 10px }
+.fn > p { margin: 12px 0 0; color: var(--text) }
+.fn h5 { margin: 20px 0 6px; font: 700 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted) }
+.fn .notes { margin-top: 4px }
+.returns { margin: 0; font-size: 14px }
+.returns .type { margin-right: 8px }
+.type { font: 500 12.75px var(--mono); color: var(--strong); overflow-wrap: anywhere }
+.type a { color: var(--type); text-decoration: none }
+.chip.no { border: 1px solid var(--line); color: var(--muted) }
+.chip.care { background: var(--accent-soft); color: var(--accent-ink) }
+.chip.yes { border: 1px solid var(--str); color: var(--str) }
+.table { width: 100%; border-collapse: collapse; font-size: 13.75px; line-height: 1.5 }
+.table th { text-align: left; font-weight: 600; font-size: 12.5px; color: var(--muted); padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); white-space: nowrap }
+.table td { padding: 9px 14px 9px 0; border-bottom: 1px solid var(--line-soft); vertical-align: top }
+.table tr:last-child td { border-bottom: 0 }
+.table td:last-child, .table th:last-child { padding-right: 0 }
+.table b { color: var(--strong); font: 650 13px var(--mono) }
+.table td code { font-size: .88em; background: var(--code-bg); border: 1px solid var(--line-soft); border-radius: 5px; padding: 1px 5px; color: var(--strong); overflow-wrap: anywhere }
+.table .type { display: block; margin-top: 2px }
+.table td > a { font: 600 13px var(--mono); color: var(--strong); text-decoration: none }
+.params td:first-child, .params th:first-child { min-width: 190px; width: 32% }
+.params td:nth-child(2), .params th:nth-child(2) { width: 84px }
+.way { font-weight: 600; white-space: nowrap }
+.way.out { color: var(--accent) }
+.panel { margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 12px clamp(14px, 3vw, 26px) }
+.simple { margin-top: 16px }
+.row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 4px 22px; padding: 11px 0; border: 1px solid transparent; border-bottom-color: var(--line-soft) }
+.row:last-child { border-bottom-color: transparent }
+.row p a { font-size: 12.5px; font-weight: 600; color: var(--accent); text-decoration: none; white-space: nowrap }
+.row p { margin: 0; font-size: 13.75px }
+@media (max-width: 760px) {
+  .row { grid-template-columns: minmax(0, 1fr) }
+  .table thead { display: none }
+  .table, .table tbody, .table tr, .table td { display: block }
+  .table tr { padding: 10px 0; border-bottom: 1px solid var(--line-soft) }
+  .table tr:last-child { border-bottom: 0 }
+  .table td { padding: 2px 0; border: 0; min-width: 0 }
+  .table td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-weight: 600 }
+}
+@media print { .fn, .panel { box-shadow: none } .fn { break-inside: auto } }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button class="icon" id="menu" type="button" aria-label="Open the menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <strong>ConditionVariable <span>API</span></strong>
+  <button class="icon lang" type="button" data-lang-toggle lang="tr" title="Türkçe" aria-label="Türkçe">TR</button>
+</div>
+<div class="scrim" id="scrim"></div>
+
+<aside class="rail" id="rail">
+  <a class="brand" href="#top"><small>API</small><strong>ConditionVariable</strong></a>
+  <nav class="nav" id="nav">
+<a class="nav-group" href="#c-ConditionVariable">ConditionVariable</a>
+<a class="nav-item" href="#m-ConditionVariable-ConditionVariable" data-targets="m-ConditionVariable-ConditionVariable">ConditionVariable()</a>
+<a class="nav-item" href="#m-ConditionVariable-ConditionVariable-2" data-targets="m-ConditionVariable-ConditionVariable-2">~ConditionVariable()</a>
+<a class="nav-item" href="#m-ConditionVariable-StartUp" data-targets="m-ConditionVariable-StartUp">StartUp()</a>
+<a class="nav-item" href="#m-ConditionVariable-Wait" data-targets="m-ConditionVariable-Wait">Wait()</a>
+<a class="nav-item" href="#m-ConditionVariable-WaitFor" data-targets="m-ConditionVariable-WaitFor">WaitFor()</a>
+<a class="nav-item" href="#m-ConditionVariable-WaitUntil" data-targets="m-ConditionVariable-WaitUntil">WaitUntil()</a>
+<a class="nav-item" href="#m-ConditionVariable-Wait-2" data-targets="m-ConditionVariable-Wait-2">Wait()</a>
+<a class="nav-item" href="#m-ConditionVariable-WaitFor-2" data-targets="m-ConditionVariable-WaitFor-2">WaitFor()</a>
+<a class="nav-item" href="#m-ConditionVariable-WaitUntil-2" data-targets="m-ConditionVariable-WaitUntil-2">WaitUntil()</a>
+<a class="nav-item" href="#m-ConditionVariable-NotifyOne" data-targets="m-ConditionVariable-NotifyOne">NotifyOne()</a>
+<a class="nav-item" href="#m-ConditionVariable-NotifyAll" data-targets="m-ConditionVariable-NotifyAll">NotifyAll()</a>
+<a class="nav-item" href="#m-ConditionVariable-IsStarted" data-targets="m-ConditionVariable-IsStarted">IsStarted()</a>
+  </nav>
+  <div class="rail-foot">
+    <a href="../Api.html">← API index</a>
+    <button class="theme" type="button" data-lang-toggle lang="tr" title="Türkçe" aria-label="Türkçe">TR</button>
+    <button class="theme" type="button" data-theme-toggle aria-label="Change the theme">
+      <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>
+      <svg class="moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+      <span id="themeName">Theme</span>
+    </button>
+  </div>
+</aside>
+
+<main id="top"><div class="wrap">
+<header class="hero" id="c-ConditionVariable"><div class="crumbs"><a href="../Api.html#c-ConditionVariable">← API index</a><a href="../ConditionVariable.html">Guide page →</a></div><h1>rt::os::ConditionVariable</h1><p>Lets a thread that holds a mutex wait until another thread changes the protected data. Waiting releases the mutex, sleeps, and takes the mutex again on return.</p><div class="comp-meta"><button class="inc" type="button" title="Copy" data-copy="#include &lt;rt/os/ConditionVariable.h&gt;"><b>#include</b> &lt;rt/os/ConditionVariable.h&gt;</button></div></header>
+<h3 class="sub">The calls at a glance</h3><div class="panel"><table class="table"><thead><tr><th>Call</th><th>When</th><th>Does it wait</th><th>In an RT loop</th><th>Which thread</th></tr></thead><tbody><tr><td><a href="#m-ConditionVariable-StartUp">StartUp()</a></td><td data-label="When">Start-up</td><td data-label="Does it wait">No</td><td data-label="In an RT loop"><span class="chip no">Not suitable</span></td><td data-label="Which thread">The thread that sets it up</td></tr><tr><td><a href="#m-ConditionVariable-Wait">Wait()</a></td><td data-label="When">Run phase</td><td data-label="Does it wait">Without limit</td><td data-label="In an RT loop"><span class="chip no">Not suitable</span></td><td data-label="Which thread">The waiting thread</td></tr><tr><td><a href="#m-ConditionVariable-WaitFor">WaitFor()</a></td><td data-label="When">Run phase</td><td data-label="Does it wait">At most <code>timeout</code></td><td data-label="In an RT loop"><span class="chip care">With care</span></td><td data-label="Which thread">The waiting thread</td></tr><tr><td><a href="#m-ConditionVariable-WaitUntil">WaitUntil()</a></td><td data-label="When">Run phase</td><td data-label="Does it wait">Until <code>deadline</code> at the latest</td><td data-label="In an RT loop"><span class="chip care">With care</span></td><td data-label="Which thread">The waiting thread</td></tr><tr><td><a href="#m-ConditionVariable-NotifyOne">NotifyOne()</a></td><td data-label="When">Run phase</td><td data-label="Does it wait">No</td><td data-label="In an RT loop"><span class="chip yes">Fine</span></td><td data-label="Which thread">The thread that changes the data</td></tr><tr><td><a href="#m-ConditionVariable-NotifyAll">NotifyAll()</a></td><td data-label="When">Run phase</td><td data-label="Does it wait">No</td><td data-label="In an RT loop"><span class="chip yes">Fine</span></td><td data-label="Which thread">The thread that changes the data</td></tr><tr><td><a href="#m-ConditionVariable-IsStarted">IsStarted()</a></td><td data-label="When">Any time</td><td data-label="Does it wait">No</td><td data-label="In an RT loop"><span class="chip yes">Fine</span></td><td data-label="Which thread">The thread that sets it up</td></tr></tbody></table></div><p><b>With care:</b> the time it takes is bounded, not constant: it makes a system call, waits up to the limit you give, takes longer with more elements, or tries again when another thread was faster.</p>
+<h2 class="part">True for every call</h2><ul class="notes"><li>The waiting thread must hold the mutex (RT_ASSERT). A wait can also return without a notification (spurious wake-up); the condition is checked again after every wait. The forms that take <code>isReady</code> do this themselves.</li><li>To wait for a single event without data to protect, rt::os::Semaphore is simpler.</li><li>A condition variable is used with one mutex. Timed waits are on the monotonic clock and never end early. It is not used from an interrupt handler.</li><li>On POSIX targets the waiter with the highest priority wakes first; Windows gives no such order.</li><li>Programming errors (RT_ASSERT): use before StartUp(), a second StartUp(), waiting without holding the mutex, destroying it while a thread waits.</li><li>The OS object is inside this object (no heap): it cannot be copied or moved.</li></ul>
+<details class="example" open><summary>Example</summary><pre><var>rt</var>::<var>os</var>::<var>Mutex</var> lock;                  <i>// protects: hasItem</i>
+<var>rt</var>::<var>os</var>::<var>ConditionVariable</var> changed;
+<b>bool</b> hasItem{<b>false</b>};
+
+<i>// the waiting side</i>
+<b>const</b> <var>rt</var>::<var>os</var>::<var>MutexLock</var> guard{lock};
+changed.<em>Wait</em>(lock, [&amp;] { <b>return</b> hasItem; });
+
+<i>// the changing side</i>
+{
+    <b>const</b> <var>rt</var>::<var>os</var>::<var>MutexLock</var> guard{lock};
+    hasItem = <b>true</b>;
+}
+changed.<em>NotifyOne</em>();</pre></details>
+<h3 class="sub">Construction</h3>
+<div class="panel simple"><div class="row" id="m-ConditionVariable-ConditionVariable"><code class="sig"><em>ConditionVariable</em>() = <b>default</b></code><p>Does nothing: StartUp() creates the OS object.</p></div><div class="row" id="m-ConditionVariable-ConditionVariable-2"><code class="sig">~<em>ConditionVariable</em>()</code><p>Destroys the OS object. There must be no waiting thread (RT_ASSERT).</p></div></div>
+<article class="fn" id="m-ConditionVariable-StartUp"><div class="fn-title"><h4><a href="#m-ConditionVariable-StartUp">StartUp()</a></h4><span class="chip kind plain">Start-up</span></div><pre><var>Status</var> <em>StartUp</em>()</pre><p>Creates the OS object. Called once in the start-up phase, before another thread uses it.</p><h5>Returns</h5><p class="returns"><span class="type"><a href="../Api.html#c-Status">Status</a></span> <code>Ok</code> on success; the object can be used from now on.</p><h5>Errors</h5><table class="table"><thead><tr><th>Error</th><th>When it comes</th><th>What to do</th></tr></thead><tbody><tr><td><b>Error of the OS</b></td><td data-label="When it comes">The OS refused for another reason; the error of the OS itself comes back.</td><td data-label="What to do">Log it and take the start-up as failed.</td></tr></tbody></table><h5>Rules</h5><ul class="notes"><li>After a failure the object stays not started and <code>StartUp()</code> can be called again. A second call after a successful one is a programming error (<code>RT_ASSERT</code>).</li></ul></article>
+<h3 class="sub">Waiting</h3>
+<article class="fn" id="m-ConditionVariable-Wait"><div class="fn-title"><h4><a href="#m-ConditionVariable-Wait">Wait()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>void</b> <em>Wait</em>(<var>Mutex</var>&amp; mutex)</pre><p>Releases <code>mutex</code>, waits for a notification, and holds <code>mutex</code> again on return.</p><h5>Parameters</h5><table class="table params"><thead><tr><th>Parameter</th><th>Way</th><th>Meaning</th></tr></thead><tbody><tr><td><b>mutex</b><span class="type"><a href="../Api.html#c-Mutex">Mutex</a>&amp;</span></td><td data-label="Way"><span class="way inout">Input and output</span></td><td data-label="Meaning">The mutex that guards the data of the condition and that the calling thread holds at that moment (<code>RT_ASSERT</code>). Always give the same mutex.</td></tr></tbody></table><h5>Rules</h5><ul class="notes"><li>It can return without a notification. Put the call into a loop that checks the condition, or use the form that takes <code>isReady</code>.</li><li>A notification given before the wait is not kept. Look at the condition first, then wait.</li></ul><h5>Example</h5><pre class="code"><b>const</b> <var>rt</var>::<var>os</var>::<var>MutexLock</var> guard{lock};
+<b>while</b> (jobs.<em>empty</em>())           <i>// it can wake without a notification: the condition is checked again</i>
+{
+    changed.<em>Wait</em>(lock);
+}</pre></article>
+<article class="fn" id="m-ConditionVariable-WaitFor"><div class="fn-title"><h4><a href="#m-ConditionVariable-WaitFor">WaitFor()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>bool</b> <em>WaitFor</em>(<var>Mutex</var>&amp; mutex, <var>Duration</var> timeout)</pre><p>Like <code>Wait(mutex)</code>, for at most <code>timeout</code>.</p><h5>Parameters</h5><table class="table params"><thead><tr><th>Parameter</th><th>Way</th><th>Meaning</th></tr></thead><tbody><tr><td><b>mutex</b><span class="type"><a href="../Api.html#c-Mutex">Mutex</a>&amp;</span></td><td data-label="Way"><span class="way inout">Input and output</span></td><td data-label="Meaning">The mutex that guards the data of the condition and that the calling thread holds at that moment (<code>RT_ASSERT</code>). Always give the same mutex.</td></tr><tr><td><b>timeout</b><span class="type"><a href="../Api.html#c-Duration">Duration</a></span></td><td data-label="Way"><span class="way in">Input</span></td><td data-label="Meaning">The longest wait. Zero or negative: does not wait and returns false. <code>Duration::Infinite()</code>: without limit. Setting the clock of the system does not change the time, except where the C library cannot wait on the monotonic clock (CMake warns there).</td></tr></tbody></table><h5>Returns</h5><p class="returns"><span class="type">bool</span> false: the time ran out. true: the wait ended before that; it does not mean that the condition holds.</p><h5>Rules</h5><ul class="notes"><li>Check the condition again whatever the result is. The form that takes <code>isReady</code> does that itself.</li><li>In a loop every call starts the time again. To limit the whole time use <code>WaitUntil()</code>.</li><li>It takes <code>mutex</code> again before it returns: even when the time is over, it also waits for another thread that holds it to release it.</li></ul></article>
+<article class="fn" id="m-ConditionVariable-WaitUntil"><div class="fn-title"><h4><a href="#m-ConditionVariable-WaitUntil">WaitUntil()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>bool</b> <em>WaitUntil</em>(<var>Mutex</var>&amp; mutex, <var>TimePoint</var> deadline)</pre><p>Like <code>Wait(mutex)</code>, until <code>deadline</code> at the latest.</p><h5>Parameters</h5><table class="table params"><thead><tr><th>Parameter</th><th>Way</th><th>Meaning</th></tr></thead><tbody><tr><td><b>mutex</b><span class="type"><a href="../Api.html#c-Mutex">Mutex</a>&amp;</span></td><td data-label="Way"><span class="way inout">Input and output</span></td><td data-label="Meaning">The mutex that guards the data of the condition and that the calling thread holds at that moment (<code>RT_ASSERT</code>). Always give the same mutex.</td></tr><tr><td><b>deadline</b><span class="type"><a href="../Api.html#c-TimePoint">TimePoint</a></span></td><td data-label="Way"><span class="way in">Input</span></td><td data-label="Meaning">The moment the wait ends, on the <code>MonotonicClock</code>. A moment in the past: does not wait and returns false. <code>TimePoint::Max()</code>: without limit.</td></tr></tbody></table><h5>Returns</h5><p class="returns"><span class="type">bool</span> false: the deadline came. true: the wait ended before it; it does not mean that the condition holds.</p><h5>Rules</h5><ul class="notes"><li>Check the condition again whatever the result is. The form that takes <code>isReady</code> does that itself.</li><li>It takes <code>mutex</code> again before it returns: even when the time is over, it also waits for another thread that holds it to release it.</li></ul><h5>Example</h5><pre class="code"><b>const</b> <var>rt</var>::<var>TimePoint</var> deadline{<var>rt</var>::<var>os</var>::<var>MonotonicClock</var>::<em>Now</em>() + <u>50_ms</u>};
+<b>const</b> <var>rt</var>::<var>os</var>::<var>MutexLock</var> guard{lock};
+<b>while</b> (jobs.<em>empty</em>())
+{
+    <b>if</b> (!changed.<em>WaitUntil</em>(lock, deadline))   <i>// one deadline for the whole loop</i>
+    {
+        <b>break</b>;                                <i>// the time is over: look at jobs one last time below</i>
+    }
+}</pre></article>
+<article class="fn" id="m-ConditionVariable-Wait-2"><div class="fn-title"><h4><a href="#m-ConditionVariable-Wait-2">Wait()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>template</b> &lt;<var>std</var>::predicate <var>TIsReady</var>&gt; <b>void</b> <em>Wait</em>(<var>Mutex</var>&amp; mutex, <var>TIsReady</var> isReady)</pre><p>Waits until <code>isReady()</code> is true. <code>isReady</code> is called while <code>mutex</code> is held.</p><h5>Parameters</h5><table class="table params"><thead><tr><th>Parameter</th><th>Way</th><th>Meaning</th></tr></thead><tbody><tr><td><b>mutex</b><span class="type"><a href="../Api.html#c-Mutex">Mutex</a>&amp;</span></td><td data-label="Way"><span class="way inout">Input and output</span></td><td data-label="Meaning">The mutex that guards the data of the condition and that the calling thread holds at that moment (<code>RT_ASSERT</code>). Always give the same mutex.</td></tr><tr><td><b>isReady</b><span class="type">TIsReady</span></td><td data-label="Way"><span class="way in">Input</span></td><td data-label="Meaning">A function or lambda without arguments that returns true if the condition holds. It is called while <code>mutex</code> is held, once at every wake-up: keep it short, do not wait in it and do not take the same mutex.</td></tr></tbody></table><h5>Rules</h5><ul class="notes"><li>If the condition holds already, it returns without waiting.</li><li>So that the thread can be stopped, add a flag for closing to the condition; on shutdown change the flag under the mutex and call <code>NotifyAll()</code>.</li></ul><h5>Example</h5><pre class="code"><var>Job</var> next{};
+{
+    <b>const</b> <var>rt</var>::<var>os</var>::<var>MutexLock</var> guard{lock};
+    changed.<em>Wait</em>(lock, [] { <b>return</b> !jobs.<em>empty</em>() || isClosed; });
+    <b>if</b> (!jobs.<em>TryPopFront</em>(next))
+    {
+        <b>return</b> <var>rt</var>::<em>Ok</em>();       <i>// no job is left and isClosed: the thread ends</i>
+    }
+}
+<em>Run</em>(next);                     <i>// outside the lock</i></pre></article>
+<article class="fn" id="m-ConditionVariable-WaitFor-2"><div class="fn-title"><h4><a href="#m-ConditionVariable-WaitFor-2">WaitFor()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>template</b> &lt;<var>std</var>::predicate <var>TIsReady</var>&gt; <b>bool</b> <em>WaitFor</em>(
+    <var>Mutex</var>&amp; mutex,
+    <var>Duration</var> timeout,
+    <var>TIsReady</var> isReady)</pre><p>Waits until <code>isReady()</code> is true, for at most <code>timeout</code>.</p><h5>Parameters</h5><table class="table params"><thead><tr><th>Parameter</th><th>Way</th><th>Meaning</th></tr></thead><tbody><tr><td><b>mutex</b><span class="type"><a href="../Api.html#c-Mutex">Mutex</a>&amp;</span></td><td data-label="Way"><span class="way inout">Input and output</span></td><td data-label="Meaning">The mutex that guards the data of the condition and that the calling thread holds at that moment (<code>RT_ASSERT</code>). Always give the same mutex.</td></tr><tr><td><b>timeout</b><span class="type"><a href="../Api.html#c-Duration">Duration</a></span></td><td data-label="Way"><span class="way in">Input</span></td><td data-label="Meaning">The longest wait. Zero or negative: checks once without waiting. <code>Duration::Infinite()</code>: without limit. Setting the clock of the system does not change the time, except where the C library cannot wait on the monotonic clock (CMake warns there).</td></tr><tr><td><b>isReady</b><span class="type">TIsReady</span></td><td data-label="Way"><span class="way in">Input</span></td><td data-label="Meaning">A function or lambda without arguments that returns true if the condition holds. It is called while <code>mutex</code> is held, once at every wake-up: keep it short, do not wait in it and do not take the same mutex.</td></tr></tbody></table><h5>Returns</h5><p class="returns"><span class="type">bool</span> The last value of <code>isReady()</code>. false: the time ran out and the condition still does not hold.</p><h5>Rules</h5><ul class="notes"><li>The time limits the whole wait, however often it wakes up.</li><li>It takes <code>mutex</code> again before it returns: even when the time is over, it also waits for another thread that holds it to release it.</li></ul><h5>Example</h5><pre class="code"><b>const</b> <var>rt</var>::<var>os</var>::<var>MutexLock</var> guard{lock};
+<b>if</b> (!changed.<em>WaitFor</em>(lock, <u>2_s</u>, [] { <b>return</b> isConfigured; }))
+{
+    <b>return</b> <var>rt</var>::<var>ErrKind</var>::<var>Timeout</var>;   <i>// the configuration did not come in 2 seconds</i>
+}</pre></article>
+<article class="fn" id="m-ConditionVariable-WaitUntil-2"><div class="fn-title"><h4><a href="#m-ConditionVariable-WaitUntil-2">WaitUntil()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>template</b> &lt;<var>std</var>::predicate <var>TIsReady</var>&gt; <b>bool</b> <em>WaitUntil</em>(
+    <var>Mutex</var>&amp; mutex,
+    <var>TimePoint</var> deadline,
+    <var>TIsReady</var> isReady)</pre><p>Waits until <code>isReady()</code> is true, until <code>deadline</code> at the latest.</p><h5>Parameters</h5><table class="table params"><thead><tr><th>Parameter</th><th>Way</th><th>Meaning</th></tr></thead><tbody><tr><td><b>mutex</b><span class="type"><a href="../Api.html#c-Mutex">Mutex</a>&amp;</span></td><td data-label="Way"><span class="way inout">Input and output</span></td><td data-label="Meaning">The mutex that guards the data of the condition and that the calling thread holds at that moment (<code>RT_ASSERT</code>). Always give the same mutex.</td></tr><tr><td><b>deadline</b><span class="type"><a href="../Api.html#c-TimePoint">TimePoint</a></span></td><td data-label="Way"><span class="way in">Input</span></td><td data-label="Meaning">The moment the wait ends, on the <code>MonotonicClock</code>. A moment in the past: checks once without waiting. <code>TimePoint::Max()</code>: without limit.</td></tr><tr><td><b>isReady</b><span class="type">TIsReady</span></td><td data-label="Way"><span class="way in">Input</span></td><td data-label="Meaning">A function or lambda without arguments that returns true if the condition holds. It is called while <code>mutex</code> is held, once at every wake-up: keep it short, do not wait in it and do not take the same mutex.</td></tr></tbody></table><h5>Returns</h5><p class="returns"><span class="type">bool</span> The last value of <code>isReady()</code>. false: the deadline came and the condition still does not hold.</p><h5>Rules</h5><ul class="notes"><li>When the deadline comes, the condition is checked one last time; a change at the last moment is not missed.</li><li>It takes <code>mutex</code> again before it returns: even when the time is over, it also waits for another thread that holds it to release it.</li></ul></article>
+<h3 class="sub">Notifying</h3>
+<article class="fn" id="m-ConditionVariable-NotifyOne"><div class="fn-title"><h4><a href="#m-ConditionVariable-NotifyOne">NotifyOne()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>void</b> <em>NotifyOne</em>()</pre><p>Wakes one thread if any is waiting. Can be called with or without holding the mutex.</p><h5>Rules</h5><ul class="notes"><li>Change the data while you hold the mutex. If you change it without the mutex, the waiting thread can miss the change and sleep on.</li><li>Notify after you have released the mutex: then the thread that wakes does not run into the same mutex.</li><li>It fits only if all waiters wait for the same condition and the change is enough for one of them. Otherwise use <code>NotifyAll()</code>.</li></ul><h5>Example</h5><pre class="code">{
+    <b>const</b> <var>rt</var>::<var>os</var>::<var>MutexLock</var> guard{lock};
+    <var>RT_TRY</var>(jobs.<em>PushBack</em>(job));
+}
+changed.<em>NotifyOne</em>();           <i>// after the lock was released</i></pre></article>
+<article class="fn" id="m-ConditionVariable-NotifyAll"><div class="fn-title"><h4><a href="#m-ConditionVariable-NotifyAll">NotifyAll()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>void</b> <em>NotifyAll</em>()</pre><p>Wakes all waiting threads. Can be called with or without holding the mutex.</p><h5>Rules</h5><ul class="notes"><li>Use it on shutdown and when the waiters wait for different conditions. Every thread that wakes looks at its own condition and waits again if it does not hold.</li></ul><h5>Example</h5><pre class="code">{
+    <b>const</b> <var>rt</var>::<var>os</var>::<var>MutexLock</var> guard{lock};
+    isClosed = <b>true</b>;
+}
+changed.<em>NotifyAll</em>();           <i>// all waiting threads wake up and end</i></pre></article>
+<h3 class="sub">Queries</h3>
+<div class="panel simple"><div class="row" id="m-ConditionVariable-IsStarted"><code class="sig"><b>bool</b> <em>IsStarted</em>() <b>const</b></code><p>True once StartUp() has succeeded.</p></div></div>
+  <footer>Document version 1.43 · 2 January 2027 · <code>[[nodiscard]]</code> is left out of the signatures · this page loads no external resource.</footer>
+</div></main>
+<button class="icon top" id="toTop" type="button" aria-label="Back to the top"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+
+<script>
+(function () {
+  const root = document.documentElement;
+
+  // ---- language ----
+  document.querySelectorAll("[data-lang-toggle]").forEach(function (button) { button.addEventListener("click", window.switchLanguage); });
+
+  // ---- theme ----
+  function showTheme() { document.getElementById("themeName").textContent = root.dataset.theme === "dark" ? "Dark" : "Light"; }
+  document.querySelectorAll("[data-theme-toggle]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+      try { localStorage.setItem("rt-api-theme", root.dataset.theme); } catch (error) { /* private tab: not stored */ }
+      showTheme();
+    });
+  });
+  showTheme();
+
+  // ---- phone menu ----
+  function closeMenu() { document.body.classList.remove("open"); }
+  document.getElementById("menu").addEventListener("click", function () { document.body.classList.toggle("open"); });
+  document.getElementById("scrim").addEventListener("click", closeMenu);
+  document.getElementById("nav").addEventListener("click", function (event) { if (event.target.closest("a")) { closeMenu(); } });
+
+  // ---- copying the #include ----
+  document.querySelectorAll(".inc").forEach(function (button) {
+    button.addEventListener("click", function () {
+      if (!navigator.clipboard) { return; }
+      navigator.clipboard.writeText(button.dataset.copy).then(function () {
+        button.classList.add("done");
+        setTimeout(function () { button.classList.remove("done"); }, 900);
+      }, function () { /* no permission: pass silently */ });
+    });
+  });
+
+  // ---- back to the top ----
+  const toTop = document.getElementById("toTop");
+  window.addEventListener("scroll", function () { toTop.classList.toggle("show", window.scrollY > 900); }, { passive: true });
+  toTop.addEventListener("click", function () { window.scrollTo({ top: 0 }); });
+})();
+</script>
+<script>
+// Marks the function you are at in the menu.
+(function () {
+  if (!("IntersectionObserver" in window)) { return; }
+  const links = {};
+  document.querySelectorAll(".nav-item").forEach(function (link) { 
+    link.dataset.targets.split(" ").forEach(function (id) { links[id] = link; });
+  });
+  let current = null;
+  const observer = new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      if (!entry.isIntersecting) { return; }
+      if (current) { current.classList.remove("on"); }
+      current = links[entry.target.id];
+      if (current) { current.classList.add("on"); current.scrollIntoView({ block: "nearest" }); }
+    });
+  }, { rootMargin: "-80px 0px -75% 0px" });
+  Object.keys(links).forEach(function (id) { observer.observe(document.getElementById(id)); });
+})();
+</script>
+</body>
+</html>

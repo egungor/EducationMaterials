@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>ConditionVariable · RtFramework API</title>
+<link rel="alternate" hreflang="en" href="../en/ApiDetail/ConditionVariable.html">
+<script>
+// Dil: son seçilen dil bu sayfanınki değilse, sayfa çizilmeden öteki dildeki eşine geçilir. Kayıt ve "?lang=" anlatım sayfalarınınkiyle aynıdır (Assets/RtDoc.js).
+(function () {
+  var KEY = "rt-doc-lang";
+  var root = document.documentElement, language = root.lang;
+  var other = document.querySelector('link[rel="alternate"][hreflang]');
+  function store(value) { try { localStorage.setItem(KEY, value); } catch (error) { /* gizli sekme: kaydedilmez */ } }
+  function goTo() { location.replace(other.href + "?lang=" + other.hreflang + location.hash); }
+  function follow() {
+    var stored = null;
+    try { stored = localStorage.getItem(KEY); } catch (error) { stored = null; }
+    if (stored !== other.hreflang || location.search === "?lang=" + language) { root.style.visibility = ""; return; }
+    root.style.visibility = "hidden";
+    goTo();
+  }
+  if (location.search === "?lang=" + language) {
+    store(language);
+    try { history.replaceState(history.state, "", location.pathname + location.hash); } catch (error) { /* adreste kalır */ }
+  }
+  follow();
+  window.addEventListener("pageshow", function (event) { if (event.persisted) { follow(); } });
+  window.switchLanguage = function () { store(other.hreflang); goTo(); };
+})();
+// Tema sayfa çizilmeden seçilir: kayıtlı tercih, yoksa sistemin tercihi.
+(function () {
+  var saved = null;
+  try { saved = localStorage.getItem("rt-api-theme"); } catch (error) { saved = null; }
+  var dark = saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+})();
+</script>
+<style>
+:root {
+  --bg: #f7f5f0; --panel: #fffdf9; --rail: #f1eee7; --line: #e2ddd2; --line-soft: #ece8df;
+  --text: #3a3f47; --strong: #14171c; --muted: #6f7480; --faint: #9a9ea8;
+  --accent: #b4470f; --accent-soft: #f8e7d9; --accent-ink: #8a340a;
+  --code-bg: #f3efe7; --kw: #9a3412; --type: #1d5fa8; --fn: #14171c; --str: #3f7a2e; --num: #7c3aed; --cmt: #8d8a80;
+  --shadow: 0 1px 2px rgba(40, 30, 10, .05), 0 8px 24px -12px rgba(40, 30, 10, .12);
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, monospace;
+  --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --rail-width: 292px;
+}
+:root[data-theme="dark"] {
+  --bg: #0d0f13; --panel: #14171d; --rail: #101318; --line: #262b35; --line-soft: #1d222b;
+  --text: #b9c0cc; --strong: #f2f4f7; --muted: #8791a1; --faint: #5f6878;
+  --accent: #ffb454; --accent-soft: #2e2314; --accent-ink: #ffcf8f;
+  --code-bg: #0f1217; --kw: #ff9d5c; --type: #7cc4ff; --fn: #f2f4f7; --str: #a5d6a0; --num: #c4a7ff; --cmt: #6b7382;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 12px 32px -16px rgba(0, 0, 0, .7);
+}
+* { box-sizing: border-box }
+html { scroll-behavior: smooth; scroll-padding-top: 76px }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto } }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(--sans); -webkit-font-smoothing: antialiased }
+a { color: inherit }
+code, pre, kbd { font-family: var(--mono) }
+::selection { background: var(--accent); color: var(--bg) }
+
+/* ---- rail ---- */
+.rail { position: fixed; inset: 0 auto 0 0; width: var(--rail-width); background: var(--rail); border-right: 1px solid var(--line); display: flex; flex-direction: column; z-index: 30 }
+.brand { padding: 22px 22px 14px; text-decoration: none; display: block }
+.brand small { display: block; font: 600 10.5px var(--mono); letter-spacing: .18em; color: var(--accent) }
+.brand strong { display: block; font: 700 21px/1.2 var(--sans); letter-spacing: -.02em; color: var(--strong); margin-top: 4px }
+.brand strong span { color: var(--accent) }
+.search { margin: 0 16px 10px; position: relative }
+.search input { width: 100%; height: 38px; padding: 0 44px 0 34px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--strong); font: 14px var(--sans); outline: none }
+.search input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft) }
+.search input::placeholder { color: var(--faint) }
+.search svg { position: absolute; left: 11px; top: 11px; width: 16px; height: 16px; stroke: var(--faint); fill: none; stroke-width: 2; stroke-linecap: round }
+.search input:focus ~ kbd, .search input:not(:placeholder-shown) ~ kbd { display: none }
+.search kbd { position: absolute; right: 9px; top: 8px; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; background: var(--rail) }
+.nav { flex: 1; overflow-y: auto; padding: 4px 10px 24px; scrollbar-width: thin; scrollbar-color: var(--line) transparent }
+.nav-module { font: 700 10.5px var(--mono); letter-spacing: .18em; color: var(--faint); padding: 16px 12px 4px }
+.nav-group { display: block; text-decoration: none; font-weight: 650; font-size: 13.5px; color: var(--strong); padding: 8px 12px 3px }
+.nav-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-decoration: none; font: 500 12.75px var(--mono); color: var(--muted); padding: 4px 12px 4px 22px; border-radius: 8px; border-left: 2px solid transparent }
+.nav-item span { font-size: 10.5px; color: var(--faint) }
+.nav-item:hover { color: var(--strong); background: var(--line-soft) }
+.nav-item.on { color: var(--accent-ink); background: var(--accent-soft); border-left-color: var(--accent) }
+.nav-item.on span { color: var(--accent) }
+.nav-item.hide, .nav-group.hide, .nav-module.hide { display: none }
+.rail-foot { border-top: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 8px; align-items: center; justify-content: space-between; font-size: 12.5px; color: var(--muted) }
+.rail-foot a { text-decoration: none; margin-right: auto }
+.rail-foot a:hover { color: var(--accent) }
+.theme { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--panel); color: var(--strong); font: 600 12.5px var(--sans); cursor: pointer }
+.theme:hover { border-color: var(--accent) }
+.theme svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+:root[data-theme="dark"] .theme .sun, :root[data-theme="light"] .theme .moon { display: none }
+
+/* ---- top bar (phone) ---- */
+.bar { display: none; position: sticky; top: 0; z-index: 20; height: 54px; align-items: center; gap: 10px; padding: 0 14px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line) }
+.bar strong { font-weight: 700; color: var(--strong); letter-spacing: -.01em; flex: 1 }
+.bar strong span { color: var(--accent) }
+.icon { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--strong); cursor: pointer }
+.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round }
+.icon.lang { font: 600 12.5px var(--sans) }
+.scrim { display: none }
+
+/* ---- content ---- */
+main { margin-left: var(--rail-width); padding: 0 clamp(18px, 4vw, 56px) 96px }
+.wrap { max-width: 940px; margin: 0 auto }
+.hero { padding: 64px 0 28px; border-bottom: 1px solid var(--line) }
+.eyebrow { font: 600 11px var(--mono); letter-spacing: .2em; color: var(--accent) }
+.docver { margin-top: 6px; font-size: 12.5px; color: var(--muted) }
+.hero h1 { margin: 12px 0 12px; font: 750 clamp(32px, 5vw, 50px)/1.05 var(--sans); letter-spacing: -.035em; color: var(--strong); text-wrap: balance }
+.hero h1 span { color: var(--accent) }
+.hero p { max-width: 64ch; margin: 0; font-size: 16.5px; color: var(--text) }
+.facts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px }
+.fact { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 10px 16px; min-width: 118px }
+.fact b { display: block; font: 700 22px/1.1 var(--sans); letter-spacing: -.02em; color: var(--strong) }
+.fact span { font-size: 12.5px; color: var(--muted) }
+.legend { margin-top: 22px; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px }
+.legend div { font-size: 13.5px; color: var(--muted); border-left: 2px solid var(--accent); padding: 2px 0 2px 12px }
+.legend b { color: var(--strong); font-weight: 650 }
+.empty { display: none; margin: 40px 0; padding: 28px; text-align: center; border: 1px dashed var(--line); border-radius: 14px; color: var(--muted) }
+.empty.show { display: block }
+
+.group { padding-top: 56px }
+.group.hide, .comp.hide, .members.hide, .member.hide { display: none }
+.group-head h2 { margin: 10px 0 4px; font: 750 28px/1.15 var(--sans); letter-spacing: -.025em; color: var(--strong) }
+.group-head p { margin: 0; color: var(--muted) }
+.chip { display: inline-block; font: 600 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; padding: 3px 9px; border-radius: 99px }
+.chip.mod { background: var(--accent-soft); color: var(--accent-ink) }
+.chip.kind { border: 1px solid var(--line); color: var(--muted); white-space: nowrap }
+.chip.plain { text-transform: none; letter-spacing: 0; font-size: 11.5px; white-space: normal }
+
+.comp { margin-top: 22px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 24px clamp(16px, 3vw, 28px) 10px; min-width: 0 }
+.comp:target { border-color: var(--accent) }
+.comp-title { display: flex; flex-wrap: wrap; align-items: center; gap: 10px }
+.comp-title h3 { margin: 0; font: 650 clamp(17px, 2.4vw, 21px)/1.3 var(--mono); letter-spacing: -.02em; color: var(--strong); overflow-wrap: anywhere; min-width: 0 }
+.comp-title h3 a { text-decoration: none }
+.comp-title h3 a:hover { color: var(--accent) }
+.comp-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 10px }
+.inc { font: 500 12.5px var(--mono); color: var(--text); background: var(--code-bg); border: 1px solid var(--line-soft); border-radius: 8px; padding: 5px 10px; cursor: copy; overflow-wrap: anywhere; text-align: left }
+.inc b { color: var(--kw); font-weight: 500 }
+.inc:hover { border-color: var(--accent) }
+.inc.done { border-color: var(--str); color: var(--str) }
+.guide { font-size: 13px; font-weight: 600; color: var(--accent); text-decoration: none; white-space: nowrap }
+.guide:hover { text-decoration: underline }
+.summary { margin: 16px 0 0; font-size: 15.5px; color: var(--strong) }
+.notes { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 6px }
+.notes li { position: relative; padding-left: 18px; font-size: 14px; color: var(--text) }
+.notes li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 6px; height: 6px; border-radius: 2px; background: var(--accent); transform: rotate(45deg) }
+p code, li code { font-size: .88em; background: var(--code-bg); border: 1px solid var(--line-soft); border-radius: 5px; padding: 1px 5px; color: var(--strong); overflow-wrap: anywhere }
+.example { margin-top: 16px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--code-bg); overflow: hidden }
+.example summary { cursor: pointer; list-style: none; padding: 8px 14px; font: 600 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); user-select: none }
+.example summary::-webkit-details-marker { display: none }
+.example summary::after { content: "−"; float: right; color: var(--faint) }
+.example:not([open]) summary::after { content: "+" }
+pre { margin: 0; padding: 4px 14px 14px; overflow-x: auto; font-size: 12.75px; line-height: 1.6; color: var(--strong); tab-size: 4 }
+pre b, .sig b, pre i, .sig i, pre s, .sig s, pre u, .sig u, pre em, .sig em, pre var, .sig var { font: inherit; text-decoration: none }
+pre b, .sig b { color: var(--kw) } pre var, .sig var { color: var(--type) } pre em, .sig em { color: var(--fn); font-weight: 650 }
+pre s, .sig s { color: var(--str) } pre u, .sig u { color: var(--num) } pre i, .sig i { color: var(--cmt) }
+
+.members { margin-top: 22px }
+.members h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 2px; font: 700 11px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted) }
+.members h4 span { font-weight: 600; letter-spacing: 0; color: var(--faint); border: 1px solid var(--line); border-radius: 99px; padding: 0 7px }
+.members h4::after { content: ""; flex: 1; height: 1px; background: var(--line-soft) }
+.member { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 9fr); gap: 4px 22px; padding: 11px 0; border-bottom: 1px solid var(--line-soft) }
+.member:last-child { border-bottom: 0 }
+.sig { font-size: 12.75px; line-height: 1.55; color: var(--strong); overflow-wrap: anywhere; white-space: pre-wrap }
+.member > a { text-decoration: none; min-width: 0 }
+.member > a:hover .sig { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px }
+.member p { margin: 0; font-size: 13.75px; color: var(--text) }
+mark { background: var(--accent-soft); color: var(--accent-ink); border-radius: 3px; padding: 0 1px }
+footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted) }
+.top { position: fixed; right: 20px; bottom: 20px; opacity: 0; pointer-events: none; transition: opacity .2s; box-shadow: var(--shadow) }
+.top.show { opacity: 1; pointer-events: auto }
+
+@media (max-width: 900px) {
+  .bar { display: flex }
+  .rail { transform: translateX(-102%); transition: transform .22s ease; width: min(86vw, 320px); box-shadow: var(--shadow) }
+  body.open .rail { transform: none }
+  body.open .scrim { display: block; position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 25 }
+  main { margin-left: 0 }
+  .hero { padding-top: 36px }
+  .member { grid-template-columns: minmax(0, 1fr) }
+  .search kbd { display: none }
+}
+@media print { .rail, .bar, .top { display: none } main { margin: 0 } .comp { box-shadow: none; break-inside: avoid } }
+
+/* ---- detail page ---- */
+.comp { padding-bottom: 24px }
+.crumbs { font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 16px }
+.crumbs a { color: var(--accent); font-weight: 600; text-decoration: none }
+.crumbs a:hover, .table a:hover, .returns a:hover { text-decoration: underline }
+.hero h1 { font-family: var(--mono); font-size: clamp(22px, 4vw, 36px); overflow-wrap: anywhere }
+h2.part { overflow-wrap: anywhere }
+.part ~ .comp-meta { margin-bottom: 14px }
+.hero .comp-meta { margin-top: 18px }
+h2.part { margin: 52px 0 6px; font: 750 24px/1.2 var(--sans); letter-spacing: -.02em; color: var(--strong) }
+h3.sub { margin: 34px 0 0; font: 700 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted) }
+.nav-item { font-size: 12.25px }
+.fn { margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 20px clamp(14px, 3vw, 26px) 22px; min-width: 0 }
+.fn:target, .simple .row:target { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft) }
+.fn-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px }
+.fn-title h4 { margin: 0; font: 650 18px/1.3 var(--mono); letter-spacing: -.02em; color: var(--strong) }
+.fn-title h4 a { text-decoration: none }
+.fn-title h4 a:hover { color: var(--accent) }
+.fn > pre { margin-top: 12px; padding: 10px 14px; background: var(--code-bg); border: 1px solid var(--line-soft); border-radius: 10px }
+.fn > p { margin: 12px 0 0; color: var(--text) }
+.fn h5 { margin: 20px 0 6px; font: 700 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted) }
+.fn .notes { margin-top: 4px }
+.returns { margin: 0; font-size: 14px }
+.returns .type { margin-right: 8px }
+.type { font: 500 12.75px var(--mono); color: var(--strong); overflow-wrap: anywhere }
+.type a { color: var(--type); text-decoration: none }
+.chip.no { border: 1px solid var(--line); color: var(--muted) }
+.chip.care { background: var(--accent-soft); color: var(--accent-ink) }
+.chip.yes { border: 1px solid var(--str); color: var(--str) }
+.table { width: 100%; border-collapse: collapse; font-size: 13.75px; line-height: 1.5 }
+.table th { text-align: left; font-weight: 600; font-size: 12.5px; color: var(--muted); padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); white-space: nowrap }
+.table td { padding: 9px 14px 9px 0; border-bottom: 1px solid var(--line-soft); vertical-align: top }
+.table tr:last-child td { border-bottom: 0 }
+.table td:last-child, .table th:last-child { padding-right: 0 }
+.table b { color: var(--strong); font: 650 13px var(--mono) }
+.table td code { font-size: .88em; background: var(--code-bg); border: 1px solid var(--line-soft); border-radius: 5px; padding: 1px 5px; color: var(--strong); overflow-wrap: anywhere }
+.table .type { display: block; margin-top: 2px }
+.table td > a { font: 600 13px var(--mono); color: var(--strong); text-decoration: none }
+.params td:first-child, .params th:first-child { min-width: 190px; width: 32% }
+.params td:nth-child(2), .params th:nth-child(2) { width: 84px }
+.way { font-weight: 600; white-space: nowrap }
+.way.out { color: var(--accent) }
+.panel { margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 12px clamp(14px, 3vw, 26px) }
+.simple { margin-top: 16px }
+.row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 4px 22px; padding: 11px 0; border: 1px solid transparent; border-bottom-color: var(--line-soft) }
+.row:last-child { border-bottom-color: transparent }
+.row p a { font-size: 12.5px; font-weight: 600; color: var(--accent); text-decoration: none; white-space: nowrap }
+.row p { margin: 0; font-size: 13.75px }
+@media (max-width: 760px) {
+  .row { grid-template-columns: minmax(0, 1fr) }
+  .table thead { display: none }
+  .table, .table tbody, .table tr, .table td { display: block }
+  .table tr { padding: 10px 0; border-bottom: 1px solid var(--line-soft) }
+  .table tr:last-child { border-bottom: 0 }
+  .table td { padding: 2px 0; border: 0; min-width: 0 }
+  .table td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-weight: 600 }
+}
+@media print { .fn, .panel { box-shadow: none } .fn { break-inside: auto } }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button class="icon" id="menu" type="button" aria-label="Menüyü aç"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <strong>ConditionVariable <span>API</span></strong>
+  <button class="icon lang" type="button" data-lang-toggle lang="en" title="English" aria-label="English">EN</button>
+</div>
+<div class="scrim" id="scrim"></div>
+
+<aside class="rail" id="rail">
+  <a class="brand" href="#top"><small>API</small><strong>ConditionVariable</strong></a>
+  <nav class="nav" id="nav">
+<a class="nav-group" href="#c-ConditionVariable">ConditionVariable</a>
+<a class="nav-item" href="#m-ConditionVariable-ConditionVariable" data-targets="m-ConditionVariable-ConditionVariable">ConditionVariable()</a>
+<a class="nav-item" href="#m-ConditionVariable-ConditionVariable-2" data-targets="m-ConditionVariable-ConditionVariable-2">~ConditionVariable()</a>
+<a class="nav-item" href="#m-ConditionVariable-StartUp" data-targets="m-ConditionVariable-StartUp">StartUp()</a>
+<a class="nav-item" href="#m-ConditionVariable-Wait" data-targets="m-ConditionVariable-Wait">Wait()</a>
+<a class="nav-item" href="#m-ConditionVariable-WaitFor" data-targets="m-ConditionVariable-WaitFor">WaitFor()</a>
+<a class="nav-item" href="#m-ConditionVariable-WaitUntil" data-targets="m-ConditionVariable-WaitUntil">WaitUntil()</a>
+<a class="nav-item" href="#m-ConditionVariable-Wait-2" data-targets="m-ConditionVariable-Wait-2">Wait()</a>
+<a class="nav-item" href="#m-ConditionVariable-WaitFor-2" data-targets="m-ConditionVariable-WaitFor-2">WaitFor()</a>
+<a class="nav-item" href="#m-ConditionVariable-WaitUntil-2" data-targets="m-ConditionVariable-WaitUntil-2">WaitUntil()</a>
+<a class="nav-item" href="#m-ConditionVariable-NotifyOne" data-targets="m-ConditionVariable-NotifyOne">NotifyOne()</a>
+<a class="nav-item" href="#m-ConditionVariable-NotifyAll" data-targets="m-ConditionVariable-NotifyAll">NotifyAll()</a>
+<a class="nav-item" href="#m-ConditionVariable-IsStarted" data-targets="m-ConditionVariable-IsStarted">IsStarted()</a>
+  </nav>
+  <div class="rail-foot">
+    <a href="../Api.html">← API dizini</a>
+    <button class="theme" type="button" data-lang-toggle lang="en" title="English" aria-label="English">EN</button>
+    <button class="theme" type="button" data-theme-toggle aria-label="Temayı değiştir">
+      <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>
+      <svg class="moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+      <span id="themeName">Tema</span>
+    </button>
+  </div>
+</aside>
+
+<main id="top"><div class="wrap">
+<header class="hero" id="c-ConditionVariable"><div class="crumbs"><a href="../Api.html#c-ConditionVariable">← API dizini</a><a href="../ConditionVariable.html">Anlatım sayfası →</a></div><h1>rt::os::ConditionVariable</h1><p>Bir thread'in, elinde mutex varken korunan veri başka bir thread tarafından değiştirilene kadar beklemesini sağlar. Bekleme mutex'i bırakır, uyur ve dönerken mutex'i yeniden alır.</p><div class="comp-meta"><button class="inc" type="button" title="Kopyala" data-copy="#include &lt;rt/os/ConditionVariable.h&gt;"><b>#include</b> &lt;rt/os/ConditionVariable.h&gt;</button></div></header>
+<h3 class="sub">Çağrılar bir bakışta</h3><div class="panel"><table class="table"><thead><tr><th>Çağrı</th><th>Ne zaman</th><th>Bekler mi</th><th>RT loop'ta</th><th>Hangi thread</th></tr></thead><tbody><tr><td><a href="#m-ConditionVariable-StartUp">StartUp()</a></td><td data-label="Ne zaman">Startup</td><td data-label="Bekler mi">Hayır</td><td data-label="RT loop'ta"><span class="chip no">Uygun değil</span></td><td data-label="Hangi thread">Kuran thread</td></tr><tr><td><a href="#m-ConditionVariable-Wait">Wait()</a></td><td data-label="Ne zaman">Run phase</td><td data-label="Bekler mi">Limitsiz</td><td data-label="RT loop'ta"><span class="chip no">Uygun değil</span></td><td data-label="Hangi thread">Bekleyen thread</td></tr><tr><td><a href="#m-ConditionVariable-WaitFor">WaitFor()</a></td><td data-label="Ne zaman">Run phase</td><td data-label="Bekler mi">En çok <code>timeout</code></td><td data-label="RT loop'ta"><span class="chip care">Dikkatle</span></td><td data-label="Hangi thread">Bekleyen thread</td></tr><tr><td><a href="#m-ConditionVariable-WaitUntil">WaitUntil()</a></td><td data-label="Ne zaman">Run phase</td><td data-label="Bekler mi">En geç <code>deadline</code>'a kadar</td><td data-label="RT loop'ta"><span class="chip care">Dikkatle</span></td><td data-label="Hangi thread">Bekleyen thread</td></tr><tr><td><a href="#m-ConditionVariable-NotifyOne">NotifyOne()</a></td><td data-label="Ne zaman">Run phase</td><td data-label="Bekler mi">Hayır</td><td data-label="RT loop'ta"><span class="chip yes">Uygun</span></td><td data-label="Hangi thread">Veriyi değiştiren thread</td></tr><tr><td><a href="#m-ConditionVariable-NotifyAll">NotifyAll()</a></td><td data-label="Ne zaman">Run phase</td><td data-label="Bekler mi">Hayır</td><td data-label="RT loop'ta"><span class="chip yes">Uygun</span></td><td data-label="Hangi thread">Veriyi değiştiren thread</td></tr><tr><td><a href="#m-ConditionVariable-IsStarted">IsStarted()</a></td><td data-label="Ne zaman">Her zaman</td><td data-label="Bekler mi">Hayır</td><td data-label="RT loop'ta"><span class="chip yes">Uygun</span></td><td data-label="Hangi thread">Kuran thread</td></tr></tbody></table></div><p><b>Dikkatle:</b> süresi sınırlıdır ama sabit değildir: bir system call yapar, verdiğiniz sınıra kadar bekler, eleman sayısıyla uzar ya da başka bir thread araya girince yeniden dener.</p>
+<h2 class="part">Her çağrı için geçerli</h2><ul class="notes"><li>Bekleyen thread mutex'i tutuyor olmalıdır (RT_ASSERT). Bekleme haber verilmeden de dönebilir (spurious wake-up); koşul her beklemeden sonra yeniden denetlenir. <code>isReady</code> alan biçimler bunu kendisi yapar.</li><li>Korunacak veri olmadan tek bir olayı beklemek için rt::os::Semaphore daha basittir.</li><li>Bir condition variable tek bir mutex ile kullanılır. Süreli beklemeler monotonic clock üzerindedir ve asla erken bitmez. Interrupt handler'dan kullanılmaz.</li><li>POSIX hedeflerinde en yüksek öncelikli bekleyen önce uyanır; Windows böyle bir sıra vermez.</li><li>Programcı hataları (RT_ASSERT): StartUp() öncesi kullanım, ikinci StartUp(), mutex'i tutmadan bekleme, bir thread beklerken yok etme.</li><li>OS nesnesi bu nesnenin içindedir (heap yok): kopyalanmaz, taşınmaz.</li></ul>
+<details class="example" open><summary>Örnek</summary><pre><var>rt</var>::<var>os</var>::<var>Mutex</var> lock;                  <i>// korur: hasItem</i>
+<var>rt</var>::<var>os</var>::<var>ConditionVariable</var> changed;
+<b>bool</b> hasItem{<b>false</b>};
+
+<i>// bekleyen</i>
+<b>const</b> <var>rt</var>::<var>os</var>::<var>MutexLock</var> guard{lock};
+changed.<em>Wait</em>(lock, [&amp;] { <b>return</b> hasItem; });
+
+<i>// değiştiren</i>
+{
+    <b>const</b> <var>rt</var>::<var>os</var>::<var>MutexLock</var> guard{lock};
+    hasItem = <b>true</b>;
+}
+changed.<em>NotifyOne</em>();</pre></details>
+<h3 class="sub">Kurulum</h3>
+<div class="panel simple"><div class="row" id="m-ConditionVariable-ConditionVariable"><code class="sig"><em>ConditionVariable</em>() = <b>default</b></code><p>Hiçbir şey yapmaz: OS nesnesini StartUp() oluşturur.</p></div><div class="row" id="m-ConditionVariable-ConditionVariable-2"><code class="sig">~<em>ConditionVariable</em>()</code><p>OS nesnesini yok eder. Bekleyen thread olmamalıdır (RT_ASSERT).</p></div></div>
+<article class="fn" id="m-ConditionVariable-StartUp"><div class="fn-title"><h4><a href="#m-ConditionVariable-StartUp">StartUp()</a></h4><span class="chip kind plain">Startup</span></div><pre><var>Status</var> <em>StartUp</em>()</pre><p>OS nesnesini oluşturur. Startup phase'de, başka bir thread kullanmadan önce bir kez çağrılır.</p><h5>Dönüş</h5><p class="returns"><span class="type"><a href="../Api.html#c-Status">Status</a></span> Başarılıysa <code>Ok</code>; nesne artık kullanılabilir.</p><h5>Hatalar</h5><table class="table"><thead><tr><th>Hata</th><th>Ne zaman döner</th><th>Ne yapmalı</th></tr></thead><tbody><tr><td><b>OS'un hatası</b></td><td data-label="Ne zaman döner">OS başka bir nedenle reddetti; OS'un kendi hatası gelir.</td><td data-label="Ne yapmalı">Loglayın ve startup'ı başarısız sayın.</td></tr></tbody></table><h5>Kurallar</h5><ul class="notes"><li>Başarısızlıkta nesne başlamamış kalır; <code>StartUp()</code> yeniden çağrılabilir. Başarılı bir çağrıdan sonra ikinci çağrı programcı hatasıdır (<code>RT_ASSERT</code>).</li></ul></article>
+<h3 class="sub">Bekleme</h3>
+<article class="fn" id="m-ConditionVariable-Wait"><div class="fn-title"><h4><a href="#m-ConditionVariable-Wait">Wait()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>void</b> <em>Wait</em>(<var>Mutex</var>&amp; mutex)</pre><p><code>mutex</code>'i bırakır, bir haber bekler ve dönerken <code>mutex</code>'i yeniden tutar.</p><h5>Parametreler</h5><table class="table params"><thead><tr><th>Parametre</th><th>Yön</th><th>Anlamı</th></tr></thead><tbody><tr><td><b>mutex</b><span class="type"><a href="../Api.html#c-Mutex">Mutex</a>&amp;</span></td><td data-label="Yön"><span class="way inout">Girdi ve çıktı</span></td><td data-label="Anlamı">Koşulun verisini koruyan, çağıran thread'in o anda tuttuğu mutex (<code>RT_ASSERT</code>). Hep aynı mutex'i verin.</td></tr></tbody></table><h5>Kurallar</h5><ul class="notes"><li>Haber olmadan da dönebilir. Çağrıyı koşulu denetleyen bir döngüye koyun ya da <code>isReady</code> alan biçimi kullanın.</li><li>Beklemeden önce verilmiş bir haber saklanmaz. Önce koşula bakın, sonra bekleyin.</li></ul><h5>Örnek</h5><pre class="code"><b>const</b> <var>rt</var>::<var>os</var>::<var>MutexLock</var> guard{lock};
+<b>while</b> (jobs.<em>empty</em>())           <i>// haber olmadan da uyanabilir: koşul yeniden denetlenir</i>
+{
+    changed.<em>Wait</em>(lock);
+}</pre></article>
+<article class="fn" id="m-ConditionVariable-WaitFor"><div class="fn-title"><h4><a href="#m-ConditionVariable-WaitFor">WaitFor()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>bool</b> <em>WaitFor</em>(<var>Mutex</var>&amp; mutex, <var>Duration</var> timeout)</pre><p><code>Wait(mutex)</code> gibi, en çok <code>timeout</code> kadar.</p><h5>Parametreler</h5><table class="table params"><thead><tr><th>Parametre</th><th>Yön</th><th>Anlamı</th></tr></thead><tbody><tr><td><b>mutex</b><span class="type"><a href="../Api.html#c-Mutex">Mutex</a>&amp;</span></td><td data-label="Yön"><span class="way inout">Girdi ve çıktı</span></td><td data-label="Anlamı">Koşulun verisini koruyan, çağıran thread'in o anda tuttuğu mutex (<code>RT_ASSERT</code>). Hep aynı mutex'i verin.</td></tr><tr><td><b>timeout</b><span class="type"><a href="../Api.html#c-Duration">Duration</a></span></td><td data-label="Yön"><span class="way in">Girdi</span></td><td data-label="Anlamı">En uzun bekleme. Sıfır ya da eksi: beklemez ve false döner. <code>Duration::Infinite()</code>: limitsiz. Sistem saatinin ayarlanması süreyi değiştirmez; yalnızca C kütüphanesi monotonic clock'ta beklemeyi desteklemiyorsa (CMake uyarır) değiştirir.</td></tr></tbody></table><h5>Dönüş</h5><p class="returns"><span class="type">bool</span> false: süre geçti. true: bekleme süre dolmadan bitti; koşulun sağlandığı anlamına gelmez.</p><h5>Kurallar</h5><ul class="notes"><li>Sonuç ne olursa olsun koşulu yeniden denetleyin. <code>isReady</code> alan biçim bunu kendisi yapar.</li><li>Döngüde her çağrı süreyi baştan başlatır. Toplam süreyi sınırlamak için <code>WaitUntil()</code> kullanın.</li><li>Dönmeden önce <code>mutex</code>'i yeniden alır: süre dolsa bile, başka bir thread onu tutuyorsa bırakmasını da bekler.</li></ul></article>
+<article class="fn" id="m-ConditionVariable-WaitUntil"><div class="fn-title"><h4><a href="#m-ConditionVariable-WaitUntil">WaitUntil()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>bool</b> <em>WaitUntil</em>(<var>Mutex</var>&amp; mutex, <var>TimePoint</var> deadline)</pre><p><code>Wait(mutex)</code> gibi, en geç <code>deadline</code>'a kadar.</p><h5>Parametreler</h5><table class="table params"><thead><tr><th>Parametre</th><th>Yön</th><th>Anlamı</th></tr></thead><tbody><tr><td><b>mutex</b><span class="type"><a href="../Api.html#c-Mutex">Mutex</a>&amp;</span></td><td data-label="Yön"><span class="way inout">Girdi ve çıktı</span></td><td data-label="Anlamı">Koşulun verisini koruyan, çağıran thread'in o anda tuttuğu mutex (<code>RT_ASSERT</code>). Hep aynı mutex'i verin.</td></tr><tr><td><b>deadline</b><span class="type"><a href="../Api.html#c-TimePoint">TimePoint</a></span></td><td data-label="Yön"><span class="way in">Girdi</span></td><td data-label="Anlamı">Beklemenin biteceği an, <code>MonotonicClock</code>'ta. Geçmiş bir an: beklemez ve false döner. <code>TimePoint::Max()</code>: limitsiz.</td></tr></tbody></table><h5>Dönüş</h5><p class="returns"><span class="type">bool</span> false: deadline geldi. true: bekleme ondan önce bitti; koşulun sağlandığı anlamına gelmez.</p><h5>Kurallar</h5><ul class="notes"><li>Sonuç ne olursa olsun koşulu yeniden denetleyin. <code>isReady</code> alan biçim bunu kendisi yapar.</li><li>Dönmeden önce <code>mutex</code>'i yeniden alır: süre dolsa bile, başka bir thread onu tutuyorsa bırakmasını da bekler.</li></ul><h5>Örnek</h5><pre class="code"><b>const</b> <var>rt</var>::<var>TimePoint</var> deadline{<var>rt</var>::<var>os</var>::<var>MonotonicClock</var>::<em>Now</em>() + <u>50_ms</u>};
+<b>const</b> <var>rt</var>::<var>os</var>::<var>MutexLock</var> guard{lock};
+<b>while</b> (jobs.<em>empty</em>())
+{
+    <b>if</b> (!changed.<em>WaitUntil</em>(lock, deadline))   <i>// döngünün tamamı için tek deadline</i>
+    {
+        <b>break</b>;                                <i>// süre doldu: jobs'a son bir kez aşağıda bakın</i>
+    }
+}</pre></article>
+<article class="fn" id="m-ConditionVariable-Wait-2"><div class="fn-title"><h4><a href="#m-ConditionVariable-Wait-2">Wait()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>template</b> &lt;<var>std</var>::predicate <var>TIsReady</var>&gt; <b>void</b> <em>Wait</em>(<var>Mutex</var>&amp; mutex, <var>TIsReady</var> isReady)</pre><p><code>isReady()</code> true olana kadar bekler. <code>isReady</code>, <code>mutex</code> tutulurken çağrılır.</p><h5>Parametreler</h5><table class="table params"><thead><tr><th>Parametre</th><th>Yön</th><th>Anlamı</th></tr></thead><tbody><tr><td><b>mutex</b><span class="type"><a href="../Api.html#c-Mutex">Mutex</a>&amp;</span></td><td data-label="Yön"><span class="way inout">Girdi ve çıktı</span></td><td data-label="Anlamı">Koşulun verisini koruyan, çağıran thread'in o anda tuttuğu mutex (<code>RT_ASSERT</code>). Hep aynı mutex'i verin.</td></tr><tr><td><b>isReady</b><span class="type">TIsReady</span></td><td data-label="Yön"><span class="way in">Girdi</span></td><td data-label="Anlamı">Argümansız çağrılan ve koşul sağlanıyorsa true dönen bir fonksiyon ya da lambda. <code>mutex</code> tutulurken, her uyanışta bir kez çağrılır: kısa olsun, beklemesin, aynı mutex'i almasın.</td></tr></tbody></table><h5>Kurallar</h5><ul class="notes"><li>Koşul zaten sağlanıyorsa beklemeden döner.</li><li>Thread'in durdurulabilmesi için koşula bir kapanış flag'i ekleyin; kapatırken flag'i mutex altında değiştirip <code>NotifyAll()</code> çağırın.</li></ul><h5>Örnek</h5><pre class="code"><var>Job</var> next{};
+{
+    <b>const</b> <var>rt</var>::<var>os</var>::<var>MutexLock</var> guard{lock};
+    changed.<em>Wait</em>(lock, [] { <b>return</b> !jobs.<em>empty</em>() || isClosed; });
+    <b>if</b> (!jobs.<em>TryPopFront</em>(next))
+    {
+        <b>return</b> <var>rt</var>::<em>Ok</em>();       <i>// iş kalmadı ve isClosed: thread biter</i>
+    }
+}
+<em>Run</em>(next);                     <i>// lock dışında</i></pre></article>
+<article class="fn" id="m-ConditionVariable-WaitFor-2"><div class="fn-title"><h4><a href="#m-ConditionVariable-WaitFor-2">WaitFor()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>template</b> &lt;<var>std</var>::predicate <var>TIsReady</var>&gt; <b>bool</b> <em>WaitFor</em>(
+    <var>Mutex</var>&amp; mutex,
+    <var>Duration</var> timeout,
+    <var>TIsReady</var> isReady)</pre><p><code>isReady()</code> true olana kadar, en çok <code>timeout</code> kadar bekler.</p><h5>Parametreler</h5><table class="table params"><thead><tr><th>Parametre</th><th>Yön</th><th>Anlamı</th></tr></thead><tbody><tr><td><b>mutex</b><span class="type"><a href="../Api.html#c-Mutex">Mutex</a>&amp;</span></td><td data-label="Yön"><span class="way inout">Girdi ve çıktı</span></td><td data-label="Anlamı">Koşulun verisini koruyan, çağıran thread'in o anda tuttuğu mutex (<code>RT_ASSERT</code>). Hep aynı mutex'i verin.</td></tr><tr><td><b>timeout</b><span class="type"><a href="../Api.html#c-Duration">Duration</a></span></td><td data-label="Yön"><span class="way in">Girdi</span></td><td data-label="Anlamı">En uzun bekleme. Sıfır ya da eksi: beklemeden bir kez denetler. <code>Duration::Infinite()</code>: limitsiz. Sistem saatinin ayarlanması süreyi değiştirmez; yalnızca C kütüphanesi monotonic clock'ta beklemeyi desteklemiyorsa (CMake uyarır) değiştirir.</td></tr><tr><td><b>isReady</b><span class="type">TIsReady</span></td><td data-label="Yön"><span class="way in">Girdi</span></td><td data-label="Anlamı">Argümansız çağrılan ve koşul sağlanıyorsa true dönen bir fonksiyon ya da lambda. <code>mutex</code> tutulurken, her uyanışta bir kez çağrılır: kısa olsun, beklemesin, aynı mutex'i almasın.</td></tr></tbody></table><h5>Dönüş</h5><p class="returns"><span class="type">bool</span> <code>isReady()</code>'nin son değeri. false: süre geçti ve koşul hâlâ sağlanmıyor.</p><h5>Kurallar</h5><ul class="notes"><li>Süre, kaç kez uyanılırsa uyanılsın, toplam beklemeyi sınırlar.</li><li>Dönmeden önce <code>mutex</code>'i yeniden alır: süre dolsa bile, başka bir thread onu tutuyorsa bırakmasını da bekler.</li></ul><h5>Örnek</h5><pre class="code"><b>const</b> <var>rt</var>::<var>os</var>::<var>MutexLock</var> guard{lock};
+<b>if</b> (!changed.<em>WaitFor</em>(lock, <u>2_s</u>, [] { <b>return</b> isConfigured; }))
+{
+    <b>return</b> <var>rt</var>::<var>ErrKind</var>::<var>Timeout</var>;   <i>// konfigürasyon 2 saniyede gelmedi</i>
+}</pre></article>
+<article class="fn" id="m-ConditionVariable-WaitUntil-2"><div class="fn-title"><h4><a href="#m-ConditionVariable-WaitUntil-2">WaitUntil()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>template</b> &lt;<var>std</var>::predicate <var>TIsReady</var>&gt; <b>bool</b> <em>WaitUntil</em>(
+    <var>Mutex</var>&amp; mutex,
+    <var>TimePoint</var> deadline,
+    <var>TIsReady</var> isReady)</pre><p><code>isReady()</code> true olana kadar, en geç <code>deadline</code>'a kadar bekler.</p><h5>Parametreler</h5><table class="table params"><thead><tr><th>Parametre</th><th>Yön</th><th>Anlamı</th></tr></thead><tbody><tr><td><b>mutex</b><span class="type"><a href="../Api.html#c-Mutex">Mutex</a>&amp;</span></td><td data-label="Yön"><span class="way inout">Girdi ve çıktı</span></td><td data-label="Anlamı">Koşulun verisini koruyan, çağıran thread'in o anda tuttuğu mutex (<code>RT_ASSERT</code>). Hep aynı mutex'i verin.</td></tr><tr><td><b>deadline</b><span class="type"><a href="../Api.html#c-TimePoint">TimePoint</a></span></td><td data-label="Yön"><span class="way in">Girdi</span></td><td data-label="Anlamı">Beklemenin biteceği an, <code>MonotonicClock</code>'ta. Geçmiş bir an: beklemeden bir kez denetler. <code>TimePoint::Max()</code>: limitsiz.</td></tr><tr><td><b>isReady</b><span class="type">TIsReady</span></td><td data-label="Yön"><span class="way in">Girdi</span></td><td data-label="Anlamı">Argümansız çağrılan ve koşul sağlanıyorsa true dönen bir fonksiyon ya da lambda. <code>mutex</code> tutulurken, her uyanışta bir kez çağrılır: kısa olsun, beklemesin, aynı mutex'i almasın.</td></tr></tbody></table><h5>Dönüş</h5><p class="returns"><span class="type">bool</span> <code>isReady()</code>'nin son değeri. false: deadline geldi ve koşul hâlâ sağlanmıyor.</p><h5>Kurallar</h5><ul class="notes"><li>Deadline geldiğinde koşul son bir kez denetlenir; son anda gelen değişiklik kaçmaz.</li><li>Dönmeden önce <code>mutex</code>'i yeniden alır: süre dolsa bile, başka bir thread onu tutuyorsa bırakmasını da bekler.</li></ul></article>
+<h3 class="sub">Haber verme</h3>
+<article class="fn" id="m-ConditionVariable-NotifyOne"><div class="fn-title"><h4><a href="#m-ConditionVariable-NotifyOne">NotifyOne()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>void</b> <em>NotifyOne</em>()</pre><p>Bekleyen varsa bir thread'i uyandırır. Mutex tutulurken de tutulmazken de çağrılabilir.</p><h5>Kurallar</h5><ul class="notes"><li>Veriyi mutex'i tutarken değiştirin. Mutex olmadan değiştirirseniz bekleyen thread değişikliği kaçırıp uyumayı sürdürebilir.</li><li>Haberi mutex'i bıraktıktan sonra verin: uyanan thread aynı mutex'e takılmaz.</li><li>Yalnızca bütün bekleyenler aynı koşulu bekliyorsa ve değişiklik birine yetiyorsa uygundur. Yoksa <code>NotifyAll()</code> kullanın.</li></ul><h5>Örnek</h5><pre class="code">{
+    <b>const</b> <var>rt</var>::<var>os</var>::<var>MutexLock</var> guard{lock};
+    <var>RT_TRY</var>(jobs.<em>PushBack</em>(job));
+}
+changed.<em>NotifyOne</em>();           <i>// lock bırakıldıktan sonra</i></pre></article>
+<article class="fn" id="m-ConditionVariable-NotifyAll"><div class="fn-title"><h4><a href="#m-ConditionVariable-NotifyAll">NotifyAll()</a></h4><span class="chip kind plain">Run phase</span></div><pre><b>void</b> <em>NotifyAll</em>()</pre><p>Bekleyen bütün thread'leri uyandırır. Mutex tutulurken de tutulmazken de çağrılabilir.</p><h5>Kurallar</h5><ul class="notes"><li>Kapatırken ve bekleyenler farklı koşulları bekliyorsa bunu kullanın. Uyanan her thread kendi koşuluna bakar, sağlanmıyorsa yeniden bekler.</li></ul><h5>Örnek</h5><pre class="code">{
+    <b>const</b> <var>rt</var>::<var>os</var>::<var>MutexLock</var> guard{lock};
+    isClosed = <b>true</b>;
+}
+changed.<em>NotifyAll</em>();           <i>// bekleyen bütün thread'ler uyanır ve biter</i></pre></article>
+<h3 class="sub">Sorgular</h3>
+<div class="panel simple"><div class="row" id="m-ConditionVariable-IsStarted"><code class="sig"><b>bool</b> <em>IsStarted</em>() <b>const</b></code><p>StartUp() başarılı olduktan sonra true.</p></div></div>
+  <footer>Doküman sürümü 1.43 · 2 Ocak 2027 · imzalarda <code>[[nodiscard]]</code> yazılmadı · bu sayfa dış kaynak yüklemez.</footer>
+</div></main>
+<button class="icon top" id="toTop" type="button" aria-label="Başa dön"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+
+<script>
+(function () {
+  const root = document.documentElement;
+
+  // ---- dil ----
+  document.querySelectorAll("[data-lang-toggle]").forEach(function (button) { button.addEventListener("click", window.switchLanguage); });
+
+  // ---- tema ----
+  function showTheme() { document.getElementById("themeName").textContent = root.dataset.theme === "dark" ? "Koyu" : "Açık"; }
+  document.querySelectorAll("[data-theme-toggle]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+      try { localStorage.setItem("rt-api-theme", root.dataset.theme); } catch (error) { /* gizli sekme: kaydedilmez */ }
+      showTheme();
+    });
+  });
+  showTheme();
+
+  // ---- telefon menüsü ----
+  function closeMenu() { document.body.classList.remove("open"); }
+  document.getElementById("menu").addEventListener("click", function () { document.body.classList.toggle("open"); });
+  document.getElementById("scrim").addEventListener("click", closeMenu);
+  document.getElementById("nav").addEventListener("click", function (event) { if (event.target.closest("a")) { closeMenu(); } });
+
+  // ---- #include kopyalama ----
+  document.querySelectorAll(".inc").forEach(function (button) {
+    button.addEventListener("click", function () {
+      if (!navigator.clipboard) { return; }
+      navigator.clipboard.writeText(button.dataset.copy).then(function () {
+        button.classList.add("done");
+        setTimeout(function () { button.classList.remove("done"); }, 900);
+      }, function () { /* izin yok: sessizce geç */ });
+    });
+  });
+
+  // ---- başa dön ----
+  const toTop = document.getElementById("toTop");
+  window.addEventListener("scroll", function () { toTop.classList.toggle("show", window.scrollY > 900); }, { passive: true });
+  toTop.addEventListener("click", function () { window.scrollTo({ top: 0 }); });
+})();
+</script>
+<script>
+// Menüde bulunduğun fonksiyonu işaretler.
+(function () {
+  if (!("IntersectionObserver" in window)) { return; }
+  const links = {};
+  document.querySelectorAll(".nav-item").forEach(function (link) { 
+    link.dataset.targets.split(" ").forEach(function (id) { links[id] = link; });
+  });
+  let current = null;
+  const observer = new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      if (!entry.isIntersecting) { return; }
+      if (current) { current.classList.remove("on"); }
+      current = links[entry.target.id];
+      if (current) { current.classList.add("on"); current.scrollIntoView({ block: "nearest" }); }
+    });
+  }, { rootMargin: "-80px 0px -75% 0px" });
+  Object.keys(links).forEach(function (id) { observer.observe(document.getElementById(id)); });
+})();
+</script>
+</body>
+</html>
