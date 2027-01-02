@@ -7,9 +7,9 @@
 (function () {
   "use strict";
   var FOLDER = document.currentScript.src.replace(/[^/]*$/, "");
-  var VERSION = "f57db4f0c6";
+  var VERSION = "f55e73a8e6";
   var KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? "\u2318K" : "Ctrl K";
-  var SOURCE = "0.1.0 · ec4bb6f"; // the framework's version and commit these pages were made from
+  var SOURCE = "0.1.0 · e899fa4"; // the framework's version and commit these pages were made from
   var language = document.documentElement.lang === "en" ? "en" : "tr";
   var ROOT = FOLDER + "../" + (language === "en" ? "en/" : "");
   var PAGE_SIZE = 40;
