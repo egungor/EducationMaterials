@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Örnek uygulama · Servis · Açılış ve kapanış</title>
+<link rel="alternate" hreflang="en" href="en/AppService.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere } .tbl code { overflow-wrap: break-word }
+section > .card + .card, section > pre + .steps, section > .card + .steps, section > .steps + .card, section > .grid + .card, section > .steps + .codehead, section > .card + .codehead, section > .card + .good, section > .bad + .good, section > .good + .bad, section > .code + .bad, section > .note + .good, section > .warn + .steps, section > .good + .steps, section > .card + .bad, section > .good + .card, section > .bad + .card, section > .tabs + .card, section > .card + .tabs, section > pre + .card, section > pre + .grid { margin-top: 18px }
+ .step > div { min-width: 0 }
+.say { font-size: 15px; line-height: 1.55; color: var(--muted); min-height: 50px; margin-top: 12px } .say b { color: var(--strong) }
+.map { overflow-x: auto } .map svg { width: 100%; min-width: 640px; display: block }
+.map text { font-family: var(--mono); font-size: 12.5px; fill: var(--ink) } .map .mu { fill: var(--muted); font-size: 11px }
+.map .nd { fill: var(--inset); stroke: var(--line); stroke-width: 1.5 } .map .on .nd { stroke: var(--ok); stroke-width: 3; fill: var(--ok-bg) }
+.map .pa { fill: none; stroke: var(--line); stroke-width: 2 } .map .on .pa { stroke: var(--ok); stroke-width: 3.5 } .map .on .mu { fill: var(--ok-ink); font-weight: 700 }
+.map .frame { fill: none; stroke: var(--line); stroke-dasharray: 6 5 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>ext<small>örnek uygulama</small></a>
+  <a href="#story">Dört sahne</a><a href="#life">Ömür</a><a href="#codes">Exit code'lar</a><a href="#tour">Kod turu</a><a href="#notes">Tasarım notları</a><a href="#try">Dene</a><a href="#example">Program</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · ÖRNEK UYGULAMA · SERVİS</div>
+  <h1>Servis · Açılış ve kapanış:<br><span class="grad">ekranı olmayan program</span></h1>
+  <p class="lead">Cihaz açılınca kendiliğinden başlayan, aylarca çalışan, "dur" denince elindekini yazıp çıkan bir program. Ölçüm kısmı on satırdır; bu sayfa geri kalanını anlatır: ayarları okumak, yanlışı açıkça söylemek, doğru sırayla başlamak ve <i>hiçbir şey kaybetmeden</i> durmak. Kendi servisinin iskeleti olarak kopyala.</p>
+  <div class="stats">
+    <div class="stat"><b data-count="3">0</b><span>exit code, üç ayrı anlam</span></div>
+    <div class="stat"><b data-count="5">0</b><span>adım: ayar, log, hazırlık, iş, kapanış</span></div>
+    <div class="stat"><b data-count="1">0</b><span>yerde beklenir: StopSignal</span></div>
+    <div class="stat"><b data-count="0">0</b><span>kaybolan ölçüm</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span>Ayar ve logun ayrıntıları <a href="LogAndSettingsGuide.html">log ve ayar rehberinde</a>, çöken ya da takılan bir programı yeniden başlatmak <a href="RobustnessGuide.html">dayanıklılık rehberinde</a>.</span></div>
+
+</section>
+
+<section id="story">
+  <div class="eyebrow">01 · SENARYO</div>
+  <h2>Aynı servis, dört gün</h2>
+  <p class="sub">Programın <code>main()</code>'i işletim sistemini oynar ve servisi dört kez başlatır. Aşağıdakiler gerçek çıktıdan.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">1 · Yanlış ayar</button><button>2 · Düzeltildi</button><button>3 · Klasör yok</button><button>4 · Normal bir ömür</button></div>
+    <div class="tab on">
+<pre class="hl"># Biri dosyayı elle düzenledi: birimi unuttu, bir harfi yanlış yazdı.
+$ weather --check; echo $?
+  ERROR: weather.ini:2: Weather.Period = 10: not a value of this kind (time with its unit …, 1ms..3600s)
+  ERROR: weather.ini:3: Weather.GroupSise: unknown key
+2</pre></div>
+    <div class="tab">
+<pre class="hl"># Çalışan servise dokunmadan denetlenir; sonra "systemctl restart weather".
+$ weather --check; echo $?
+  INFO: Weather.Period = 5ms (weather.ini:2, default 10ms)
+  INFO: Weather.GroupSize = 6 (weather.ini:3, default 8)
+0</pre></div>
+    <div class="tab">
+<pre class="hl"># Disk henüz bağlanmamış olabilir: birazdan yeniden denemek işe yarar.
+$ weather; echo $?
+  ERROR: cannot start archive: No such file or directory
+1</pre></div>
+    <div class="tab">
+<pre class="hl">  INFO: running
+  INFO: stop asked for: Request
+  INFO: archive: stopping, a group of fewer than 6 may be waiting
+  INFO: stopped, every measurement is in the file: yes
+0</pre></div>
+  </div>
+
+</section>
+
+<section id="life">
+  <div class="eyebrow">02 · ÖMÜR</div>
+  <h2>Beş adım, ters sırayla geri</h2>
+  <div class="card" id="parts">
+    <div class="controls flows"></div>
+    <div class="map"><svg viewBox="0 0 980 320" role="img" aria-label="Parçalar ve aralarındaki yollar"><defs><marker id="arparts" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+      <g data-m="set"><rect class="nd" x="20" y="30" width="150" height="64" rx="11"/><text x="95" y="60" text-anchor="middle">ayarlar</text><text class="mu" x="95" y="77" text-anchor="middle">Configuration</text></g>
+<g data-m="log"><rect class="nd" x="220" y="30" width="150" height="64" rx="11"/><text x="295" y="60" text-anchor="middle">log</text><text class="mu" x="295" y="77" text-anchor="middle">Logger</text></g>
+<g data-m="arc"><rect class="nd" x="420" y="30" width="150" height="64" rx="11"/><text x="495" y="60" text-anchor="middle">Archive</text><text class="mu" x="495" y="77" text-anchor="middle">dosya açar</text></g>
+<g data-m="sam"><rect class="nd" x="620" y="30" width="150" height="64" rx="11"/><text x="695" y="60" text-anchor="middle">Sampler</text><text class="mu" x="695" y="77" text-anchor="middle">timer kurar</text></g>
+<g data-m="run"><rect class="nd" x="810" y="30" width="150" height="64" rx="11"/><text x="885" y="60" text-anchor="middle">bekle</text><text class="mu" x="885" y="77" text-anchor="middle">StopSignal</text></g>
+<g data-m="x2"><rect class="nd" x="20" y="220" width="150" height="64" rx="11"/><text x="95" y="250" text-anchor="middle">exit 2</text><text class="mu" x="95" y="267" text-anchor="middle">insan gerek</text></g>
+<g data-m="x1"><rect class="nd" x="420" y="220" width="150" height="64" rx="11"/><text x="495" y="250" text-anchor="middle">exit 1</text><text class="mu" x="495" y="267" text-anchor="middle">yeniden dene</text></g>
+<g data-m="x0"><rect class="nd" x="220" y="220" width="150" height="64" rx="11"/><text x="295" y="250" text-anchor="middle">exit 0</text><text class="mu" x="295" y="267" text-anchor="middle">istendi</text></g>
+<g data-m="a"><path class="pa" d="M170 62L217 62" marker-end="url(#arparts)"/><text class="mu" x="193.5" y="55" text-anchor="middle"></text></g>
+<g data-m="b"><path class="pa" d="M370 62L417 62" marker-end="url(#arparts)"/><text class="mu" x="393.5" y="55" text-anchor="middle"></text></g>
+<g data-m="c"><path class="pa" d="M570 62L617 62" marker-end="url(#arparts)"/><text class="mu" x="593.5" y="55" text-anchor="middle"></text></g>
+<g data-m="d"><path class="pa" d="M770 62L807 62" marker-end="url(#arparts)"/><text class="mu" x="788.5" y="55" text-anchor="middle"></text></g>
+<g data-m="e"><path class="pa" d="M95 94L95 217" marker-end="url(#arparts)"/><text class="mu" x="102" y="159.5" text-anchor="start"></text></g>
+<g data-m="f"><path class="pa" d="M495 94L495 217" marker-end="url(#arparts)"/><text class="mu" x="502" y="159.5" text-anchor="start"></text></g>
+<g data-m="g"><path class="pa" d="M295 94L295 217" marker-end="url(#arparts)"/><text class="mu" x="302" y="159.5" text-anchor="start"></text></g>
+    </svg></div>
+    <div class="say" aria-live="polite"></div>
+    <div class="controls" style="margin:10px 0 0"><button class="btn back">← Geri</button><button class="btn pri next">İleri →</button></div>
+  </div>
+
+
+</section>
+
+<section id="codes">
+  <div class="eyebrow">03 · EXIT CODE</div>
+  <h2>systemd ile aynı dilde</h2>
+  <p class="sub">Servisi başlatan, içini göremez; elinde tek bir sayı vardır. O sayı bir karara yetmelidir.</p>
+<div class="codehead"><span>/etc/systemd/system/weather.service</span><span>systemd</span></div>
+<pre class="hl">[Unit]
+Description=Weather station
+After=local-fs.target
+
+[Service]
+# bozuk ayarla hiç başlama
+ExecStartPre=/opt/weather/weather --check
+ExecStart=/opt/weather/weather
+# weather.ini ve weather.csv burada
+WorkingDirectory=/var/lib/weather
+# 0 dışında bir kodla biterse yeniden başlat
+Restart=on-failure
+RestartSec=5
+# ama ayar yanlışsa boşuna deneme
+RestartPreventExitStatus=2
+# 10 saniyede durmazsa SIGKILL
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target</pre>
+  <p>systemd olmayan bir sistemde aynı kararları bir supervisor process'i ya da birkaç satırlık bir başlatma script'i verir; exit code'lar değişmez.</p>
+
+</section>
+
+<section id="tour">
+  <div class="eyebrow">04 · KOD TURU</div>
+  <h2>Önemli yerler</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">Run(): bütün ömür</button><button>Work(): bekle</button><button>Başlamadan başarısız ol</button><button>Kaybetmeden dur</button></div>
+    <div class="tab on">
+<pre class="hl">int Run(rt::Span&lt;const char* const&gt; arguments)
+{
+    … // 1. Ayarlar: Add, AddFile, AddCommandLine, Load
+    if (!StartLog())                       // 2. Log
+    {
+        return ExitCode::Failed;
+    }
+    configuration.LogReport();             // hangi değer nereden geldi
+    int exitCode{ExitCode::BadSettings};
+    if (loaded.IsOk())
+    {
+        exitCode = HasArgument(arguments, "--check") ? ExitCode::Ok : Work();
+    }
+    logger.RequestStop();                  // en son
+    logger.Join();
+    return exitCode;
+}</pre></div>
+    <div class="tab">
+<pre class="hl">if (const rt::Status ready{Prepare()}; ready.HasFailed())
+{
+    RT_LOG_ERROR("cannot start ", system.GetFailedName(), ": ", ready.GetError());
+    return ExitCode::Failed;
+}
+RT_LOG_INFO("running");
+stop.Wait();                               // aylarca burada
+RT_LOG_INFO("stop asked for: ", rt::os::GetStopCauseName(stop.GetCause()));
+system.Stop();                             // Add()'in tersi sırayla</pre></div>
+    <div class="tab">
+<pre class="hl">// OnInit() StartUp() içinde çağrılır: thread yokken, hata döndürülebilirken.
+virtual rt::Status OnInit() override
+{
+    return file.StartUp({.Path = settings-&gt;DataFile,
+                         .Access = rt::os::FileAccess::Write,
+                         .Creation = rt::os::FileCreation::CreateOrTruncate});
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// OnStop() kendi thread'inde, mailbox boşaldıktan sonra çağrılır.
+virtual void OnStop() override
+{
+    WriteGroup();                          // yarım grup da yazılır
+    if (const rt::Status synced{file.Sync()}; synced.HasFailed())
+    {
+        RT_LOG_ERROR("archive: ", synced.GetError());
+    }
+    static_cast&lt;void&gt;(file.Close());
+}</pre></div>
+  </div>
+
+</section>
+
+<section id="notes">
+  <div class="eyebrow">05 · TASARIM NOTLARI</div>
+  <h2>Neden böyle yazıldı?</h2>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Neden varsayılanlarla devam etmiyor?</h3><div class="why"><p>Yanlış yazılmış bir ayarla sessizce çalışan bir cihaz, haftalar sonra "neden 8'erli yazıyor?" sorusudur. Açılışta durmak o an yanında olan insana söylemektir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>StopSignal neden hazırlığın ilk satırı?</h3><div class="why"><p>Açılış saniyeler sürebilir. O sırada gelen bir SIGTERM, handler kurulmadıysa programı yarıda öldürür; kurulduysa <code>Wait()</code> hemen döner ve düzgün durulur.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden handler'da durdurmuyoruz?</h3><div class="why"><p>Signal handler içinde mutex, log ya da dosya kullanmak yasaktır. <code>StopSignal</code> orada yalnızca bir semaphore verir; iş main thread'dedir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Disk dolarsa?</h3><div class="why"><p>Servis ölmez: ölçüm sürer, log dakikada bir söyler (<code>RT_LOG_EVERY</code>). O gruptaki ölçümler kaybolur ve çıkışta "NO" yazılır, exit code 1 olur. Kaybetmemek gerekiyorsa grup silinmez, <a href="AppRemoteStation.html">uzak istasyondaki</a> gibi biriktirilir.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Durmak ne kadar sürebilir?</h3><div class="why"><p>En uzun handler kadar. Birinin takılma ihtimali varsa component'leri kendin durdur ve <code>Join()</code> yerine <code>TryJoinFor()</code> kullan; süre dolarsa adını log'a yazıp çık.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Neden daemon olmuyor (fork, PID dosyası)?</h3><div class="why"><p>Artık gerekmez. Process'i izlemek onu başlatanın işidir; programın ön planda çalışması hem systemd hem debugger için daha kolaydır.</p></div></div>
+  </div>
+
+</section>
+
+<section id="try">
+  <div class="eyebrow">06 · DENE</div>
+  <h2>Değiştir ve gözle</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Gerçek bir servis yap</h3><p class="sub" style="margin:0"><code>main()</code>'i <code>return std::make_unique&lt;Service&gt;()-&gt;Run({argv, static_cast&lt;std::size_t&gt;(argc)});</code> yap, <code>Sampler</code>'daki <code>RequestProcessStop()</code> satırını sil, adapter'ı <code>ConsoleLogAdapter</code> ile değiştir. Sonra <code>kill -TERM</code> yolla.</p></div></div>
+    <div class="step"><div><h3>Sırayı boz</h3><p class="sub" style="margin:0"><code>system.Add()</code> satırlarının yerini değiştir: Archive önce durur, Sampler'ın son ölçümleri reddedilir. <code>Store()</code>'un sonucuna bakıldığı için sayaç yanılmaz; bakılmasaydı kayıp sessiz olurdu.</p></div></div>
+    <div class="step"><div><h3>OnStop()'u sil</h3><p class="sub" style="margin:0">"every measurement is in the file: NO" ve exit code 1: yarım grup kayboldu.</p></div></div>
+    <div class="step"><div><h3>Komut satırından ayarla</h3><p class="sub" style="margin:0"><code>weather --check --set Weather.GroupSize=99</code>: aralık dışında, 2 döner.</p></div></div>
+  </div>
+
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · PROGRAM</div>
+  <h2>Hepsi bir arada</h2>
+  <p class="sub">Her <code>ctest</code> bu programı çalıştırır, kodu ve çıktısını bu sayfayla karşılaştırır. Hata metni işletim sisteminindir; bu çıktı Linux'ta alındı.</p>
+  <div class="codehead"><span>AppServiceExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// Servis iskeleti: cihaz açılınca başlayan, başında kimse olmayan bir programın doğumu ve ölümü.
+//
+//   Sampler  sensörü okur, her ölçümü Archive'a yollar
+//   Archive  ölçümleri gruplar halinde dosyaya yazar; dururken elindekini de yazar
+//   Service  ayarlar, log, açılış sırası, bekleme, kapanış sırası, exit code
+//
+//   main() burada işletim sistemini oynar: aynı servisi dört kez, dört farklı durumda çalıştırır.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/container/StaticVector.hpp&gt;
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/Log.h&gt;
+#include &lt;rt/core/LogAdapter.h&gt;
+#include &lt;rt/core/LogLevel.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/System.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/configuration/Configuration.h&gt;
+#include &lt;rt/ext/configuration/Schema.hpp&gt;
+#include &lt;rt/os/File.h&gt;
+#include &lt;rt/os/FileSystem.h&gt;
+#include &lt;rt/os/StopSignal.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/text/FixedString.hpp&gt;
+#include &lt;rt/text/StringView.h&gt;
+#include &lt;rt/text/TextBuilder.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;memory&gt;
+
+using namespace rt::literals;
+namespace config = rt::ext::configuration;
+
+RT_LOG_OBJECT("Weather")
+
+// ---- Dışarıya verilen söz: systemd bu sayılara bakar. ----
+struct ExitCode
+{
+    static constexpr int Ok{0};          // istendiği için durdu
+    static constexpr int Failed{1};      // yeniden başlatmak işe yarayabilir
+    static constexpr int BadSettings{2}; // yeniden başlatmak işe yaramaz: bir insan gerek
+};
+
+// ---- Ayarlar ----
+struct WeatherSettings
+{
+    rt::Duration Period{10_ms}; // gerçekte saniyeler
+    std::uint16_t GroupSize{8};
+    rt::FixedString&lt;64&gt; DataFile{"weather.csv"};
+};
+
+struct Schemas
+{
+    static constexpr int MaxGroupSize{16};
+    static constexpr config::Schema Weather{
+        config::Bind&lt;&amp;WeatherSettings::Period&gt;("Period", config::Range{1_ms, 1_h}),
+        config::Bind&lt;&amp;WeatherSettings::GroupSize&gt;("GroupSize", config::Range{1, MaxGroupSize}),
+        config::Bind&lt;&amp;WeatherSettings::DataFile&gt;("DataFile"),
+    };
+};
+
+// ---- Archive ----
+struct Measured
+{
+    std::uint32_t Number{0};
+    double Celsius{0.0};
+};
+
+class Archive final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;Measured&gt;&gt;
+{
+public:
+    void Use(const WeatherSettings&amp; newSettings) { settings = &amp;newSettings; } // StartUp()'tan önce
+    rt::Status Store(const Measured&amp; measured) { return Post(measured); }
+    [[nodiscard]] std::uint32_t GetWrittenCount() const { return writtenCount; } // durduktan sonra
+
+private:
+    // Başarısız olabilecek her şey burada: hata varsa servis hiç başlamaz.
+    virtual rt::Status OnInit() override
+    {
+        return file.StartUp({.Path = settings-&gt;DataFile,
+                             .Access = rt::os::FileAccess::Write,
+                             .Creation = rt::os::FileCreation::CreateOrTruncate});
+    }
+
+    virtual void OnMessage(const Measured&amp; message) override
+    {
+        static_cast&lt;void&gt;(group.PushBack(message)); // yer var: dolunca hemen boşaltılır
+        if (group.size() &gt;= settings-&gt;GroupSize)
+        {
+            WriteGroup();
+        }
+    }
+
+    virtual void OnStop() override
+    {
+        RT_LOG_INFO("archive: stopping, a group of fewer than ", settings-&gt;GroupSize, " may be waiting");
+        WriteGroup();                                                 // yarım grup da yazılır
+        if (const rt::Status synced{file.Sync()}; synced.HasFailed()) // elektrik hemen ardından kesilebilir
+        {
+            RT_LOG_ERROR("archive: ", synced.GetError());
+        }
+        static_cast&lt;void&gt;(file.Close());
+    }
+
+    void WriteGroup()
+    {
+        rt::FixedString&lt;MaxGroupText&gt; lines;
+        rt::TextBuilder text{lines};
+        for (const Measured&amp; measured : group)
+        {
+            text &lt;&lt; measured.Number &lt;&lt; ';' &lt;&lt; rt::Fixed(measured.Celsius, 1) &lt;&lt; '\n';
+        }
+        const rt::StringView view{lines.GetView()};
+        const rt::Status written{file.Write({reinterpret_cast&lt;const std::byte*&gt;(view.data()), view.size()})};
+        if (written.HasFailed()) // disk dolu: servis yaşar, log söyler
+        {
+            RT_LOG_EVERY(1_min, Error, "archive: ", written.GetError());
+        }
+        else
+        {
+            writtenCount += static_cast&lt;std::uint32_t&gt;(group.size());
+        }
+        group.Clear();
+    }
+
+    static constexpr std::size_t MaxLineText{24};
+    static constexpr std::size_t MaxGroupText{MaxLineText * std::size_t{Schemas::MaxGroupSize}};
+    const WeatherSettings* settings{nullptr};
+    rt::os::File file;
+    rt::StaticVector&lt;Measured, Schemas::MaxGroupSize&gt; group;
+    std::uint32_t writtenCount{0};
+};
+
+// ---- Sampler ----
+struct SampleTick
+{
+};
+
+class Sampler final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;SampleTick&gt;&gt;
+{
+public:
+    explicit Sampler(Archive&amp; newArchive) :
+        archive(newArchive)
+    { }
+    void Use(const WeatherSettings&amp; newSettings) { settings = &amp;newSettings; }
+    [[nodiscard]] std::uint32_t GetStoredCount() const { return storedCount; }
+
+private:
+    virtual void OnStart() override { static_cast&lt;void&gt;(StartPeriodicTimer(settings-&gt;Period, SampleTick{})); }
+
+    virtual void OnMessage(const SampleTick&amp; /*message*/) override
+    {
+        constexpr double Base{20.0};
+        constexpr double Step{0.1};
+        constexpr std::uint32_t StopAfter{20};
+        const std::uint32_t number{storedCount + 1};
+        if (archive.Store({.Number = number, .Celsius = Base + (Step * number)}).IsOk())
+        {
+            storedCount = number;
+        }
+        if (number == StopAfter) // örneğin hilesi: tam bu anda biri "systemctl stop weather" yazıyor
+        {
+            static_cast&lt;void&gt;(rt::os::StopSignal::RequestProcessStop());
+        }
+    }
+
+    Archive&amp; archive;
+    const WeatherSettings* settings{nullptr};
+    std::uint32_t storedCount{0};
+};
+
+// ---- Log: saatsiz bir console, çıktı hep aynı kalsın. Gerçekte: ConsoleLogAdapter ve FileLogAdapter. ----
+class PlainLogAdapter final : public rt::core::LogAdapter
+{
+public:
+    virtual void Write(const rt::core::LogLine&amp; line) override
+    {
+        const rt::StringView level{rt::core::GetName(line.Level)};
+        std::printf("  %.*s: %.*s\n", static_cast&lt;int&gt;(level.size()), level.data(), static_cast&lt;int&gt;(line.Text.size()),
+                    line.Text.data());
+    }
+    virtual void Flush() override { std::fflush(stdout); }
+};
+
+// ---- Service ----
+class Service final
+{
+public:
+    // main()'in tamamı budur: return Service{}.Run(argc, argv);
+    int Run(rt::Span&lt;const char* const&gt; arguments)
+    {
+        // 1. Ayarlar. Log henüz yok; Load() raporunu saklar.
+        configuration.Add("Weather", settings, Schemas::Weather);
+        configuration.AddFile("weather.ini");
+        configuration.AddCommandLine(static_cast&lt;int&gt;(arguments.size()), arguments.data());
+        const rt::Status loaded{configuration.Load()};
+
+        // 2. Log. Ayarlar bozuksa da açılır: bozukluğu anlatacak olan odur.
+        if (!StartLog())
+        {
+            return ExitCode::Failed;
+        }
+        configuration.LogReport();
+        int exitCode{ExitCode::BadSettings};
+        if (loaded.IsOk())
+        {
+            exitCode = HasArgument(arguments, "--check") ? ExitCode::Ok : Work();
+        }
+        logger.RequestStop(); // en son log durur: öncekilerin söylediği her şey yazılsın
+        logger.Join();
+        return exitCode;
+    }
+
+private:
+    bool StartLog()
+    {
+        return logger.StartUp({.Level = rt::core::LogLevel::Info}).IsOk() &amp;&amp; logger.AddAdapter(console).IsOk() &amp;&amp;
+               logger.Start().IsOk();
+    }
+
+    static bool HasArgument(rt::Span&lt;const char* const&gt; arguments, rt::StringView wanted)
+    {
+        for (const char* const argument : arguments)
+        {
+            if (rt::StringView{argument} == wanted)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    int Work()
+    {
+        // 3. Her şey hazırlanır; hiçbir thread daha çalışmıyor.
+        if (const rt::Status ready{Prepare()}; ready.HasFailed())
+        {
+            RT_LOG_ERROR("cannot start ", system.GetFailedName(), ": ", ready.GetError());
+            return ExitCode::Failed; // destructor'lar açılmış olanı kapatır
+        }
+        // 4. Çalış. main thread burada uyur.
+        RT_LOG_INFO("running");
+        stop.Wait();
+        RT_LOG_INFO("stop asked for: ", rt::os::GetStopCauseName(stop.GetCause()));
+
+        // 5. Ters sırayla dur: önce üreten, sonra saklayan.
+        system.Stop();
+        const bool isComplete{archive.GetWrittenCount() == sampler.GetStoredCount()};
+        RT_LOG_INFO("stopped, every measurement is in the file: ", isComplete ? "yes" : "NO");
+        return isComplete ? ExitCode::Ok : ExitCode::Failed;
+    }
+
+    rt::Status Prepare()
+    {
+        RT_TRY(stop.StartUp()); // ilk iş: bundan sonra gelen SIGTERM kaybolmaz
+        RT_TRY(pool.StartUp({32, 0, 0, 0}));
+        archive.Use(settings);
+        sampler.Use(settings);
+        system.Add(archive, GetThreadSettings("archive", 0)); // kullanılan önce: ilk başlar, son durur
+        system.Add(sampler, GetThreadSettings("sampler", 1));
+        RT_TRY(system.StartUp(pool));
+        return system.Start();
+    }
+
+    static rt::core::ActiveObjectSettings GetThreadSettings(rt::StringView name, std::size_t timerCount)
+    {
+        return {.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+                .MailboxCapacity = 32,
+                .UrgentMailboxCapacity = 1,
+                .TimerCapacity = timerCount,
+                .PendingRequestCapacity = 0};
+    }
+
+    // Sıra önemlidir: aşağıdaki, yukarıdakini kullanır ve ondan önce yok olur.
+    WeatherSettings settings;
+    config::Configuration configuration;
+    PlainLogAdapter console;
+    rt::core::Logger logger;
+    rt::os::StopSignal stop;
+    rt::core::MessagePool pool;
+    Archive archive;
+    Sampler sampler{archive};
+    rt::core::System&lt;2&gt; system;
+};
+
+// ---- Buradan sonrası örnek içindir: işletim sistemini oynar. ----
+rt::Status WriteSettings(rt::StringView text)
+{
+    rt::os::File file;
+    RT_TRY(file.StartUp({.Path = "weather.ini",
+                         .Access = rt::os::FileAccess::Write,
+                         .Creation = rt::os::FileCreation::CreateOrTruncate}));
+    RT_TRY(file.Write({reinterpret_cast&lt;const std::byte*&gt;(text.data()), text.size()}));
+    return file.Close();
+}
+
+void Launch(const char* title, rt::StringView ini, rt::Span&lt;const char* const&gt; arguments)
+{
+    std::printf("%s\n", title);
+    if (WriteSettings(ini).HasFailed())
+    {
+        std::printf("  weather.ini yazılamadı\n");
+        return;
+    }
+    const auto service = std::make_unique&lt;Service&gt;(); // büyük bir nesne: stack'te değil
+    const int exitCode{service-&gt;Run(arguments)};
+    std::printf("  exit code %d\n", exitCode);
+}
+
+int main()
+{
+    constexpr std::array&lt;const char*, 1&gt; Plain{"weather"};
+    constexpr std::array&lt;const char*, 2&gt; Check{"weather", "--check"};
+    Launch("1) weather --check,  ayar dosyasında iki yanlış", "[Weather]\nPeriod = 10\nGroupSise = 4\n", Check);
+    Launch("2) weather --check,  düzeltildi", "[Weather]\nPeriod = 5ms\nGroupSize = 6\n", Check);
+    Launch("3) weather,  veri klasörü yok", "[Weather]\nDataFile = no-such-folder/weather.csv\n", Plain);
+    Launch("4) weather,  sonra systemctl stop", "[Weather]\nPeriod = 5ms\nGroupSize = 6\n", Plain);
+
+    static_cast&lt;void&gt;(rt::os::FileSystem::Remove("weather.ini"));
+    static_cast&lt;void&gt;(rt::os::FileSystem::Remove("weather.csv"));
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>çıktı</span><span>AppServiceExample</span></div>
+<pre>1) weather --check,  ayar dosyasında iki yanlış
+  INFO: weather.ini: 0 settings
+  INFO: command line: 0 settings
+  ERROR: weather.ini:2: Weather.Period = 10: not a value of this kind (time with its unit (us, ms, s, min, h), 1ms..3600s)
+  ERROR: weather.ini:3: Weather.GroupSise: unknown key
+  exit code 2
+2) weather --check,  düzeltildi
+  INFO: weather.ini: 2 settings
+  INFO: command line: 0 settings
+  INFO: Weather.Period = 5ms (weather.ini:2, default 10ms)
+  INFO: Weather.GroupSize = 6 (weather.ini:3, default 8)
+  exit code 0
+3) weather,  veri klasörü yok
+  INFO: weather.ini: 1 setting
+  INFO: command line: 0 settings
+  INFO: Weather.DataFile = no-such-folder/weather.csv (weather.ini:2, default weather.csv)
+  ERROR: cannot start archive: No such file or directory
+  exit code 1
+4) weather,  sonra systemctl stop
+  INFO: weather.ini: 2 settings
+  INFO: command line: 0 settings
+  INFO: Weather.Period = 5ms (weather.ini:2, default 10ms)
+  INFO: Weather.GroupSize = 6 (weather.ini:3, default 8)
+  INFO: running
+  INFO: stop asked for: Request
+  INFO: archive: stopping, a group of fewer than 6 may be waiting
+  INFO: stopped, every measurement is in the file: yes
+  exit code 0</pre>
+
+</section>
+</main>
+<footer>RtFramework · Servis · Açılış ve kapanış · kod: <code>Src/RtExt/examples/AppServiceExample.cpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+function startMap(id, flows) {
+  var box = document.getElementById(id), flow = 0, step = 0;
+  box.querySelector(".flows").innerHTML = flows.map(function (f, i) { return '<button class="btn sm" data-f="' + i + '">' + f[0] + "</button>"; }).join("");
+  function show() {
+    var s = flows[flow][1][step], on = s[0].split(" ");
+    box.querySelectorAll("[data-m]").forEach(function (e) { e.classList.toggle("on", on.indexOf(e.dataset.m) >= 0); });
+    box.querySelectorAll("[data-f]").forEach(function (e) { e.classList.toggle("on", +e.dataset.f === flow); });
+    box.querySelector(".say").innerHTML = "<b>" + (step + 1) + "/" + flows[flow][1].length + "</b> " + s[1];
+    box.querySelector(".back").disabled = step === 0; box.querySelector(".next").disabled = step === flows[flow][1].length - 1;
+  }
+  box.querySelectorAll("[data-f]").forEach(function (e) { e.onclick = function () { flow = +e.dataset.f; step = 0; show(); }; });
+  box.querySelector(".back").onclick = function () { step -= 1; show(); };
+  box.querySelector(".next").onclick = function () { step += 1; show(); };
+  show();
+}
+startMap("parts", [["Başla ve çalış", [["set", "<b>Ayarlar.</b> Yanlış varsa hepsi toplanır; ilkinde durulmaz. Varsayılanlar yerinde kalır."], ["set a log", "<b>Log.</b> İkinci sırada, çünkü seviyesi bir ayardır. Ayarlar bozuksa da açılır: bozukluğu o anlatacak."], ["log b arc", "<b>Hazırlık.</b> Önce <code>StopSignal</code>, sonra her component'in <code>OnInit()</code>'i: dosya burada açılır. Hiçbir thread daha çalışmıyor."], ["arc c sam", "<code>System::Start()</code> sırayla başlatır: kullanılan (Archive) önce, kullanan (Sampler) sonra."], ["sam d run", "<b>Bekle.</b> main thread <code>stop.Wait()</code> içinde uyur; CPU harcamaz."]]], ["Dur", [["run", "<code>systemctl stop</code> SIGTERM yollar. <code>Wait()</code> döner; handler'ın içinde hiçbir iş yapılmaz."], ["run d sam", "Önce <b>üreten</b> durur. Artık yeni ölçüm yok."], ["sam c arc", "Sonra <b>saklayan</b>. Mailbox'ında bekleyenleri işler, <code>OnStop()</code>'ta yarım grubu yazar, <code>Sync()</code> ile diske indirir."], ["arc b log g x0", "En son <b>log</b> durur: ötekilerin son sözleri de yazılsın. Exit code 0."]]], ["Olmuyor", [["set e x2", "Ayar yanlış: <b>2</b>. Yeniden başlatmak aynı dosyayı yeniden okumaktır; bir insan gerekir."], ["arc f x1", "Dosya açılmıyor: <b>1</b>. <code>System</code> açtıklarını geri alır, <code>GetFailedName()</code> kimin başaramadığını söyler. systemd birkaç saniye sonra yeniden dener."]]]]);
+</script>
+</body>
+</html>

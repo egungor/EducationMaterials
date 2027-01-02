@@ -48,7 +48,7 @@ RtTasarim.kaydet("halkalar", function (kap, veri, y) {
   var toplam = veri.bilesenler.length;
   var gobek = '<g class="gobek"><circle r="' + (IC - 7) + '"/><g id="hlkGobek"></g></g>';
 
-  kap.innerHTML = '<div class="tsr-orta hlk-duzen"><div class="hlk-yazi"><h1>' + y.d("Framework’ün kesiti", "A cut through the framework") + '</h1><p class="tsr-giris">' + y.d("Göbekte RtBase, dışta RtExt. Her halka yalnızca kendisini ve içindekileri kullanır.", "RtBase at the core, RtExt outside. Each ring uses only itself and those inside it.") + ' ' +
+  kap.innerHTML = '<div class="tsr-orta hlk-duzen"><div class="hlk-yazi"><h1>' + y.d("Framework’ün kesiti", "A cut through the framework") + '</h1><p class="tsr-giris">' + y.d("Göbekte RtBase, dışta RtExt. Her halka yalnızca kendisini ve içindekileri kullanır; en dıştaki Documents halkası rehberler ve örneklerdir.", "RtBase at the core, RtExt outside. Each ring uses only itself and those inside it; the outermost ring, Documents, holds the guides and examples.") + ' ' +
     (telefon ? y.d("Halkaları yana kaydırarak döndür, bir dilime dokun.", "Swipe sideways to turn the rings, touch a slice.") : y.d("Bir dilime tıkla: üzerine kurulduğu parçalar yanar.", "Click a slice: the parts it is built on light up.")) + "</p>" + y.api(veri) + "</div>" +
     '<div class="hlk-cizim"><svg viewBox="' + (telefon ? [-195, -DIS - 4, 390, DIS + 4].join(" ") : [-DIS - 2, -DIS - 2, 2 * DIS + 4, 2 * DIS + 4].join(" ")) + '" role="group" aria-label="' + y.d("Katman halkaları", "Layer rings") + '"><defs>' + tanim +
     '</defs><g id="hlkDon">' + s + '<g id="hlkBag"></g>' + yazilar + etiketler + "</g>" + gobek + "</svg></div>" +

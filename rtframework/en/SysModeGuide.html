@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · SysMode guide</title>
+<link rel="alternate" hreflang="tr" href="../SysModeGuide.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere } .tbl code { overflow-wrap: break-word }
+section > .card + .card, section > pre + .steps, section > .card + .steps, section > .steps + .card, section > .grid + .card, section > .steps + .codehead, section > .card + .codehead, section > .card + .good, section > .bad + .good, section > .good + .bad, section > .code + .bad, section > .note + .good, section > .warn + .steps, section > .good + .steps, section > .card + .bad, section > .good + .card, section > .bad + .card, section > .tabs + .card, section > .card + .tabs, section > pre + .card, section > pre + .grid { margin-top: 18px }
+ .step > div { min-width: 0 }
+.say { font-size: 15px; line-height: 1.55; color: var(--muted); min-height: 50px; margin-top: 12px } .say b { color: var(--strong) }
+.map { overflow-x: auto } .map svg { width: 100%; min-width: 640px; display: block }
+.map text { font-family: var(--mono); font-size: 12.5px; fill: var(--ink) } .map .mu { fill: var(--muted); font-size: 11px }
+.map .nd { fill: var(--inset); stroke: var(--line); stroke-width: 1.5 } .map .on .nd { stroke: var(--ok); stroke-width: 3; fill: var(--ok-bg) }
+.map .pa { fill: none; stroke: var(--line); stroke-width: 2 } .map .on .pa { stroke: var(--ok); stroke-width: 3.5 } .map .on .mu { fill: var(--ok-ink); font-weight: 700 }
+.map .frame { fill: none; stroke: var(--line); stroke-dasharray: 6 5 }
+.modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 12px 0 } .md { border: 1.5px solid var(--line); border-radius: 12px; padding: 12px; background: var(--inset) } .md.on { border-color: var(--ok) }
+.md b { font-family: var(--mono) } .sts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px } .st { border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font: 600 13px var(--mono); color: var(--dim) } .st.on { background: var(--ok-bg); border-color: var(--ok-line); color: var(--ok-ink) } .st.on.Failed { background: var(--err-bg); border-color: var(--err-line); color: var(--err-ink) } .st.on.Degraded { background: var(--busy-bg); border-color: var(--busy-line); color: var(--busy-ink) }
+.outs { display: flex; flex-wrap: wrap; gap: 8px } .op { font: 600 13px var(--mono); color: var(--dim); border: 1px dashed var(--line); border-radius: 999px; padding: 4px 12px } .op.on { color: var(--info-ink); background: var(--info-bg); border: 1px solid var(--info-line) }
+@media (max-width: 700px) { .modes { grid-template-columns: minmax(0, 1fr) } }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>sysmode<small>guide</small></a>
+  <a href="#paper">On paper</a><a href="#try">Try</a><a href="#build">Build</a><a href="#connect">Connect</a><a href="#test">Test</a><a href="#grow">Grow</a><a href="#mistakes">Mistakes</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · GUIDE · RTEXT</div>
+  <h1>The modes of a device,<br><span class="grad">step by step</span></h1>
+  <p class="lead">This guide starts from an empty page and builds all modes of a small washing machine: first on paper, then in a table that grows in five steps. In the end the machine knows its faults, does not run with an open door and never stops with water inside. The details of each field are on the <a href="SysMode.html">SysMode page</a>.</p>
+
+</section>
+
+<section id="paper">
+  <div class="eyebrow">01 · ON PAPER</div>
+  <h2>Write three lists first</h2>
+  <p class="sub">Before any code, describe the machine as to someone who has never seen it. Each sentence falls into one of the lists.</p>
+  <div class="grid g3" style="margin:16px 0">
+    <div class="card"><h3>Mode</h3><p class="sub" style="margin:0"><b>What is the machine doing?</b> Things the user has a name for, a few of them. Here two: <i>waiting</i> (<code>Standby</code>) and <i>washing</i> (<code>Washing</code>).</p></div>
+    <div class="card"><h3>State</h3><p class="sub" style="margin:0"><b>Where in that work is it, in what condition?</b> In <code>Washing</code>: filling, spinning, draining. In <code>Standby</code>: healthy, degraded, failed.</p></div>
+    <div class="card"><h3>Event</h3><p class="sub" style="margin:0"><b>What makes it change?</b> A button was pressed, the door moved, the time of a step is over, a water leak was seen.</p></div>
+  </div>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Sentence</th><th>Where does it go?</th></tr></thead>
+    <tbody>
+      <tr><td>"The door is locked while it washes."</td><td>the entry and exit action of <code>Washing</code></td></tr>
+      <tr><td>"It does not start with an open door."</td><td>the guard of the <code>StartCommand</code> rule</td></tr>
+      <tr><td>"Filling takes 2 minutes."</td><td>a timer started by the entry action of <code>Filling</code></td></tr>
+      <tr><td>"On a leak it drains and stops."</td><td>a fault and a rule</td></tr>
+      <tr><td>"With little detergent it still washes."</td><td>a <code>Minor</code> fault; <b>no</b> rule</td></tr>
+    </tbody></table></div>
+  <div class="tip"><b>✓</b><span><b>A mode or a state?</b> When a decision for the whole device changes (the door lock, which commands are valid), it is a mode. A step or a condition under the same decisions is a state. When in doubt start with a state: the number of modes should stay small.</span></div>
+
+</section>
+
+<section id="try">
+  <div class="eyebrow">02 · TRY</div>
+  <h2>The goal: this machine</h2>
+  <p class="sub">The table from the end of this page runs here. Close the door, start, let the time pass. Then try a water leak: the line below says which rule ran.</p>
+<div class="card">
+  <div class="controls">
+    <button class="btn" data-e="door" id="wDoor"></button><button class="btn pri" data-e="Start">StartCommand</button><button class="btn" data-e="StepDone">the time is over</button><button class="btn" data-e="Cancel">CancelCommand</button>
+  </div>
+  <div class="controls">
+    <button class="btn sm" data-e="soap" id="wSoap"></button><button class="btn sm" data-e="leak" id="wLeak"></button><button class="btn sm" data-e="reset">ResetFault(WaterLeak)</button>
+  </div>
+  <div class="modes" id="wModes"></div>
+  <div class="outs" id="wOuts"></div>
+  <div class="say" id="wSay" aria-live="polite"></div>
+</div>
+  <div class="note"><b>ℹ</b><span>The model here runs exactly the rules of the table; only the time is moved by you.</span></div>
+
+</section>
+
+<section id="build">
+  <div class="eyebrow">03 · BUILD</div>
+  <h2>The table grows in five steps</h2>
+  <p class="sub">After each step the table compiles and runs. Do not write it all at once: each step answers one question.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">1 Two modes</button><button>2 The steps</button><button>3 The door</button><button>4 Cancel</button><button>5 The faults</button></div>
+    <div class="tab on">
+<pre class="hl">// "It washes when told to, and waits when done." The health states come ready from CommonHealth.
+static constexpr ModeId Standby{CommonMode::Standby};
+static constexpr ModeId Washing{CommonMode::FirstProjectMode};      // the project's numbers begin here
+static constexpr StateId Filling{CommonHealth::FirstProjectState};
+
+ModeDescriptor{.Id = Washing,
+               .Name = "Washing",
+               .AllowedStates = StateSet::Of(Filling),              // no other state is possible in this mode
+               .Initial = Filling,
+               .Failsafe = Filling},
+
+TransitionRule{.FromMode = Standby, .Event = StartCommand, .ToMode = Washing, .ToState = Filling},
+TransitionRule{.FromMode = Washing, .Event = StepDone, .ToMode = Standby, .Policy = StatePolicy::FromHealth},</pre></div>
+    <div class="tab">
+<pre class="hl">// "It fills, spins, drains." Each step is a state; its time is a timer that the state's entry action starts.
+TransitionRule{.FromMode = Washing, .FromState = Filling,  .Event = StepDone, .ToState = Spinning},
+TransitionRule{.FromMode = Washing, .FromState = Spinning, .Event = StepDone, .ToState = Draining},
+TransitionRule{.FromMode = Washing, .FromState = Draining, .Event = StepDone, .ToMode = Standby, .Policy = StatePolicy::FromHealth},
+
+static rt::Status BeginFilling(Context&amp; context, const Event&amp; event)
+{
+    context.GetUserAs&lt;Hardware&gt;().IsValveOpen = true;               // the valve opens
+    return context.StartTimer(StepTimer, 2_min, StepDone);          // this event comes when the time is over
+}
+static rt::Status EndFilling(Context&amp; context, const Event&amp; event)
+{
+    context.CancelTimer(StepTimer);                                 // the exit undoes the entry
+    context.GetUserAs&lt;Hardware&gt;().IsValveOpen = false;
+    return rt::Ok();
+}
+StateDescriptor{.Id = Filling, .Name = "Filling", .OnEntry = &amp;BeginFilling, .OnExit = &amp;EndFilling},</pre></div>
+    <div class="tab">
+<pre class="hl">// "It does not start with an open door, and the door is locked while it washes."
+static bool CanStart(const Context&amp; context, const Event&amp; event)    // a guard only looks
+{
+    return context.GetUserAs&lt;Hardware&gt;().IsDoorClosed &amp;&amp; context.GetStatus().State != CommonHealth::Failed;
+}
+TransitionRule{.FromMode = Standby, .Event = StartCommand, .Guard = &amp;CanStart, .ToMode = Washing, .ToState = Filling},
+
+// News of the door is taken in every mode and leads nowhere: no FromMode, and the state stays as it is.
+TransitionRule{.Event = DoorMoved, .Action = &amp;RememberDoor, .Policy = StatePolicy::CarryOver},
+
+ModeDescriptor{.Id = Washing, /* ... */ .OnEntry = &amp;LockDoor, .OnExit = &amp;UnlockDoor}, // whichever way the mode is left</pre></div>
+    <div class="tab">
+<pre class="hl">// "When I change my mind it stops, but no water stays inside."
+EventDescriptor{.Id = CancelCommand, .Name = "CancelCommand", .Level = EventLevel::Urgent}, // does not wait for the queued ones
+
+// In whichever step: drain first. When Draining is over, the rule of step 2 leads to Standby.
+TransitionRule{.FromMode = Washing, .Event = CancelCommand, .ToState = Draining},</pre></div>
+    <div class="tab">
+<pre class="hl">// "On a leak it drains and does not run until the service has come; with little detergent it only warns."
+FaultDescriptor{.Id = DetergentLow, .Name = "DetergentLow", .Severity = FaultSeverity::Minor},
+FaultDescriptor{.Id = WaterLeak, .Name = "WaterLeak", .Severity = FaultSeverity::Critical}, // latched: needs ResetFault()
+
+TransitionRule{.FromMode = Washing, .Event = CommonHealth::HealthFailed, .ToState = Draining},
+
+// No other row is needed: the rule that leaves Draining says FromHealth and leads to Standby/Failed.
+// There is no rule for DetergentLow in Washing: the washing goes on, and Degraded shows back in Standby.</pre></div>
+  </div>
+  <div class="steps">
+    <div class="step"><div><h3>Compile after each step</h3><p class="sub" style="margin:0"><code>static_assert(Validate(Washer::Definition).IsOk())</code> checks the table while compiling: an unreachable mode, a state that is not allowed or rules that contradict each other do not compile.</p></div></div>
+    <div class="step"><div><h3>When it does not compile, print the reason</h3><p class="sub" style="margin:0"><code>static_assert</code> only says "no". Remove the line for a moment and print the two fields of <code>Validate(...)</code>: <code>Reason</code> says why, <code>Index</code> says which row.</p></div></div>
+  </div>
+<div class="codehead"><span>find the mistake in the table</span><span>temporary lines</span></div>
+<pre class="hl">constexpr auto validation = Validate(Washer::Definition);
+std::printf("%s (%zu)\n", validation.Reason.GetError().GetMessageText().data(), validation.Index);
+// For example, when Policy = CarryOver is forgotten in step 3:
+// definition: an explicit target state is missing or not allowed in the target mode (6)
+// 6: the seventh row of the joined Rules array. The first six are the rules of CommonHealth, so it is the first row of OwnRules.</pre>
+
+</section>
+
+<section id="connect">
+  <div class="eyebrow">04 · CONNECT</div>
+  <h2>How does it talk to the rest of the program?</h2>
+  <p class="sub">SysMode decides; others read the button, measure the water and write to the screen.</p>
+  <div class="card" id="modeMap">
+    <div class="controls flows"></div>
+    <div class="map"><svg viewBox="0 0 800 350" role="img" aria-label="The parts and the ways between them"><defs><marker id="armodeMap" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+      <g data-m="panel"><rect class="nd" x="20" y="30" width="150" height="60" rx="11"/><text x="95" y="58" text-anchor="middle">Panel</text><text class="mu" x="95" y="75" text-anchor="middle">buttons</text></g>
+<g data-m="leak"><rect class="nd" x="20" y="145" width="150" height="60" rx="11"/><text x="95" y="179" text-anchor="middle">LeakSensor</text></g>
+<g data-m="door"><rect class="nd" x="20" y="260" width="150" height="60" rx="11"/><text x="95" y="294" text-anchor="middle">DoorSwitch</text></g>
+<g data-m="sys"><rect class="nd" x="320" y="130" width="160" height="90" rx="11"/><text x="400" y="173" text-anchor="middle">SysMode</text><text class="mu" x="400" y="190" text-anchor="middle">the table</text></g>
+<g data-m="hw"><rect class="nd" x="600" y="30" width="170" height="60" rx="11"/><text x="685" y="58" text-anchor="middle">Hardware</text><text class="mu" x="685" y="75" text-anchor="middle">valve, drum, pump</text></g>
+<g data-m="display"><rect class="nd" x="600" y="145" width="170" height="60" rx="11"/><text x="685" y="179" text-anchor="middle">Display</text></g>
+<g data-m="other"><rect class="nd" x="600" y="260" width="170" height="60" rx="11"/><text x="685" y="294" text-anchor="middle">other threads</text></g>
+<g data-m="req"><path class="pa" d="M170 60H243.5V149.8H317" marker-end="url(#armodeMap)"/><text class="mu" x="206.75" y="53" text-anchor="middle">Request</text></g>
+<g data-m="fault"><path class="pa" d="M170 175L317 175" marker-end="url(#armodeMap)"/><text class="mu" x="243.5" y="168" text-anchor="middle">ReportFault</text></g>
+<g data-m="moved"><path class="pa" d="M170 290H243.5V200.2H317" marker-end="url(#armodeMap)"/><text class="mu" x="206.75" y="283" text-anchor="middle">PostEvent</text></g>
+<g data-m="act"><path class="pa" d="M480 149.8H538.5V60H597" marker-end="url(#armodeMap)"/><text class="mu" x="567.75" y="53" text-anchor="middle">action</text></g>
+<g data-m="rec"><path class="pa" d="M480 175L597 175" marker-end="url(#armodeMap)"/><text class="mu" x="538.5" y="168" text-anchor="middle">Transitions</text></g>
+<g data-m="stat"><path class="pa" d="M480 200.2H538.5V290H597" marker-end="url(#armodeMap)"/><text class="mu" x="567.75" y="283" text-anchor="middle">GetStatus</text></g>
+    </svg></div>
+    <div class="say" aria-live="polite"></div>
+    <div class="controls" style="margin:10px 0 0"><button class="btn back">← Back</button><button class="btn pri next">Next →</button></div>
+  </div>
+
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Job</th><th>Call</th><th>Why this one?</th></tr></thead>
+    <tbody>
+      <tr><td>The user asked for something</td><td><code>Request()</code></td><td>A refusal has to be told.</td></tr>
+      <tr><td>Something happened</td><td><code>PostEvent()</code></td><td>Nobody waits for the result.</td></tr>
+      <tr><td>Something broke or recovered</td><td><code>ReportFault()</code>, <code>ReportFaultCleared()</code></td><td>The table decides what follows.</td></tr>
+      <tr><td>Seeing every step</td><td><code>Transitions.Subscribe()</code></td><td>It comes as a message on one's own thread.</td></tr>
+      <tr><td>Knowing the present status</td><td><code>GetStatus()</code></td><td>No lock, no waiting.</td></tr>
+    </tbody></table></div>
+
+</section>
+
+<section id="test">
+  <div class="eyebrow">05 · TEST</div>
+  <h2>Test the table without a thread</h2>
+  <p class="sub"><code>StateEngine</code> is the engine inside SysMode: it has no thread and no clock. It takes the same table, and you hand it the events one by one.</p>
+<div class="codehead"><span>WasherTableTest.cpp</span><span>without waiting for a step of 2 minutes</span></div>
+<pre class="hl">TEST(WasherTableTest, LeakWhileSpinningDrainsFirst)
+{
+    Washer::Hardware hardware{.IsDoorClosed = true};
+    RecordingHost host;                                   // IEngineHost: only notes the timers and the records
+    StateEngine engine{Washer::Definition, &amp;hardware, host};
+    rt::TimePoint now{};
+
+    engine.Start(now);
+    engine.Dispatch({.Id = Washer::StartCommand}, now);
+    engine.Dispatch({.Id = Washer::StepDone}, now);       // saying "the time is over" is enough
+    ASSERT_EQ(engine.GetStatus().State, Washer::Spinning);
+
+    engine.SetHealth({.Level = HealthLevel::Failed}, now); // the engine makes the HealthFailed event itself
+
+    EXPECT_EQ(engine.GetStatus().State, Washer::Draining);
+    EXPECT_TRUE(hardware.IsPumpOn);
+    EXPECT_FALSE(hardware.IsDrumOn);                      // the exit action stopped the drum
+    EXPECT_TRUE(hardware.IsDoorLocked);                   // the door does not open while there is water
+}</pre>
+  <div class="tip"><b>✓</b><span><b>Which tests to write?</b> Each sentence on the paper is a test. And one more: send every event in every state and check that "an open door with water inside" never happens. The table is small, so this is a loop of a few lines.</span></div>
+
+</section>
+
+<section id="grow">
+  <div class="eyebrow">06 · GROW</div>
+  <h2>What comes next in a real device?</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Need</th><th>How?</th></tr></thead>
+    <tbody>
+      <tr><td>A self test at the start</td><td>a <code>Startup</code> mode; <a href="BuiltInTestGuide.html">BuiltInTest</a> reports its result as faults</td></tr>
+      <tr><td>A new self test after maintenance</td><td><code>.Via</code> in the rule: <a href="SysMode.html">a request through a mode in between</a></td></tr>
+      <tr><td>Work that a power cut does not erase</td><td><code>ResumeAfterRestart</code> and <code>StateKeeper</code></td></tr>
+      <tr><td>Ten devices with the same table</td><td>not ten <code>SysMode</code>s but ten <code>StateEngine</code>s on one thread</td></tr>
+      <tr><td>Telling the Supervisor the mode</td><td>a ready listener: <a href="HealthClient.html"><code>SysModeReporter</code></a></td></tr>
+      <tr><td>The small flow of one component</td><td>not SysMode but <a href="StateMachine.html"><code>StateMachine</code></a></td></tr>
+    </tbody></table></div>
+
+</section>
+
+<section id="mistakes">
+  <div class="eyebrow">07 · MISTAKES</div>
+  <h2>Common mistakes</h2>
+  <div class="steps">
+    <div class="step"><div><h3>A mode for every condition</h3><p class="sub" style="margin:0"><code>WashingHealthy</code>, <code>WashingDegraded</code>... multiplies the modes. The health is kept apart already; a rule is needed only where the behaviour changes.</p></div></div>
+    <div class="step"><div><h3>Switching hardware on in the action of a rule</h3><p class="sub" style="margin:0">The mode can be entered through another rule too. Switching on and off belongs to the entry and exit action of the mode or the state; when you write one, write the other.</p></div></div>
+    <div class="step"><div><h3>Waiting in an action</h3><p class="sub" style="margin:0">While an action runs, neither a cancel nor a fault is handled. Start the work, start a timer, take the result as an event.</p></div></div>
+    <div class="step"><div><h3>Taking <code>Ok</code> for "done"</h3><p class="sub" style="margin:0">The <code>Ok</code> of <code>PostEvent()</code> means "queued". When the result matters: <code>Request()</code>.</p></div></div>
+    <div class="step"><div><h3>A component that sees a fault stops the machine</h3><p class="sub" style="margin:0">The rules scatter again. The component only reports; what follows is written in one place, the table.</p></div></div>
+  </div>
+
+</section>
+
+<section id="example">
+  <div class="eyebrow">08 · EXAMPLE</div>
+  <h2>The whole machine</h2>
+  <p class="sub">The table after the five steps and the program that uses it. Three washings are tried: with an open door, with little detergent and with a leak.</p>
+  <div class="codehead"><span>SysModeGuideExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A washing machine: a small device whose modes and states stand in one table.
+//
+//   Standby   waits for a program; the system's health shows here: Healthy, Degraded, Failed
+//   Washing   Filling, Spinning, Draining; the door locks on entry and unlocks on exit
+#include &lt;rt/core/ActiveObject.hpp&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/core/MessagePool.h&gt;
+#include &lt;rt/core/ReplyWaiter.hpp&gt;
+#include &lt;rt/core/System.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/sysmode/CommonHealth.h&gt;
+#include &lt;rt/ext/sysmode/CommonMode.h&gt;
+#include &lt;rt/ext/sysmode/JoinRows.hpp&gt;
+#include &lt;rt/ext/sysmode/SysMode.h&gt;
+#include &lt;rt/ext/sysmode/Validate.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;array&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+using namespace rt::ext::sysmode;
+
+struct Washer
+{
+    struct Hardware // what the guards and actions work on; only SysMode's thread touches it
+    {
+        bool IsDoorClosed{false};
+        bool IsDoorLocked{false};
+        bool IsValveOpen{false};
+        bool IsDrumOn{false};
+        bool IsPumpOn{false};
+        int WashCount{0};
+    };
+
+    static constexpr ModeId Standby{CommonMode::Standby};
+    static constexpr ModeId Washing{CommonMode::FirstProjectMode};
+
+    static constexpr StateId Filling{CommonHealth::FirstProjectState};
+    static constexpr StateId Spinning{CommonHealth::FirstProjectState + 1};
+    static constexpr StateId Draining{CommonHealth::FirstProjectState + 2};
+
+    static constexpr EventId StartCommand{0};
+    static constexpr EventId CancelCommand{1};
+    static constexpr EventId DoorMoved{2}; // Argument: 1 closed, 0 opened
+    static constexpr EventId StepDone{3};  // the timer of the step has expired
+
+    static constexpr FaultId DetergentLow{0};
+    static constexpr FaultId WaterLeak{1};
+
+    static constexpr TimerId StepTimer{0};
+    static constexpr rt::Duration StepTime{200_ms}; // minutes in a real machine
+
+    // ---- The guard only looks. ----
+    static bool CanStart(const Context&amp; context, const Event&amp; /*event*/)
+    {
+        const StateId state{context.GetStatus().State};
+        return context.GetUserAs&lt;Hardware&gt;().IsDoorClosed &amp;&amp; state != CommonHealth::Failed;
+    }
+
+    // ---- The actions: short, they never wait. ----
+    static rt::Status RememberDoor(Context&amp; context, const Event&amp; event)
+    {
+        context.GetUserAs&lt;Hardware&gt;().IsDoorClosed = event.Argument == 1;
+        return rt::Ok();
+    }
+    static rt::Status LockDoor(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.GetUserAs&lt;Hardware&gt;().IsDoorLocked = true;
+        return rt::Ok();
+    }
+    static rt::Status UnlockDoor(Context&amp; context, const Event&amp; /*event*/)
+    {
+        Hardware&amp; hardware{context.GetUserAs&lt;Hardware&gt;()};
+        hardware.IsDoorLocked = false;
+        ++hardware.WashCount;
+        return rt::Ok();
+    }
+    template &lt;bool Hardware::*Output&gt;
+    static rt::Status BeginStep(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.GetUserAs&lt;Hardware&gt;().*Output = true;
+        return context.StartTimer(StepTimer, StepTime, StepDone);
+    }
+    template &lt;bool Hardware::*Output&gt;
+    static rt::Status EndStep(Context&amp; context, const Event&amp; /*event*/)
+    {
+        context.CancelTimer(StepTimer); // when the state is left early, no old StepDone arrives
+        context.GetUserAs&lt;Hardware&gt;().*Output = false;
+        return rt::Ok();
+    }
+
+    static constexpr std::array Modes{
+        ModeDescriptor{.Id = Standby,
+                       .Name = GetCommonModeName(Standby),
+                       .AllowedStates = CommonHealth::AllStates,
+                       .Initial = CommonHealth::Healthy,
+                       .Failsafe = CommonHealth::Failed},
+        ModeDescriptor{.Id = Washing,
+                       .Name = "Washing",
+                       .AllowedStates = StateSet::Of(Filling, Spinning, Draining),
+                       .Initial = Filling,
+                       .Failsafe = Draining, // when an action fails: drain the water
+                       .OnEntry = &amp;LockDoor,
+                       .OnExit = &amp;UnlockDoor},
+    };
+    static constexpr std::array OwnStates{
+        StateDescriptor{.Id = Filling,
+                        .Name = "Filling",
+                        .OnEntry = &amp;BeginStep&lt;&amp;Hardware::IsValveOpen&gt;,
+                        .OnExit = &amp;EndStep&lt;&amp;Hardware::IsValveOpen&gt;},
+        StateDescriptor{.Id = Spinning,
+                        .Name = "Spinning",
+                        .OnEntry = &amp;BeginStep&lt;&amp;Hardware::IsDrumOn&gt;,
+                        .OnExit = &amp;EndStep&lt;&amp;Hardware::IsDrumOn&gt;},
+        StateDescriptor{.Id = Draining,
+                        .Name = "Draining",
+                        .OnEntry = &amp;BeginStep&lt;&amp;Hardware::IsPumpOn&gt;,
+                        .OnExit = &amp;EndStep&lt;&amp;Hardware::IsPumpOn&gt;},
+    };
+    static constexpr std::array OwnEvents{
+        EventDescriptor{.Id = StartCommand, .Name = "StartCommand"},
+        EventDescriptor{.Id = CancelCommand, .Name = "CancelCommand", .Level = EventLevel::Urgent},
+        EventDescriptor{.Id = DoorMoved, .Name = "DoorMoved"},
+        EventDescriptor{.Id = StepDone, .Name = "StepDone"},
+    };
+    static constexpr std::array Faults{
+        FaultDescriptor{.Id = DetergentLow, .Name = "DetergentLow", .Severity = FaultSeverity::Minor},
+        FaultDescriptor{.Id = WaterLeak, .Name = "WaterLeak", .Severity = FaultSeverity::Critical},
+    };
+
+    // clang-format off
+    static constexpr std::array OwnRules{
+        TransitionRule{.Event = DoorMoved, .Action = &amp;RememberDoor, .Policy = StatePolicy::CarryOver}, // in every mode; goes nowhere
+        TransitionRule{.FromMode = Standby, .Event = StartCommand, .Guard = &amp;CanStart, .ToMode = Washing, .ToState = Filling},
+        TransitionRule{.FromMode = Washing, .FromState = Filling,  .Event = StepDone, .ToState = Spinning},
+        TransitionRule{.FromMode = Washing, .FromState = Spinning, .Event = StepDone, .ToState = Draining},
+        TransitionRule{.FromMode = Washing, .FromState = Draining, .Event = StepDone, .ToMode = Standby, .Policy = StatePolicy::FromHealth},
+        // It never stops with water inside: a cancel and a fault both go to Draining first.
+        TransitionRule{.FromMode = Washing, .Event = CancelCommand, .ToState = Draining},
+        TransitionRule{.FromMode = Washing, .Event = CommonHealth::HealthFailed, .ToState = Draining},
+    };
+    // clang-format on
+
+    static constexpr std::array States{JoinRows(CommonHealth::States, OwnStates)};
+    static constexpr std::array Events{JoinRows(CommonHealth::Events, OwnEvents)};
+    static constexpr std::array Rules{JoinRows(CommonHealth::Rules, OwnRules)};
+
+    static constexpr SystemDefinition Definition{
+        .Modes = Modes,
+        .States = States,
+        .Events = Events,
+        .Rules = Rules,
+        .Faults = Faults,
+        .InitialMode = Standby,
+        .HealthStates = CommonHealth::StateMap,
+        .HealthEvents = CommonHealth::EventMap,
+        .TimerCount = 1,
+    };
+};
+
+static_assert(Validate(Washer::Definition).IsOk()); // a mistake in the table does not compile here
+
+constexpr rt::Duration Patience{5_s};
+
+// The display: prints every step. SysMode does not know it.
+class Display final : public rt::core::ActiveObject&lt;rt::core::Handles&lt;TransitionRecord&gt;&gt;
+{
+public:
+    void WaitUntil(StateId state) // for the example only: main waits
+    {
+        while (reached.TryTakeFor(Patience)) // ends: with the state, or when nothing happens for 5 s
+        {
+            if (seen[nextSeen++ % seen.size()] == state)
+            {
+                return;
+            }
+        }
+    }
+
+private:
+    [[nodiscard]] virtual rt::Status OnInit() override { return reached.StartUp(0, SeenCount); }
+
+    virtual void OnMessage(const TransitionRecord&amp; record) override
+    {
+        const EventDescriptor* const event = FindEvent(Washer::Definition, record.Event);
+        std::printf("  %-15s %-13s -&gt; %s/%s\n", event != nullptr ? event-&gt;Name.data() : "-",
+                    GetOutcomeName(record.Outcome).data(), FindMode(Washer::Definition, record.To.Mode)-&gt;Name.data(),
+                    FindState(Washer::Definition, record.To.State)-&gt;Name.data());
+        seen[written++ % seen.size()] = record.To.State;
+        reached.Give();
+    }
+
+    static constexpr std::uint32_t SeenCount{64};
+
+    rt::os::Semaphore reached;
+    std::array&lt;StateId, SeenCount&gt; seen{}; // handed over with the semaphore
+    std::size_t written{0};
+    std::size_t nextSeen{0};
+};
+
+Washer::Hardware hardware;
+rt::core::Logger logger; // SysMode writes to the log too; no adapter here
+rt::core::MessagePool pool;
+Display display;
+SysMode sysMode{Washer::Definition, {.User = &amp;hardware}};
+rt::core::System&lt;2&gt; components;
+
+rt::Status PlayScenario()
+{
+    rt::core::ReplyWaiter&lt;RequestResult&gt; waiter;
+    RT_TRY(waiter.StartUp());
+    const auto start = [&amp;]() -&gt; rt::Status {
+        RT_TRY(sysMode.Request(Washer::StartCommand, waiter.MakeReplyTo()));
+        RT_TRY(waiter.WaitFor(Patience));
+        return rt::Ok();
+    };
+
+    RT_TRY(start()); // the door is open: the guard refuses
+
+    RT_TRY(sysMode.PostEvent(Washer::DoorMoved, 1));
+    RT_TRY(start()); // the whole program: fill, spin, drain
+    display.WaitUntil(Washer::Spinning);
+    RT_TRY(sysMode.ReportFault(Washer::DetergentLow)); // a minor fault does not stop the washing
+    display.WaitUntil(CommonHealth::Degraded);         // it shows when the washing is over
+    RT_TRY(sysMode.ReportFaultCleared(Washer::DetergentLow));
+    display.WaitUntil(CommonHealth::Healthy);
+
+    RT_TRY(start());
+    display.WaitUntil(Washer::Spinning);
+    RT_TRY(sysMode.ReportFault(Washer::WaterLeak)); // critical: drain and stop
+    display.WaitUntil(CommonHealth::Failed);
+    RT_TRY(sysMode.ReportFaultCleared(Washer::WaterLeak));
+    RT_TRY(start());                               // the fault is gone but latched: refused
+    RT_TRY(sysMode.ResetFault(Washer::WaterLeak)); // the service has approved
+    display.WaitUntil(CommonHealth::Healthy);
+    return rt::Ok();
+}
+
+rt::Status RunWasher()
+{
+    RT_TRY(logger.StartUp(rt::core::LoggerSettings{}));
+    RT_TRY(pool.StartUp({128, 0, 0, 0}));
+    const auto makeSettings = [](const char* name, std::size_t timerCapacity) {
+        return rt::core::ActiveObjectSettings{.Thread = {.Name = name, .Priority = rt::os::ThreadPriority::Normal()},
+                                              .MailboxCapacity = 32,
+                                              .UrgentMailboxCapacity = 4,
+                                              .TimerCapacity = timerCapacity,
+                                              .PendingRequestCapacity = 0};
+    };
+    components.Add(display, makeSettings("display", 0));
+    components.Add(sysMode, makeSettings("sysmode", SysMode::GetTimerCapacity(Washer::Definition)));
+    sysMode.Transitions.Subscribe(display);
+    RT_TRY(components.StartUp(pool));
+    RT_TRY(components.Start());
+    const rt::Status played{PlayScenario()};
+    components.Stop();
+    return played;
+}
+
+int main()
+{
+    if (const rt::Status status{RunWasher()}; status.HasFailed())
+    {
+        std::printf("error: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    std::printf("\nwashing was left %d times; door %s, valve %s, drum %s, pump %s\n", hardware.WashCount,
+                hardware.IsDoorLocked ? "LOCKED" : "unlocked", hardware.IsValveOpen ? "OPEN" : "closed",
+                hardware.IsDrumOn ? "ON" : "off", hardware.IsPumpOn ? "ON" : "off");
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>output</span><span>SysModeGuideExample</span></div>
+<pre>  -               Applied       -&gt; Standby/Healthy
+  StartCommand    Rejected      -&gt; Standby/Healthy
+  DoorMoved       Applied       -&gt; Standby/Healthy
+  StartCommand    Applied       -&gt; Washing/Filling
+  StepDone        Applied       -&gt; Washing/Spinning
+  -               HealthChanged -&gt; Washing/Spinning
+  HealthDegraded  NoRule        -&gt; Washing/Spinning
+  StepDone        Applied       -&gt; Washing/Draining
+  StepDone        Applied       -&gt; Standby/Degraded
+  -               HealthChanged -&gt; Standby/Degraded
+  HealthRecovered Applied       -&gt; Standby/Healthy
+  StartCommand    Applied       -&gt; Washing/Filling
+  StepDone        Applied       -&gt; Washing/Spinning
+  -               HealthChanged -&gt; Washing/Spinning
+  HealthFailed    Applied       -&gt; Washing/Draining
+  StepDone        Applied       -&gt; Standby/Failed
+  StartCommand    Rejected      -&gt; Standby/Failed
+  -               HealthChanged -&gt; Standby/Failed
+  HealthRecovered Applied       -&gt; Standby/Healthy
+
+washing was left 2 times; door unlocked, valve closed, drum off, pump off</pre>
+  <div class="note"><b>ℹ</b><span><b>Notice.</b> <code>DetergentLow</code> did not stop the washing: there is no rule for <code>HealthDegraded</code> in <code>Washing</code> (<code>NoRule</code>), on purpose; the result showed back in <code>Standby</code>. On the leak the drum stopped at once, but the door opened only after the draining. Even after the fault had gone, <code>StartCommand</code> was refused: a critical fault needs an approval. For a device with more parts see the <a href="AppTurntable.html">turntable</a>.</span></div>
+
+</section>
+</main>
+<footer>RtFramework · SysMode guide · code: <code>Src/RtExt/SysMode/examples/SysModeGuideExample.cpp</code> · <a href="index.html">All components</a></footer>
+<script>
+function startMap(id, flows) {
+  var box = document.getElementById(id), flow = 0, step = 0;
+  box.querySelector(".flows").innerHTML = flows.map(function (f, i) { return '<button class="btn sm" data-f="' + i + '">' + f[0] + "</button>"; }).join("");
+  function show() {
+    var s = flows[flow][1][step], on = s[0].split(" ");
+    box.querySelectorAll("[data-m]").forEach(function (e) { e.classList.toggle("on", on.indexOf(e.dataset.m) >= 0); });
+    box.querySelectorAll("[data-f]").forEach(function (e) { e.classList.toggle("on", +e.dataset.f === flow); });
+    box.querySelector(".say").innerHTML = "<b>" + (step + 1) + "/" + flows[flow][1].length + "</b> " + s[1];
+    box.querySelector(".back").disabled = step === 0; box.querySelector(".next").disabled = step === flows[flow][1].length - 1;
+  }
+  box.querySelectorAll("[data-f]").forEach(function (e) { e.onclick = function () { flow = +e.dataset.f; step = 0; show(); }; });
+  box.querySelector(".back").onclick = function () { step -= 1; show(); };
+  box.querySelector(".next").onclick = function () { step += 1; show(); };
+  show();
+}
+// The washer's table: the same rules as Washer::OwnRules and CommonHealth::Rules.
+var w = { mode: "Standby", state: "Healthy", door: false, soap: false, leak: false, latched: false };
+function health() { return w.leak || w.latched ? "Failed" : w.soap ? "Degraded" : "Healthy"; }
+function enter(mode, state, text) { w.mode = mode; w.state = state; drawWasher(text); }
+function healthMoved(before, text) {
+  var now = health();
+  if (now === before) { drawWasher(text + " The health did not change."); return; }
+  if (w.mode === "Standby") { enter("Standby", now, text + " The health became <b>" + now + "</b>, and the rule of CommonHealth changed the state too."); return; }
+  if (now === "Failed") { enter("Washing", "Draining", text + " Rule: <code>Washing + HealthFailed → Draining</code>."); return; }
+  drawWasher(text + " There is no rule for it in Washing (<code>NoRule</code>): the washing goes on.");
+}
+var NEXT = { Filling: "Spinning", Spinning: "Draining" };
+function washerEvent(e) {
+  var before = health();
+  if (e === "door") {
+    if (w.mode === "Washing") { drawWasher("The door is locked: the user cannot open it."); return; }
+    w.door = !w.door; drawWasher("<code>DoorMoved</code>: RememberDoor ran, mode and state are the same."); return;
+  }
+  if (e === "soap") { w.soap = !w.soap; healthMoved(before, "<code>DetergentLow</code>."); return; }
+  if (e === "leak") { w.leak = !w.leak; if (w.leak) { w.latched = true; } healthMoved(before, w.leak ? "<code>WaterLeak</code>." : "The leak is gone but the fault is <b>latched</b>."); return; }
+  if (e === "reset") { if (w.leak) { drawWasher("The leak is still there: the reset does nothing."); return; } w.latched = false; healthMoved(before, "<code>ResetFault</code>."); return; }
+  if (e === "Start") {
+    if (w.mode === "Washing") { drawWasher("<code>NoRule</code>: StartCommand means nothing while washing."); return; }
+    if (!w.door || w.state === "Failed") { drawWasher("<code>Rejected</code>: the guard <code>CanStart</code> refused, because " + (w.door ? "the system has failed." : "the door is open.")); return; }
+    enter("Washing", "Filling", "Rule: <code>Standby + StartCommand → Washing/Filling</code>. First the door locked, then the valve opened."); return;
+  }
+  if (e === "Cancel") {
+    if (w.mode !== "Washing") { drawWasher("<code>NoRule</code>."); return; }
+    enter("Washing", "Draining", "Rule: <code>Washing + CancelCommand → Draining</code>."); return;
+  }
+  if (w.mode !== "Washing") { drawWasher("No timer is running."); return; }
+  if (NEXT[w.state]) { enter("Washing", NEXT[w.state], "Rule: <code>StepDone → " + NEXT[w.state] + "</code>."); return; }
+  enter("Standby", health(), "Rule: <code>Draining + StepDone → Standby</code>; the state was chosen from the health, the door unlocked.");
+}
+function drawWasher(text) {
+  document.getElementById("wModes").innerHTML = [["Standby", ["Healthy", "Degraded", "Failed"]], ["Washing", ["Filling", "Spinning", "Draining"]]].map(function (m) {
+    return '<div class="md' + (w.mode === m[0] ? " on" : "") + '"><b>' + m[0] + '</b><div class="sts">' + m[1].map(function (s) { return '<span class="st ' + s + (w.mode === m[0] && w.state === s ? " on" : "") + '">' + s + "</span>"; }).join("") + "</div></div>";
+  }).join("");
+  var on = function (name, is) { return '<span class="op' + (is ? " on" : "") + '">' + name + (is ? " ●" : " ○") + "</span>"; }, washing = w.mode === "Washing";
+  document.getElementById("wOuts").innerHTML = on("door lock", washing) + on("valve", washing && w.state === "Filling") + on("drum", washing && w.state === "Spinning") + on("pump", washing && w.state === "Draining");
+  document.getElementById("wDoor").textContent = w.door ? "open the door" : "close the door";
+  document.getElementById("wSoap").textContent = w.soap ? "detergent added" : "detergent low";
+  document.getElementById("wLeak").textContent = w.leak ? "the leak is gone" : "water leak";
+  document.getElementById("wSay").innerHTML = text;
+}
+document.querySelectorAll("[data-e]").forEach(function (b) { b.onclick = function () { washerEvent(b.dataset.e); }; });
+drawWasher("The machine is on: <code>Standby/Healthy</code>, the door is open.");
+startMap("modeMap", [["Start", [["panel req", "<code>Request(StartCommand, MakeReplyTo&lt;RequestResult&gt;(2_s))</code>: the panel wants the result, because it has to tell the user when it is refused."], ["sys", "The rule is found, the guard looks, the actions run in a fixed order."], ["sys act hw", "The entry of the mode locks the door, the entry of the state opens the valve. Only SysMode's thread touches <code>Hardware</code>."], ["sys rec display", "Each step is published. The refused ones too: the answer to \"why did it not start?\" stands here."]]], ["A fault", [["leak fault", "<code>ReportFault(WaterLeak)</code>. The sensor only says what it sees; it does not know what to do."], ["sys", "The health becomes <code>Failed</code>; SysMode makes the event <code>HealthFailed</code> itself and runs it through the table."], ["sys act hw rec display", "In <code>Washing</code>: the drum stops, the pump runs."]]], ["Just looking", [["other stat", "<code>GetStatus()</code> is read from any thread without a lock. Mode, state and health belong together."]]]]);
+</script>
+</body>
+</html>

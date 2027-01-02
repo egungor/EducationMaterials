@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Real-time rehberi</title>
+<link rel="alternate" hreflang="en" href="en/RealTimeGuide.html">
+<link rel="stylesheet" href="Assets/RtDoc.css">
+<script src="Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere } .tbl code { overflow-wrap: break-word }
+section > .card + .card, section > pre + .steps, section > .card + .steps, section > .steps + .card, section > .grid + .card, section > .steps + .codehead, section > .card + .codehead, section > .card + .good, section > .bad + .good, section > .note + .good, section > .warn + .steps, section > .good + .steps, section > .card + .bad, section > .good + .card, section > .bad + .card, section > .tabs + .card, section > .card + .tabs, section > pre + .card, section > pre + .grid { margin-top: 18px }
+ .step > div { min-width: 0 }
+.say { font-size: 15px; line-height: 1.55; color: var(--muted); min-height: 50px; margin-top: 12px } .say b { color: var(--strong) }
+.sl { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px 16px; align-items: center; font-size: 14px; color: var(--dim) } .sl b { color: var(--ink); font-family: var(--mono) } .sl input { width: 100% }
+.cap { margin: 14px 0 6px; font: 600 13px var(--mono); color: var(--dim) } .lane { position: relative; height: 40px; background: var(--inset); border: 1px solid var(--line); border-radius: 8px; overflow: hidden } .lane i { position: absolute; top: 6px; bottom: 6px; background: var(--info-bg); border: 1px solid var(--info-line); border-radius: 4px } .lane u { position: absolute; top: 0; bottom: 0; border-left: 2px dashed var(--line) }
+.opr { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 14px; align-items: start; margin-top: 16px; min-height: 84px } #opR { font-size: 34px; text-align: center } .opr b { font-family: var(--mono) } .opr p { margin: 4px 0 0; color: var(--dim) } .ok { color: var(--ok) } .no { color: var(--err) } .mid { color: var(--busy) }
+@media (max-width: 700px) { .sl { grid-template-columns: minmax(0, 1fr) } }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="Tüm bileşen dokümanları">rt<span>::</span>realtime<small>rehber</small></a>
+  <a href="#why">Neden</a><a href="#loop">Periyot</a><a href="#priority">Öncelik</a><a href="#cycle">Döngünün içi</a><a href="#measure">Ölç</a><a href="#list">Liste</a><a href="#example">Örnek</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · REHBER · RTOS</div>
+  <h1>Hızlı değil,<br><span class="grad">her seferinde zamanında</span></h1>
+  <p class="lead">Bir kontrol döngüsünün ortalamada 0,1 ms sürmesi kimseyi kurtarmaz; bir kez 9 ms sürmesi motoru titretir. Real-time çalışmak, en kötü durumu bilmek ve sınırlamaktır. Bu rehber bir döngüyü adım adım o hâle getirir: periyot, öncelik, çekirdek, heap ve lock, sonra ölçüm.</p>
+
+</section>
+
+<section id="why">
+  <div class="eyebrow">01 · NEDEN</div>
+  <h2>Aynı döngü, dört ölçüm</h2>
+  <p class="sub">1 ms'de bir uyanan bir thread, 5000 kez. Uyanmasının ne kadar geciktiği ölçüldü: boşta ve sekiz thread işlemciyi doldururken, sıradan ve real-time öncelikle.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Öncelik</th><th>Yük</th><th>Ortanca</th><th>%99</th><th>En kötü</th></tr></thead>
+    <tbody>
+      <tr><td><code>Normal()</code></td><td>boşta</td><td>102 µs</td><td>259 µs</td><td>1734 µs</td></tr>
+      <tr><td><code>Normal()</code></td><td>8 meşgul thread</td><td>65 µs</td><td>1113 µs</td><td><b>8980 µs</b></td></tr>
+      <tr><td><code>RealTime(20)</code></td><td>boşta</td><td>51 µs</td><td>159 µs</td><td>2787 µs</td></tr>
+      <tr><td><code>RealTime(20)</code></td><td>8 meşgul thread</td><td>13 µs</td><td>17 µs</td><td><b>109 µs</b></td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span>4 çekirdekli paylaşılan bir bulut makinesinde, sıradan bir Linux kernel'iyle, g++ Release ile ölçüldü. Boştaki kötü değerler makinenin kendisinden gelir: uyuyan bir çekirdek geç uyanır. Kendi hedefinde sayılar başka olur; yöntem aynıdır.</span></div>
+  <div class="grid g3" style="margin:16px 0">
+    <div class="card"><h3>Ortalamaya bakma</h3><p class="sub" style="margin:0">İkinci satırın ortancası birinciden iyidir, en kötüsü beş kat kötü. Kararını en kötü değere göre ver.</p></div>
+    <div class="card"><h3>Yük altında ölç</h3><p class="sub" style="margin:0">Boş bir makinede her program real-time görünür. Ölçerken log, kayıt ve ağ da çalışsın.</p></div>
+    <div class="card"><h3>Ne kadarı yeter?</h3><p class="sub" style="margin:0">Periyodun %10'u iyi bir ilk hedeftir: 2 ms'lik döngüde en kötü gecikme 200 µs.</p></div>
+  </div>
+
+</section>
+
+<section id="loop">
+  <div class="eyebrow">02 · PERİYOT</div>
+  <h2>Döngü mutlak zamana uyur</h2>
+  <p class="sub">İşin süresini değiştir. Üstteki döngü iş bittikten sonra periyot kadar uyur, alttaki bir sonraki <i>ana</i> kadar.</p>
+<div class="card">
+  <div class="sl"><label for="pdW">işin süresi <b id="pdWv"></b></label><input type="range" id="pdW" min="1" max="14" step="1" value="3"></div>
+  <p class="cap">SleepFor(10_ms)</p><div class="lane" id="pdA"></div>
+  <p class="cap">SleepUntil(next)</p><div class="lane" id="pdB"></div>
+  <div class="say" id="pdSay" aria-live="polite"></div>
+</div>
+<div class="good"><div class="codehead"><span>✓ kaymayan döngü</span><span>yetişemezse ne yapacağı da belli</span></div>
+<pre class="hl">rt::TimePoint next{rt::os::MonotonicClock::Now() + Period};
+while (isRunning.load(std::memory_order_relaxed))
+{
+    rt::os::ThisThread::SleepUntil(next);
+    RunCycle();
+    next += Period;                                        // önceki an + periyot
+    const rt::TimePoint now{rt::os::MonotonicClock::Now()};
+    while (next &lt;= now)                                    // geç kaldıysa kaçan periyotları atla, say
+    {
+        next += Period;
+        ++skippedCount;
+    }
+}</pre></div>
+  <div class="tip"><b>✓</b><span><b>Component içinde.</b> Periyodu 5 ms ve üstünde, biraz oynaması sorun olmayan işler için kendi thread'ine gerek yoktur: ActiveObject'in periyodik timer'ı yeter ve o da kaymaz. Ayrı bir döngü, aynı thread'de başka message'ların beklemesini istemediğin zaman kurulur.</span></div>
+
+</section>
+
+<section id="priority">
+  <div class="eyebrow">03 · ÖNCELİK</div>
+  <h2>Önceliği iş değil, süre belirler</h2>
+  <p class="sub">En kısa süresi olan en yüksek önceliği alır. "En önemli" olan değil: önemli ama acelesi olmayan bir kayıt thread'i kontrol döngüsünü bekletmemelidir.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Seviye</th><th>Thread</th><th>Neden orada?</th></tr></thead>
+    <tbody>
+      <tr><td><code>RealTime(30)</code></td><td>Watchdog</td><td>takılan her şeyi görebilmeli; işi birkaç µs</td></tr>
+      <tr><td><code>RealTime(20)</code></td><td>kontrol döngüsü, 1-2 ms</td><td>en kısa süre</td></tr>
+      <tr><td><code>RealTime(15)</code></td><td>cihaz sürücüsü, 5-10 ms</td><td>buffer'ı taşmadan okumalı</td></tr>
+      <tr><td><code>RealTime(10)</code></td><td>SysMode ve kararlar, 20-50 ms</td><td>döngüyü kesmez, kaydı bekletmez</td></tr>
+      <tr><td><code>Normal()</code></td><td>kayıt, ağ, ekran</td><td>süresi belirsiz system call'lar</td></tr>
+      <tr><td><code>Background()</code></td><td>Logger, ResourceMonitor</td><td>boş zamanda</td></tr>
+    </tbody></table></div>
+  <div class="warn"><b>⚠</b><span><b>Beklemeyen bir real-time thread makineyi kilitler.</b> Öncelik, altındakilerin hepsini durdurma hakkıdır. Her real-time döngü her çevrimde en az bir yerde beklemelidir; <code>while (!hazır) {}</code> bekleme değildir.</span></div>
+  <div class="steps">
+    <div class="step"><div><h3>Yetkiyi denetle</h3><p class="sub" style="margin:0">Linux'ta real-time öncelik yetki ister (<code>CAP_SYS_NICE</code> ya da <code>rtprio</code> sınırı). Yoksa <code>StartUp()</code> <code>PermissionDenied</code> döner. Sahadaki üründe bunu hata say; <code>AllowPriorityFallback()</code> yalnızca geliştirme makinesi içindir.</p></div></div>
+    <div class="step"><div><h3>Çekirdeği gerekirse ayır</h3><p class="sub" style="margin:0"><code>.Cpus = rt::os::CpuSet{2}</code> thread'i bir çekirdeğe bağlar. Tek başına çekirdeği boşaltmaz: ötekileri de <code>CpuSet{0, 1}</code> ile oradan uzak tut. Önce ölç; çoğu sistemde öncelik yeter.</p></div></div>
+    <div class="step"><div><h3>Belleği kilitle</h3><p class="sub" style="margin:0">Linux'ta açılışın sonunda <code>mlockall(MCL_CURRENT | MCL_FUTURE)</code>: diske atılmış ya da hiç dokunulmamış bir sayfa, ilk kullanımda döngüyü bekletir. Çağrıyı proje yapar.</p></div></div>
+  </div>
+
+</section>
+
+<section id="cycle">
+  <div class="eyebrow">04 · DÖNGÜNÜN İÇİ</div>
+  <h2>Çevrimin içinde neye izin var?</h2>
+  <p class="sub">Ölçüt tek: süresinin bir üst sınırı var mı? Bir işlem seç.</p>
+<div class="card"><div class="controls" id="opB"></div><div class="opr"><span id="opR"></span><div><b id="opN"></b><p id="opT"></p></div></div></div>
+<div class="bad"><div class="codehead"><span>✗ her satırı bazen çok uzun sürer</span><span>ortalaması kusursuz</span></div>
+<pre class="hl">void RunCycle()
+{
+    std::vector&lt;float&gt; samples(64);                        // heap
+    const std::lock_guard lock{settingsMutex};             // ekran thread'i içerideyse bekler
+    std::printf("position %f\n", position);                // terminal, pipe ya da disk
+    file.Write(samples);                                   // disk: 1 ms de olur, 300 ms de
+}</pre></div>
+<div class="good"><div class="codehead"><span>✓ süresi sınırlı</span><span>yavaş iş başka thread'e</span></div>
+<pre class="hl">void RunCycle()
+{
+    const float target{wanted.Read()};                     // LatestValue: beklemez
+    position += (target - position) * Gain;
+    if (!samples.TryPush(position)) { /* ... */ }          // SpscQueue: doluysa sayar, beklemez
+    report.Write({.Position = position});                  // ekran istediği zaman okur
+    RT_LOG_DEBUG("position ", position);                   // yalnızca ring'e yazar; biçimleme ve disk başka thread'de
+}</pre></div>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Yasak olan</th><th>Yerine</th></tr></thead>
+    <tbody>
+      <tr><td><code>new</code>, <code>std::vector</code>, <code>std::string</code></td><td><a href="StaticVector.html">StaticVector</a>, <a href="ObjectPool.html">pool</a>, açılışta ayrılan bellek</td></tr>
+      <tr><td>başkasıyla paylaşılan <code>Mutex</code></td><td><a href="LatestValue.html">LatestValue</a>, <a href="SpscQueue.html">SpscQueue</a>. Mutex gerekliyse: içeride kalınan süre kısa ve bilinen olmalı</td></tr>
+      <tr><td>dosya, socket, <code>printf</code></td><td><a href="Logger.html">Logger</a>, <a href="RecordManagerGuide.html">RecordManager</a>, <code>Post()</code> ile bir component</td></tr>
+      <tr><td>sınırsız döngü</td><td>sabit sayıda adım; kalanı sonraki çevrime</td></tr>
+    </tbody></table></div>
+  <div class="note"><b>ℹ</b><span><b>Mutex ve öncelik.</b> Linux ve POSIX sistemlerde <code>rt::os::Mutex</code> priority inheritance kullanır (Windows'ta yoktur): düşük öncelikli thread lock'u tutarken geçici olarak senin önceliğinle çalışır, aradaki thread'ler onu durduramaz. Bekleme yine de onun içeride geçirdiği süre kadardır. Ayrıntı: <a href="Mutex.html">Mutex</a>.</span></div>
+
+</section>
+
+<section id="measure">
+  <div class="eyebrow">05 · ÖLÇ</div>
+  <h2>Döngü kendini ölçsün</h2>
+  <p class="sub">İki sayı yeter: ne kadar geç uyandı, işi ne kadar sürdü. İkisini de sahada da tut; bir gün sana neyin değiştiğini onlar söyler.</p>
+<div class="codehead"><span>her çevrimde</span><span>RunningStatistics</span></div>
+<pre class="hl">const rt::TimePoint woken{rt::os::MonotonicClock::Now()};
+DoWork();
+const rt::TimePoint done{rt::os::MonotonicClock::Now()};
+static_cast&lt;void&gt;(lateMs.Add((woken - next).GetSecondsAsDouble() * 1000.0)); // gecikme: önceliğin ve makinenin sorunu
+static_cast&lt;void&gt;(workMs.Add((done - woken).GetSecondsAsDouble() * 1000.0)); // iş: kodun sorunu</pre>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Gördüğün</th><th>Büyük olasılıkla</th></tr></thead>
+    <tbody>
+      <tr><td>gecikme hep büyük</td><td>öncelik yok: <code>HasRequestedPriority()</code> ne diyor?</td></tr>
+      <tr><td>gecikme arada bir büyük</td><td>üstte bir thread uzun çalışıyor, ya da işlemci uyku durumlarına giriyor</td></tr>
+      <tr><td>iş arada bir uzun</td><td>heap, paylaşılan mutex, page fault, bir system call</td></tr>
+      <tr><td>iş yavaş yavaş uzuyor</td><td>büyüyen bir liste, dolan bir tablo</td></tr>
+      <tr><td>ilk çevrim uzun</td><td>ilk dokunuş: açılışta bir kez boş çalıştır</td></tr>
+    </tbody></table></div>
+<div class="good"><div class="codehead"><span>✓ heap kullanmadığını kanıtla</span><span>GoogleTest</span></div>
+<pre class="hl">TEST(ControlLoopTest, DoesNotAllocateInTheRunPhase)
+{
+    ControlLoop loop;
+    ASSERT_TRUE(loop.StartUp().IsOk());                    // ayırabilir: guard'dan önce
+    const rt::AllocGuard guard;
+    for (int cycle = 0; cycle &lt; 1000; ++cycle)
+    {
+        loop.RunCycle();
+    }
+    EXPECT_EQ(guard.GetAllocationCount(), 0U);
+}</pre></div>
+
+</section>
+
+<section id="list">
+  <div class="eyebrow">06 · LİSTE</div>
+  <h2>Sahaya çıkmadan önce</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Her real-time thread'in periyodu, süresi ve önceliği yazılı</h3><p class="sub" style="margin:0">Tek bir tabloda. Yeni bir thread o tabloya bakılarak eklenir.</p></div></div>
+    <div class="step"><div><h3><code>AllowPriorityFallback()</code> üründe çağrılmıyor</h3><p class="sub" style="margin:0">Yetki eksikse program açılışta bunu söyler, üç ay sonra yük altında değil.</p></div></div>
+    <div class="step"><div><h3>En kötü değerler gerçek yükle ölçüldü</h3><p class="sub" style="margin:0">En az bir saat, kayıt ve ağ açıkken. Birkaç saniyelik bir ölçüm en kötüyü görmez.</p></div></div>
+    <div class="step"><div><h3>Yetişilemeyen periyotlar sayılıyor</h3><p class="sub" style="margin:0">Ve sayı bir yerde görünüyor: log, <a href="ResourceMonitor.html">ResourceMonitor</a> ya da ekran.</p></div></div>
+    <div class="step"><div><h3>Watchdog döngüyü izliyor</h3><p class="sub" style="margin:0"><code>AddThread()</code> ve döngünün içinde <code>Touch()</code>: <a href="RobustnessGuide.html">sahada sağlam çalışma</a>.</p></div></div>
+  </div>
+
+</section>
+
+<section id="example">
+  <div class="eyebrow">07 · ÖRNEK</div>
+  <h2>Kendini ölçen bir döngü</h2>
+  <p class="sub">Ölçülen süreler her makinede başka olduğu için <code>stderr</code>'e yazılır; aşağıdaki çıktı her yerde aynıdır.</p>
+  <div class="codehead"><span>RealTimeGuideExample.cpp</span><span>tam program: derlenir ve çalışır</span></div>
+<pre class="hl">// 2 ms periyotlu bir kontrol döngüsü ve kendi zamanlamasının ölçümü.
+//
+// Döngü hiçbir şeyi beklemez: hedefi ve sonucu LatestValue ile alıp verir. Yazdırmak gibi yavaş işler main'dedir.
+// Makineden makineye değişen sayılar stderr'e yazılır; stdout her çalıştırmada aynıdır.
+#include &lt;rt/container/LatestValue.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/number/RunningStatistics.hpp&gt;
+#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/os/Thread.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/test/AllocGuard.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;cstddef&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+struct Limits
+{
+    static constexpr rt::Duration Period{2_ms};
+    static constexpr int CycleCount{400};
+    static constexpr float Gain{0.05F};
+    static constexpr float Target{100.0F};
+};
+
+struct LoopReport // döngünün bıraktığı, main'in okuduğu
+{
+    float Position{0.0F};
+    int CycleCount{0};
+    int SkippedCount{0};    // yetişilemediği için atlanan periyotlar
+    double MeanLateMs{0.0}; // uyanmanın gecikmesi
+    double WorstLateMs{0.0};
+    double WorstWorkMs{0.0}; // işin en uzun sürdüğü çevrim
+};
+
+class ControlLoop
+{
+public:
+    rt::Status StartUp()
+    {
+        RT_TRY(finished.StartUp(0, 1));
+        // 128 KB stack, adı ve önceliği belli. Çekirdek seçmek istersen: .Cpus = rt::os::CpuSet{2}
+        return thread.StartUp(
+            {.Name = "control", .Priority = rt::os::ThreadPriority::RealTime(20), .StackSize = std::size_t{128} * 1024},
+            &amp;ControlLoop::RunEntry, this);
+    }
+    void SetTarget(float value) { target.Write(value); }
+    bool WaitUntilDone() { return finished.TryTakeFor(30_s); }
+    void Join() { thread.Join(); }
+    [[nodiscard]] LoopReport GetReport() const { return report.Read(); }
+    [[nodiscard]] bool HasPriority() const { return thread.HasRequestedPriority(); }
+
+private:
+    static void RunEntry(void* context) { static_cast&lt;ControlLoop*&gt;(context)-&gt;Run(); }
+
+    void Run()
+    {
+        rt::TimePoint next{rt::os::MonotonicClock::Now() + Limits::Period};
+        for (int cycle = 0; cycle &lt; Limits::CycleCount; ++cycle)
+        {
+            rt::os::ThisThread::SleepUntil(next); // mutlak an: işin süresi periyoda eklenmez
+            const rt::TimePoint woken{rt::os::MonotonicClock::Now()};
+
+            position += (target.Read() - position) * Limits::Gain; // asıl iş
+
+            const rt::TimePoint done{rt::os::MonotonicClock::Now()};
+            Measure(woken - next, done - woken, cycle + 1);
+            next += Limits::Period;
+            while (next &lt;= done) // biter: gelecekteki ilk periyotta; kaçanların peşinden koşulmaz
+            {
+                next += Limits::Period;
+                ++skippedCount;
+            }
+        }
+        finished.Give();
+    }
+
+    void Measure(rt::Duration late, rt::Duration work, int cycleCount)
+    {
+        static_cast&lt;void&gt;(lateMs.Add(late.GetSecondsAsDouble() * 1000.0)); // yalnızca sonlu sayı alır; bunlar hep sonlu
+        static_cast&lt;void&gt;(workMs.Add(work.GetSecondsAsDouble() * 1000.0));
+        report.Write({.Position = position,
+                      .CycleCount = cycleCount,
+                      .SkippedCount = skippedCount,
+                      .MeanLateMs = lateMs.GetMean().GetValueOr(0.0),
+                      .WorstLateMs = lateMs.GetMax().GetValueOr(0.0),
+                      .WorstWorkMs = workMs.GetMax().GetValueOr(0.0)});
+    }
+
+    rt::LatestValue&lt;float&gt; target{0.0F};
+    rt::LatestValue&lt;LoopReport&gt; report{LoopReport{}};
+    float position{0.0F};
+    int skippedCount{0};
+    rt::RunningStatistics&lt;double&gt; lateMs;
+    rt::RunningStatistics&lt;double&gt; workMs;
+    rt::os::Semaphore finished;
+    rt::os::Thread thread;
+};
+
+int main()
+{
+    rt::os::Thread::AllowPriorityFallback(); // yalnızca geliştirme makinesi için: yetki yoksa da çalışsın
+    static ControlLoop loop;
+    loop.SetTarget(Limits::Target);
+    if (const rt::Status status{loop.StartUp()}; status.HasFailed())
+    {
+        std::printf("hata: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+
+    const rt::AllocGuard guard; // bundan sonra programda kaç kez heap kullanıldı?
+    const bool isDone{loop.WaitUntilDone()};
+    const std::size_t allocationCount{guard.GetAllocationCount()};
+    loop.Join();
+
+    const LoopReport report{loop.GetReport()};
+    std::printf("çevrim sayısı: %d\n", report.CycleCount);
+    std::printf("hedefe ulaşıldı: %s\n", report.Position &gt; Limits::Target * 0.99F ? "evet" : "HAYIR");
+    std::printf("çalışırken heap kullanımı: %zu\n", allocationCount);
+    std::fprintf(stderr, "real-time öncelik: %s\n", loop.HasPriority() ? "var" : "yok (yetki verilmemiş)");
+    std::fprintf(stderr, "gecikme: ortalama %.3f ms, en kötü %.3f ms; en uzun iş %.3f ms; atlanan periyot %d\n",
+                 report.MeanLateMs, report.WorstLateMs, report.WorstWorkMs, report.SkippedCount);
+    return isDone ? 0 : 1;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>çıktı</span><span>RealTimeGuideExample</span></div>
+<pre>çevrim sayısı: 400
+hedefe ulaşıldı: evet
+çalışırken heap kullanımı: 0</pre>
+  <div class="note"><b>ℹ</b><span>Yukarıdaki makinede <code>stderr</code>'e yazılan: öncelik var, en uzun iş birkaç µs. Queue'lar, filtreler, log ve kayıtla birlikte çalışan gerçek boyutta bir döngü için: <a href="AppMotorLoop.html">motor döngüsü</a>.</span></div>
+
+</section>
+</main>
+<footer>RtFramework · Real-time rehberi · kod: <code>Src/RtOs/examples/RealTimeGuideExample.cpp</code> · <a href="index.html">Tüm bileşenler</a></footer>
+<script>
+function drawLoop() {
+  var w = +document.getElementById("pdW").value, span = 80, html = ["", ""], t = 0, n = 0, skipped = 0, i;
+  document.getElementById("pdWv").textContent = w + " ms";
+  for (i = 0; i <= span; i += 10) { var g = '<u style="left:' + i / span * 100 + '%"></u>'; html[0] += g; html[1] += g; }
+  while (t < span) { html[0] += '<i style="left:' + t / span * 100 + "%;width:" + w / span * 100 + '%"></i>'; t += w + 10; n++; }
+  for (t = 0; t < span;) { html[1] += '<i style="left:' + t / span * 100 + "%;width:" + w / span * 100 + '%"></i>'; var next = t + 10; while (next < t + w) { next += 10; skipped++; } t = next; }
+  document.getElementById("pdA").innerHTML = html[0]; document.getElementById("pdB").innerHTML = html[1];
+  document.getElementById("pdSay").innerHTML = "Üstteki döngünün gerçek periyodu <b>" + (w + 10) + " ms</b>. " + (skipped ? "Alttaki yetişemiyor: her ikinci periyodu atlıyor ve sayıyor. İş ya kısalmalı ya da periyot uzamalı." : "Alttaki her zaman kesikli çizgide başlar: 10 ms.");
+}
+document.getElementById("pdW").oninput = drawLoop; drawLoop();
+var OPS = [["SleepUntil()", 1, "Döngünün beklediği tek yer burası olsun."], ["new / delete", 0, "Çoğu zaman 100 ns. Bazen heap'in lock'unu bekler ya da kernel'den bellek ister; üst sınırı yoktur."], ["LatestValue::Read()", 1, "Lock yok. Yazan tam o sırada yazıyorsa birkaç adım daha; kopyalama süresi kadar."], ["SpscQueue::TryPush()", 1, "İki atomic işlem ve bir kopyalama. Doluysa hemen false."], ["Mutex::Lock()", 2, "İçerideki en uzun iş kadar bekler. O süreyi biliyor ve kısa tutabiliyorsan olur."], ["Post()", 2, "Kısa bir lock ve alıcıyı uyandıran bir system call: 10 µs mertebesinde. 1 ms'lik döngüde her çevrim değil, olay olunca."], ["RT_LOG_INFO()", 1, "Thread'in kendi ring'ine yazar; biçimleme, disk ve ağ logger'ın thread'indedir."], ["printf()", 0, "stdout bir terminal, pipe ya da dosyadır; dolu bir pipe sonsuza kadar bekletir."], ["File::Write()", 0, "Kernel'in yazma buffer'ı doluysa diski beklersin: yüzlerce ms."]];
+document.getElementById("opB").innerHTML = OPS.map(function (o, i) { return '<button class="btn sm" data-o="' + i + '">' + o[0] + "</button>"; }).join("");
+function showOp(i) { var o = OPS[i], r = document.getElementById("opR"); r.textContent = ["✗", "✓", "~"][o[1]]; r.className = ["no", "ok", "mid"][o[1]]; document.getElementById("opN").textContent = o[0]; document.getElementById("opT").textContent = o[2]; document.querySelectorAll("[data-o]").forEach(function (b, j) { b.setAttribute("aria-pressed", i === j); }); }
+document.querySelectorAll("[data-o]").forEach(function (b) { b.onclick = function () { showOp(+b.dataset.o); }; }); showOp(1);
+
+</script>
+</body>
+</html>

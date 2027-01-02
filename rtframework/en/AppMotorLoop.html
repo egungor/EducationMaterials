@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Example application · Real-time · Motor loop</title>
+<link rel="alternate" hreflang="tr" href="../AppMotorLoop.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere } .tbl code { overflow-wrap: break-word }
+section > .card + .card, section > pre + .steps, section > .card + .steps, section > .steps + .card, section > .grid + .card, section > .steps + .codehead, section > .card + .codehead, section > .card + .good, section > .bad + .good, section > .good + .bad, section > .code + .bad, section > .note + .good, section > .warn + .steps, section > .good + .steps, section > .card + .bad, section > .good + .card, section > .bad + .card, section > .tabs + .card, section > .card + .tabs, section > pre + .card, section > pre + .grid { margin-top: 18px }
+ .step > div { min-width: 0 }
+.say { font-size: 15px; line-height: 1.55; color: var(--muted); min-height: 50px; margin-top: 12px } .say b { color: var(--strong) }
+.plot { overflow-x: auto } .plot svg { width: 100%; min-width: 660px; display: block; cursor: crosshair }
+.plot text { font-family: var(--mono); font-size: 12px; fill: var(--ink) } .plot .mu { fill: var(--muted); font-size: 11px }
+.plot .gr { stroke: var(--line); stroke-dasharray: 2 5 } .plot .ax { stroke: var(--muted); stroke-width: 1.5 } .plot .se { fill: none; stroke-width: 2.5; stroke-linejoin: round }
+.plot .ref { stroke-width: 1.5; stroke-dasharray: 7 5 } .plot .cur { stroke: var(--strong); stroke-width: 1 }
+.keys { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13.5px; color: var(--muted); margin-top: 10px } .keys i { display: inline-block; width: 20px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle }
+.read { font-family: var(--mono); font-size: 13px; min-height: 22px; margin-top: 8px; color: var(--ink) }
+.map { overflow-x: auto } .map svg { width: 100%; min-width: 640px; display: block }
+.map text { font-family: var(--mono); font-size: 12.5px; fill: var(--ink) } .map .mu { fill: var(--muted); font-size: 11px }
+.map .nd { fill: var(--inset); stroke: var(--line); stroke-width: 1.5 } .map .on .nd { stroke: var(--ok); stroke-width: 3; fill: var(--ok-bg) }
+.map .pa { fill: none; stroke: var(--line); stroke-width: 2 } .map .on .pa { stroke: var(--ok); stroke-width: 3.5 } .map .on .mu { fill: var(--ok-ink); font-weight: 700 }
+.map .frame { fill: none; stroke: var(--line); stroke-dasharray: 6 5 }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>os<small>example app</small></a>
+  <a href="#story">Scenario</a><a href="#box">Black box</a><a href="#arch">Architecture</a><a href="#tour">Code tour</a><a href="#parts">Parts</a><a href="#notes">Design notes</a><a href="#try">Try</a><a href="#example">Program</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · EXAMPLE APPLICATION · REAL-TIME</div>
+  <h1>Real-time · Motor loop:<br><span class="grad">every millisecond, never waiting</span></h1>
+  <p class="lead">A conveyor motor is measured and adjusted 1000 times a second. The speed climbs to its target on a ramp and recovers when a heavy parcel arrives; if the belt jams, the power is cut in little more than 20 ms and you keep the 60 ms before the fault. The class that does all this does not even know it has a thread: that is why the same code is tried on a desk, hundreds of times faster than real time.</p>
+  <div class="stats">
+    <div class="stat"><b>1 ms</b><span>period</span></div>
+    <div class="stat"><b data-count="0">0</b><span>locks, heap, waits</span></div>
+    <div class="stat"><b data-count="4">0</b><span>states, 7 rows of rules</span></div>
+    <div class="stat"><b data-count="60">0</b><span>cycles of black box</span></div>
+  </div>
+  <div class="note"><b>ℹ</b><span>For waking on time, priorities and measuring delays see the <a href="RealTimeGuide.html">guide to being on time</a> first. Here we look <i>inside</i> that loop.</span></div>
+
+</section>
+
+<section id="story">
+  <div class="eyebrow">01 · SCENARIO</div>
+  <h2>Six seconds of conveyor</h2>
+  <p class="sub">The lines are the real output of the program: a model of the motor and the controller, 6000 steps of 1 ms.</p>
+  <div class="card" id="speed"><div class="plot"><svg viewBox="0 0 940 290" role="img" aria-label="target, speed"><rect x="93.2" y="26" width="146.1" height="224" fill="var(--info-bg)"/><text class="mu" x="166.3" y="17" text-anchor="middle">ramp</text>
+<rect x="297.8" y="26" width="121.3" height="224" fill="var(--busy-bg)"/><text class="mu" x="358.4" y="17" text-anchor="middle">heavy parcel</text>
+<rect x="419.0" y="26" width="141.7" height="224" fill="var(--err-bg)"/><text class="mu" x="489.9" y="17" text-anchor="middle">jammed: Fault</text>
+<rect x="590.0" y="26" width="204.5" height="224" fill="var(--ok-bg)"/><text class="mu" x="692.2" y="17" text-anchor="middle">600 rpm</text>
+<rect x="794.5" y="26" width="43.8" height="224" fill="var(--info-bg)"/><text class="mu" x="816.4" y="17" text-anchor="middle">stop</text>
+<line class="gr" x1="64" y1="250.0" x2="926" y2="250.0"/><text class="mu" x="57" y="254.0" text-anchor="end">0 rpm</text>
+<line class="gr" x1="64" y1="194.0" x2="926" y2="194.0"/><text class="mu" x="57" y="198.0" text-anchor="end">300 rpm</text>
+<line class="gr" x1="64" y1="138.0" x2="926" y2="138.0"/><text class="mu" x="57" y="142.0" text-anchor="end">600 rpm</text>
+<line class="gr" x1="64" y1="82.0" x2="926" y2="82.0"/><text class="mu" x="57" y="86.0" text-anchor="end">900 rpm</text>
+<line class="gr" x1="64" y1="26.0" x2="926" y2="26.0"/><text class="mu" x="57" y="30.0" text-anchor="end">1200 rpm</text>
+<text class="mu" x="64.0" y="267" text-anchor="middle">0</text>
+<text class="mu" x="210.1" y="267" text-anchor="middle">1</text>
+<text class="mu" x="356.2" y="267" text-anchor="middle">2</text>
+<text class="mu" x="502.3" y="267" text-anchor="middle">3</text>
+<text class="mu" x="648.4" y="267" text-anchor="middle">4</text>
+<text class="mu" x="794.5" y="267" text-anchor="middle">5</text>
+<line class="ax" x1="64" y1="250" x2="926" y2="250"/><text class="mu" x="926" y="284" text-anchor="end">seconds (s)</text>
+<path class="se" stroke="var(--ink)" d="M64.0 250.0L78.6 250.0L93.2 249.8L107.8 231.1L122.4 212.5L137.1 193.8L151.7 175.1L166.3 156.5L180.9 137.8L195.5 119.1L210.1 100.5L224.7 81.8L239.3 63.3L253.9 63.3L268.5 63.3L283.2 63.3L297.8 63.3L312.4 63.3L327.0 63.3L341.6 63.3L356.2 63.3L370.8 63.3L385.4 63.3L400.0 63.3L414.6 63.3L429.3 250.0L443.9 250.0L458.5 250.0L473.1 250.0L487.7 250.0L502.3 250.0L516.9 250.0L531.5 250.0L546.1 250.0L560.7 250.0L575.4 250.0L590.0 249.8L604.6 231.1L619.2 212.5L633.8 193.8L648.4 175.1L663.0 156.5L677.6 138.0L692.2 138.0L706.8 138.0L721.5 138.0L736.1 138.0L750.7 138.0L765.3 138.0L779.9 138.0L794.5 138.4L809.1 175.7L823.7 213.0L838.3 250.0L852.9 250.0L867.6 250.0L882.2 250.0L896.8 250.0L911.4 250.0L926.0 250.0"/>
+<path class="se" stroke="var(--dom)" d="M64.0 250.0L78.6 250.0L93.2 250.0L107.8 244.2L122.4 223.5L137.1 200.7L151.7 179.1L166.3 158.5L180.9 138.7L195.5 119.5L210.1 100.5L224.7 81.8L239.3 63.0L253.9 55.5L268.5 57.0L283.2 59.2L297.8 60.9L312.4 76.8L327.0 74.5L341.6 70.2L356.2 67.3L370.8 65.4L385.4 64.3L400.0 63.7L414.6 63.3L429.3 250.0L443.9 250.0L458.5 250.0L473.1 250.0L487.7 250.0L502.3 250.0L516.9 250.0L531.5 250.0L546.1 250.0L560.7 250.0L575.4 250.0L590.0 250.0L604.6 244.2L619.2 223.5L633.8 200.7L648.4 179.1L663.0 158.5L677.6 138.7L692.2 130.7L706.8 132.0L721.5 134.1L736.1 135.6L750.7 136.5L765.3 137.1L779.9 137.4L794.5 137.6L809.1 160.0L823.7 200.5L838.3 242.5L852.9 250.0L867.6 250.0L882.2 250.0L896.8 250.0L911.4 250.0L926.0 250.0"/>
+<line class="cur" y1="26" y2="250" x1="0" x2="0" style="visibility:hidden"/></svg></div>
+    <div class="read" aria-live="off"></div>
+    <div class="keys"><span><i style="background:var(--ink)"></i>target</span><span><i style="background:var(--dom)"></i>speed</span></div></div>
+
+  <div class="steps">
+    <div class="step"><div><h3>0.1 s</h3><p class="sub" style="margin:0">The operator typed 5000 rpm by mistake. The guard in the table says "at most 1200": <b>refused</b>, the motor does not stir.</p></div></div>
+    <div class="step"><div><h3>0.2 s</h3><p class="sub" style="margin:0">1000 rpm are asked for. <code>RateLimiter</code> turns the jump into a ramp of 1000 rpm a second; the parcels do not fall over.</p></div></div>
+    <div class="step"><div><h3>1.6 s</h3><p class="sub" style="margin:0">A heavy parcel is put on the belt. The speed drops to 928, the controller raises the voltage and brings it back.</p></div></div>
+    <div class="step"><div><h3>2.4 s</h3><p class="sub" style="margin:0">The belt jams. 37 ms later the power is cut: 17 ms for the shaft to stop, 20 ms to be sure of it.</p></div></div>
+    <div class="step"><div><h3>2.8 s</h3><p class="sub" style="margin:0">The operator says "run". <code>Fault</code> has no such row: refused. First a <code>Reset</code>.</p></div></div>
+    <div class="step"><div><h3>5.0 s</h3><p class="sub" style="margin:0">Stop: on a ramp again, twice as fast. When the shaft is still, <code>Idle</code>.</p></div></div>
+  </div>
+
+</section>
+
+<section id="box">
+  <div class="eyebrow">02 · THE BLACK BOX</div>
+  <h2>The 60 ms before the fault</h2>
+  <p class="sub">A <code>RingBuffer</code> keeps every cycle and writes over the oldest. On entering <code>Fault</code> its contents are copied to a queue. A log that takes one measurement a second would never have seen this.</p>
+  <div class="card" id="blackbox"><div class="plot"><svg viewBox="0 0 940 260" role="img" aria-label="current"><rect x="64.0" y="26" width="336.0" height="194" fill="var(--ok-bg)"/><text class="mu" x="232.0" y="17" text-anchor="middle">normal: 3.5 A</text>
+<rect x="400.0" y="26" width="233.8" height="194" fill="var(--busy-bg)"/><text class="mu" x="516.9" y="17" text-anchor="middle">the shaft slows down</text>
+<rect x="633.8" y="26" width="292.2" height="194" fill="var(--err-bg)"/><text class="mu" x="779.9" y="17" text-anchor="middle">20 ms: shaft still, current high</text>
+<line class="gr" x1="64" y1="220.0" x2="926" y2="220.0"/><text class="mu" x="57" y="224.0" text-anchor="end">0 A</text>
+<line class="gr" x1="64" y1="171.5" x2="926" y2="171.5"/><text class="mu" x="57" y="175.5" text-anchor="end">5 A</text>
+<line class="gr" x1="64" y1="123.0" x2="926" y2="123.0"/><text class="mu" x="57" y="127.0" text-anchor="end">10 A</text>
+<line class="gr" x1="64" y1="74.5" x2="926" y2="74.5"/><text class="mu" x="57" y="78.5" text-anchor="end">15 A</text>
+<line class="gr" x1="64" y1="26.0" x2="926" y2="26.0"/><text class="mu" x="57" y="30.0" text-anchor="end">20 A</text>
+<line class="ref" stroke="var(--err)" x1="64" y1="142.4" x2="926" y2="142.4"/><text x="70" y="136.4" style="fill:var(--err)">jam limit 8 A</text>
+<text class="mu" x="195.5" y="237" text-anchor="middle">-50</text>
+<text class="mu" x="341.6" y="237" text-anchor="middle">-40</text>
+<text class="mu" x="487.7" y="237" text-anchor="middle">-30</text>
+<text class="mu" x="633.8" y="237" text-anchor="middle">-20</text>
+<text class="mu" x="779.9" y="237" text-anchor="middle">-10</text>
+<text class="mu" x="926.0" y="237" text-anchor="middle">0</text>
+<line class="ax" x1="64" y1="220" x2="926" y2="220"/><text class="mu" x="926" y="254" text-anchor="end">before the fault (ms)</text>
+<path class="se" stroke="var(--busy)" d="M64.0 186.1L78.6 186.1L93.2 186.1L107.8 186.1L122.4 186.1L137.1 186.1L151.7 186.1L166.3 186.1L180.9 186.1L195.5 186.1L210.1 186.1L224.7 186.1L239.3 186.1L253.9 186.1L268.5 186.1L283.2 186.1L297.8 186.1L312.4 186.1L327.0 186.1L341.6 186.1L356.2 186.1L370.8 186.1L385.4 186.1L400.0 186.1L414.6 177.3L429.3 168.6L443.9 157.9L458.5 147.2L473.1 136.6L487.7 130.8L502.3 124.9L516.9 118.2L531.5 112.3L546.1 105.5L560.7 99.7L575.4 93.9L590.0 87.1L604.6 81.3L619.2 74.5L633.8 68.7L648.4 64.8L663.0 64.8L677.6 64.8L692.2 64.8L706.8 64.8L721.5 64.8L736.1 64.8L750.7 64.8L765.3 64.8L779.9 64.8L794.5 64.8L809.1 64.8L823.7 64.8L838.3 64.8L852.9 64.8L867.6 64.8L882.2 64.8L896.8 64.8L911.4 64.8L926.0 64.8"/>
+<line class="cur" y1="26" y2="220" x1="0" x2="0" style="visibility:hidden"/></svg></div>
+    <div class="read" aria-live="off"></div>
+    <div class="keys"><span><i style="background:var(--busy)"></i>current</span></div></div>
+
+  <p>Why is "the current has passed 8 A" not enough? The current is high for a moment when a motor starts, too. That is what the <code>Debouncer</code> is for: it is real when it lasts 20 ms <i>without a break</i>.</p>
+
+</section>
+
+<section id="arch">
+  <div class="eyebrow">03 · ARCHITECTURE</div>
+  <h2>Inside and outside of the loop</h2>
+  <div class="card" id="parts">
+    <div class="controls flows"></div>
+    <div class="map"><svg viewBox="0 0 980 330" role="img" aria-label="The parts and the ways between them"><defs><marker id="arparts" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+      <g data-m="op"><rect class="nd" x="20" y="30" width="170" height="64" rx="11"/><text x="105" y="60" text-anchor="middle">main</text><text class="mu" x="105" y="77" text-anchor="middle">slow work</text></g>
+<rect class="frame" x="300" y="20" width="380" height="290" rx="14"/><text class="mu" x="312" y="38">MotorController</text>
+<g data-m="cmd"><rect class="nd" x="330" y="60" width="140" height="54" rx="11"/><text x="400" y="85" text-anchor="middle">commands</text><text class="mu" x="400" y="102" text-anchor="middle">SpscQueue</text></g>
+<g data-m="evt"><rect class="nd" x="330" y="138" width="140" height="54" rx="11"/><text x="400" y="163" text-anchor="middle">events</text><text class="mu" x="400" y="180" text-anchor="middle">SpscQueue</text></g>
+<g data-m="sta"><rect class="nd" x="330" y="216" width="140" height="54" rx="11"/><text x="400" y="241" text-anchor="middle">status</text><text class="mu" x="400" y="258" text-anchor="middle">LatestValue</text></g>
+<g data-m="step"><rect class="nd" x="520" y="60" width="130" height="210" rx="11"/><text x="585" y="163" text-anchor="middle">Step()</text><text class="mu" x="585" y="180" text-anchor="middle">1 cycle</text></g>
+<g data-m="drv"><rect class="nd" x="790" y="138" width="170" height="64" rx="11"/><text x="875" y="168" text-anchor="middle">IMotorDrive</text><text class="mu" x="875" y="185" text-anchor="middle">motor or model</text></g>
+<g data-m="log"><rect class="nd" x="20" y="138" width="170" height="54" rx="11"/><text x="105" y="163" text-anchor="middle">events</text><text class="mu" x="105" y="180" text-anchor="middle">log, screen</text></g>
+<g data-m="dsp"><rect class="nd" x="20" y="216" width="170" height="54" rx="11"/><text x="105" y="241" text-anchor="middle">display</text><text class="mu" x="105" y="258" text-anchor="middle">latest value</text></g>
+<g data-m="c1"><path class="pa" d="M190 77L327 77" marker-end="url(#arparts)"/><text class="mu" x="258.5" y="70" text-anchor="middle">command</text></g>
+<g data-m="c2"><path class="pa" d="M470 87L517 87" marker-end="url(#arparts)"/><text class="mu" x="493.5" y="80" text-anchor="middle"></text></g>
+<g data-m="e1"><path class="pa" d="M520 165L473 165" marker-end="url(#arparts)"/><text class="mu" x="496.5" y="158" text-anchor="middle"></text></g>
+<g data-m="e2"><path class="pa" d="M330 165L193 165" marker-end="url(#arparts)"/><text class="mu" x="261.5" y="158" text-anchor="middle"></text></g>
+<g data-m="s1"><path class="pa" d="M520 243L473 243" marker-end="url(#arparts)"/><text class="mu" x="496.5" y="236" text-anchor="middle"></text></g>
+<g data-m="s2"><path class="pa" d="M330 243L193 243" marker-end="url(#arparts)"/><text class="mu" x="261.5" y="236" text-anchor="middle"></text></g>
+<g data-m="d1"><path class="pa" d="M790 154L653 154" marker-end="url(#arparts)"/><text class="mu" x="721.5" y="146" text-anchor="middle">read</text></g>
+<g data-m="w1"><path class="pa" d="M650 186L787 186" marker-end="url(#arparts)"/><text class="mu" x="718.5" y="202" text-anchor="middle">write</text></g>
+    </svg></div>
+    <div class="say" aria-live="polite"></div>
+    <div class="controls" style="margin:10px 0 0"><button class="btn back">← Back</button><button class="btn pri next">Next →</button></div>
+  </div>
+
+
+</section>
+
+<section id="tour">
+  <div class="eyebrow">04 · CODE TOUR</div>
+  <h2>The places that matter</h2>
+  <div class="tabs">
+    <div class="seg"><button class="on">One cycle</button><button>The rules</button><button>Control</button><button>Try on a desk</button><button>The real loop</button></div>
+    <div class="tab on">
+<pre class="hl">void Step(rt::TimePoint now)        // the time comes from outside
+{
+    const Reading reading{drive.Read()};
+    speed = speedFilter.Update(reading.Speed, now).GetValueOr(speed);
+    blackBox.Push({.Speed = reading.Speed, .Current = reading.Current});
+
+    TakeCommand(now);
+    Watch(reading, now);
+    drive.SetVoltage(Control(now));
+
+    status.Write({.Mode = machine.GetState(), .Target = ramp.GetValue(), .Speed = speed, .Voltage = voltage});
+}</pre></div>
+    <div class="tab">
+<pre class="hl">// What may happen when is in one table. An event that is not in the list is refused.
+{Idle, RunRequested, Running, &amp;MotorController::IsSpeedAllowed, &amp;MotorController::TakeSpeed},
+{Running, RunRequested, SameState, &amp;MotorController::IsSpeedAllowed, &amp;MotorController::TakeSpeed},
+{Stopping, RunRequested, Running, &amp;MotorController::IsSpeedAllowed, &amp;MotorController::TakeSpeed},
+{Running, StopRequested, Stopping},
+{Stopping, Stopped, Idle},
+{AnyState, Jammed, Fault},              // whatever the state
+{Fault, ResetRequested, Idle},          // the one way out of Fault</pre></div>
+    <div class="tab">
+<pre class="hl">const float target{ramp.Update(targetSpeed, now).GetValueOr(0.0F)};
+…
+const float error{target - speed};
+const float wanted{(Gains::Feedforward * target) + (Gains::Proportional * error) + sum};
+voltage = std::clamp(wanted, -Limits::MaxVoltage, Limits::MaxVoltage);
+if (std::abs(wanted) &lt; Limits::MaxVoltage)   // do not add up at the limit
+{
+    sum += Gains::Integral * error * static_cast&lt;float&gt;(Limits::Period.GetSecondsAsDouble());
+}</pre></div>
+    <div class="tab">
+<pre class="hl">rt::TimePoint now{};
+for (int millisecond = 0; millisecond &lt; 6000; ++millisecond)
+{
+    controller.Step(now);           // the real loop calls exactly this
+    now += Limits::Period;          // no sleep: 6 seconds are over at once
+}</pre></div>
+    <div class="tab">
+<pre class="hl">rt::TimePoint next{rt::os::MonotonicClock::Now()};
+for (int cycle = 0; cycle &lt; CycleCount; ++cycle)
+{
+    next += Limits::Period;
+    rt::os::ThisThread::SleepUntil(next);
+    …
+    controller.Step(next);          // the planned time
+}</pre></div>
+  </div>
+
+</section>
+
+<section id="parts">
+  <div class="eyebrow">05 · THE PARTS</div>
+  <h2>A class for every job</h2>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Problem</th><th>Class</th><th>Here</th></tr></thead>
+    <tbody>
+      <tr><td>the measurement is noisy</td><td><a href="Control.html">LowPassFilter</a></td><td>4 ms; the jitter of ±12 rpm disappears</td></tr>
+      <tr><td>the target jumps</td><td><a href="Control.html">RateLimiter</a></td><td>1000 rpm/s up, 2000 down</td></tr>
+      <tr><td>a moment, or real?</td><td><a href="Control.html">Debouncer</a></td><td>20 ms without a break</td></tr>
+      <tr><td>which command is allowed when?</td><td><a href="StateMachine.html">StateMachine</a></td><td>4 states, 7 rows</td></tr>
+      <tr><td>two threads, nothing may be lost</td><td><a href="SpscQueue.html">SpscQueue</a></td><td>commands, events, black box</td></tr>
+      <tr><td>two threads, only the latest</td><td><a href="LatestValue.html">LatestValue</a></td><td>display</td></tr>
+      <tr><td>what has just happened?</td><td><a href="RingBuffer.html">RingBuffer</a></td><td>60 cycles</td></tr>
+      <tr><td>did it use the heap?</td><td><a href="AllocGuard.html">AllocGuard</a></td><td>0 in 1000 cycles</td></tr>
+    </tbody></table></div>
+
+</section>
+
+<section id="notes">
+  <div class="eyebrow">06 · DESIGN NOTES</div>
+  <h2>Why is it written this way?</h2>
+  <div class="grid g2">
+    <div class="card dec"><span class="plus">+</span><h3>Why does Step() not read the clock itself?</h3><div class="why"><p>If it did, a test of 6 seconds would take 6 seconds and come out a little different each time. Now it is over at once, and "did it cut within 37 ms?" gets an exact number for an answer.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why pass <code>next</code> and not <code>now</code>?</h3><div class="why"><p>Waking may be 50 µs late. When filter and ramp compute with the planned time, that jitter does not get into the results. Where the exact time of the measurement matters, use a time stamp from the hardware.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>What if it is more than a period late?</h3><div class="why"><p>This loop runs the missed cycles one after the other, so its clock does not fall behind. With a motor a few of them do no harm; they are counted and reported. For long delays it is better to skip: the <a href="RealTimeGuide.html">loop in the guide</a> does that.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Does the motor stop if the process crashes?</h3><div class="why"><p>Software cannot promise that. The drive card needs a watch of its own: no command for a few ms, cut the voltage. And the emergency stop goes straight to the power circuit, not through software.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Why one command at most?</h3><div class="why"><p>That way the longest time of a cycle is known. If eight commands have piled up they are taken in 8 ms; none is lost.</p></div></div>
+    <div class="card dec"><span class="plus">+</span><h3>Where do the PI numbers come from?</h3><div class="why"><p>Found by trying them on the model. <code>Feedforward</code> does most of the work: how many volts 1000 rpm need can be worked out from the motor's label. Proportion and sum only correct the rest. On a real motor start with small values.</p></div></div>
+  </div>
+
+</section>
+
+<section id="try">
+  <div class="eyebrow">07 · TRY</div>
+  <h2>Change it and watch</h2>
+  <div class="steps">
+    <div class="step"><div><h3>Take away the ramp</h3><p class="sub" style="margin:0">Set <code>MaxRise</code> to 100000: at the start the current passes the limit of 8 A and the speed is at the top in less than half a second. There is still no <code>Fault</code>, because it lasts less than 20 ms.</p></div></div>
+    <div class="step"><div><h3>Be impatient</h3><p class="sub" style="margin:0">Now set <code>StallTime</code> to 1 ms as well: the motor falls into <code>Fault</code> 5 ms after the start. That is the use of a Debouncer in one sentence.</p></div></div>
+    <div class="step"><div><h3>Remove the limit on the sum</h3><p class="sub" style="margin:0">Make the load 8 A and, in place of the jam at 2400, let it drop to 1 A: when the parcel is taken away the speed rises to 1067 rpm and returns. Now remove the condition <code>if (std::abs(wanted) &lt; …)</code>: it shoots up to 1386 rpm. This is called <i>windup</i>.</p></div></div>
+    <div class="step"><div><h3>Write a test of your own</h3><p class="sub" style="margin:0">"At most 50 ms after a jam the voltage is zero": a GoogleTest of ten lines that calls <code>Step()</code> in a loop.</p></div></div>
+  </div>
+
+</section>
+
+<section id="example">
+  <div class="eyebrow">08 · PROGRAM</div>
+  <h2>All of it together</h2>
+  <p class="sub">Every <code>ctest</code> runs this program and compares its code and its output with this page. Times that differ from machine to machine go to <code>stderr</code> and are not compared.</p>
+  <div class="codehead"><span>AppMotorLoopExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// A real-time motor loop: controls the speed of a conveyor motor with a period of 1 ms.
+//
+//   MotorController  the inside of the loop: the work of one cycle, Step(now). Knows no thread, no clock, no hardware
+//   ControlThread    the outside of the loop: wakes on time, calls Step()
+//   main             the slow work: gives commands, prints events
+//
+//   The program first calls Step() with an imaginary clock: a scenario of 6 seconds is over at once and is always the
+//   same. Then it runs the same class in a real real-time thread.
+#include &lt;rt/container/LatestValue.hpp&gt;
+#include &lt;rt/container/RingBuffer.hpp&gt;
+#include &lt;rt/container/SpscQueue.hpp&gt;
+#include &lt;rt/control/Debouncer.h&gt;
+#include &lt;rt/control/LowPassFilter.hpp&gt;
+#include &lt;rt/control/RateLimiter.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/number/RunningStatistics.hpp&gt;
+#include &lt;rt/os/MonotonicClock.h&gt;
+#include &lt;rt/os/Semaphore.h&gt;
+#include &lt;rt/os/ThisThread.h&gt;
+#include &lt;rt/os/Thread.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/state/StateMachine.hpp&gt;
+#include &lt;rt/test/AllocGuard.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+#include &lt;rt/time/TimePoint.h&gt;
+
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;cmath&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+
+struct Limits
+{
+    static constexpr rt::Duration Period{1_ms};
+    static constexpr float MaxSpeed{1200.0F};  // rpm
+    static constexpr float MaxVoltage{24.0F};  // V
+    static constexpr float StallCurrent{8.0F}; // A: more than this while the shaft does not turn is a jam
+    static constexpr float StallSpeed{50.0F};  // rpm
+    static constexpr float StoppedSpeed{5.0F}; // rpm
+    static constexpr rt::Duration StallTime{20_ms};
+    static constexpr rt::Duration SpeedFilter{4_ms};
+    static constexpr float MaxRise{1000.0F};       // rpm / s
+    static constexpr float MaxFall{2000.0F};       // rpm / s
+    static constexpr std::size_t BlackBoxSize{60}; // cycles: the 60 ms before the fault
+};
+
+struct Gains // a simple PI: a guess + proportion + sum
+{
+    static constexpr float Feedforward{0.016F}; // V / rpm
+    static constexpr float Proportional{0.02F}; // V / rpm
+    static constexpr float Integral{0.15F};     // V / (rpm s)
+};
+
+// ---- The hardware: the one place the loop touches. In real life registers or a drive card. ----
+struct Reading
+{
+    float Speed{0.0F};   // rpm
+    float Current{0.0F}; // A
+};
+
+class IMotorDrive
+{
+public:
+    virtual ~IMotorDrive() = default;
+    virtual Reading Read() = 0;
+    virtual void SetVoltage(float volts) = 0;
+};
+
+// ---- What goes between the loop and the world: all small, all can be copied. ----
+enum class CommandKind : std::uint8_t
+{
+    Run,
+    Stop,
+    Reset,
+};
+struct Command
+{
+    CommandKind Kind{CommandKind::Stop};
+    float Speed{0.0F};
+};
+enum class MotorMode : std::uint8_t
+{
+    Idle,
+    Running,
+    Stopping,
+    Fault,
+};
+struct ModeChange
+{
+    rt::TimePoint Time;
+    MotorMode From{MotorMode::Idle};
+    MotorMode To{MotorMode::Idle};
+    bool IsRefused{false}; // the command was not allowed in this state
+};
+struct MotorStatus
+{
+    MotorMode Mode{MotorMode::Idle};
+    float Target{0.0F};
+    float Speed{0.0F};
+    float Voltage{0.0F};
+};
+struct Snapshot // one row of the black box
+{
+    float Speed{0.0F};
+    float Current{0.0F};
+};
+
+// ---- MotorController ----
+class MotorController
+{
+public:
+    explicit MotorController(IMotorDrive&amp; motor);
+
+    // The one thread that gives commands
+    bool Send(const Command&amp; command) { return commands.TryPush(command); }
+
+    // The slow side; never makes the loop wait
+    bool TryReadEvent(ModeChange&amp; event) { return events.TryPop(event); }
+    bool TryReadSnapshot(Snapshot&amp; snapshot) { return blackBoxOut.TryPop(snapshot); }
+    MotorStatus GetStatus() const { return status.Read(); }
+
+    // One cycle of the loop. Its time is bounded: no heap, no lock, no loop without a known end.
+    void Step(rt::TimePoint now)
+    {
+        const Reading reading{drive.Read()};
+        speed =
+            speedFilter.Update(reading.Speed, now).GetValueOr(speed); // a bad sample (NaN): go on with the old value
+        blackBox.Push({.Speed = reading.Speed, .Current = reading.Current});
+
+        TakeCommand(now);
+        Watch(reading, now);
+        drive.SetVoltage(Control(now));
+
+        status.Write({.Mode = machine.GetState(), .Target = ramp.GetValue(), .Speed = speed, .Voltage = voltage});
+    }
+
+private:
+    enum class Event : std::uint8_t
+    {
+        RunRequested,
+        StopRequested,
+        ResetRequested,
+        Stopped,
+        Jammed,
+    };
+    using Machine = rt::StateMachine&lt;MotorController, MotorMode, Event&gt;;
+    struct Rules; // the table is below
+
+    void TakeCommand(rt::TimePoint now)
+    {
+        Command command;
+        if (!commands.TryPop(command)) // at most one command per cycle: the time stays bounded
+        {
+            return;
+        }
+        requestedSpeed = command.Speed;
+        switch (command.Kind)
+        {
+        case CommandKind::Run:
+            Tell(Event::RunRequested, now);
+            break;
+        case CommandKind::Stop:
+            Tell(Event::StopRequested, now);
+            break;
+        case CommandKind::Reset:
+            Tell(Event::ResetRequested, now);
+            break;
+        }
+    }
+
+    void Watch(const Reading&amp; reading, rt::TimePoint now)
+    {
+        const bool looksJammed{reading.Current &gt; Limits::StallCurrent &amp;&amp; reading.Speed &lt; Limits::StallSpeed};
+        if (stall.Update(looksJammed, now) &amp;&amp;
+            !machine.IsIn(MotorMode::Fault)) // the current is high at a start too; if it lasts 20 ms it is a jam
+        {
+            Tell(Event::Jammed, now);
+        }
+        if (machine.IsIn(MotorMode::Stopping) &amp;&amp; std::abs(speed) &lt; Limits::StoppedSpeed)
+        {
+            Tell(Event::Stopped, now);
+        }
+    }
+
+    float Control(rt::TimePoint now)
+    {
+        const float target{ramp.Update(targetSpeed, now).GetValueOr(0.0F)}; // a NaN target: towards a stop
+        if (machine.IsIn(MotorMode::Idle) || machine.IsIn(MotorMode::Fault))
+        {
+            sum = 0.0F;
+            voltage = 0.0F;
+            return voltage;
+        }
+        const float error{target - speed};
+        const float wanted{(Gains::Feedforward * target) + (Gains::Proportional * error) + sum};
+        voltage = std::clamp(wanted, -Limits::MaxVoltage, Limits::MaxVoltage);
+        if (std::abs(wanted) &lt; Limits::MaxVoltage) // at the limit do not add up: it would overshoot later
+        {
+            sum += Gains::Integral * error * static_cast&lt;float&gt;(Limits::Period.GetSecondsAsDouble());
+        }
+        return voltage;
+    }
+
+    void Tell(Event event, rt::TimePoint now)
+    {
+        const Machine::Change change{machine.Dispatch(event)};
+        const bool isRefused{change.Outcome == rt::StateOutcome::Refused ||
+                             change.Outcome == rt::StateOutcome::Unexpected};
+        static_cast&lt;void&gt;(
+            events.TryPush({.Time = now,
+                            .From = change.From,
+                            .To = change.To,
+                            .IsRefused = isRefused})); // full: the event is dropped, the loop does not wait
+    }
+
+    // The guards and actions of the table
+    bool IsSpeedAllowed() const { return requestedSpeed &gt; 0.0F &amp;&amp; requestedSpeed &lt;= Limits::MaxSpeed; }
+    rt::Status TakeSpeed()
+    {
+        targetSpeed = requestedSpeed;
+        return rt::Ok();
+    }
+    rt::Status RampDown()
+    {
+        targetSpeed = 0.0F;
+        return rt::Ok();
+    }
+    rt::Status CutPower()
+    {
+        targetSpeed = 0.0F;
+        ramp.Reset(0.0F);                         // no ramp: the voltage is cut at once
+        for (const Snapshot&amp; snapshot : blackBox) // ends: at most BlackBoxSize steps
+        {
+            static_cast&lt;void&gt;(blackBoxOut.TryPush(snapshot));
+        }
+        return rt::Ok();
+    }
+
+    IMotorDrive&amp; drive;
+    rt::SpscQueue&lt;Command, 8&gt; commands;
+    rt::SpscQueue&lt;ModeChange, 16&gt; events;
+    rt::SpscQueue&lt;Snapshot, Limits::BlackBoxSize&gt; blackBoxOut;
+    rt::LatestValue&lt;MotorStatus&gt; status{MotorStatus{}};
+
+    // From here on it belongs to the loop alone.
+    rt::LowPassFilter&lt;float&gt; speedFilter{Limits::SpeedFilter};
+    rt::RateLimiter&lt;float&gt; ramp{{.MaxRisePerSecond = Limits::MaxRise, .MaxFallPerSecond = Limits::MaxFall}};
+    rt::Debouncer stall{{.OnDelay = Limits::StallTime}};
+    rt::RingBuffer&lt;Snapshot, Limits::BlackBoxSize&gt; blackBox;
+    float requestedSpeed{0.0F};
+    float targetSpeed{0.0F};
+    float speed{0.0F};
+    float sum{0.0F};
+    float voltage{0.0F};
+    Machine machine;
+};
+
+struct MotorController::Rules
+{
+    using enum MotorMode;
+    using enum Event;
+    using enum rt::StateMark;
+    using Table = rt::StateTable&lt;MotorController, MotorMode, Event&gt;;
+
+    static constexpr auto States = std::to_array&lt;Table::State&gt;({
+        {Idle, "Idle"},
+        {Running, "Running"},
+        {Stopping, "Stopping", &amp;MotorController::RampDown},
+        {Fault, "Fault", &amp;MotorController::CutPower},
+    });
+    static constexpr auto Transitions = std::to_array&lt;Table::Transition&gt;({
+        {Idle, RunRequested, Running, &amp;MotorController::IsSpeedAllowed, &amp;MotorController::TakeSpeed},
+        {Running, RunRequested, SameState, &amp;MotorController::IsSpeedAllowed, &amp;MotorController::TakeSpeed},
+        {Stopping, RunRequested, Running, &amp;MotorController::IsSpeedAllowed, &amp;MotorController::TakeSpeed},
+        {Running, StopRequested, Stopping},
+        {Stopping, Stopped, Idle},
+        {AnyState, Jammed, Fault},
+        {Fault, ResetRequested, Idle},
+    });
+    static constexpr Table Definition{States, Transitions, Idle, Fault};
+};
+
+MotorController::MotorController(IMotorDrive&amp; motor) :
+    drive(motor),
+    machine(*this, Rules::Definition)
+{
+    static_cast&lt;void&gt;(machine.Start());
+}
+
+// ---- A model of the motor: stands in for the real one ----
+class SimulatedMotor final : public IMotorDrive
+{
+public:
+    void SetLoad(float amperes) { load = amperes; }
+    void SetJammed(bool isJammedNow) { isJammed = isJammedNow; }
+
+    virtual Reading Read() override
+    {
+        constexpr float EncoderNoise{12.0F};
+        isNoiseUp = !isNoiseUp;
+        return {.Speed = speed + (speed &gt; EncoderNoise ? (isNoiseUp ? EncoderNoise : -EncoderNoise) : 0.0F),
+                .Current = current};
+    }
+
+    virtual void SetVoltage(float volts) override
+    {
+        constexpr float BackEmf{0.016F};      // V / rpm
+        constexpr float Resistance{1.5F};     // ohm
+        constexpr float SpeedPerAmpere{0.8F}; // rpm in 1 ms for each ampere
+        constexpr float JamBrake{60.0F};      // rpm in 1 ms
+        current = (volts - (BackEmf * speed)) / Resistance;
+        if (isJammed)
+        {
+            speed = std::max(speed - JamBrake, 0.0F);
+            return;
+        }
+        speed = std::max(speed + ((current - load) * SpeedPerAmpere), 0.0F); // the conveyor does not slide back
+    }
+
+private:
+    float speed{0.0F};
+    float current{0.0F};
+    float load{1.0F};
+    bool isJammed{false};
+    bool isNoiseUp{false};
+};
+
+const char* GetName(MotorMode mode)
+{
+    constexpr std::array&lt;const char*, 4&gt; Names{"Idle", "Running", "Stopping", "Fault"};
+    return Names.at(static_cast&lt;std::size_t&gt;(mode));
+}
+
+void PrintEvents(MotorController&amp; controller)
+{
+    ModeChange event;
+    while (controller.TryReadEvent(event)) // ends: when the queue is empty
+    {
+        const double seconds{(event.Time - rt::TimePoint{}).GetSecondsAsDouble()};
+        std::printf("  %5.3f s  %s -&gt; %s%s\n", seconds, GetName(event.From), GetName(event.To),
+                    event.IsRefused ? "  (command refused)" : "");
+    }
+}
+
+// ---- Part one: on the desk, with an imaginary clock ----
+struct Act
+{
+    int Millisecond;
+    void (*Do)(MotorController&amp;, SimulatedMotor&amp;);
+};
+
+constexpr std::array&lt;Act, 9&gt; Script{{
+    {100, [](MotorController&amp; control,
+             SimulatedMotor&amp;) { control.Send({.Kind = CommandKind::Run, .Speed = 5000.0F}); }}, // above the limit
+    {200,
+     [](MotorController&amp; control, SimulatedMotor&amp;) { control.Send({.Kind = CommandKind::Run, .Speed = 1000.0F}); }},
+    {1600, [](MotorController&amp;, SimulatedMotor&amp; motor) { motor.SetLoad(3.5F); }}, // a heavy parcel was put on the belt
+    {2400, [](MotorController&amp;, SimulatedMotor&amp; motor) { motor.SetJammed(true); }},
+    {2800,
+     [](MotorController&amp; control, SimulatedMotor&amp;) { control.Send({.Kind = CommandKind::Run, .Speed = 1000.0F}); }},
+    {3200,
+     [](MotorController&amp;, SimulatedMotor&amp; motor) {
+         motor.SetJammed(false);
+         motor.SetLoad(1.0F);
+     }}, // someone took the parcel away
+    {3400, [](MotorController&amp; control, SimulatedMotor&amp;) { control.Send({.Kind = CommandKind::Reset}); }},
+    {3600,
+     [](MotorController&amp; control, SimulatedMotor&amp;) { control.Send({.Kind = CommandKind::Run, .Speed = 600.0F}); }},
+    {5000, [](MotorController&amp; control, SimulatedMotor&amp;) { control.Send({.Kind = CommandKind::Stop}); }},
+}};
+
+void PrintRow(const char* name, const std::array&lt;MotorStatus, 60&gt;&amp; samples, float MotorStatus::*value)
+{
+    std::printf("%s:", name);
+    for (const MotorStatus&amp; sample : samples)
+    {
+        std::printf(" %.0f", static_cast&lt;double&gt;(std::round(sample.*value) + 0.0F)); // + 0: no "-0"
+    }
+    std::printf("\n");
+}
+
+void PlayOnDesk()
+{
+    constexpr int SamplePeriod{100}; // ms
+    static SimulatedMotor motor;
+    static MotorController controller{motor};
+    static std::array&lt;MotorStatus, 60&gt; samples; // keeps the stack small
+    std::size_t nextAct{0};
+
+    std::printf("on the desk, a scenario of 6 seconds:\n");
+    rt::TimePoint now{};
+    for (int millisecond = 0; millisecond &lt; static_cast&lt;int&gt;(samples.size()) * SamplePeriod; ++millisecond)
+    {
+        if (nextAct &lt; Script.size() &amp;&amp; Script.at(nextAct).Millisecond == millisecond)
+        {
+            Script.at(nextAct).Do(controller, motor);
+            ++nextAct;
+        }
+        controller.Step(now); // the real loop calls exactly this
+        now += Limits::Period;
+        PrintEvents(controller);
+        if (millisecond % SamplePeriod == 0)
+        {
+            samples.at(static_cast&lt;std::size_t&gt;(millisecond / SamplePeriod)) = controller.GetStatus();
+        }
+    }
+    PrintRow("target (rpm)", samples, &amp;MotorStatus::Target);
+    PrintRow("speed (rpm)", samples, &amp;MotorStatus::Speed);
+    PrintRow("voltage (V)", samples, &amp;MotorStatus::Voltage);
+
+    std::printf("black box, current (A):");
+    Snapshot snapshot;
+    while (controller.TryReadSnapshot(snapshot)) // ends: at most BlackBoxSize rows
+    {
+        std::printf(" %.1f", static_cast&lt;double&gt;(snapshot.Current));
+    }
+    std::printf("\n");
+}
+
+// ---- Part two: the same controller, in a real real-time thread ----
+class ControlThread
+{
+public:
+    explicit ControlThread(MotorController&amp; motorController) :
+        controller(motorController)
+    { }
+
+    rt::Status StartUp()
+    {
+        RT_TRY(finished.StartUp(0, 1));
+        return thread.StartUp(
+            {.Name = "motor", .Priority = rt::os::ThreadPriority::RealTime(20), .StackSize = std::size_t{128} * 1024},
+            &amp;ControlThread::RunEntry, this);
+    }
+    bool WaitUntilDone() { return finished.TryTakeFor(30_s); }
+    void Join() { thread.Join(); }
+
+    static constexpr int CycleCount{1000};
+    // Only after Join()
+    [[nodiscard]] int GetLateCount() const { return lateCount; }
+    [[nodiscard]] double GetWorstWorkMs() const { return workMs.GetMax().GetValueOr(0.0); }
+
+private:
+    static void RunEntry(void* context) { static_cast&lt;ControlThread*&gt;(context)-&gt;Run(); }
+
+    void Run()
+    {
+        constexpr double MillisecondsPerSecond{1000.0};
+        rt::TimePoint next{rt::os::MonotonicClock::Now()};
+        for (int cycle = 0; cycle &lt; CycleCount; ++cycle)
+        {
+            next += Limits::Period;
+            rt::os::ThisThread::SleepUntil(next);
+            const rt::TimePoint woken{rt::os::MonotonicClock::Now()};
+            if (woken - next &gt; Limits::Period)
+            {
+                ++lateCount; // more than a period late; in a real product this counter goes to the log
+            }
+            controller.Step(next); // the planned time: small delays add no noise to the sums
+            static_cast&lt;void&gt;(
+                workMs.Add((rt::os::MonotonicClock::Now() - woken).GetSecondsAsDouble() * MillisecondsPerSecond));
+        }
+        finished.Give();
+    }
+
+    MotorController&amp; controller;
+    int lateCount{0};
+    rt::RunningStatistics&lt;double&gt; workMs;
+    rt::os::Semaphore finished;
+    rt::os::Thread thread;
+};
+
+rt::Status RunForReal()
+{
+    constexpr float Speed{500.0F};
+    constexpr float Tolerance{10.0F};
+    static SimulatedMotor motor;
+    static MotorController controller{motor};
+    static ControlThread loop{controller};
+    controller.Send({.Kind = CommandKind::Run, .Speed = Speed});
+    RT_TRY(loop.StartUp());
+
+    const rt::AllocGuard guard;
+    const bool isDone{loop.WaitUntilDone()};
+    const std::size_t allocationCount{guard.GetAllocationCount()};
+    loop.Join();
+
+    const MotorStatus status{controller.GetStatus()};
+    std::printf("in a real thread, %d cycles:\n", ControlThread::CycleCount);
+    std::printf("  %s, reached the speed: %s, uses of the heap: %zu\n", GetName(status.Mode),
+                std::abs(status.Speed - Speed) &lt; Tolerance ? "yes" : "NO", allocationCount);
+    std::fprintf(stderr, "longest Step() %.3f ms, cycles more than a period late %d\n", loop.GetWorstWorkMs(),
+                 loop.GetLateCount());
+    return isDone ? rt::Ok() : rt::Status{rt::ErrKind::Timeout};
+}
+
+int main()
+{
+    PlayOnDesk();
+    rt::os::Thread::AllowPriorityFallback(); // only for a development machine
+    if (const rt::Status status{RunForReal()}; status.HasFailed())
+    {
+        std::printf("error: %s\n", status.GetError().GetMessageText().data());
+        return 1;
+    }
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>output</span><span>AppMotorLoopExample</span></div>
+<pre>on the desk, a scenario of 6 seconds:
+  0.100 s  Idle -&gt; Idle  (command refused)
+  0.200 s  Idle -&gt; Running
+  2.437 s  Running -&gt; Fault
+  2.800 s  Fault -&gt; Fault  (command refused)
+  3.400 s  Fault -&gt; Idle
+  3.600 s  Idle -&gt; Running
+  5.000 s  Running -&gt; Stopping
+  5.318 s  Stopping -&gt; Idle
+target (rpm): 0 0 1 101 201 301 401 501 601 701 801 901 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 0 0 0 0 0 0 0 0 0 0 0 1 101 201 301 401 501 600 600 600 600 600 600 600 600 598 398 198 0 0 0 0 0 0 0
+speed (rpm): 0 0 0 31 142 264 380 490 596 699 801 901 1002 1042 1034 1022 1013 928 940 963 979 989 995 998 1000 0 0 0 0 0 0 0 0 0 0 0 0 31 142 264 380 490 596 639 632 621 613 608 605 603 602 482 265 40 0 0 0 0 0 0
+voltage (V): 0 0 0 4 6 8 10 11 13 15 16 18 19 18 18 18 18 20 21 21 21 21 21 21 21 0 0 0 0 0 0 0 0 0 0 0 0 4 6 8 10 11 13 12 11 11 11 11 11 11 11 5 1 -2 0 0 0 0 0 0
+black box, current (A): 3.5 3.5 3.5 3.5 3.5 3.5 3.5 3.5 3.5 3.5 3.5 3.5 3.5 3.5 3.5 3.5 3.5 3.5 3.5 3.5 3.5 3.5 3.5 3.5 4.4 5.3 6.4 7.5 8.6 9.2 9.8 10.5 11.1 11.8 12.4 13.0 13.7 14.3 15.0 15.6 16.0 16.0 16.0 16.0 16.0 16.0 16.0 16.0 16.0 16.0 16.0 16.0 16.0 16.0 16.0 16.0 16.0 16.0 16.0 16.0
+in a real thread, 1000 cycles:
+  Running, reached the speed: yes, uses of the heap: 0</pre>
+
+</section>
+</main>
+<footer>RtFramework · Real-time · Motor loop · code: <code>Src/RtOs/examples/AppMotorLoopExample.cpp</code> · <a href="index.html">All components</a></footer>
+<script>
+function startMap(id, flows) {
+  var box = document.getElementById(id), flow = 0, step = 0;
+  box.querySelector(".flows").innerHTML = flows.map(function (f, i) { return '<button class="btn sm" data-f="' + i + '">' + f[0] + "</button>"; }).join("");
+  function show() {
+    var s = flows[flow][1][step], on = s[0].split(" ");
+    box.querySelectorAll("[data-m]").forEach(function (e) { e.classList.toggle("on", on.indexOf(e.dataset.m) >= 0); });
+    box.querySelectorAll("[data-f]").forEach(function (e) { e.classList.toggle("on", +e.dataset.f === flow); });
+    box.querySelector(".say").innerHTML = "<b>" + (step + 1) + "/" + flows[flow][1].length + "</b> " + s[1];
+    box.querySelector(".back").disabled = step === 0; box.querySelector(".next").disabled = step === flows[flow][1].length - 1;
+  }
+  box.querySelectorAll("[data-f]").forEach(function (e) { e.onclick = function () { flow = +e.dataset.f; step = 0; show(); }; });
+  box.querySelector(".back").onclick = function () { step -= 1; show(); };
+  box.querySelector(".next").onclick = function () { step += 1; show(); };
+  show();
+}
+function startPlot(id, P) {
+  var box = document.getElementById(id), svg = box.querySelector("svg"), cur = box.querySelector(".cur"), out = box.querySelector(".read");
+  function at(n) {
+    n = Math.max(0, Math.min(P.n - 1, n));
+    var x = P.l + (P.r - P.l) * n / (P.n - 1);
+    cur.setAttribute("x1", x); cur.setAttribute("x2", x); cur.style.visibility = "visible";
+    var b = P.bands.filter(function (q) { return n * P.dx >= q[0] && n * P.dx < q[1] && q[2]; }).map(function (q) { return q[2]; });
+    out.textContent = P.xn + " " + +(P.x0 + n * P.dx).toFixed(3) + P.xu + " · " + P.s.map(function (s) { return s[0] + " " + (s[1][n] == null ? "–" : s[1][n] + P.yu); }).join(" · ") + (b.length ? " · " + b.join(", ") : "");
+  }
+  function move(e) { var r = svg.getBoundingClientRect(), x = (e.clientX - r.left) * P.w / r.width; at(Math.round((x - P.l) / (P.r - P.l) * (P.n - 1))); }
+  svg.addEventListener("pointermove", move); svg.addEventListener("pointerdown", move); at(P.start);
+}
+startPlot("speed", {"w": 940, "l": 64, "r": 926, "n": 60, "x0": 0.0, "dx": 0.1, "xn": "seconds", "xu": " s", "yu": " rpm", "s": [["target", [0, 0, 1, 101, 201, 301, 401, 501, 601, 701, 801, 901, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 101, 201, 301, 401, 501, 600, 600, 600, 600, 600, 600, 600, 600, 598, 398, 198, 0, 0, 0, 0, 0, 0, 0]], ["speed", [0, 0, 0, 31, 142, 264, 380, 490, 596, 699, 801, 901, 1002, 1042, 1034, 1022, 1013, 928, 940, 963, 979, 989, 995, 998, 1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 31, 142, 264, 380, 490, 596, 639, 632, 621, 613, 608, 605, 603, 602, 482, 265, 40, 0, 0, 0, 0, 0, 0]]], "bands": [[0.2, 1.2, "ramp"], [1.6, 2.43, "heavy parcel"], [2.43, 3.4, "jammed: Fault"], [3.6, 5.0, "600 rpm"], [5.0, 5.3, "stop"]], "start": 30});
+startPlot("blackbox", {"w": 940, "l": 64, "r": 926, "n": 60, "x0": -59.0, "dx": 1.0, "xn": "before the fault", "xu": " ms", "yu": " A", "s": [["current", [3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 4.4, 5.3, 6.4, 7.5, 8.6, 9.2, 9.8, 10.5, 11.1, 11.8, 12.4, 13, 13.7, 14.3, 15, 15.6, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]]], "bands": [[0.0, 23.0, "normal: 3.5 A"], [23.0, 39.0, "the shaft slows down"], [39.0, 59.0, "20 ms: shaft still, current high"]], "start": 30});
+startMap("parts", [["One cycle", [["drv d1 step", "<b>Read.</b> Speed and current. The noisy speed goes through the <code>LowPassFilter</code>; the raw value goes into the black box."], ["cmd c2 step", "<b>Take a command.</b> One at most. If the queue is empty the loop does not wait, it goes on."], ["step", "<b>Watch and decide.</b> The <code>Debouncer</code> looks for a jam, the <code>StateMachine</code> says what to do, the <code>RateLimiter</code> and the PI find the voltage."], ["step w1 drv", "<b>Write.</b> The voltage, in every cycle; even in <code>Fault</code> a zero is <i>written</i>."], ["step s1 sta s2 dsp", "<b>Report.</b> The display wants only the latest value: a <code>LatestValue</code>. However slow the reader is, the loop does not wait."]]], ["Command and event", [["op c1 cmd", "<code>Send()</code> puts it in the queue. When full it returns <code>false</code>; the one who gives the command decides what to do."], ["cmd c2 step", "It is taken in the next cycle, 1 ms later at most."], ["step e1 evt", "Every change of state and every refusal is an event. They must not get lost: a queue, not a <code>LatestValue</code>."], ["evt e2 log", "<code>printf</code>, files, network: all of it here, outside the loop."]]]]);
+</script>
+</body>
+</html>

@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="doc-version" content="1.0" data-date="2027-01-02">
+<title>RtFramework · Modbus guide</title>
+<link rel="alternate" hreflang="tr" href="../ModbusGuide.html">
+<link rel="stylesheet" href="../Assets/RtDoc.css">
+<script src="../Assets/RtDoc.js"></script>
+<style>
+main :not(pre) > code { overflow-wrap: anywhere } .tbl code { overflow-wrap: break-word }
+section > .card + .card, section > pre + .steps, section > .card + .steps, section > .steps + .card, section > .grid + .card, section > .steps + .codehead, section > .card + .codehead, section > .card + .good, section > .bad + .good, section > .good + .bad, section > .code + .bad, section > .note + .good, section > .warn + .steps, section > .good + .steps, section > .card + .bad, section > .good + .card, section > .bad + .card, section > .tabs + .card, section > .card + .tabs, section > pre + .card, section > pre + .grid { margin-top: 18px }
+ .step > div { min-width: 0 }
+.say { font-size: 15px; line-height: 1.55; color: var(--muted); min-height: 50px; margin-top: 12px } .say b { color: var(--strong) }
+.crumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; min-height: 30px }
+.crumb { appearance: none; border: 1px solid var(--dom-line); background: var(--dom-bg); color: var(--dom-ink); border-radius: 999px; font: 600 12.5px var(--sans); padding: 5px 12px; cursor: pointer; text-align: left }
+.ask { font-size: 21px; font-weight: 700; color: var(--strong); margin: 0 0 12px }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px }
+.choice { appearance: none; text-align: left; border: 1px solid var(--line); background: var(--inset); color: var(--ink); border-radius: 12px; padding: 14px 16px; cursor: pointer; font: 15px/1.45 var(--sans) }
+.choice:hover, .choice:focus-visible { border-color: var(--ok); background: var(--ok-bg) }
+.choice b { display: block; color: var(--strong) } .choice span { color: var(--muted); font-size: 13.5px }
+.answer { border-left: 4px solid var(--ok); padding-left: 16px } .answer .name { font: 700 23px/1.3 var(--mono); color: var(--ok); overflow-wrap: anywhere; margin-bottom: 6px }
+.map { overflow-x: auto } .map svg { width: 100%; min-width: 640px; display: block }
+.map text { font-family: var(--mono); font-size: 12.5px; fill: var(--ink) } .map .mu { fill: var(--muted); font-size: 11px }
+.map .nd { fill: var(--inset); stroke: var(--line); stroke-width: 1.5 } .map .on .nd { stroke: var(--ok); stroke-width: 3; fill: var(--ok-bg) }
+.map .pa { fill: none; stroke: var(--line); stroke-width: 2 } .map .on .pa { stroke: var(--ok); stroke-width: 3.5 } .map .on .mu { fill: var(--ok-ink); font-weight: 700 }
+.map .frame { fill: none; stroke: var(--line); stroke-dasharray: 6 5 }
+.sl { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 12px 16px; align-items: center; font-size: 14px; color: var(--dim) } .sl b { color: var(--ink); font-family: var(--mono) } .sl input[type=range] { width: 100% } input[type=text] { font: 600 16px var(--mono); padding: 8px 12px; width: 150px; border: 1px solid var(--line); border-radius: 8px; background: var(--inset); color: var(--ink) }
+.say.big { margin: 16px 0; min-height: 60px; line-height: 1.7 } .two { display: flex; gap: 20px; flex-wrap: wrap; font-size: 14px; color: var(--dim) } .two input { margin-left: 8px; width: 96px; text-transform: uppercase }
+.wr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 16px 0 } .wr div { background: var(--inset); border: 1px solid var(--line); border-radius: 8px; padding: 12px } .wr span { display: block; font-size: 12.5px; color: var(--dim) } .wr b { font: 600 17px var(--mono); color: var(--ink); overflow-wrap: anywhere } .wr div.good { border-color: var(--ok) }
+@media (max-width: 700px) { .sl { grid-template-columns: minmax(0, 1fr) } .wr { grid-template-columns: minmax(0, 1fr) } }
+</style>
+</head>
+<body>
+<div class="progress"></div>
+<nav><div class="in">
+  <a class="brand" href="index.html" title="All component documents">rt<span>::</span>ext::modbus<small>guide</small></a>
+  <a href="#device">Device</a><a href="#address">Address</a><a href="#words">32 bits</a><a href="#class">Driver</a><a href="#wire">RTU / TCP</a><a href="#errors">Errors</a><a href="#thread">Where it runs</a><a href="#desk">Without the device</a><a href="#example">Example</a>
+</div></nav>
+
+<main>
+<section class="hero" id="top">
+  <div class="eyebrow">RTFRAMEWORK · GUIDE · Modbus</div>
+  <h1>From the table in the manual<br><span class="grad">to a working driver</span></h1>
+  <p class="lead">All there is to know about a device that speaks Modbus is the register table in its manual. The hard part is not the protocol but reading that table right: is the address off by one, in which order are the halves, in which unit is the value? This guide takes an energy meter from its table to a class that gives the program ready values, over RTU and TCP, and before the device has even arrived.</p>
+
+</section>
+
+<section id="device">
+  <div class="eyebrow">01 · THE DEVICE</div>
+  <h2>Modbus in three minutes</h2>
+  <p class="sub">A master asks, slaves answer. A slave never speaks on its own; the way to learn a new value is to ask again.</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Name in the table</th><th>What?</th><th>In the manual</th><th>Read</th><th>Write</th></tr></thead>
+    <tbody>
+      <tr><td>Coil</td><td>1 bit, writable: a relay, a LED</td><td>0xxxx</td><td><code>ReadCoils</code></td><td><code>WriteSingleCoil</code>, <code>WriteMultipleCoils</code></td></tr>
+      <tr><td>Discrete input</td><td>1 bit, read only: a door switch</td><td>1xxxx</td><td><code>ReadDiscreteInputs</code></td><td>–</td></tr>
+      <tr><td>Input register</td><td>16 bits, read only: a measurement</td><td>3xxxx</td><td><code>ReadInputRegisters</code></td><td>–</td></tr>
+      <tr><td>Holding register</td><td>16 bits, writable: a setting</td><td>4xxxx</td><td><code>ReadHoldingRegisters</code></td><td><code>WriteSingleRegister</code>, <code>WriteMultipleRegisters</code></td></tr>
+    </tbody></table></div>
+  <p>The table in the manual of our meter:</p>
+  <div class="card" style="overflow:auto"><table class="tbl">
+    <thead><tr><th>Register</th><th>Type</th><th>Unit</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>30001</td><td>uint16</td><td>0,1 V</td><td>voltage</td></tr>
+      <tr><td>30002</td><td>uint16</td><td>0,01 A</td><td>current</td></tr>
+      <tr><td>30003-30004</td><td>int32</td><td>1 W</td><td>power; negative: feeds into the grid</td></tr>
+      <tr><td>30005-30006</td><td>float32</td><td>kWh</td><td>total energy</td></tr>
+      <tr><td>40100</td><td>uint16</td><td>10 W</td><td>alarm limit, 100...1000</td></tr>
+    </tbody></table></div>
+
+</section>
+
+<section id="address">
+  <div class="eyebrow">02 · ADDRESS</div>
+  <h2>The number in the manual, the address in the code</h2>
+  <p class="sub">Most manuals count from 1 and put the number of the table in front. The address on the wire starts at 0. Enter what your manual says.</p>
+<div class="card"><div class="sl"><label for="adI">number in the manual</label><input type="text" id="adI" value="40100" inputmode="numeric" autocomplete="off"></div><div class="say big" id="adR" aria-live="polite"></div><div class="controls"><button class="btn sm" data-ad="30001">30001</button><button class="btn sm" data-ad="40100">40100</button><button class="btn sm" data-ad="400100">400100</button><button class="btn sm" data-ad="00005">00005</button></div></div>
+  <div class="warn"><b>⚠</b><span><b>A manual may count from 0 as well.</b> When it says "address 99" or "0x0063" this is mostly the address on the wire, and nothing is subtracted. The way to be sure: read a register whose value you know (a model number, a voltage). If you always get the value of its neighbour you are off by one.</span></div>
+<div class="codehead"><span>write the table down in one place</span><span>no bare number anywhere else</span></div>
+<pre class="hl">struct MeterMap
+{
+    static constexpr std::uint16_t FirstInput{0};  // 30001: the block that is read starts here
+    static constexpr std::size_t Voltage{0};       // 30001       uint16  0.1 V
+    static constexpr std::size_t Current{1};       // 30002       uint16  0.01 A
+    static constexpr std::size_t Power{2};         // 30003-30004 int32   1 W
+    static constexpr std::size_t Energy{4};        // 30005-30006 float32 kWh
+    static constexpr std::size_t InputCount{6};
+    static constexpr std::uint16_t AlarmLimit{99}; // 40100       uint16  10 W     100...1000
+};</pre>
+
+</section>
+
+<section id="words">
+  <div class="eyebrow">03 · 32 BITS</div>
+  <h2>Which half first?</h2>
+  <p class="sub">Modbus knows registers of 16 bits only. A value of 32 bits is split over two of them, and no standard says in which order. Enter two registers and see the four readings: the right one is obvious at once.</p>
+<div class="card"><div class="two"><label>register n <input type="text" id="wA" value="4596" autocomplete="off"></label><label>register n+1 <input type="text" id="wB" value="6400" autocomplete="off"></label></div><div class="wr" id="wR"></div><div class="controls"><button class="btn sm" data-w="4596,6400">4812.5 kWh</button><button class="btn sm" data-w="FFFF,FB1E">-1250 W</button><button class="btn sm" data-w="FB1E,FFFF">-1250 W, swapped</button></div></div>
+<div class="codehead"><span>the joining in a single function</span><span>std::bit_cast</span></div>
+<pre class="hl">constexpr std::uint32_t Join(std::uint16_t high, std::uint16_t low) { return (std::uint32_t{high} &lt;&lt; 16U) | low; }
+
+const auto power{std::bit_cast&lt;std::int32_t&gt;(Join(raw[2], raw[3]))};   // signed
+const auto energy{std::bit_cast&lt;float&gt;(Join(raw[4], raw[5]))};         // float32
+const auto swapped{std::bit_cast&lt;float&gt;(Join(raw[5], raw[4]))};        // a device with the low half first</pre>
+  <div class="tip"><b>✓</b><span><b>Mind the sign.</b> No house draws 65535 W; what you read is -1. For a signed value of 16 bits: <code>std::bit_cast&lt;std::int16_t&gt;(raw[0])</code>.</span></div>
+
+</section>
+
+<section id="class">
+  <div class="eyebrow">04 · THE DRIVER</div>
+  <h2>The table stays inside a class</h2>
+  <p class="sub">The rest of the program knows no registers; it sees <code>MeterValues</code>. When the device changes, only this class does.</p>
+<div class="bad"><div class="codehead"><span>✗ bare numbers everywhere</span><span>five questions, five moments</span></div>
+<pre class="hl">master.ReadInputRegisters(1, 30001, one);          // address 30001: IllegalAddress
+master.ReadInputRegisters(1, 2, one);              // only the high half of the power
+display.ShowPower(one[0]);                         // nobody looked at the return value</pre></div>
+<div class="good"><div class="codehead"><span>✓ the whole block in one question</span><span>values with units</span></div>
+<pre class="hl">rt::Result&lt;MeterValues&gt; Read()
+{
+    std::array&lt;std::uint16_t, MeterMap::InputCount&gt; raw{};
+    RT_TRY(master.ReadInputRegisters(unit, MeterMap::FirstInput, raw));
+    return MeterValues{
+        .VoltageV = static_cast&lt;float&gt;(raw[MeterMap::Voltage]) * 0.1F,
+        .PowerW = std::bit_cast&lt;std::int32_t&gt;(Join(raw[MeterMap::Power], raw[MeterMap::Power + 1])),
+        /* ... */
+    };
+}</pre></div>
+  <div class="grid g3" style="margin:16px 0">
+    <div class="card"><h3>Read in blocks</h3><p class="sub" style="margin:0">Up to 125 registers in one question. If a gap is short read it too; another question costs more. If the device refuses a gap, split the blocks.</p></div>
+    <div class="card"><h3>Never read two halves apart</h3><p class="sub" style="margin:0">If the value changes in between, a new high half meets an old low half: for a moment the power jumps by 65536 W.</p></div>
+    <div class="card"><h3>Check before you write</h3><p class="sub" style="margin:0">The class converts the unit and checks the range. The limit of the device still has the last word: <code>IllegalValue</code>.</p></div>
+  </div>
+
+</section>
+
+<section id="wire">
+  <div class="eyebrow">05 · THE WIRE</div>
+  <h2>The same driver, two ways</h2>
+  <p class="sub"><code>RtuMaster</code> and <code>TcpMaster</code> have the same functions. Make the driver a template, and which wire it asks over is known only where it is set up.</p>
+  <div class="tabs">
+    <div class="seg"><button class="on">TCP</button><button>RTU (RS-485)</button><button>Gateway</button></div>
+    <div class="tab on">
+<pre class="hl">modbus::TcpMaster master;                          // a member or static
+RT_TRY(master.StartUp({.RemoteEndpoint = {rt::os::Ipv4Address{192, 168, 1, 20}, modbus::TcpPort}}));
+EnergyMeter meter{master, 1};                      // unit: 1 or 255 for a device of its own</pre></div>
+    <div class="tab">
+<pre class="hl">rt::os::SerialPort port;
+RT_TRY(port.StartUp({.Name = "/dev/ttyUSB0", .BaudRate = 19'200, .Parity = rt::os::SerialParity::Even}));
+modbus::RtuMaster master{port, {.ResponseTimeout = 200_ms}};
+EnergyMeter meter{master, 17};                     // unit: the address of the device on the line
+EnergyMeter second{master, 18};                    // a second meter on the line, the same thread</pre></div>
+    <div class="tab">
+<pre class="hl">// A converter from Ethernet to a serial line. There are two kinds; which one does its manual name?
+RT_TRY(master.StartUp({.RemoteEndpoint = gateway}));                                          // "Modbus gateway"
+RT_TRY(master.StartUp({.RemoteEndpoint = gateway, .Format = modbus::TcpFormat::RtuOverTcp})); // "serial server", "transparent"</pre></div>
+  </div>
+  <p><b>The budget of the line.</b> With RTU a question, its answer and the silence between them keep the line busy. How many devices can you ask how often?</p>
+<div class="card"><div class="sl"><label for="bB">baud <b id="bBv"></b></label><input type="range" id="bB" min="0" max="5" step="1" value="1"><label for="bR">registers read <b id="bRv"></b></label><input type="range" id="bR" min="1" max="125" step="1" value="6"><label for="bN">devices <b id="bNv"></b></label><input type="range" id="bN" min="1" max="32" step="1" value="4"><label for="bD">time the device thinks <b id="bDv"></b></label><input type="range" id="bD" min="1" max="100" step="1" value="20"></div><div class="say big" id="bS" aria-live="polite"></div></div>
+
+</section>
+
+<section id="errors">
+  <div class="eyebrow">06 · ERRORS</div>
+  <h2>No answer, or the answer no?</h2>
+  <p class="sub">Every error answers one of two questions: is the line broken, or is the question wrong? Pick what you see.</p>
+  <div class="card" id="modbusErr"><div class="crumbs"></div><div class="stage" aria-live="polite"></div></div>
+
+<div class="codehead"><span>in the program</span><span>the same error is not logged every second</span></div>
+<pre class="hl">const rt::Result&lt;MeterValues&gt; values{meter.Read()};
+if (values.IsOk())
+{
+    missedCount = 0;
+    latest.Write(*values);                                     // the other threads read from a LatestValue
+}
+else if (++missedCount == 3)                                   // a single lost answer is no fault
+{
+    RT_LOG_WARNING("the meter does not answer: ", values.GetError());
+    static_cast&lt;void&gt;(alarms.ReportMeterLost());
+}</pre>
+  <div class="note"><b>ℹ</b><span><b>The result of a write may stay unknown.</b> A <code>Timeout</code> does not show that the write was not done; only the answer may be lost. If you write a setting, write it again or read it back. If it is a command such as "one step forward", read the state first.</span></div>
+
+</section>
+
+<section id="thread">
+  <div class="eyebrow">07 · PLACE</div>
+  <h2>To ask is to wait</h2>
+  <p class="sub">A silent device holds you up for <code>ResponseTimeout</code>. So the master gets a thread of its own: a poll component asks and passes the values on.</p>
+  <div class="card" id="poll">
+    <div class="controls flows"></div>
+    <div class="map"><svg viewBox="0 0 980 250" role="img" aria-label="The parts and the ways between them"><defs><marker id="arpoll" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3.5L0 7z" fill="var(--muted)"/></marker></defs>
+      <g data-m="dev"><rect class="nd" x="30" y="90" width="170" height="80" rx="11"/><text x="115" y="128" text-anchor="middle">the meters</text><text class="mu" x="115" y="145" text-anchor="middle">RS-485 / TCP</text></g>
+<g data-m="pol"><rect class="nd" x="330" y="80" width="210" height="100" rx="11"/><text x="435" y="128" text-anchor="middle">MeterPoller</text><text class="mu" x="435" y="145" text-anchor="middle">ActiveObject, Normal()</text></g>
+<g data-m="lat"><rect class="nd" x="690" y="30" width="230" height="70" rx="11"/><text x="805" y="63" text-anchor="middle">LatestValue</text><text class="mu" x="805" y="80" text-anchor="middle">the control loop reads</text></g>
+<g data-m="con"><rect class="nd" x="690" y="150" width="230" height="70" rx="11"/><text x="805" y="183" text-anchor="middle">Post(MeterLost{})</text><text class="mu" x="805" y="200" text-anchor="middle">the component that decides</text></g>
+<g data-m="ask"><path class="pa" d="M330 144L203 144" marker-end="url(#arpoll)"/><text class="mu" x="266.5" y="137" text-anchor="middle">question</text></g>
+<g data-m="ans"><path class="pa" d="M200 116L327 116" marker-end="url(#arpoll)"/><text class="mu" x="263.5" y="109" text-anchor="middle">answer</text></g>
+<g data-m="val"><path class="pa" d="M540 90L687 90" marker-end="url(#arpoll)"/><text class="mu" x="613.5" y="83" text-anchor="middle">each value</text></g>
+<g data-m="lost"><path class="pa" d="M540 165L687 165" marker-end="url(#arpoll)"/><text class="mu" x="613.5" y="158" text-anchor="middle">the third loss</text></g>
+    </svg></div>
+    <div class="say" aria-live="polite"></div>
+    <div class="controls" style="margin:10px 0 0"><button class="btn back">← Back</button><button class="btn pri next">Next →</button></div>
+  </div>
+
+
+</section>
+
+<section id="desk">
+  <div class="eyebrow">08 · BEFORE THE DEVICE ARRIVES</div>
+  <h2>Write the meter yourself</h2>
+  <p class="sub">Thirty lines that implement <code>ISlaveData</code> are a meter that knows the table. You can also make it do what the real one rarely does: refuse, be busy, fall silent.</p>
+  <div class="steps">
+    <div class="step"><div><h3>A TcpSlave in the same program</h3><p class="sub" style="margin:0">With loopback and port 0. The example below works this way, and so can your tests.</p></div></div>
+    <div class="step"><div><h3>Two USB-RS485 adapters on the desk</h3><p class="sub" style="margin:0"><code>RtuSlave</code> on one, the master on the other. You see baud rate, parity and waiting times on a real line.</p></div></div>
+    <div class="step"><div><h3>When the real device arrives</h3><p class="sub" style="margin:0">First read one register you know. Then the whole table without writing, and a setting last of all.</p></div></div>
+  </div>
+  <div class="warn"><b>⚠</b><span><b>Modbus has no security.</b> Anyone who reaches the network can read and write. Keep the devices on a network of their own; never open port 502 to the outside.</span></div>
+
+</section>
+
+<section id="example">
+  <div class="eyebrow">09 · EXAMPLE</div>
+  <h2>The energy meter, from start to end</h2>
+  <div class="codehead"><span>ModbusGuideExample.cpp</span><span>complete program: compiles and runs</span></div>
+<pre class="hl">// The register table of an energy meter becomes code: read, converted, checked.
+//
+// The meter is a TcpSlave in the same program, so it can be tried without the device. The class EnergyMeter works
+// with a TcpMaster and with an RtuMaster: it does not know which wire it asks over.
+#include &lt;rt/container/Span.hpp&gt;
+#include &lt;rt/core/LogLevel.h&gt;
+#include &lt;rt/core/Logger.hpp&gt;
+#include &lt;rt/error/Result.hpp&gt;
+#include &lt;rt/ext/modbus/TcpMaster.h&gt;
+#include &lt;rt/ext/modbus/TcpSlave.h&gt;
+#include &lt;rt/os/Ipv4Address.h&gt;
+#include &lt;rt/os/ThreadPriority.h&gt;
+#include &lt;rt/time/Duration.h&gt;
+
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;atomic&gt;
+#include &lt;bit&gt;
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+
+using namespace rt::literals;
+namespace modbus = rt::ext::modbus;
+
+// The table of the manual as it is. 3xxxx is an input register, and 30001 is address 0.
+struct MeterMap
+{
+    static constexpr std::uint16_t FirstInput{0}; // 30001: the block that is read starts here
+    static constexpr std::size_t Voltage{0};      // 30001       uint16  0.1 V
+    static constexpr std::size_t Current{1};      // 30002       uint16  0.01 A
+    static constexpr std::size_t Power{2};        // 30003-30004 int32   1 W      high half first
+    static constexpr std::size_t Energy{4};       // 30005-30006 float32 kWh      high half first
+    static constexpr std::size_t InputCount{6};
+    static constexpr std::uint16_t AlarmLimit{99}; // 40100       uint16  10 W     100...1000
+};
+
+// 32 bits from two registers. The order of the halves differs between devices: it is kept in one place.
+constexpr std::uint32_t Join(std::uint16_t high, std::uint16_t low)
+{
+    return (std::uint32_t{high} &lt;&lt; 16U) | low;
+}
+
+struct MeterValues // what the rest of the program sees: ready values with units
+{
+    float VoltageV{0.0F};
+    float CurrentA{0.0F};
+    std::int32_t PowerW{0}; // negative: feeds into the grid
+    float EnergyKWh{0.0F};
+};
+
+template &lt;typename TMaster&gt; // TcpMaster or RtuMaster
+class EnergyMeter
+{
+public:
+    EnergyMeter(TMaster&amp; master, std::uint8_t unit) :
+        master(master),
+        unit(unit)
+    { }
+
+    rt::Result&lt;MeterValues&gt; Read()
+    {
+        // The whole block in one question: the values are of one moment, and the line is not busy six times.
+        std::array&lt;std::uint16_t, MeterMap::InputCount&gt; raw{};
+        RT_TRY(master.ReadInputRegisters(unit, MeterMap::FirstInput, raw));
+        return MeterValues{
+            .VoltageV = static_cast&lt;float&gt;(raw[MeterMap::Voltage]) * 0.1F,
+            .CurrentA = static_cast&lt;float&gt;(raw[MeterMap::Current]) * 0.01F,
+            .PowerW = std::bit_cast&lt;std::int32_t&gt;(Join(raw[MeterMap::Power], raw[MeterMap::Power + 1])),
+            .EnergyKWh = std::bit_cast&lt;float&gt;(Join(raw[MeterMap::Energy], raw[MeterMap::Energy + 1])),
+        };
+    }
+
+    rt::Status SetAlarmLimit(int watts) // the conversion of units stays inside the class
+    {
+        if (watts &lt; 0 || watts &gt; 655'350)
+        {
+            return modbus::Err::IllegalValue;
+        }
+        return master.WriteSingleRegister(unit, MeterMap::AlarmLimit, static_cast&lt;std::uint16_t&gt;(watts / 10));
+    }
+
+private:
+    TMaster&amp; master;
+    std::uint8_t unit;
+};
+
+// The meter on the desk: answers in place of the real one until that arrives.
+class SimulatedMeter final : public modbus::ISlaveData
+{
+public:
+    std::atomic&lt;bool&gt; IsBusy{false}; // changed by main, read by the thread of the slave
+
+    rt::Status ReadInputRegisters(std::uint16_t address, rt::Span&lt;std::uint16_t&gt; values) override
+    {
+        const std::uint32_t power{std::bit_cast&lt;std::uint32_t&gt;(std::int32_t{-1250})};
+        const std::uint32_t energy{std::bit_cast&lt;std::uint32_t&gt;(4812.5F)};
+        const std::array&lt;std::uint16_t, MeterMap::InputCount&gt; inputs{
+            2304, 543, High(power), Low(power), High(energy), Low(energy),
+        };
+        if (IsBusy.load())
+        {
+            return modbus::Err::DeviceBusy;
+        }
+        if (address + values.size() &gt; inputs.size())
+        {
+            return modbus::Err::IllegalAddress;
+        }
+        std::copy_n(inputs.begin() + address, values.size(), values.begin());
+        return {};
+    }
+
+    rt::Status WriteRegisters(std::uint16_t address, rt::Span&lt;const std::uint16_t&gt; values) override
+    {
+        if (address != MeterMap::AlarmLimit || values.size() != 1)
+        {
+            return modbus::Err::IllegalAddress;
+        }
+        return values[0] &gt;= 100 &amp;&amp; values[0] &lt;= 1000 ? rt::Status{} : rt::Status{modbus::Err::IllegalValue};
+    }
+
+private:
+    static constexpr std::uint16_t High(std::uint32_t value) { return static_cast&lt;std::uint16_t&gt;(value &gt;&gt; 16U); }
+    static constexpr std::uint16_t Low(std::uint32_t value) { return static_cast&lt;std::uint16_t&gt;(value &amp; 0xFFFFU); }
+};
+
+template &lt;typename TOutcome&gt; // rt::Status or rt::Result
+void Show(const char* what, const TOutcome&amp; outcome)
+{
+    std::printf("%s %s\n", what, outcome.IsOk() ? "ok" : outcome.GetError().GetMessageText().data());
+}
+
+int main()
+{
+    static rt::core::Logger logger; // keeps the lines about connections out of the output of this example
+    if (logger.StartUp({.Level = rt::core::LogLevel::Error}).HasFailed())
+    {
+        return 1;
+    }
+    static SimulatedMeter data;
+    static modbus::TcpSlave slave{data};
+    if (slave
+            .StartUp({.Thread = {.Name = "meter", .Priority = rt::os::ThreadPriority::Normal()},
+                      .LocalEndpoint = {rt::os::Ipv4Address::Loopback(), 0}}) // port 0: a free port; 502 in real life
+            .HasFailed() ||
+        slave.Start().HasFailed())
+    {
+        return 1;
+    }
+    static modbus::TcpMaster master;
+    if (master.StartUp({.RemoteEndpoint = slave.GetLocalEndpoint(), .ResponseTimeout = 2_s}).HasFailed())
+    {
+        return 1;
+    }
+    EnergyMeter meter{master, 1};
+
+    if (const rt::Result&lt;MeterValues&gt; values{meter.Read()}; values.IsOk())
+    {
+        std::printf("%.1f V, %.2f A, %d W, %.1f kWh\n", static_cast&lt;double&gt;(values-&gt;VoltageV),
+                    static_cast&lt;double&gt;(values-&gt;CurrentA), values-&gt;PowerW, static_cast&lt;double&gt;(values-&gt;EnergyKWh));
+    }
+
+    Show("alarm 5000 W:", meter.SetAlarmLimit(5000));
+    Show("alarm 50 W:", meter.SetAlarmLimit(50)); // the meter refuses: the table says at least 1000 W
+
+    data.IsBusy.store(true);
+    Show("a busy meter:", meter.Read());
+    data.IsBusy.store(false);
+    Show("the next question:", meter.Read());
+
+    slave.RequestStop();
+    slave.Join();
+    std::printf("%s %s\n", "a meter switched off:", meter.Read().HasFailed() ? "an error, the program goes on" : "?");
+    std::printf("questions %u, refusals %u\n", slave.GetCounters().Questions, slave.GetCounters().Refusals);
+    return 0;
+}</pre>
+  <div class="codehead" style="margin-top:16px"><span>output</span><span>ModbusGuideExample</span></div>
+<pre>230.4 V, 5.43 A, -1250 W, 4812.5 kWh
+alarm 5000 W: ok
+alarm 50 W: the device does not take this value
+a busy meter: the device is busy
+the next question: ok
+a meter switched off: an error, the program goes on
+questions 5, refusals 2</pre>
+  <p>Details: <a href="ModbusRtuMaster.html">RtuMaster</a> · <a href="ModbusRtuSlave.html">RtuSlave</a> · <a href="ModbusTcp.html">Modbus TCP</a> · <a href="SerialPort.html">SerialPort</a> · <a href="Control.html">LinearScale</a></p>
+
+</section>
+</main>
+<footer>RtFramework · Modbus guide · code: <code>Src/RtExt/Modbus/examples/ModbusGuideExample.cpp</code> · <a href="index.html">All components</a></footer>
+<script>
+function startMap(id, flows) {
+  var box = document.getElementById(id), flow = 0, step = 0;
+  box.querySelector(".flows").innerHTML = flows.map(function (f, i) { return '<button class="btn sm" data-f="' + i + '">' + f[0] + "</button>"; }).join("");
+  function show() {
+    var s = flows[flow][1][step], on = s[0].split(" ");
+    box.querySelectorAll("[data-m]").forEach(function (e) { e.classList.toggle("on", on.indexOf(e.dataset.m) >= 0); });
+    box.querySelectorAll("[data-f]").forEach(function (e) { e.classList.toggle("on", +e.dataset.f === flow); });
+    box.querySelector(".say").innerHTML = "<b>" + (step + 1) + "/" + flows[flow][1].length + "</b> " + s[1];
+    box.querySelector(".back").disabled = step === 0; box.querySelector(".next").disabled = step === flows[flow][1].length - 1;
+  }
+  box.querySelectorAll("[data-f]").forEach(function (e) { e.onclick = function () { flow = +e.dataset.f; step = 0; show(); }; });
+  box.querySelector(".back").onclick = function () { step -= 1; show(); };
+  box.querySelector(".next").onclick = function () { step += 1; show(); };
+  show();
+}
+function startTree(id, tree) {
+  var box = document.getElementById(id), crumbs = box.querySelector(".crumbs"), stage = box.querySelector(".stage"), path = [], at = "start";
+  function show() {
+    crumbs.innerHTML = path.map(function (p, i) { return '<button class="crumb" data-i="' + i + '">' + p[1] + "</button>"; }).join("");
+    crumbs.querySelectorAll("button").forEach(function (b) { b.onclick = function () { at = path[+b.dataset.i][0]; path = path.slice(0, +b.dataset.i); show(); }; });
+    var n = tree[at];
+    if (n.q) {
+      stage.innerHTML = '<p class="ask">' + n.q + '</p><div class="choices">' + n.c.map(function (c, i) { return '<button class="choice" data-i="' + i + '"><b>' + c[0] + "</b><span>" + c[1] + "</span></button>"; }).join("") + "</div>";
+      stage.querySelectorAll("button").forEach(function (b) { b.onclick = function () { var c = n.c[+b.dataset.i]; path.push([at, c[0]]); at = c[2]; show(); }; });
+    } else {
+      stage.innerHTML = '<div class="answer"><div class="name">' + n.n + "</div><p>" + n.t + "</p>" + (n.h ? '<a href="' + n.h + '">Open its page →</a>' : "") + "</div>";
+    }
+  }
+  show();
+}
+var byId = function (id) { return document.getElementById(id); };
+function address() {
+  var s = byId("adI").value.trim(), out = byId("adR"), T = { 0: ["coil", "ReadCoils"], 1: ["discrete input", "ReadDiscreteInputs"], 3: ["input register", "ReadInputRegisters"], 4: ["holding register", "ReadHoldingRegisters"] };
+  if (!/^\d{5,6}$/.test(s) || !T[s[0]] || +s.slice(1) < 1 || +s.slice(1) > 65536) { out.textContent = "Five or six digits; the first is 0, 1, 3 or 4."; return; }
+  var a = +s.slice(1) - 1, t = T[s[0]];
+  out.innerHTML = "<b>" + t[0] + "</b>, address <b>" + a + "</b> (0x" + a.toString(16).toUpperCase().padStart(4, "0") + ")<br><code>master." + t[1] + "(unit, " + a + ", values)</code>";
+}
+byId("adI").oninput = address; document.querySelectorAll("[data-ad]").forEach(function (b) { b.onclick = function () { byId("adI").value = b.dataset.ad; address(); }; }); address();
+function words() {
+  var a = byId("wA").value.trim(), b = byId("wB").value.trim(), out = byId("wR"), v = new DataView(new ArrayBuffer(4));
+  if (!/^[0-9a-f]{1,4}$/i.test(a) || !/^[0-9a-f]{1,4}$/i.test(b)) { out.textContent = "hex, 0...FFFF"; return; }
+  a = parseInt(a, 16); b = parseInt(b, 16);
+  out.innerHTML = [[a, b, "high half first"], [b, a, "low half first"]].map(function (x) {
+    v.setUint16(0, x[0]); v.setUint16(2, x[1]); var i = v.getInt32(0), f = v.getFloat32(0), okI = Math.abs(i) < 1e6, okF = Math.abs(f) > 1e-3 && Math.abs(f) < 1e7;
+    return '<div class="' + (okI ? "good" : "") + '"><span>int32, ' + x[2] + "</span><b>" + i + '</b></div><div class="' + (okF ? "good" : "") + '"><span>float32, ' + x[2] + "</span><b>" + (isNaN(f) ? "NaN" : +f.toPrecision(7)) + "</b></div>";
+  }).join("");
+}
+byId("wA").oninput = byId("wB").oninput = words; document.querySelectorAll("[data-w]").forEach(function (b) { b.onclick = function () { var p = b.dataset.w.split(","); byId("wA").value = p[0]; byId("wB").value = p[1]; words(); }; }); words();
+function budget() {
+  var B = [9600, 19200, 38400, 57600, 115200, 230400], baud = B[+byId("bB").value], r = +byId("bR").value, n = +byId("bN").value, d = +byId("bD").value, ch = 11000 / baud, gap = baud > 19200 ? 1.75 : 3.5 * ch, one = (8 + 5 + 2 * r) * ch + d + 2 * gap, all = one * n;
+  byId("bBv").textContent = baud; byId("bRv").textContent = r; byId("bNv").textContent = n; byId("bDv").textContent = d + " ms";
+  byId("bS").innerHTML = "A question and its answer: <b>" + one.toFixed(1) + " ms</b>. All devices: <b>" + all.toFixed(0) + " ms</b>, " + "so each of them at most <b>" + (1000 / all).toFixed(1) + "</b> times/s. A silent device adds the ResponseTimeout to this.";
+}
+["bB", "bR", "bN", "bD"].forEach(function (i) { byId(i).oninput = budget; }); budget();
+startTree("modbusErr", {"start": {"q": "What did the call return?", "c": [["Timeout", "no answer at all", "kind"], ["ProtocolError", "a damaged answer", "noise"], ["IllegalAddress", "the device says there is no such register", "addr"], ["it succeeds but the value is nonsense", "", "val"]]}, "kind": {"q": "Does another device on the line answer?", "c": [["Yes", "only one is silent", "unit"], ["No, none does", "or there is only one device", "line"]]}, "unit": {"n": "The address or the power of the device", "t": "Read the unit number from the menu of the device. If it is slow, <code>ResponseTimeout</code> is too short: it has to be greater than the longest answer time in the manual.", "h": "ModbusRtuMaster.html"}, "line": {"n": "The settings of the line or the wire", "t": "Are baud rate and parity the same (the standard: 19200, even)? Are A and B swapped? For TCP: address, port 502, firewall, and how many masters the device allows.", "h": "SerialPort.html"}, "noise": {"n": "Noise, or two masters", "t": "The termination resistor, the shield, the length. If there is a second master on the line (an HMI) the answers mix. Watch whether <code>GetCounters().DamagedAnswers</code> grows.", "h": "ModbusRtuMaster.html"}, "addr": {"n": "The address or the table is wrong", "t": "Did you write 30001 instead of 0? Did you read an input register as a holding one? Does the block reach past the end of the table? The line is fine: leave the wire alone.", "h": "#address"}, "val": {"n": "Off by one, halves swapped, or the unit", "t": "If it is the value of the neighbour, the address is off by one. If it is huge or like 1e-41, the halves are swapped. If it is ten times too large, the unit.", "h": "#words"}});
+startMap("poll", [["A round", [["pol", "A periodic timer sends a <code>Poll</code> message. This is all the component does; that it waits for a silent device stops nobody."], ["pol ask dev", "It asks all meters in turn. There is only one question at a time on a line; and only one thread uses the master anyway."], ["dev ans pol", "The answer comes or the time is up. A lost device makes the round longer by <code>ResponseTimeout</code> at most."], ["pol val lat", "The values go into a LatestValue. The control loop reads without waiting; put a time next to the value to see its age."], ["pol lost con", "After three misses in a row a message goes to the component that decides. What to do is its decision."]]]]);
+</script>
+</body>
+</html>
