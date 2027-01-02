@@ -66,6 +66,7 @@
   function oku() {
     var iliski = window.RtIliski || {}, bilesenler = [], gruplar = [], kokten = {}, grup = null, api = null;
     Array.prototype.forEach.call(document.querySelectorAll("main a.card.doc[href], main .grup"), function (d) {
+      if (d.closest(".grp-goster")) { return; } // gruplama görünümlerindeki kopyalar (Groupings.js)
       if (d.classList.contains("grup")) { grup = { id: d.id, ad: d.textContent.trim(), bilesenler: [] }; gruplar.push(grup); return; }
       var etiket = (d.querySelector(".layer") || { textContent: "" }).textContent.trim();
       var baslik = d.querySelector("h3"), cumle = d.querySelector("p"), ico = d.querySelector(".ico svg"), kod = cumle && cumle.querySelector("code");
